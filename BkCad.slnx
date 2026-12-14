@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BkCad.App/BkCad.App.csproj" />
+    <Project Path="src/BkCad.Core/BkCad.Core.csproj" />
+    <Project Path="src/BkCad.Editor/BkCad.Editor.csproj" />
+    <Project Path="src/BkCad.Geometry/BkCad.Geometry.csproj" />
+    <Project Path="src/BkCad.Io/BkCad.Io.csproj" />
+    <Project Path="src/BkCad.Rendering/BkCad.Rendering.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BkCad.Tests/BkCad.Tests.csproj" />
+  </Folder>
+</Solution>

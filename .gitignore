@@ -1,0 +1,17 @@
+# Build outputs
+bin/
+obj/
+TestResults/
+*.nupkg
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Upstream JS sources cloned for porting reference (AGPL-3.0-only);
+# see README "Provenance". Kept locally, not committed.
+reference/
+
+# Scratch
+shot*.png
