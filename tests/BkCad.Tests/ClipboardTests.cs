@@ -166,7 +166,7 @@ public class ClipboardTests
         Assert.Equal(2, moves.Count);
         Assert.Same(moves[0].Entities, moves[1].Entities);
         Assert.Equal(2, moves[0].Entities!.Count);
-        var basePt = _t.App.Clipboard!.Base;
+        var basePt = new Pt(_t.App.Clipboard!.BaseX, _t.App.Clipboard!.BaseY);
         Assert.Equal(new Matrix2D(1, 0, 0, 1, 30 - basePt.X, -5 - basePt.Y), moves[1].Matrix!.Value);
         // The paste itself lands where the preview showed it.
         var line = moves[0].Entities!.OfType<LineEntity>().First();

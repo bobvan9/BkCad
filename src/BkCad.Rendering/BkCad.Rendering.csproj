@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BkCad.Core\BkCad.Core.csproj" />
     <ProjectReference Include="..\BkCad.Geometry\BkCad.Geometry.csproj" />
+    <ProjectReference Include="..\BkCad.Io\BkCad.Io.csproj" />
   </ItemGroup>
 
   <ItemGroup>

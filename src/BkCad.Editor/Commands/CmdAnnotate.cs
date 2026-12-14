@@ -43,7 +43,7 @@ public static class CmdAnnotate
         for (;;)
         {
             var label = JustifyList.FirstOrDefault(j => j.Value == just).Label ?? "Left";
-            p = await ed.GetPoint($"Start point of text (justify: {label})", new AskOpts { Options = Input.Opts("Justify", "Style") });
+            p = await ed.GetPoint(Loc.F("Start point of text (justify: {0})", Loc.T(label)), new AskOpts { Options = Input.Opts("Justify", "Style") });
             if (p == null || p.Point == null && p.Option == null) return;
             if (p.Option == "justify")
             {
@@ -54,7 +54,7 @@ public static class CmdAnnotate
             if (p.Option == "style")
             {
                 var names = string.Join(", ", ed.Drawing!.TextStyles.Keys);
-                var s = await ed.GetString($"Text style name ({names})", new AskOpts { DefaultText = ed.Header.TextStyle });
+                var s = await ed.GetString(Loc.F("Text style name ({0})", names), new AskOpts { DefaultText = ed.Header.TextStyle });
                 // Style names ignore letter case, as in DXF and DWG.
                 var key = s.Length > 0 ? Drawing.TableKey(ed.Drawing!.TextStyles, s) : null;
                 if (key != null)
@@ -62,7 +62,7 @@ public static class CmdAnnotate
                     var styleKey = key;
                     ed.Commit("Text style", () => ed.Drawing!.UpdateHeader(h => h.TextStyle = styleKey));
                 }
-                else if (s.Length > 0) ed.Ui.Log($"There is no text style named \"{s}\".", "error");
+                else if (s.Length > 0) ed.Ui.Log(Loc.F("There is no text style named \"{0}\".", s), "error");
                 continue;
             }
             break;
@@ -1240,7 +1240,7 @@ public static class CmdAnnotate
         else if (name.Length > 0)
         {
             var list = string.Join(", ", HatchPattern.Names());
-            ed.Ui.Log($"There is no hatch pattern named \"{name}\". Patterns: {list}.", "error");
+            ed.Ui.Log(Loc.F("There is no hatch pattern named \"{0}\". Patterns: {1}.", name, list), "error");
         }
         var s = await ed.GetNumber("Pattern scale", new AskOpts { Default = st.Scale });
         if (s?.Num is { } sv && double.IsFinite(sv) && sv > 0) st.Scale = sv;

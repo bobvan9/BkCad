@@ -55,11 +55,49 @@ layer as its features land.
 ## Status
 
 - Core, geometry, rendering seam, and editor engine: ported, with the full
-  headless test suite (570 tests) passing.
+  headless test suite (627 tests) passing.
 - Format support: native JSON (`.bkcad`), DXF read/write; DWG via ACadSharp.
-- App shell: canvas + command line + context menu working; dialogs,
-  persistence/session recovery, blocks palette, properties panel, and
-  plot/export (PDF/SVG/raster) are the remaining feature work.
+- Plot/export: plot math (paper sizes, fit/standard scale, margins, centering,
+  monochrome, lineweights, dash patterns, background) with SVG, PDF 1.4 and
+  PNG writers, plus DWG/DXF export. The Plot dialog has the live preview,
+  extents/display/window area pick and persisted settings; the Export dialog
+  picks format-specific options.
+- App shell: canvas + command line + context menu; Properties palette
+  (field editing per object type, current/view properties), the Layer
+  manager (new/rename/delete/current, visibility, freeze, lock, plot, color,
+  linetype, lineweight, transparency, description) and the Blocks palette
+  (thumbnails, search, insert, rename/delete unused blocks, the Insert block
+  chooser) docked on the right.
+  Application dialogs: Drawing units, Drafting settings, Settings, Text
+  styles, Dimension styles, Linetypes, Quick select, Purge unused, Help,
+  Keyboard shortcuts, Export and Plot, each applying its changes in one
+  transaction.
+- Persistence and recovery: settings, theme, dock state, the plot settings
+  and the open drawings with their views are kept between runs under
+  `%AppData%\BkCad` (`BKCad_DATA` overrides the folder). Every drawing gets
+  a recovery copy 1.5 s after it changes; one window owns the session at a
+  time, and the next start reopens the drawings (modified ones stay marked
+  unsaved, damaged copies are reported). Closing the last window with no
+  working recovery asks first.
+- Clipboard and drop: COPYCLIP/CUTCLIP/COPYBASE also put the objects and the
+  definitions they depend on on the system clipboard as `web-cad-clipboard:`
+  JSON (the reference's format, so objects also move between BkCad and the
+  browser app), and PASTECLIP reads the system clipboard first, falling back
+  to the in-app copy. Ctrl+C/X/V/A stay with the text box while typing in the
+  command line, and at a prompt Ctrl+V pastes text there instead of objects.
+  Files dragged in from Explorer open like the Open dialog opens them: only
+  `.dwg`/`.dxf`/`.cad` are taken, a file that is already open comes forward,
+  and an untouched empty drawing is replaced.
+
+- Localization: the whole UI is available in Simplified Chinese — ribbon,
+  menus, command-line prompts and messages, palettes, dialogs, and the help
+  text. The language follows the Windows UI culture on first run
+  (`BKCad_DATA/lang.txt` overrides it) and is switched in Settings →
+  Language. English stays the code and test language: display text is
+  translated at paint/creation time through `BkCad.Editor.Loc` (`Loc.T`
+  exact lookup, `Loc.F` for composed strings), with the dictionary in
+  `src/BkCad.Editor/Localization/` (`TranslationsZh*.cs`); a new entry is
+  one `m["English"] = "中文";` line.
 
 ## License
 

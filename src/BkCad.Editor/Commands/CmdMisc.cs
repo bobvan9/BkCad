@@ -166,9 +166,12 @@ public static partial class CmdMisc
         if (b?.Point is not { } pb) return;
         var h = ed.Header;
         var dist = Hypot(pb.X - pa.X, pb.Y - pa.Y);
-        var msg = $"Distance = {Units.FormatLinear(dist, h)},  Angle = {Units.FormatDirection(Math.Atan2(pb.Y - pa.Y, pb.X - pa.X), h, symbol: true)},  Delta X = {Units.FormatLinear(pb.X - pa.X, h)},  Delta Y = {Units.FormatLinear(pb.Y - pa.Y, h)}";
+        var msg = Loc.F("Distance = {0},  Angle = {1},  Delta X = {2},  Delta Y = {3}",
+            Units.FormatLinear(dist, h),
+            Units.FormatDirection(Math.Atan2(pb.Y - pa.Y, pb.X - pa.X), h, symbol: true),
+            Units.FormatLinear(pb.X - pa.X, h), Units.FormatLinear(pb.Y - pa.Y, h));
         ed.Ui.Log(msg, "result");
-        ed.Ui.Toast($"Distance {Units.FormatLinear(dist, h)}");
+        ed.Ui.Toast(Loc.F("Distance {0}", Units.FormatLinear(dist, h)));
     }
 
     public static readonly CommandDef AREA = new()
@@ -203,8 +206,8 @@ public static partial class CmdMisc
             {
                 // unsupported
             }
-            ed.Ui.Log($"Area = {FormatArea(a, h)},  Perimeter = {Units.FormatLinear(p, h)}", "result");
-            ed.Ui.Toast($"Area {FormatArea(a, h)}");
+            ed.Ui.Log(Loc.F("Area = {0},  Perimeter = {1}", FormatArea(a, h), Units.FormatLinear(p, h)), "result");
+            ed.Ui.Toast(Loc.F("Area {0}", FormatArea(a, h)));
             return;
         }
         if (first.Point is not { } p0) return;
@@ -242,15 +245,15 @@ public static partial class CmdMisc
             per += Hypot(p2.X - p1.X, p2.Y - p1.Y);
         }
         area = Math.Abs(area) / 2;
-        ed.Ui.Log($"Area = {FormatArea(area, h)},  Perimeter = {Units.FormatLinear(per, h)}", "result");
-        ed.Ui.Toast($"Area {FormatArea(area, h)}");
+        ed.Ui.Log(Loc.F("Area = {0},  Perimeter = {1}", FormatArea(area, h), Units.FormatLinear(per, h)), "result");
+        ed.Ui.Toast(Loc.F("Area {0}", FormatArea(area, h)));
     }
 
     private static string FormatArea(double a, BkCad.Core.Header h)
     {
         var prec = Math.Max(0, h.LinearPrecision);
         var value = a.ToString("F" + prec.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-        return $"{value} sq {(h.Units == "unitless" ? "units" : h.Units)}";
+        return Loc.F("{0} sq {1}", value, Loc.T(h.Units == "unitless" ? "units" : h.Units));
     }
 
     public static readonly CommandDef ID = new()
@@ -265,7 +268,7 @@ public static partial class CmdMisc
     {
         var p = await ed.GetPoint("Point");
         if (p?.Point is not { } pt) return;
-        ed.Ui.Log($"X = {Units.FormatLinear(pt.X, ed.Header)}   Y = {Units.FormatLinear(pt.Y, ed.Header)}", "result");
+        ed.Ui.Log(Loc.F("X = {0}   Y = {1}", Units.FormatLinear(pt.X, ed.Header), Units.FormatLinear(pt.Y, ed.Header)), "result");
     }
 
     public static readonly CommandDef LIST = new()
@@ -286,17 +289,17 @@ public static partial class CmdMisc
         {
             var e = d.Get(id);
             if (e == null) continue;
-            var parts = new List<string> { $"{TypeName(e).ToUpperInvariant()}  Layer: {e.Layer}" };
+            var parts = new List<string> { Loc.F("{0}  Layer: {1}", Loc.T(TypeName(e).ToUpperInvariant()), e.Layer) };
             switch (e)
             {
                 case LineEntity l:
-                    parts.Add($"from {FmtP(l.X1, l.Y1, h)} to {FmtP(l.X2, l.Y2, h)}, length {Units.FormatLinear(Hypot(l.X2 - l.X1, l.Y2 - l.Y1), h)}");
+                    parts.Add(Loc.F("from {0} to {1}, length {2}", FmtP(l.X1, l.Y1, h), FmtP(l.X2, l.Y2, h), Units.FormatLinear(Hypot(l.X2 - l.X1, l.Y2 - l.Y1), h)));
                     break;
                 case CircleEntity c:
-                    parts.Add($"center {FmtP(c.Cx, c.Cy, h)}, radius {Units.FormatLinear(c.R, h)}");
+                    parts.Add(Loc.F("center {0}, radius {1}", FmtP(c.Cx, c.Cy, h), Units.FormatLinear(c.R, h)));
                     break;
                 case ArcEntity a:
-                    parts.Add($"center {FmtP(a.Cx, a.Cy, h)}, radius {Units.FormatLinear(a.R, h)}");
+                    parts.Add(Loc.F("center {0}, radius {1}", FmtP(a.Cx, a.Cy, h), Units.FormatLinear(a.R, h)));
                     break;
                 default:
                     var at = e switch
@@ -309,15 +312,15 @@ public static partial class CmdMisc
                         RayEntity r => (r.X, r.Y),
                         _ => null,
                     };
-                    if (at is { } ap) parts.Add($"at {FmtP(ap.X, ap.Y, h)}");
+                    if (at is { } ap) parts.Add(Loc.F("at {0}", FmtP(ap.X, ap.Y, h)));
                     break;
             }
             var len = Measure.LengthOf(e);
             if (len is double lv && lv != 0 && e is not LineEntity)
-                parts.Add($"length {Units.FormatLinear(lv, h)}");
+                parts.Add(Loc.F("length {0}", Units.FormatLinear(lv, h)));
             ed.Ui.Log(string.Join("  ", parts), "result");
         }
-        if (ids.Count > 50) ed.Ui.Log($"and {ids.Count - 50} more", "muted");
+        if (ids.Count > 50) ed.Ui.Log(Loc.F("and {0} more", ids.Count - 50), "muted");
         ed.ClearSelection();
     }
 
@@ -361,7 +364,7 @@ public static partial class CmdMisc
             if (same != null)
             {
                 name = same;
-                var r = await ed.GetKeyword($"A block named \"{name}\" exists. Redefine it?", Input.Opts("Yes", "No"), "no");
+                var r = await ed.GetKeyword(Loc.F("A block named \"{0}\" exists. Redefine it?", name), Input.Opts("Yes", "No"), "no");
                 if (r != "yes") continue;
             }
             break;
@@ -388,7 +391,7 @@ public static partial class CmdMisc
             d.Add(ed.Make(new InsertEntity { Name = name, X = bp.X, Y = bp.Y, Sx = 1, Sy = 1, Rot = 0 }));
         });
         ed.ClearSelection();
-        ed.Ui.Log($"Block \"{name}\" created from {ids.Count} object{(ids.Count == 1 ? "" : "s")}.", "muted");
+        ed.Ui.Log(Loc.F("Block \"{0}\" created from {1} object{2}.", name, ids.Count, ids.Count == 1 ? "" : "s"), "muted");
     }
 
     [GeneratedRegex("[<>/\\\\\":;?*|=`]")]
@@ -426,13 +429,13 @@ public static partial class CmdMisc
             var choose = ed.Ui.ChooseBlock();
             name = choose != null
                 ? await choose
-                : await ed.GetString($"Block name ({string.Join(", ", names.Take(10))})", new AskOpts { Spaces = true });
+                : await ed.GetString(Loc.F("Block name ({0})", string.Join(", ", names.Take(10))), new AskOpts { Spaces = true });
             if (string.IsNullOrEmpty(name)) return;
         }
         var key = Drawing.TableKey(d.Blocks, name);
         if (key == null)
         {
-            ed.Ui.Log($"There is no block named \"{name}\".", "error");
+            ed.Ui.Log(Loc.F("There is no block named \"{0}\".", name), "error");
             return;
         }
         name = key;
@@ -470,7 +473,7 @@ public static partial class CmdMisc
     {
         for (;;)
         {
-            var pick = await ed.GetEntity($"{label} (select an object on the layer, Enter to finish)");
+            var pick = await ed.GetEntity(Loc.F("{0} (select an object on the layer, Enter to finish)", Loc.T(label)));
             if (pick?.Entity is not { } pr) return;
             fn(pr.Ent.Layer);
         }
@@ -499,7 +502,7 @@ public static partial class CmdMisc
         if (ent == null) return;
         var layer = ent.Layer;
         ed.Commit("Set current layer", () => ed.Drawing!.UpdateHeader(h => h.Clayer = layer));
-        ed.Ui.Log($"Current layer is now \"{layer}\".", "muted");
+        ed.Ui.Log(Loc.F("Current layer is now \"{0}\".", layer), "muted");
     }
 
     public static readonly CommandDef LAYMATCH = new()
@@ -583,11 +586,11 @@ public static partial class CmdMisc
             ed.Ui.Log("No layers are locked.", "muted");
             return;
         }
-        var name = await ed.GetString($"Layer to unlock ({string.Join(", ", locked)})", new AskOpts { DefaultText = locked[0], Spaces = true });
+        var name = await ed.GetString(Loc.F("Layer to unlock ({0})", string.Join(", ", locked)), new AskOpts { DefaultText = locked[0], Spaces = true });
         if (string.IsNullOrEmpty(name)) return;
         var key = Drawing.TableKey(ed.Drawing.Layers, name);
         if (key != null) SetLayer(ed, key, l => l.Locked = false, "Layer unlock");
-        else ed.Ui.Log($"There is no layer named \"{name}\".", "error");
+        else ed.Ui.Log(Loc.F("There is no layer named \"{0}\".", name), "error");
     }
 
     public static readonly CommandDef LAYON = new()
@@ -663,7 +666,7 @@ public static partial class CmdMisc
             d.UpdateHeader(h => h.Layiso = off);
         });
         ed.ClearSelection();
-        ed.Ui.Log($"Isolated {keep.Count} layer{(keep.Count == 1 ? "" : "s")}. Use Unisolate to restore.", "muted");
+        ed.Ui.Log(Loc.F("Isolated {0} layer{1}. Use Unisolate to restore.", keep.Count, keep.Count == 1 ? "" : "s"), "muted");
     }
 
     public static readonly CommandDef LAYUNISO = new()
@@ -762,9 +765,11 @@ public static partial class CmdMisc
             }).Concat(dimStyles.Select(s => s.TextStyle)).Distinct()
             .Select(n => d.TextStyles.GetValueOrDefault(n)).Where(s => s != null).Cast<TextStyle>().ToList();
         if (ed.App != null)
-            ed.App.Clipboard = new ClipboardData
+        {
+            var data = new ClipboardData
             {
-                Base = basePt,
+                BaseX = basePt.X,
+                BaseY = basePt.Y,
                 Entities = ents,
                 Blocks = blocks.Values.ToList(),
                 Layers = layers,
@@ -772,6 +777,9 @@ public static partial class CmdMisc
                 TextStyles = textStyles,
                 DimStyles = dimStyles,
             };
+            ed.App.Clipboard = data;
+            ed.App.CopyToSystemClipboard(data);
+        }
         return Task.CompletedTask;
     }
 
@@ -790,7 +798,7 @@ public static partial class CmdMisc
         if (ids.Count == 0) return;
         var b = BoundsOf(ed, ids);
         await CopyToClipboard(ed, ids, b != null ? new Pt(b[0], b[1]) : new Pt(0, 0));
-        ed.Ui.Log($"{ids.Count} object{(ids.Count == 1 ? "" : "s")} copied", "muted");
+        ed.Ui.Log(Loc.F("{0} object{1} copied", ids.Count, ids.Count == 1 ? "" : "s"), "muted");
     }
 
     public static readonly CommandDef CUTCLIP = new()
@@ -912,13 +920,15 @@ public static partial class CmdMisc
 
     private static async Task RunPasteClip(Editor ed)
     {
-        var data = ed.App?.Clipboard;
+        // The system clipboard may hold objects copied in another window;
+        // fall back to the in-app clipboard.
+        var data = ed.App?.ReadSystemClipboard() ?? ed.App?.Clipboard;
         if (data == null || data.Entities.Count == 0)
         {
             ed.Ui.Log("The clipboard has no drawing objects.", "error");
             return;
         }
-        var basePt = data.Base;
+        var basePt = new Pt(data.BaseX, data.BaseY);
         List<Entity> At(Pt p) => data.Entities
             .Select(e => Transform.TransformEntity(e, Matrix2D.Translate(p.X - basePt.X, p.Y - basePt.Y)))
             .ToList();

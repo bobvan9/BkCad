@@ -76,7 +76,7 @@ public static class DrawingJson
         return o;
     }
 
-    private static JsonObject LayerToJson(Layer l)
+    public static JsonObject LayerToJson(Layer l)
     {
         var o = new JsonObject
         {
@@ -94,7 +94,7 @@ public static class DrawingJson
         return o;
     }
 
-    private static JsonObject LinetypeToJson(Linetype l)
+    public static JsonObject LinetypeToJson(Linetype l)
     {
         var o = new JsonObject { ["name"] = l.Name, ["description"] = l.Description };
         var p = new JsonArray();
@@ -103,7 +103,7 @@ public static class DrawingJson
         return o;
     }
 
-    private static JsonObject TextStyleToJson(TextStyle s) => new()
+    public static JsonObject TextStyleToJson(TextStyle s) => new()
     {
         ["name"] = s.Name,
         ["font"] = s.Font,
@@ -112,7 +112,7 @@ public static class DrawingJson
         ["oblique"] = s.Oblique,
     };
 
-    private static JsonObject DimStyleToJson(DimStyle s)
+    public static JsonObject DimStyleToJson(DimStyle s)
     {
         var o = new JsonObject
         {
@@ -139,7 +139,7 @@ public static class DrawingJson
         return o;
     }
 
-    private static JsonObject BlockToJson(Block b)
+    public static JsonObject BlockToJson(Block b)
     {
         var o = new JsonObject
         {
@@ -395,7 +395,7 @@ public static class DrawingJson
         }
     }
 
-    private static Layer? LayerFromJson(JsonObject o)
+    public static Layer? LayerFromJson(JsonObject o)
     {
         var l = Layer.Default(Str(o, "name", "0"));
         ReadColor(o["color"], out var color, out var trueColor);
@@ -412,7 +412,7 @@ public static class DrawingJson
         return l;
     }
 
-    private static Linetype? LinetypeFromJson(JsonObject o)
+    public static Linetype? LinetypeFromJson(JsonObject o)
     {
         var name = Str(o, "name", "");
         if (name.Length == 0) return null;
@@ -424,7 +424,7 @@ public static class DrawingJson
         };
     }
 
-    private static TextStyle? TextStyleFromJson(JsonObject o)
+    public static TextStyle? TextStyleFromJson(JsonObject o)
     {
         var name = Str(o, "name", "");
         if (name.Length == 0) return null;
@@ -436,7 +436,7 @@ public static class DrawingJson
         return s;
     }
 
-    private static DimStyle? DimStyleFromJson(JsonObject o)
+    public static DimStyle? DimStyleFromJson(JsonObject o)
     {
         var name = Str(o, "name", "");
         if (name.Length == 0) return null;
@@ -462,7 +462,7 @@ public static class DrawingJson
         return s;
     }
 
-    private static Block? BlockFromJson(JsonObject o)
+    public static Block? BlockFromJson(JsonObject o)
     {
         var name = Str(o, "name", "");
         if (name.Length == 0) return null;

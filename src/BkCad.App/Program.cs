@@ -1,5 +1,5 @@
-// Entry point: the sample drawing in the shell, or a headless screenshot
-// (`BkCad.App --screenshot out.png`) for quick visual checks.
+// Entry point: the shell starts on an empty Drawing1 (like the reference), or
+// a headless screenshot (`BkCad.App --screenshot out.png`) for quick checks.
 
 using BkCad.Core;
 using BkCad.Rendering;
@@ -18,7 +18,7 @@ static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(Sample.SampleDrawing(), "sample.cad"));
+        Application.Run(new MainForm(new Drawing(), "Drawing1"));
     }
 
     private static int Screenshot(string path)

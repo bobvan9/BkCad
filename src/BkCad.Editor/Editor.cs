@@ -243,7 +243,7 @@ public sealed class Editor
         var def = Find(name);
         if (def == null)
         {
-            Ui.Log($"Unknown command \"{name}\". Type a command name or press F1 for help.", "error");
+            Ui.Log(Loc.F("Unknown command \"{0}\". Type a command name or press F1 for help.", name), "error");
             return;
         }
         await RunAsync(def, args);
@@ -253,7 +253,7 @@ public sealed class Editor
     {
         if (def.NeedsDoc && Doc == null)
         {
-            Ui.Log($"{def.Label ?? def.Name}: open or create a drawing first.", "muted");
+            Ui.Log(Loc.F("{0}: open or create a drawing first.", Loc.T(def.Label ?? def.Name)), "muted");
             return;
         }
         // File and panel commands never hold the command slot (a file picker
@@ -272,7 +272,7 @@ public sealed class Editor
             catch (Exception err)
             {
                 Console.Error.WriteLine(err);
-                Ui.Log($"{def.Label ?? def.Name}: {err.Message}", "error");
+                Ui.Log(Loc.F("{0}: {1}", Loc.T(def.Label ?? def.Name), err.Message), "error");
             }
             return;
         }
@@ -305,7 +305,7 @@ public sealed class Editor
         catch (Exception err)
         {
             Console.Error.WriteLine(err);
-            Ui.Log($"{def.Label ?? def.Name}: {err.Message}", "error");
+            Ui.Log(Loc.F("{0}: {1}", Loc.T(def.Label ?? def.Name), err.Message), "error");
         }
         finally
         {
@@ -538,7 +538,7 @@ public sealed class Editor
         var shown = def is { } d0
             ? plain ? d0.ToString("G10", CultureInfo.InvariantCulture) : Units.FormatLinear(d0, Header)
             : null;
-        var label = def != null ? $"{prompt} <{shown}>" : prompt;
+        var label = def != null ? Loc.F("{0} <{1}>", Loc.T(prompt), shown) : Loc.T(prompt);
         var r = await Ask("distance", label, opts);
         if (r == null) return def is { } d ? Answer.FromNumber(d) : null;
         if (r.Num != null || r.Option != null) return r;
@@ -556,7 +556,7 @@ public sealed class Editor
     {
         opts ??= new AskOpts();
         var def = opts.Default;
-        var label = def != null ? $"{prompt} <{Units.FormatAngle(def.Value, Header)}>" : prompt;
+        var label = def != null ? Loc.F("{0} <{1}>", Loc.T(prompt), Units.FormatAngle(def.Value, Header)) : Loc.T(prompt);
         var r = await Ask("angle", label, opts);
         if (r == null) return def is { } d ? Answer.FromNumber(d) : null;
         if (r.Num != null || r.Option != null) return r;
@@ -582,7 +582,7 @@ public sealed class Editor
     {
         opts ??= new AskOpts();
         var def = opts.Default;
-        var label = def != null ? $"{prompt} <{def.Value.ToString("G15", CultureInfo.InvariantCulture)}>" : prompt;
+        var label = def != null ? Loc.F("{0} <{1}>", Loc.T(prompt), def.Value.ToString("G15", CultureInfo.InvariantCulture)) : Loc.T(prompt);
         for (;;)
         {
             var r = await Ask("number", label, opts);
@@ -591,10 +591,10 @@ public sealed class Editor
             if (r.Num is { } v && double.IsFinite(v) && (opts.Min == null || v >= opts.Min) && (opts.Max == null || v <= opts.Max))
                 return r;
             var range = "";
-            if (opts.Min != null && opts.Max != null) range = $" from {opts.Min} to {opts.Max}";
-            else if (opts.Min != null) range = $" of at least {opts.Min}";
-            else if (opts.Max != null) range = $" of at most {opts.Max}";
-            Ui.Log($"Enter a number{range}.", "error");
+            if (opts.Min != null && opts.Max != null) range = Loc.F(" from {0} to {1}", opts.Min, opts.Max);
+            else if (opts.Min != null) range = Loc.F(" of at least {0}", opts.Min);
+            else if (opts.Max != null) range = Loc.F(" of at most {0}", opts.Max);
+            Ui.Log(Loc.F("Enter a number{0}.", range), "error");
         }
     }
 
@@ -685,7 +685,7 @@ public sealed class Editor
         {
             var askOpts = opts.Clone();
             askOpts.Options = options;
-            var r = await Ask("select", $"{prompt}{(Selection.Count > 0 ? $" ({Selection.Count} found)" : "")}", askOpts);
+            var r = await Ask("select", Selection.Count > 0 ? Loc.F("{0} ({1} found)", Loc.T(prompt), Selection.Count) : Loc.T(prompt), askOpts);
             if (r == null) break;
             if (r.Option == "all") AddToSelection(AllEditable(opts.Filter));
             else if (r.Option == "last")
@@ -817,7 +817,7 @@ public sealed class Editor
         {
             var def = Find(t);
             if (def?.Transparent == true) _ = RunAsync(def);
-            else Ui.Log($"{t[1..]} cannot be used inside another command.", "error");
+            else Ui.Log(Loc.F("{0} cannot be used inside another command.", t[1..]), "error");
             return;
         }
         // Snap overrides typed at a point prompt (END, MID, CEN, ...).
@@ -831,7 +831,7 @@ public sealed class Editor
         var opt = BkCad.Editor.Input.MatchOption(t, r.Options);
         if (opt != null)
         {
-            Ui.Log($"{r.Prompt}: {t}", "input");
+            Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
             Resolve(Answer.FromOption(opt));
             return;
         }
@@ -847,7 +847,7 @@ public sealed class Editor
                     var a = Units.ParseAngle(t, header);
                     if (double.IsFinite(a))
                     {
-                        Ui.Log($"{r.Prompt}: {t}", "input");
+                        Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                         Resolve(Answer.FromNumber(a));
                         return;
                     }
@@ -856,7 +856,7 @@ public sealed class Editor
                 var p = BkCad.Editor.Input.ParsePointInput(t, last is { } lp ? (lp.X, lp.Y) : null, header);
                 if (p is PointInput.Point pt)
                 {
-                    Ui.Log($"{r.Prompt}: {t}", "input");
+                    Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                     LastPoint = new Pt(pt.X, pt.Y);
                     Resolve(Answer.FromPoint(pt.X, pt.Y));
                     return;
@@ -865,7 +865,7 @@ public sealed class Editor
                 {
                     if (r.Kind == "distance")
                     {
-                        Ui.Log($"{r.Prompt}: {t}", "input");
+                        Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                         Resolve(Answer.FromNumber(pd.D));
                         return;
                     }
@@ -876,7 +876,7 @@ public sealed class Editor
                         if (dir is { } v)
                         {
                             var q = new Pt(b.X + v.X * pd.D, b.Y + v.Y * pd.D);
-                            Ui.Log($"{r.Prompt}: {t}", "input");
+                            Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                             LastPoint = q;
                             Resolve(Answer.FromPoint(q));
                             return;
@@ -886,7 +886,7 @@ public sealed class Editor
                 if (p is PointInput.Angle pa && r.Kind == "point" && r.Opts.Base != null)
                 {
                     AngleLock = pa.A;
-                    Ui.Log($"Angle locked at {Units.FormatAngle(pa.A, header)}", "muted");
+                    Ui.Log(Loc.F("Angle locked at {0}", Units.FormatAngle(pa.A, header)), "muted");
                     UpdateCursor(Cursor.Sx, Cursor.Sy, true);
                     return;
                 }
@@ -896,16 +896,16 @@ public sealed class Editor
             case "number":
             {
                 var v = BkCad.Editor.Input.ParseNumber(t, header);
-                Ui.Log($"{r.Prompt}: {t}", "input");
+                Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                 Resolve(Answer.FromNumber(double.IsFinite(v) ? v : double.NaN));
                 return;
             }
             case "string":
-                Ui.Log($"{r.Prompt}: {t}", "input");
+                Ui.Log(Loc.F("{0}: {1}", Loc.T(r.Prompt), t), "input");
                 Resolve(Answer.FromText(text));
                 return;
             case "keyword":
-                Ui.Log($"Choose one of: {string.Join(", ", r.Options.Select(o => o.Label))}", "error");
+                Ui.Log(Loc.F("Choose one of: {0}", string.Join(", ", r.Options.Select(o => Loc.T(o.Label)))), "error");
                 return;
             case "select":
             case "entity":
@@ -1547,14 +1547,14 @@ public sealed class Editor
                 var t = (x - l.P.X) * l.Ux + (y - l.P.Y) * l.Uy;
                 var q = new Pt(l.P.X + l.Ux * t, l.P.Y + l.Uy * t);
                 TrackLineDraw(l.P, l.Ux, l.Uy);
-                TrackLabel = $"Tracking: {Units.FormatLinear(Math.Abs(t), Header)}";
+                TrackLabel = Loc.F("Tracking: {0}", Units.FormatLinear(Math.Abs(t), Header));
                 return q;
             }
         }
         if (best is { } bb)
         {
             TrackLineDraw(bb.P, bb.Ux, bb.Uy);
-            TrackLabel = $"Polar: {Units.FormatLinear(bb.Dist, Header)} < {Units.FormatDirection(bb.Angle, Header)}";
+            TrackLabel = Loc.F("Polar: {0} < {1}", Units.FormatLinear(bb.Dist, Header), Units.FormatDirection(bb.Angle, Header));
             return new Pt(bb.X, bb.Y);
         }
         TrackLabel = null;
@@ -1580,7 +1580,7 @@ public sealed class Editor
     public void SetSnapOverride(string mode)
     {
         SnapOverride = mode;
-        Ui.Log($"Snap to {ObjectSnap.LabelOf(mode) ?? mode} for the next point", "muted");
+        Ui.Log(Loc.F("Snap to {0} for the next point", Loc.T(ObjectSnap.LabelOf(mode) ?? mode)), "muted");
         UpdateCursor(Cursor.Sx, Cursor.Sy);
     }
 
@@ -1915,7 +1915,7 @@ public sealed class Editor
         {
             var lines = new List<string>();
             var typed = Ui.Input();
-            lines.Add(typed.Length > 0 ? $"{r.Prompt}: {typed}" : r.Prompt);
+            lines.Add(typed.Length > 0 ? Loc.F("{0}: {1}", Loc.T(r.Prompt), typed) : Loc.T(r.Prompt));
             if (TrackLabel != null && wantsPoint) lines.Add(TrackLabel);
             else if (wantsPoint && r.Opts.Base == null)
                 lines.Add($"{Units.FormatLinear(c.Fx, Header)}, {Units.FormatLinear(c.Fy, Header)}");

@@ -62,7 +62,7 @@ public static class CmdModify
         if (ids.Count == 0) return;
         ed.Commit("Erase", () => { foreach (var id in ids) ed.Drawing!.Remove(id); });
         ed.ClearSelection();
-        ed.Ui.Log($"{ids.Count} object{(ids.Count == 1 ? "" : "s")} erased", "muted");
+        ed.Ui.Log(Loc.F("{0} object{1} erased", ids.Count, ids.Count == 1 ? "" : "s"), "muted");
     }
 
     // MOVE ------------------------------------------------------------------
@@ -433,7 +433,7 @@ public static class CmdModify
             var verb = extendFirst ? "extend" : "trim";
             var options = Input.Opts("Edges", "Undo");
             options.Add(new PromptOption("R", "eRase", "erase"));
-            var pick = await ed.GetEntity($"Select object to {verb} (Shift to {(extendFirst ? "trim" : "extend")}, Enter to finish)",
+            var pick = await ed.GetEntity(Loc.F("Select object to {0} (Shift to {1}, Enter to finish)", Loc.T(verb), Loc.T(extendFirst ? "trim" : "extend")),
                 new AskOpts { Filter = filter, Options = options });
             if (pick == null) return;
             if (pick.Option == "edges")
@@ -562,9 +562,9 @@ public static class CmdModify
         {
             var specR = ed.CmdState.FilletR ?? 0;
             var cham = ed.CmdState.ChamferD ?? [0.0, 0.0];
-            var desc = isChamfer ? $"distances {cham[0]}, {cham[1]}" : $"radius {specR}";
+            var desc = isChamfer ? Loc.F("distances {0}, {1}", cham[0], cham[1]) : Loc.F("radius {0}", specR);
             var options = Input.Opts(isChamfer ? "Distance" : "Radius", "Polyline", "Multiple");
-            var first = await ed.GetEntity($"Select first object (current {desc})", new AskOpts { Filter = filter, Options = options });
+            var first = await ed.GetEntity(Loc.F("Select first object (current {0})", desc), new AskOpts { Filter = filter, Options = options });
             if (first == null) return;
             if (first.Option == "radius")
             {
@@ -1144,7 +1144,7 @@ public static class CmdModify
             foreach (var e in joined.Result) ed.Drawing!.Add(CmdUtil.Fresh(e));
         });
         ed.ClearSelection();
-        ed.Ui.Log($"{joined.ConsumedIds.Count} objects joined into {joined.Result.Count}", "muted");
+        ed.Ui.Log(Loc.F("{0} objects joined into {1}", joined.ConsumedIds.Count, joined.Result.Count), "muted");
     }
 
     // EXPLODE ---------------------------------------------------------------
@@ -1353,7 +1353,7 @@ public static class CmdModify
         });
         ed.ClearSelection();
         if (count == 0) ed.Ui.Log("None of the selected objects can be exploded.", "error");
-        else ed.Ui.Log($"{count} object{(count == 1 ? "" : "s")} exploded", "muted");
+        else ed.Ui.Log(Loc.F("{0} object{1} exploded", count, count == 1 ? "" : "s"), "muted");
     }
 
     // LENGTHEN --------------------------------------------------------------

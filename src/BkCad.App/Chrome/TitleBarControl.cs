@@ -1,0 +1,285 @@
+// Title bar: the application menu, quick access tools, the centered drawing
+// name with its Edited pill, search, theme, help, GitHub and account.
+// Ported from reference/everything/src/cad/src/ui/shell.js and app.js
+// (AGPL-3.0-only).
+
+using System.Diagnostics;
+using BkCad.Editor;
+
+namespace BkCad.App.Chrome;
+
+internal interface ITitleHost
+{
+    Form HostForm { get; }
+    ThemeMode ThemePreference { get; }
+    void SetThemeMode(ThemeMode mode);
+    void RunAppCommand(string name);
+    void OpenSearch();
+    void Toast(string text);
+}
+
+internal sealed class TitleBarControl : Control
+{
+    private const float H = 40;
+
+    private readonly ITitleHost _host;
+    private string _title = "Drawing1";
+    private bool _edited;
+    private readonly List<Region> _regions = new();
+    private string? _hot;
+
+    private sealed class Region
+    {
+        public RectangleF Rect;
+        public string Tag = "";
+        public Action? Click;
+        public TipSpec? Tip;
+    }
+
+    public TitleBarControl(ITitleHost host)
+    {
+        _host = host;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        TabStop = false;
+        Height = (int)Math.Ceiling(H * ChromeStyle.Scale(this));
+    }
+
+    public void SetTitle(string name, bool modified)
+    {
+        if (_title == name && _edited == modified) return;
+        _title = name;
+        _edited = modified;
+        Invalidate();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        Height = (int)Math.Ceiling(H * ChromeStyle.Scale(this));
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var s = ChromeStyle.BeginScale(e.Graphics, this);
+        var theme = ThemeManager.Active;
+        var w = Width / s;
+        using (var bg = new SolidBrush(theme.BgApp)) e.Graphics.FillRectangle(bg, 0, 0, w, H);
+        using (var pen = new Pen(theme.Border)) e.Graphics.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
+        _regions.Clear();
+
+        // Application menu button.
+        var app = new RectangleF(4, 4, 44, 32);
+        if (_hot == "app") ChromeStyle.Fill(e.Graphics, app, 6, theme.BgHover);
+        ChromeStyle.Fill(e.Graphics, new RectangleF(8, 7, 26, 26), 4, theme.AccentStrong);
+        ChromeStyle.Icon(e.Graphics, "logo", new RectangleF(12, 11, 18, 18), Color.White);
+        ChromeStyle.Icon(e.Graphics, "chevron-down", new RectangleF(35, 14, 12, 12), theme.FgMuted);
+        _regions.Add(new Region { Rect = app, Tag = "app", Tip = new TipSpec("Application menu"), Click = ShowAppMenu });
+
+        // Quick access tools.
+        var x = 52f;
+        x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
+        x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
+        x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
+        x = QatSep(e.Graphics, theme, x);
+        x = Qat(e.Graphics, theme, x, "UNDO", "undo", "Undo", "Ctrl+Z");
+        x = Qat(e.Graphics, theme, x, "REDO", "redo", "Redo", "Ctrl+Y");
+        x = QatSep(e.Graphics, theme, x);
+        Qat(e.Graphics, theme, x, "PLOT", "printer", "Plot", "Ctrl+P");
+
+        // Right side: search, theme, help, GitHub, account.
+        var right = w - 6;
+        var avatar = 30f;
+        right -= avatar;
+        var accountRect = new RectangleF(right, 5, avatar, 30);
+        if (_hot == "account") ChromeStyle.Fill(e.Graphics, accountRect, 15, theme.BgHover);
+        ChromeStyle.Icon(e.Graphics, "user", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = accountRect, Tag = "account", Tip = new TipSpec("Sign in"),
+            Click = () => _host.Toast("Sign-in is only available in the browser edition."),
+        });
+        right -= 2 + 30;
+        var github = new RectangleF(right, 5, 30, 30);
+        if (_hot == "github") ChromeStyle.Fill(e.Graphics, github, 4, theme.BgHover);
+        ChromeStyle.Icon(e.Graphics, "github", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = github, Tag = "github", Tip = new TipSpec("Source code on GitHub"),
+            Click = () => Process.Start(new ProcessStartInfo("https://github.com/bobvan9/BkCad") { UseShellExecute = true }),
+        });
+        right -= 30;
+        var help = new RectangleF(right, 5, 30, 30);
+        if (_hot == "help") ChromeStyle.Fill(e.Graphics, help, 4, theme.BgHover);
+        ChromeStyle.Icon(e.Graphics, "help", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = help, Tag = "help", Tip = new TipSpec("Help", null, "F1"),
+            Click = () => _host.RunAppCommand("HELP"),
+        });
+        right -= 30;
+        var themeIcon = _host.ThemePreference switch
+        {
+            ThemeMode.Light => "sun",
+            ThemeMode.Dark => "moon",
+            _ => "monitor",
+        };
+        var themeRect = new RectangleF(right, 5, 30, 30);
+        if (_hot == "theme") ChromeStyle.Fill(e.Graphics, themeRect, 4, theme.BgHover);
+        ChromeStyle.Icon(e.Graphics, themeIcon, new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = themeRect, Tag = "theme",
+            Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
+            Click = ShowThemeMenu,
+        });
+        right -= 6 + 220;
+        var search = new RectangleF(right, 6, 220, 28);
+        ChromeStyle.Box(e.Graphics, search, 6, theme.BgInput, theme.Border);
+        if (_hot == "search") ChromeStyle.Stroke(e.Graphics, search, 6, theme.BorderStrong);
+        ChromeStyle.Icon(e.Graphics, "search", new RectangleF(right + 9, 12, 15, 15), theme.FgFaint);
+        ChromeStyle.Text(e.Graphics, "Search commands", ChromeStyle.Ui(12), theme.FgFaint,
+            new RectangleF(right + 32, 6, 150, 28));
+        var kbd = "Ctrl K";
+        var kw = ChromeStyle.Measure(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
+        var kr = new RectangleF(search.Right - 6 - kw, 11, kw, 18);
+        ChromeStyle.Box(e.Graphics, kr, 4, theme.BgChrome, theme.Border);
+        ChromeStyle.Text(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true), theme.FgMuted, kr, StringAlignment.Center);
+        _regions.Add(new Region
+        {
+            Rect = search, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
+            Click = () => _host.OpenSearch(),
+        });
+
+        // Centered drawing name.
+        var nameFont = ChromeStyle.Ui(12, bold: true);
+        var nameW = ChromeStyle.Measure(e.Graphics, _title, nameFont).Width;
+        var pillW = _edited ? 11 + ChromeStyle.Measure(e.Graphics, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
+        var total = nameW + pillW;
+        var cx = Math.Max(190, (w - total) / 2);
+        if (cx + total > right - 8) cx = Math.Max(190, right - 8 - total);
+        ChromeStyle.Text(e.Graphics, _title, nameFont, theme.Fg, new RectangleF(cx, 0, nameW + 1, H));
+        if (_edited)
+        {
+            var pr = new RectangleF(cx + nameW + 8, (H - 19) / 2, pillW - 8, 19);
+            ChromeStyle.Stroke(e.Graphics, pr, 9.5f, theme.Border);
+            ChromeStyle.Text(e.Graphics, "Edited", ChromeStyle.Ui(11), theme.FgMuted, pr, StringAlignment.Center);
+        }
+    }
+
+    private float Qat(Graphics g, UiTheme theme, float x, string cmd, string icon, string label, string keys)
+    {
+        var r = new RectangleF(x, 6, 28, 28);
+        if (_hot == "qat:" + cmd) ChromeStyle.Fill(g, r, 4, theme.BgHover);
+        ChromeStyle.Icon(g, icon, new RectangleF(x + 5.5f, 11.5f, 17, 17), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = r, Tag = "qat:" + cmd, Tip = new TipSpec(label, null, keys),
+            Click = () => _host.RunAppCommand(cmd),
+        });
+        return x + 28 + 1;
+    }
+
+    private static float QatSep(Graphics g, UiTheme theme, float x)
+    {
+        using var pen = new Pen(theme.Border);
+        g.DrawLine(pen, x + 4, 11, x + 4, 29);
+        return x + 1 + 8;
+    }
+
+    private void ShowAppMenu()
+    {
+        Tooltips.Hide();
+        var items = new List<MenuItem>
+        {
+            new() { Label = "New", Icon = MenuIcon.FromName("file-plus"), Shortcut = "Ctrl+N", Action = () => _host.RunAppCommand("NEW") },
+            new() { Label = "Open...", Icon = MenuIcon.FromName("folder-open"), Shortcut = "Ctrl+O", Action = () => _host.RunAppCommand("OPEN") },
+            new() { Label = "Open sample drawing", Icon = MenuIcon.FromName("file-text"), Action = () => _host.RunAppCommand("OPEN_SAMPLE") },
+            new() { Label = "Save", Icon = MenuIcon.FromName("save"), Shortcut = "Ctrl+S", Action = () => _host.RunAppCommand("SAVE") },
+            new() { Label = "Save as...", Icon = MenuIcon.FromName("save-all"), Shortcut = "Ctrl+Shift+S", Action = () => _host.RunAppCommand("SAVEAS") },
+            new() { Separator = true },
+            new() { Label = "Import DXF or DWG...", Icon = MenuIcon.FromName("upload"), Action = () => _host.RunAppCommand("IMPORT") },
+            new() { Label = "Export...", Icon = MenuIcon.FromName("download"), Action = () => _host.RunAppCommand("EXPORT") },
+            new() { Label = "Plot...", Icon = MenuIcon.FromName("printer"), Shortcut = "Ctrl+P", Action = () => _host.RunAppCommand("PLOT") },
+            new() { Separator = true },
+            new() { Label = "Drawing units...", Icon = MenuIcon.FromName("units"), Action = () => _host.RunAppCommand("UNITS") },
+            new() { Label = "Purge unused...", Icon = MenuIcon.FromName("trash"), Action = () => _host.RunAppCommand("PURGE") },
+            new() { Label = "Settings...", Icon = MenuIcon.FromName("settings"), Action = () => _host.RunAppCommand("OPTIONS") },
+            new() { Separator = true },
+            new() { Label = "Keyboard shortcuts", Icon = MenuIcon.FromName("keyboard"), Action = () => _host.RunAppCommand("SHORTCUTS") },
+            new() { Label = "Help", Icon = MenuIcon.FromName("help"), Shortcut = "F1", Action = () => _host.RunAppCommand("HELP") },
+            new()
+            {
+                Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"),
+                Action = () => Process.Start(new ProcessStartInfo("https://github.com/bobvan9/BkCad") { UseShellExecute = true }),
+            },
+            new() { Separator = true },
+            new() { Label = "Close drawing", Icon = MenuIcon.FromName("x"), Action = () => _host.RunAppCommand("CLOSE") },
+        };
+        var s = ChromeStyle.Scale(this);
+        var p = PointToScreen(new Point((int)(4 * s), (int)(36 * s)));
+        var appRect = new Rectangle(p.X, p.Y, (int)(44 * s), (int)(32 * s));
+        MenuPopup.ShowMenu(_host.HostForm, items, appRect);
+    }
+
+    private void ShowThemeMenu()
+    {
+        Tooltips.Hide();
+        var pref = _host.ThemePreference;
+        var items = new List<MenuItem>
+        {
+            new() { Label = "System", Icon = MenuIcon.FromName("monitor"), Checked = pref == ThemeMode.System, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.System) },
+            new() { Label = "Light", Icon = MenuIcon.FromName("sun"), Checked = pref == ThemeMode.Light, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.Light) },
+            new() { Label = "Dark", Icon = MenuIcon.FromName("moon"), Checked = pref == ThemeMode.Dark, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.Dark) },
+        };
+        var s = ChromeStyle.Scale(this);
+        var reg = _regions.FirstOrDefault(r => r.Tag == "theme");
+        var x = reg != null ? (int)(reg.Rect.Right * s) : Width - 40;
+        var p = PointToScreen(new Point(x, (int)(36 * s)));
+        MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0), alignRight: true);
+    }
+
+    // Input -----------------------------------------------------------------
+
+    private string? Hit(PointF p)
+    {
+        for (var i = _regions.Count - 1; i >= 0; i--)
+            if (_regions[i].Rect.Contains(p)) return _regions[i].Tag;
+        return null;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var s = ChromeStyle.Scale(this);
+        var p = new PointF(e.X / s, e.Y / s);
+        var tag = Hit(p);
+        if (tag != _hot)
+        {
+            _hot = tag;
+            Invalidate();
+        }
+        var region = _regions.FirstOrDefault(r => r.Tag == tag);
+        if (region?.Tip != null) Tooltips.Hover(this, region.Tip, Cursor.Position);
+        else Tooltips.Hide();
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hot = null;
+        Tooltips.Hide();
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        var s = ChromeStyle.Scale(this);
+        var region = _regions.LastOrDefault(r => r.Rect.Contains(new PointF(e.X / s, e.Y / s)));
+        if (region == null) return;
+        Tooltips.Hide();
+        region.Click?.Invoke();
+    }
+}

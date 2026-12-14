@@ -1,0 +1,178 @@
+// Simplified Chinese for the application dialogs (dialog titles, labels,
+// options, hints and messages).
+
+namespace BkCad.Editor;
+
+public static partial class TranslationsZh
+{
+    private static void AddDialogs(Dictionary<string, string> m)
+    {
+        // Shared.
+        m["Cancel"] = "取消";
+        m["OK"] = "确定";
+        m["Delete"] = "删除";
+        m["New"] = "新建";
+        m["Current"] = "当前";
+        m["Set current"] = "置为当前";
+        m["None"] = "无";
+        m["Type"] = "类型";
+        m["Value"] = "值";
+        m["Style"] = "样式";
+        m["Standard"] = "Standard";
+
+        // Drawing units.
+        m["Angle"] = "角度";
+        m["Architectural"] = "建筑";
+        m["Centimeters"] = "厘米";
+        m["Decimal"] = "小数";
+        m["Decimal degrees"] = "十进制度数";
+        m["Degrees, minutes, seconds"] = "度、分、秒";
+        m["Engineering"] = "工程";
+        m["Feet"] = "英尺";
+        m["Fractional"] = "分数";
+        m["Gradians"] = "百分度";
+        m["Inches"] = "英寸";
+        m["Insertion scale (units of this drawing)"] = "插入比例(此图形的单位)";
+        m["Length"] = "长度";
+        m["Meters"] = "米";
+        m["Millimeters"] = "毫米";
+        m["Precision"] = "精度";
+        m["Radians"] = "弧度";
+        m["Sample: "] = "样例: ";
+        m["   Angle: "] = "   角度: ";
+        m["Scientific"] = "科学";
+        m["Used when plotting to scale and when other drawings are inserted."] =
+            "按比例打印以及插入其他图形时使用。";
+
+        // Drafting settings.
+        m["Clear all"] = "全部清除";
+        m["Dynamic input (F12)"] = "动态输入 (F12)";
+        m["Grid on (F7)"] = "栅格开 (F7)";
+        m["Increment angle (degrees)"] = "增量角度(度)";
+        m["Object snap on (F3)"] = "对象捕捉开 (F3)";
+        m["Object snap tracking on (F11)"] = "对象捕捉追踪开 (F11)";
+        m["Ortho mode (F8)"] = "正交模式 (F8)";
+        m["Pickbox size (px)"] = "拾取框大小(像素)";
+        m["Polar tracking on (F10)"] = "极轴追踪开 (F10)";
+        m["Snap"] = "捕捉";
+        m["Snap and grid"] = "捕捉和栅格";
+        m["Snap aperture (px)"] = "捕捉靶框(像素)";
+        m["Snap on (F9)"] = "捕捉开 (F9)";
+        m["Spacing"] = "间距";
+
+        // Settings.
+        m["Grip size (px)"] = "夹点大小(像素)";
+        m["Highlight objects under the cursor"] = "亮显光标下的对象";
+        m["Interaction"] = "交互";
+        m["Language"] = "语言";
+        m["Takes effect immediately."] = "切换后立即生效。";
+        m["Takes effect when you click OK."] = "单击“确定”后生效。";
+        m["Show the command line"] = "显示命令行";
+        m["Show the coordinate system icon"] = "显示坐标系图标";
+        m["System follows the device setting."] = "系统跟随设备设置。";
+        m["Theme"] = "主题";
+        m["Two-finger scroll pans (pinch or Ctrl+scroll zooms)"] = "双指滚动平移(捏合或 Ctrl+滚动缩放)";
+
+        // Text styles / dimension styles.
+        m["\"{0}\" is used by {1} object{2} or style{3} and cannot be deleted."] =
+            "“{0}”正被 {1} 个对象或样式使用，无法删除。";
+        m["0 asks for the height each time text is placed."] = "0 表示每次放置文字时询问高度。";
+        m["Above the line"] = "在线上方";
+        m["Aligned with the line"] = "与线对齐";
+        m["Architectural tick"] = "建筑标记";
+        m["Arrow size"] = "箭头大小";
+        m["Arrowheads"] = "箭头";
+        m["Centered in the line"] = "在行中居中";
+        m["Closed filled"] = "实心闭合";
+        m["Dot"] = "点";
+        m["Drafting (fixed width)"] = "草图(固定宽度)";
+        m["Drafting (proportional)"] = "草图(比例)";
+        m["Extend beyond dimension line"] = "超出标注线的距离";
+        m["Extension line offset"] = "尺寸界线偏移";
+        m["Font"] = "字体";
+        m["From -85 to 85."] = "范围 -85 到 85。";
+        m["Height"] = "高度";
+        m["Horizontal"] = "水平";
+        m["Keep trailing zeros"] = "保留尾随零";
+        m["Oblique angle (degrees)"] = "倾斜角度(度)";
+        m["Overall scale"] = "全局比例";
+        m["Precision (decimal places)"] = "精度(小数位数)";
+        m["Prefix"] = "前缀";
+        m["Suffix"] = "后缀";
+        m["Text alignment"] = "文字对齐";
+        m["Text gap"] = "文字间隙";
+        m["Text height"] = "文字高度";
+        m["Text placement"] = "文字位置";
+        m["Text style"] = "文字样式";
+        m["The current and Standard styles cannot be deleted."] = "当前样式和 Standard 样式无法删除。";
+        m["Width factor"] = "宽度因子";
+
+        // Linetypes.
+        m["Applies to the whole drawing; each object can scale its pattern too."] =
+            "应用于整个图形；每个对象也可以缩放其图案。";
+        m["Checked linetypes are available in this drawing."] = "勾选的线型在此图形中可用。";
+        m["Global linetype scale"] = "全局线型比例";
+        m["{0}   {1}"] = "{0}   {1}";
+
+        // Quick select.
+        m["Add to the current selection"] = "添加到当前选择集";
+        m["All object types"] = "所有对象类型";
+        m["Color"] = "颜色";
+        m["Does not equal"] = "不等于";
+        m["Equals"] = "等于";
+        m["Layer"] = "图层";
+        m["Linetype"] = "线型";
+        m["Lineweight"] = "线宽";
+        m["Object type"] = "对象类型";
+        m["Operator"] = "运算符";
+        m["Property"] = "特性";
+        m["Select"] = "选择";
+        m["The drawing has no objects to select."] = "图形中没有可选择的对象。";
+        m["{0} object{1} selected"] = "{0} 个对象已选择";
+
+        // Purge.
+        m["Nothing to purge. Every layer, linetype, style and block is in use."] =
+            "没有可清理的项。每个图层、线型、样式和块都在使用中。";
+        m["Purge unused items"] = "清理未使用项";
+        m["Purge {0} item{1}"] = "清理 {0} 项";
+        m["Purged {0} unused item{1}."] = "已清理 {0} 个未使用项。";
+        m["{0} ({1})"] = "{0} ({1})";
+
+        // Export.
+        m["AutoCAD drawing for other CAD programs"] = "供其他 CAD 程序使用的 AutoCAD 图形";
+        m["Background"] = "背景";
+        m["Black and white"] = "黑白";
+        m["Current view"] = "当前视图";
+        m["Drawing exchange file for other CAD programs"] = "供其他 CAD 程序使用的图形交换文件";
+        m["Drawing extents"] = "图形范围";
+        m["Format"] = "格式";
+        m["PNG width (pixels)"] = "PNG 宽度(像素)";
+        m["Plot lineweights"] = "打印线宽";
+        m["Raster image"] = "光栅图像";
+        m["Transparent"] = "透明";
+        m["Vector document at a paper size"] = "按纸张尺寸的矢量文档";
+        m["Vector image for the web and illustration tools"] = "用于 Web 和插图工具的矢量图像";
+        m["White"] = "白色";
+
+        // Plot.
+        m["Black and white (monochrome)"] = "黑白(单色)";
+        m["Center the plot"] = "居中打印";
+        m["Display"] = "显示";
+        m["Fit to paper"] = "布满图纸";
+        m["Landscape"] = "横向";
+        m["Margins (mm)"] = "页边距(毫米)";
+        m["Orientation"] = "方向";
+        m["Paper size"] = "图纸尺寸";
+        m["Pick window"] = "拾取窗口";
+        m["Plot area"] = "打印区域";
+        m["Portrait"] = "纵向";
+        m["Save PDF"] = "保存 PDF";
+        m["Save PNG"] = "保存 PNG";
+        m["Scale {0}"] = "比例 {0}";
+        m["mm ="] = "毫米 =";
+        m["{0} ({1} x {2} mm)"] = "{0} ({1} x {2} 毫米)";
+
+        // Prompt dialog.
+        m["Enter a valid value."] = "请输入有效的值。";
+    }
+}

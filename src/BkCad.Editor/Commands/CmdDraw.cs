@@ -303,7 +303,7 @@ public static class CmdDraw
     {
         // The fillet radius stays for later rectangles until it is set back to zero.
         var fillet = ed.CmdState.RectFillet ?? 0;
-        if (fillet > 0) ed.Ui.Log($"Current fillet radius: {Units.FormatLinear(fillet, ed.Header)}", "muted");
+        if (fillet > 0) ed.Ui.Log(Loc.F("Current fillet radius: {0}", Units.FormatLinear(fillet, ed.Header)), "muted");
         var a = await ed.GetPoint("First corner", new AskOpts { Options = Input.Opts("Fillet") });
         for (;;)
         {
@@ -409,7 +409,7 @@ public static class CmdDraw
             var d = await ed.GetDistance(prompt, new AskOpts { Default = def });
             if (d?.Num is not { } v) return null;
             if (v > 0) return v;
-            ed.Ui.Log($"The {prompt.ToLowerInvariant()} must be greater than zero.", "error");
+            ed.Ui.Log(Loc.F("The {0} must be greater than zero.", Loc.IsZh ? Loc.T(prompt) : prompt.ToLowerInvariant()), "error");
         }
     }
 
@@ -723,7 +723,7 @@ public static class CmdDraw
                 ed.Commit("Arc", () => ed.Drawing!.Add(MkR(rv)));
                 return;
             }
-            ed.Ui.Log($"The radius must be at least {Units.FormatLinear(CmdUtil.Dist(s, e) / 2, ed.Header)}.", "error");
+            ed.Ui.Log(Loc.F("The radius must be at least {0}.", Units.FormatLinear(CmdUtil.Dist(s, e) / 2, ed.Header)), "error");
         }
     }
 
@@ -1032,7 +1032,7 @@ public static class CmdDraw
         }
         var step = StepFor(corner);
         if (step > arcLen)
-            ed.Ui.Log($"Arc length increased to {Units.FormatLinear(step, ed.Header)} for this size.", "muted");
+            ed.Ui.Log(Loc.F("Arc length increased to {0} for this size.", Units.FormatLinear(step, ed.Header)), "muted");
         ed.Commit("Revision cloud", () => ed.Drawing!.Add(Mk(corner)));
     }
 

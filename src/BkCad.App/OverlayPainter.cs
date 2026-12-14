@@ -13,26 +13,27 @@ namespace BkCad.App;
 public sealed class OverlayPainter : IOverlayPainter
 {
     private OverlayState? _state;
-    private readonly bool _dark = true;
+    public bool Dark = true;
 
-    private SKColor _cursor => _dark ? new(0xe8, 0xec, 0xf2) : new(0x20, 0x26, 0x2f);
+    private SKColor _cursor => Dark ? new(0xe8, 0xec, 0xf2) : new(0x20, 0x26, 0x2f);
     private static readonly SKColor Accent = new(0x4d, 0x8d, 0xff);
-    private SKColor _snap => _dark ? new(0x4a, 0xde, 0x80) : new(0x0f, 0x8a, 0x3b);
-    private SKColor _track => _dark ? new(0x4a, 0xde, 0x80, 0xcc) : new(0x0f, 0x8a, 0x3b, 0xd9);
+    private SKColor _snap => Dark ? new(0x4a, 0xde, 0x80) : new(0x0f, 0x8a, 0x3b);
+    private SKColor _track => Dark ? new(0x4a, 0xde, 0x80, 0xcc) : new(0x0f, 0x8a, 0x3b, 0xd9);
     private static readonly SKColor GripHover = new(0xe0, 0x5a, 0xd8);
     private static readonly SKColor GripHot = new(0xef, 0x44, 0x44);
-    private SKColor _windowFill => _dark ? new(0x4d, 0x8d, 0xff, 36) : new(0x1f, 0x6f, 0xeb, 26);
+    private SKColor _windowFill => Dark ? new(0x4d, 0x8d, 0xff, 36) : new(0x1f, 0x6f, 0xeb, 26);
     private SKColor _windowStroke => Accent;
-    private SKColor _crossFill => _dark ? new(0x4a, 0xde, 0x80, 31) : new(0x0f, 0x8a, 0x3b, 26);
-    private SKColor _crossStroke => _dark ? new(0x4a, 0xde, 0x80) : new(0x0f, 0x8a, 0x3b);
-    private SKColor _tipBg => _dark ? new(0x27, 0x2d, 0x37, 245) : new(0xff, 0xff, 0xff, 247);
-    private SKColor _tipFg => _dark ? new(0xe5, 0xe9, 0xef) : new(0x1c, 0x22, 0x2b);
-    private SKColor _tipBorder => _dark ? new(0x4a, 0x54, 0x62) : new(0xb8, 0xc0, 0xcb);
-    private SKColor _axisX => _dark ? new(0xf8, 0x71, 0x71) : new(0xc9, 0x36, 0x36);
-    private SKColor _axisY => _dark ? new(0x4a, 0xde, 0x80) : new(0x1e, 0x7f, 0x45);
-    private SKColor _rubber => _dark ? new(0xe8, 0xec, 0xf2, 140) : new(0x20, 0x26, 0x2f, 140);
+    private SKColor _crossFill => Dark ? new(0x4a, 0xde, 0x80, 31) : new(0x0f, 0x8a, 0x3b, 26);
+    private SKColor _crossStroke => Dark ? new(0x4a, 0xde, 0x80) : new(0x0f, 0x8a, 0x3b);
+    private SKColor _tipBg => Dark ? new(0x27, 0x2d, 0x37, 245) : new(0xff, 0xff, 0xff, 247);
+    private SKColor _tipFg => Dark ? new(0xe5, 0xe9, 0xef) : new(0x1c, 0x22, 0x2b);
+    private SKColor _tipBorder => Dark ? new(0x4a, 0x54, 0x62) : new(0xb8, 0xc0, 0xcb);
+    private SKColor _axisX => Dark ? new(0xf8, 0x71, 0x71) : new(0xc9, 0x36, 0x36);
+    private SKColor _axisY => Dark ? new(0x4a, 0xde, 0x80) : new(0x1e, 0x7f, 0x45);
+    private SKColor _rubber => Dark ? new(0xe8, 0xec, 0xf2, 140) : new(0x20, 0x26, 0x2f, 140);
 
     private readonly SKTypeface _font = SKTypeface.FromFamilyName("Segoe UI") ?? SKTypeface.Default;
+    private readonly SKTypeface _zhFont = SKTypeface.FromFamilyName("Microsoft YaHei UI") ?? SKTypeface.Default;
     private readonly SKTypeface _bold = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold) ?? SKTypeface.Default;
 
     private double _w, _h;
@@ -302,7 +303,8 @@ public sealed class OverlayPainter : IOverlayPainter
 
     private void Label(SKCanvas canvas, double x, double y, string text, string align, double size)
     {
-        using var font = new SKFont(_font, (float)size);
+        text = Loc.T(text);
+        using var font = new SKFont(Loc.IsZh ? _zhFont : _font, (float)size);
         var w = font.MeasureText(text) + 10;
         const double h = 18;
         var lx = align == "center" ? x - w / 2 : align == "right" ? x - w : x;

@@ -173,22 +173,15 @@ public sealed class EditorDoc
     public DimensionEntity? LastDim;
 }
 
-/// <summary>Objects and definitions carried by COPYCLIP/PASTECLIP (the reference ed.app.clipboard).</summary>
-public sealed class ClipboardData
-{
-    public Pt Base;
-    public List<Entity> Entities = new();
-    public List<Block> Blocks = new();
-    public List<Layer> Layers = new();
-    public List<Linetype> Linetypes = new();
-    public List<TextStyle> TextStyles = new();
-    public List<DimStyle> DimStyles = new();
-}
-
 /// <summary>Shell hooks commands reach through ed.app (the reference app object).</summary>
 public class EditorApp
 {
     public ClipboardData? Clipboard;
+    /// <summary>Also offer the copied objects to the OS clipboard, so another window
+    /// (or the browser app) can paste them (the reference navigator.clipboard.writeText).</summary>
+    public virtual void CopyToSystemClipboard(ClipboardData data) { }
+    /// <summary>The OS clipboard's drawing payload, if it holds one (the reference navigator.clipboard.readText).</summary>
+    public virtual ClipboardData? ReadSystemClipboard() => null;
     public virtual void PushView() { }
     public virtual void ZoomPrevious() { }
     public virtual void Undo() { }

@@ -62,7 +62,7 @@ internal static class GripEdit
                     }
                     ed.Renderer.SetHidden(new HashSet<int>(hot.Select(h => h.Id)));
                     ed.Renderer.SetDragMatrix(null);
-                    var r = await ed.GetPoint($"{label} (Space for next mode)",
+                    var r = await ed.GetPoint(Loc.F("{0} (Space for next mode)", Loc.T(label)),
                         new AskOpts { Base = basePt, Options = options, Drag = fromPointer, Preview = Stretched });
                     fromPointer = false;
                     if (r == null)
@@ -97,7 +97,7 @@ internal static class GripEdit
                 }
                 ed.Renderer.SetHidden(null);
                 var ask = new AskOpts { Base = basePt, Options = options, OnMove = p => ed.Renderer.SetDragMatrix(MatrixFor(p)) };
-                var prompt = $"{label} (Space for next mode)";
+                var prompt = Loc.F("{0} (Space for next mode)", Loc.T(label));
                 Answer? rr;
                 if (m == "rotate")
                 {

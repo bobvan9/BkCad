@@ -1,20 +1,52 @@
-// The application shell: WinForms + SkiaSharp around the editor (the
-// reference app.js, reduced to the desktop essentials so far).
+// The application shell: WinForms around the editor, assembled like the
+// reference app.js/shell.js chrome (titlebar, ribbon, doc tabs, floating
+// command line, view nav, status bar, dock) with the Skia canvas in between.
+//
+// Canvas coordinates: the camera works in CSS pixels (like the reference's
+// viewport), the Skia surface is device pixels, and chrome is painted through
+// ChromeStyle's DPI scale.
 
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.Text;
+using BkCad.App.Chrome;
+using BkCad.App.Panels;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
+using BkCad.Editor.Panels;
 using BkCad.Geometry;
 using BkCad.Io;
+using BkCad.Io.Export;
 using BkCad.Rendering;
 using SkiaSharp;
-using SkiaSharp.Views.Desktop;
 using CadEditor = BkCad.Editor.Editor;
+using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.App;
 
-public sealed class MainForm : Form
+public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, IDocBarHost,
+    ICommandLineHost, IStatusHost, IViewNavHost, IDockHost
 {
+    private sealed class Doc
+    {
+        public required string Id;
+        public required EditorDoc Ed;
+        public IDisposable Watch = null!;
+        public (double Cx, double Cy, double Scale)? View;
+        public bool FitPending;
+        /// <summary>The plot window picked for this drawing (not saved with the drawing).</summary>
+        public double[]? PlotWindow;
+        /// <summary>The recovery copy exists (the session asks for one for every open drawing).</summary>
+        public bool Recorded;
+        /// <summary>The modified flag the latest recovery copy was written with.</summary>
+        public bool? RecModified;
+        public Task? AutosaveRun;
+        public Task? AutosaveNext;
+        public string Name => Ed.Name;
+        public Drawing Drawing => Ed.Drawing;
+    }
+
     private readonly Camera _cam = new();
     private readonly Painter _painter;
     private readonly OverlayPainter _overlay = new();
@@ -22,201 +54,1229 @@ public sealed class MainForm : Form
     private readonly ShellUi _ui;
     private readonly ShellApp _app;
     private readonly CadEditor _editor;
-    private EditorDoc _doc;
-    private IDisposable _changeSub;
-    private readonly List<(double Cx, double Cy, double Scale)> _viewStack = new();
 
+    private readonly List<Doc> _docs = new();
+    private Doc? _doc;
+    private readonly List<(double Cx, double Cy, double Scale)> _viewStack = new();
+    private readonly List<Action> _afterSize = new();
+    private bool _sized;
+
+    private readonly TitleBarControl _title;
+    private readonly RibbonControl _ribbon;
+    private readonly DocBarControl _docBar;
+    private readonly StatusBarControl _status;
+    private readonly ViewNavControl _nav;
+    private readonly Panel _workspace;
     private readonly CadCanvas _canvas;
-    private readonly Label _promptLabel;
-    private readonly TextBox _cmd;
-    private readonly FlowLayoutPanel _options;
-    private readonly TableLayoutPanel _promptRow;
-    private readonly Panel _bottom;
-    private readonly RichTextBox _log;
-    private readonly ToolStripStatusLabel _statusCoords;
-    private readonly ToolStripStatusLabel _statusInfo;
-    private readonly ToolStripStatusLabel _statusToast;
-    private readonly ToolStripButton _osnapBtn;
-    private readonly ToolStripButton _orthoBtn;
-    private readonly ToolStripButton _polarBtn;
-    private readonly ToolStripButton _gridBtn;
-    private readonly ToolStripButton _dynBtn;
-    private readonly ToolStripButton _lwBtn;
-    private readonly System.Windows.Forms.Timer _toastTimer;
+    private readonly DockHost _dock;
+    private readonly CommandLine _cmdLine;
+    private ThemeMode _themePref = ThemeMode.System;
+    private bool _clean;
+    private bool _panning;
+    private bool _cmdlineDown;
+
+    private readonly PropertiesModel _propsModel;
+    private readonly LayerModel _layerModel;
+    private readonly BlockModel _blockModel;
+    private readonly PropertiesPaletteControl _propsPalette;
+    private readonly LayerManagerControl _layerManager;
+    private readonly BlockLibraryControl _blockLib;
+
+    private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 30 };
+    private readonly System.Windows.Forms.Timer _viewTimer = new() { Interval = 150 };
+    private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 400 };
+    private readonly System.Windows.Forms.Timer _sessionTimer = new() { Interval = 300 };
+    private readonly List<(string Text, DateTime Until, bool Error)> _toasts = new();
+    private readonly List<(RectangleF Rect, Action Run)> _startRects = new();
+
+    // Autosave and session (the reference's IndexedDB recovery storage).
+    private const int AutosaveMs = 1500;
+    private readonly RecoveryStore _recovery = new(AppStore.Dir);
+    private readonly Dictionary<string, System.Windows.Forms.Timer> _autosaveTimers = new();
+    private readonly HashSet<Task> _autosaving = new();
+    private FileStream? _sessionLock;
+    private bool _ownsSession = true;
+    private bool _recoveryFailed;
+    private bool _sessionUnread;
+    private List<string>? _sessionKept;
+    private int _docSeq;
+
     private TextBox? _textEditor;
     private TaskCompletionSource<string?>? _textTcs;
     private bool _finishingText;
 
+    private Bitmap? _bitmap;
+    private SKSurface? _surface;
+
     public MainForm(Drawing drawing, string name)
     {
+        Loc.Set(AppStore.LoadLanguage());
+        _themePref = AppStore.LoadTheme();
+        ThemeManager.Set(_themePref);
+
         Text = "BkCad";
         MinimumSize = new Size(900, 600);
         Size = new Size(1400, 900);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
+        AutoScaleMode = AutoScaleMode.Dpi;
 
         _cam.SetSize(800, 600);
         _painter = new Painter(_cam);
         _renderer = new CanvasRenderer(this);
         _ui = new ShellUi(this);
         _app = new ShellApp(this);
-        _editor = new CadEditor(_renderer, _cam, _overlay, _ui, CommandRegistry.BuildRegistry())
+        _editor = new CadEditor(_renderer, _cam, _overlay, _ui, CommandRegistry.BuildRegistry(),
+            AppStore.LoadSettings())
         {
             App = _app,
         };
-        _doc = new EditorDoc { Drawing = drawing, Index = new SpatialIndex(drawing), Name = name };
-        _changeSub = Watch(drawing);
 
-        // Layout: canvas on top, the command line under it, the status bar at the very bottom.
-        _canvas = new CadCanvas(this) { Dock = DockStyle.Fill, TabStop = true };
-        _promptLabel = new Label
-        {
-            Text = "Command:",
-            AutoSize = true,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(6, 8, 4, 0),
-            Font = new Font("Consolas", 10),
-        };
-        _cmd = new TextBox
-        {
-            Dock = DockStyle.Fill,
-            BorderStyle = BorderStyle.None,
-            Font = new Font("Consolas", 10),
-            BackColor = SystemColors.Window,
-        };
-        _options = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            Padding = new Padding(4, 2, 6, 2),
-        };
-        _promptRow = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            ColumnCount = 2,
-            RowCount = 1,
-        };
-        _promptRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _promptRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _promptRow.Controls.Add(_promptLabel, 0, 0);
-        _promptRow.Controls.Add(_cmd, 1, 0);
-        _bottom = new Panel { Dock = DockStyle.Fill };
-        _bottom.Controls.Add(_options);
-        _bottom.Controls.Add(_promptRow);
+        _propsModel = new PropertiesModel(this);
+        _layerModel = new LayerModel(() => _doc?.Drawing);
+        _blockModel = new BlockModel(() => _doc?.Drawing);
+        _propsPalette = new PropertiesPaletteControl(_propsModel, RunRegisteredCommand);
+        _layerManager = new LayerManagerControl(_layerModel);
+        _blockLib = new BlockLibraryControl(_blockModel,
+            () => _ = _editor.RunAsync("BLOCK"),
+            name => _ = _editor.RunAsync("INSERT", new CmdMisc.InsertArgs { Name = name }));
 
-        _log = new RichTextBox
+        _title = new TitleBarControl(this);
+        _ribbon = new RibbonControl(this);
+        _docBar = new DocBarControl(this);
+        _status = new StatusBarControl(this);
+        _workspace = new Panel { BackColor = ThemeManager.Active.BgApp };
+        _canvas = new CadCanvas(this);
+        _nav = new ViewNavControl(this);
+        _dock = new DockHost(this)
         {
-            Dock = DockStyle.Bottom,
-            Height = 110,
-            ReadOnly = true,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.FromArgb(24, 28, 34),
-            ForeColor = Color.Gainsboro,
-            Font = new Font("Consolas", 9),
-            HideSelection = false,
+            Visible = false,
+            Width = (int)(320 * ChromeStyle.Scale(this)),
         };
+        _cmdLine = new CommandLine(this);
 
-        var status = new StatusStrip { SizingGrip = false, BackColor = Color.FromArgb(240, 240, 240) };
-        _statusCoords = new ToolStripStatusLabel("X: 0.0000   Y: 0.0000") { AutoSize = true };
-        _statusInfo = new ToolStripStatusLabel("Ready") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-        _statusToast = new ToolStripStatusLabel("") { AutoSize = true };
-        _osnapBtn = Toggle("OSNAP", () => _editor.Settings.Osnap = !_editor.Settings.Osnap);
-        _orthoBtn = Toggle("ORTHO", () => _editor.Settings.Ortho = !_editor.Settings.Ortho);
-        _polarBtn = Toggle("POLAR", () => _editor.Settings.Polar = !_editor.Settings.Polar);
-        _gridBtn = Toggle("GRID", () => _editor.Settings.Grid = !_editor.Settings.Grid);
-        _dynBtn = Toggle("DYN", () => _editor.Settings.Dyn = !_editor.Settings.Dyn);
-        _lwBtn = Toggle("LWT", () => _editor.Settings.LwDisplay = !_editor.Settings.LwDisplay);
-        status.Items.Add(_statusCoords);
-        status.Items.Add(new ToolStripSeparator());
-        status.Items.Add(_statusInfo);
-        status.Items.Add(_statusToast);
-        status.Items.Add(new ToolStripSeparator());
-        status.Items.Add(_osnapBtn);
-        status.Items.Add(_orthoBtn);
-        status.Items.Add(_polarBtn);
-        status.Items.Add(_gridBtn);
-        status.Items.Add(_dynBtn);
-        status.Items.Add(_lwBtn);
+        _workspace.Controls.Add(_canvas);
+        _workspace.Controls.Add(_nav);
+        _workspace.Controls.Add(_dock);
+        Controls.Add(_workspace);
+        Controls.Add(_status);
+        Controls.Add(_docBar);
+        Controls.Add(_ribbon);
+        Controls.Add(_title);
 
-        var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
-        main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        main.Controls.Add(_canvas, 0, 0);
-        main.Controls.Add(_bottom, 0, 1);
-        main.Controls.Add(status, 0, 2);
-        Controls.Add(main);
-
-        _toastTimer = new System.Windows.Forms.Timer { Interval = 2600 };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            _refreshTimer.Stop();
+            RefreshAll();
+        };
+        _viewTimer.Tick += (_, _) =>
+        {
+            _viewTimer.Stop();
+            RefreshPanels(force: false);
+        };
         _toastTimer.Tick += (_, _) =>
         {
-            _toastTimer.Stop();
-            _statusToast.Text = "";
-        };
-
-        _editor.Attach(_doc);
-        _cmd.KeyDown += CmdKeyDown;
-        _canvas.MouseLeave += (_, _) => _editor.PointerLeave("mouse");
-        Load += (_, _) =>
-        {
-            _cam.SetSize(Math.Max(1, _canvas.ClientSize.Width), Math.Max(1, _canvas.ClientSize.Height));
-            LayoutCommandBar();
-            _editor.ZoomExtents();
-            UpdateToggles();
-            _cmd.Focus();
-            LogLine("Ready. Type a command; Enter repeats the last one.", "muted");
-        };
-    }
-
-    private IDisposable Watch(Drawing drawing) => drawing.On(change =>
-    {
-        if (!ReferenceEquals(drawing, _doc.Drawing)) return;
-        _doc.Index.ApplyChange(change);
-        if (_editor.Selection.Count > 0)
-        {
-            var alive = _editor.Selection.Where(id => drawing.Entities.Contains(id)).ToList();
-            if (alive.Count != _editor.Selection.Count) _editor.SetSelection(alive);
-        }
-        UpdateTitle();
-    });
-
-    private ToolStripButton Toggle(string text, Action toggle)
-    {
-        var b = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.Text };
-        b.Click += (_, _) =>
-        {
-            toggle();
-            UpdateToggles();
+            var now = DateTime.UtcNow;
+            _toasts.RemoveAll(t => t.Until <= now);
+            if (_toasts.Count == 0) _toastTimer.Stop();
             _canvas.Invalidate();
         };
-        return b;
+        _sessionTimer.Tick += (_, _) =>
+        {
+            _sessionTimer.Stop();
+            WriteSession();
+            // Make sure every open drawing has a recovery copy.
+            foreach (var d in _docs)
+            {
+                if (d.Recorded) continue;
+                d.Recorded = true;
+                Autosave(d);
+            }
+        };
+
+        ThemeManager.Changed += ApplyTheme;
+        Resize += (_, _) => ArrangeChrome();
+        DpiChanged += (_, _) =>
+        {
+            if (_dock.Width < (int)(320 * ChromeStyle.Scale(this)))
+                _dock.Width = (int)(320 * ChromeStyle.Scale(this));
+            ArrangeChrome();
+        };
+        Load += (_, _) =>
+        {
+            ArrangeChrome();
+            ApplyTheme();
+            _sized = true;
+            foreach (var fn in _afterSize.ToArray()) fn();
+            _afterSize.Clear();
+            _canvas.Focus();
+            _cmdLine.Log("Ready. Type a command, or pick a tool from the ribbon. Press F1 for help.", "muted");
+        };
+
+        EnableFileDrop(this);
+
+        // Only one window restores and records the session; others start fresh.
+        _ownsSession = AcquireSessionLock();
+        if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
+        ApplySettings();
+        RestoreDock();
+        if (!_ownsSession)
+            ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
     }
 
-    private void UpdateToggles()
+    // The reference's beforeunload: write pending recovery copies now, and
+    // warn when unsaved work would have no copy to come back to. The copies
+    // are written synchronously here, so nothing can still be pending after.
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        FlushAutosave();
+        if (_docs.Any(d => d.Drawing.Modified) && (!_ownsSession || _recoveryFailed))
+        {
+            var r = MessageBox.Show(this,
+                Loc.T("Unsaved drawings cannot be kept for recovery. Close anyway?"),
+                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
+        base.OnFormClosing(e);
+        if (e.Cancel) return;
+        _sessionTimer.Stop();
+        _sessionLock?.Dispose();
+        _sessionLock = null;
+    }
+
+    // Documents --------------------------------------------------------------
+
+    private Doc AddDoc(Drawing drawing, string name, string? file, string? id = null)
+    {
+        var doc = new Doc
+        {
+            Id = id ?? $"d{Base36(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}{Base36(++_docSeq)}",
+            Ed = new EditorDoc
+            {
+                Drawing = drawing,
+                Index = new SpatialIndex(drawing),
+                Name = name,
+                File = file,
+            },
+        };
+        doc.Watch = drawing.On(change => OnChange(doc, change));
+        _docs.Add(doc);
+        Activate(doc, fresh: true);
+        SaveSession();
+        return doc;
+    }
+
+    private static string Base36(long v)
+    {
+        const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        if (v <= 0) return "0";
+        var sb = new StringBuilder();
+        while (v > 0)
+        {
+            sb.Insert(0, digits[(int)(v % 36)]);
+            v /= 36;
+        }
+        return sb.ToString();
+    }
+
+    private string NextName()
+    {
+        var i = 1;
+        var names = new HashSet<string>(_docs.Select(d => d.Name));
+        while (names.Contains($"Drawing{i}")) i++;
+        return $"Drawing{i}";
+    }
+
+    private void Activate(Doc doc, bool fresh = false)
+    {
+        if (ReferenceEquals(_doc, doc) && !fresh) return;
+        if (_doc != null) _doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+        if (_editor.Busy) _editor.CancelAll();
+        _doc = doc;
+        if (doc.View is { } v && !doc.FitPending) _cam.SetState(v.Cx, v.Cy, v.Scale);
+        else ZoomExtentsSoon(doc);
+        _editor.Attach(doc.Ed);
+        RefreshAll();
+        _canvas.Invalidate();
+        SaveSession();
+    }
+
+    private void ZoomExtentsSoon(Doc doc)
+    {
+        doc.FitPending = true;
+        WhenSized(() =>
+        {
+            if (!doc.FitPending || !ReferenceEquals(_doc, doc)) return;
+            doc.FitPending = false;
+            _editor.ZoomExtents();
+            doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+        });
+    }
+
+    private void WhenSized(Action fn)
+    {
+        if (_sized) fn();
+        else _afterSize.Add(fn);
+    }
+
+    private void OnChange(Doc doc, ChangeInfo change)
+    {
+        ScheduleAutosave(doc);
+        doc.Ed.Index.ApplyChange(change);
+        if (!ReferenceEquals(_doc, doc)) return;
+        var alive = _editor.Selection
+            .Where(id => doc.Drawing.Get(id) is { } e && doc.Drawing.LayerEditable(e.Layer))
+            .ToList();
+        if (alive.Count != _editor.Selection.Count) _editor.SetSelection(alive);
+        _editor.RefreshGrips();
+        _editor.DrawOverlay();
+        ScheduleRefresh();
+    }
+
+    private void ScheduleRefresh()
+    {
+        _refreshTimer.Stop();
+        _refreshTimer.Start();
+    }
+
+    // Autosave and session ---------------------------------------------------
+
+    /// <summary>
+    /// Claim the recovery session, like the reference's navigator.locks lock:
+    /// held until this window closes. The lock file is deleted on close, so a
+    /// crashed run never leaves a stale claim (any new handle may open it).
+    /// </summary>
+    private bool AcquireSessionLock()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppStore.Dir);
+        }
+        catch
+        {
+            // No place for the lock: assume a single window.
+            return true;
+        }
+        try
+        {
+            _sessionLock = new FileStream(Path.Combine(AppStore.Dir, "session.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void ScheduleAutosave(Doc doc)
+    {
+        if (_autosaveTimers.Remove(doc.Id, out var old))
+        {
+            old.Stop();
+            old.Dispose();
+        }
+        var timer = new System.Windows.Forms.Timer { Interval = AutosaveMs };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            timer.Dispose();
+            _autosaveTimers.Remove(doc.Id);
+            Autosave(doc);
+        };
+        _autosaveTimers[doc.Id] = timer;
+        timer.Start();
+    }
+
+    /// <summary>
+    /// Write a recovery copy. Copies of one drawing are written one at a time:
+    /// two at once could finish in either order and leave the older one stored.
+    /// Asked again meanwhile, one more copy follows the one being written.
+    /// </summary>
+    private Task Autosave(Doc doc)
+    {
+        if (doc.AutosaveNext != null) return doc.AutosaveNext;
+        Task p;
+        if (doc.AutosaveRun != null) p = doc.AutosaveNext = RunAutosaveAfter(doc.AutosaveRun, doc);
+        else p = RunAutosave(doc);
+        doc.AutosaveRun = p;
+        _autosaving.Add(p);
+        _ = FinishAutosave(doc, p);
+        return p;
+    }
+
+    private async Task RunAutosaveAfter(Task run, Doc doc)
+    {
+        try
+        {
+            await run;
+        }
+        catch
+        {
+            // The failure was reported by RunAutosave.
+        }
+        doc.AutosaveNext = null;
+        await RunAutosave(doc);
+    }
+
+    private Task RunAutosave(Doc doc)
+    {
+        if (!_ownsSession || !_docs.Contains(doc)) return Task.CompletedTask;
+        // Read the flag with the data: edits made while encoding belong to the next copy.
+        var modified = doc.Drawing.Modified;
+        try
+        {
+            var data = NativeFile.Encode(doc.Drawing);
+            var rec = new RecoveryRecord
+            {
+                Id = doc.Id,
+                Name = doc.Name,
+                File = doc.Ed.File,
+                Data = data,
+                View = doc.View is { } v ? [v.Cx, v.Cy, v.Scale] : null,
+                Modified = modified,
+                SavedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            };
+            if (!_recovery.Put(rec)) throw new IOException("Recovery storage is not available");
+            _recoveryFailed = false;
+            doc.RecModified = modified;
+            // Saved again without a change while encoding (a command that changed nothing).
+            if (modified && !doc.Drawing.Modified && !_autosaveTimers.ContainsKey(doc.Id)) ScheduleAutosave(doc);
+        }
+        catch
+        {
+            if (!_recoveryFailed)
+                ShowToast("Drawings cannot be kept for recovery (storage is unavailable or full). Save your work to a file.", error: true);
+            _recoveryFailed = true;
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task FinishAutosave(Doc doc, Task p)
+    {
+        try
+        {
+            await p;
+        }
+        catch
+        {
+            // Ignored, as in the reference.
+        }
+        _autosaving.Remove(p);
+        if (ReferenceEquals(doc.AutosaveRun, p)) doc.AutosaveRun = null;
+    }
+
+    /// <summary>Write pending recovery copies now; every copy in progress is written.</summary>
+    private void FlushAutosave()
+    {
+        foreach (var (id, timer) in _autosaveTimers)
+        {
+            timer.Stop();
+            timer.Dispose();
+            var doc = _docs.FirstOrDefault(d => d.Id == id);
+            if (doc != null) Autosave(doc);
+        }
+        _autosaveTimers.Clear();
+    }
+
+    private void SaveSession()
+    {
+        if (!_ownsSession) return;
+        _sessionTimer.Stop();
+        _sessionTimer.Start();
+    }
+
+    private void WriteSession()
+    {
+        if (_sessionUnread)
+        {
+            // The drawings of last time were not restored because they could not
+            // be read. Keep them listed, or the next start would delete their copies.
+            var (readable, last) = _recovery.GetSession();
+            if (!readable) return;
+            _sessionUnread = false;
+            _sessionKept = last?.Docs ?? new List<string>();
+        }
+        var docs = _docs.Select(d => d.Id).ToList();
+        var kept = (_sessionKept ?? new List<string>()).Where(id => !docs.Contains(id));
+        _recovery.SetSession(new RecoverySession { Docs = [.. kept, .. docs], Active = _doc?.Id });
+    }
+
+    private bool RestoreSession()
+    {
+        var (readable, session) = _recovery.GetSession();
+        List<RecoveryRecord>? all = !readable
+            ? null
+            : session is { Docs.Count: > 0 } ? _recovery.All() : new List<RecoveryRecord>();
+        if (all == null)
+        {
+            _sessionUnread = true;
+            return false;
+        }
+        if (session == null || session.Docs.Count == 0) return false;
+        var byId = new Dictionary<string, RecoveryRecord>();
+        foreach (var r in all) byId.TryAdd(r.Id, r);
+        Doc? active = null;
+        var damaged = new List<string>();
+        foreach (var id in session.Docs)
+        {
+            if (!byId.TryGetValue(id, out var r)) continue;
+            try
+            {
+                var drawing = NativeFile.Decode(r.Data);
+                if (r.Modified) drawing.MarkSaved(-1);
+                var doc = AddDoc(drawing, r.Name, r.File, r.Id);
+                if (r.View is { Length: 3 } view)
+                {
+                    // The saved view wins over the zoom extents queued when it was added.
+                    doc.View = (view[0], view[1], view[2]);
+                    doc.FitPending = false;
+                    _cam.SetState(view[0], view[1], view[2]);
+                }
+                if (id == session.Active) active = doc;
+            }
+            catch
+            {
+                damaged.Add(r.File != null ? NativeFile.BaseName(r.File) : r.Name);
+            }
+        }
+        if (damaged.Count > 0)
+        {
+            var what = damaged.Count == 1 ? $"\"{damaged[0]}\"" : Loc.F("{0} drawings", damaged.Count);
+            ShowToast(Loc.F("{0} could not be recovered because the copy kept on this computer is damaged.", what), error: true);
+        }
+        // Clean up recovery records that no longer belong to the session.
+        foreach (var r in all)
+            if (!session.Docs.Contains(r.Id)) _recovery.Delete(r.Id);
+        if (active != null) Activate(active);
+        else if (_docs.Count > 0) Activate(_docs[^1]);
+        return _docs.Count > 0;
+    }
+
+    private void RefreshAll()
+    {
+        UpdateTitle();
+        RefreshDocTabs();
+        _ribbon.RefreshState();
+        _status.RefreshState();
+        RefreshPanels(force: false);
+    }
+
+    private void RefreshDocTabs() => _docBar.Invalidate();
+
+    internal void UpdateTitle()
+    {
+        var name = _doc?.Name ?? "";
+        var modified = _doc?.Drawing.Modified ?? false;
+        _title.SetTitle(name.Length > 0 ? name : "BkCad", modified);
+        Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
+    }
+
+    private async Task CloseDocAsync(Doc doc)
+    {
+        if (!_docs.Contains(doc)) return;
+        if (doc.Drawing.Modified)
+        {
+            var r = MessageBox.Show(this, Loc.F("Save changes to {0}?", doc.Name), Loc.T("Close drawing"),
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.Cancel) return;
+            if (r == DialogResult.Yes && !SaveDrawing(doc, saveAs: false)) return;
+        }
+        var i = _docs.IndexOf(doc);
+        if (i < 0) return;
+        doc.Watch.Dispose();
+        _docs.RemoveAt(i);
+        if (_autosaveTimers.Remove(doc.Id, out var timer))
+        {
+            timer.Stop();
+            timer.Dispose();
+        }
+        _recovery.Delete(doc.Id);
+        if (ReferenceEquals(_doc, doc))
+        {
+            _doc = null;
+            var next = _docs.Count > 0 ? _docs[Math.Min(i, _docs.Count - 1)] : null;
+            if (next != null) Activate(next);
+            else ShowStart();
+        }
+        RefreshDocTabs();
+        SaveSession();
+    }
+
+    private void ShowStart()
+    {
+        _editor.Detach();
+        _renderer.SetSelection(new HashSet<int>());
+        _renderer.SetPreview(null);
+        _renderer.SetHidden(null);
+        _renderer.SetHover(null);
+        _doc = null;
+        // Palettes have nothing to show without a drawing.
+        foreach (var id in _dock.OpenIds.ToList()) _dock.Close(id);
+        RefreshAll();
+        _canvas.Invalidate();
+    }
+
+    private void NewDrawing()
+    {
+        var doc = AddDoc(new Drawing(), NextName(), null);
+        WhenSized(() =>
+        {
+            doc.FitPending = false;
+            if (!ReferenceEquals(_doc, doc)) return;
+            // An empty A4-landscape-sized area in millimetres.
+            _cam.Fit(-10, -10, 290, 200);
+            _editor.ViewChanged();
+            doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+        });
+    }
+
+    private void OpenSample()
+    {
+        var doc = AddDoc(Sample.SampleDrawing(), "Sample plate", null);
+        ZoomExtentsSoon(doc);
+        _cmdLine.Log("Opened the sample drawing.", "muted");
+    }
+
+    // Files ------------------------------------------------------------------
+
+    internal void OpenDrawing(Drawing drawing, string name, string? file = null) =>
+        AddDoc(drawing, name, file);
+
+    private void OpenFile(string title = "Open drawing",
+        string filter = "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg|BkCad drawing (*.cad)|*.cad|All files (*.*)|*.*")
+    {
+        using var dlg = new OpenFileDialog { Title = Loc.T(title), Filter = Loc.T(filter) };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        OpenPath(dlg.FileName);
+    }
+
+    /// <summary>
+    /// Open a file on disk as a drawing (the reference _openBuffer): only
+    /// drawings are taken, a file that is already open comes forward, and an
+    /// untouched empty drawing is replaced.
+    /// </summary>
+    private void OpenPath(string path)
+    {
+        var name = Path.GetFileName(path);
+        var kind = NativeFile.FileKind(path);
+        if (kind == null)
+        {
+            ShowToast("Choose a .dwg or .dxf file.", error: true);
+            return;
+        }
+        var existing = _docs.FirstOrDefault(d =>
+            d.Ed.File != null && string.Equals(d.Ed.File, path, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            Activate(existing);
+            return;
+        }
+        try
+        {
+            var drawing = kind == "native"
+                ? NativeFile.Decode(File.ReadAllBytes(path))
+                : Dxf.ImportFile(path);
+            var doc = AddDoc(drawing, NativeFile.BaseName(path), path);
+            var blank = _docs.FirstOrDefault(d =>
+                !ReferenceEquals(d, doc) && d.Ed.File == null &&
+                d.Drawing.Entities.Count == 0 && !d.Drawing.Modified && !d.Drawing.CanUndo);
+            if (blank != null) _ = CloseDocAsync(blank);
+            ZoomExtentsSoon(doc);
+            _cmdLine.Log(Loc.F("Opened {0} ({1:N0} objects)", name, drawing.Entities.Count), "muted");
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not open the file. {0}", ex.Message), "error");
+        }
+    }
+
+    // Drawings dragged in from Explorer open like the Open dialog opens them
+    // (the reference bindDrop). Every control takes the drop, so the cursor
+    // anywhere over the window offers copy; dialogs are windows of their own
+    // and take no drops, so a drop cannot land behind one that is open.
+    private void EnableFileDrop(Control root)
+    {
+        if (!root.AllowDrop)
+        {
+            root.AllowDrop = true;
+            root.DragEnter += DragFilesOver;
+            root.DragOver += DragFilesOver;
+            root.DragDrop += DropFilesOnto;
+        }
+        root.ControlAdded += (_, e) =>
+        {
+            if (e.Control != null) EnableFileDrop(e.Control);
+        };
+        foreach (Control child in root.Controls) EnableFileDrop(child);
+    }
+
+    private static bool HasDroppedFiles(DragEventArgs e) => e.Data?.GetDataPresent(DataFormats.FileDrop) == true;
+
+    private static void DragFilesOver(object? sender, DragEventArgs e)
+    {
+        if (HasDroppedFiles(e)) e.Effect = DragDropEffects.Copy;
+    }
+
+    private void DropFilesOnto(object? sender, DragEventArgs e)
+    {
+        if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files) return;
+        foreach (var path in files) OpenPath(path);
+    }
+
+    private bool SaveDrawing(Doc doc, bool saveAs)
+    {
+        var path = doc.Ed.File;
+        if (saveAs || path == null || NativeFile.FileKind(path) is not ("dxf" or "dwg"))
+        {
+            using var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("Save drawing"),
+                Filter = Loc.T("DWG (*.dwg)|*.dwg|DXF (*.dxf)|*.dxf|BkCad drawing (*.cad)|*.cad"),
+                FileName = doc.Name,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return false;
+            path = dlg.FileName;
+        }
+        try
+        {
+            if (NativeFile.FileKind(path) == "native") File.WriteAllBytes(path, NativeFile.Encode(doc.Drawing));
+            else Dxf.ExportFile(doc.Drawing, path);
+            doc.Ed.File = path;
+            doc.Ed.Name = NativeFile.BaseName(path);
+            doc.Drawing.MarkSaved();
+            UpdateTitle();
+            RefreshDocTabs();
+            Autosave(doc);
+            _cmdLine.Log(Loc.F("Saved {0}", Path.GetFileName(path)), "muted");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not save the file. {0}", ex.Message), "error");
+            return false;
+        }
+    }
+
+    private void ExportAs(string kind)
+    {
+        var doc = _doc;
+        if (doc == null) return;
+        using var dlg = new SaveFileDialog
+        {
+            Title = Loc.T(kind == "dxf" ? "Export DXF" : "Export DWG"),
+            Filter = Loc.T(kind == "dxf" ? "DXF (*.dxf)|*.dxf" : "DWG (*.dwg)|*.dwg"),
+            FileName = doc.Name + NativeFile.KindExt(kind),
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            Dxf.ExportFile(doc.Drawing, dlg.FileName);
+            _cmdLine.Log(Loc.F("Exported {0}", Path.GetFileName(dlg.FileName)), "muted");
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not export the file. {0}", ex.Message), "error");
+        }
+    }
+
+    // Export and plot --------------------------------------------------------
+
+    private void ExportDialogCommand()
+    {
+        var doc = _doc;
+        if (doc == null) return;
+        var choice = ExportDialog.Show(this);
+        if (choice == null) return;
+        if (choice.Kind == "dxf")
+        {
+            ExportAs("dxf");
+            return;
+        }
+        if (choice.Kind == "dwg")
+        {
+            ExportAs("dwg");
+            return;
+        }
+        var area = PlotRecord.AreaFor(choice.AreaMode, null, () => _cam.Bounds(), doc.Ed.Index);
+        Toast("Exporting...");
+        try
+        {
+            var items = PlotRecord.RecordDrawing(doc.Drawing, doc.Ed.Index,
+                Plot.ExportTolerance(choice.Kind, area, choice.PngWidth), area);
+            byte[] bytes;
+            var ext = choice.Kind;
+            if (choice.Kind == "svg")
+            {
+                bytes = Encoding.UTF8.GetBytes(SvgExport.ExportSvg(items, new PlotSettings
+                {
+                    Area = area,
+                    Monochrome = choice.Monochrome,
+                    Lineweights = choice.Lineweights,
+                    Background = choice.Background,
+                    Width = 1600,
+                }));
+            }
+            else if (choice.Kind == "png")
+            {
+                var w = Math.Max(100, Math.Min(16000, choice.PngWidth > 0 ? choice.PngWidth : 2400));
+                var aw = area[2] - area[0];
+                if (aw == 0) aw = 1;
+                var ah = area[3] - area[1];
+                if (ah == 0) ah = 1;
+                bytes = PlotRaster.ExportPng(items, new PlotSettings
+                {
+                    Width = w,
+                    Height = Math.Max(100, Math.Round(w * ah / aw)),
+                    Area = area,
+                    Monochrome = choice.Monochrome,
+                    Lineweights = choice.Lineweights,
+                    Background = choice.Background,
+                    Margin = 20,
+                });
+            }
+            else
+            {
+                var paper = Plot.Aw4(area);
+                bytes = PdfExport.ExportPdf(items, new PlotSettings
+                {
+                    Paper = paper.Id,
+                    Orientation = paper.Orientation,
+                    Area = area,
+                    Units = doc.Drawing.Header.Units,
+                    Monochrome = choice.Monochrome,
+                    Lineweights = choice.Lineweights,
+                    Title = doc.Name,
+                });
+            }
+            using var dlg = new SaveFileDialog
+            {
+                Title = Loc.F("Export {0}", ext.ToUpperInvariant()),
+                Filter = ext switch
+                {
+                    "svg" => Loc.T("SVG image (*.svg)|*.svg"),
+                    "png" => Loc.T("PNG image (*.png)|*.png"),
+                    _ => Loc.T("PDF document (*.pdf)|*.pdf"),
+                },
+                FileName = doc.Name + "." + ext,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllBytes(dlg.FileName, bytes);
+            _cmdLine.Log(Loc.F("Exported {0}", Path.GetFileName(dlg.FileName)), "muted");
+            Toast("Export complete");
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not export the drawing. {0}", ex.Message), "error");
+        }
+    }
+
+    private async Task PlotCommandAsync()
+    {
+        var doc = _doc;
+        if (doc == null) return;
+        var st = PlotStore.Load();
+        st.Window ??= doc.PlotWindow;
+        if (st.AreaMode == "window" && st.Window == null) st.AreaMode = "extents";
+        for (;;)
+        {
+            var result = PlotDialog.Show(this, doc.Ed, () => _cam.Bounds(), st);
+            PlotStore.Save(st);
+            doc.PlotWindow = st.Window;
+            if (result == null) return;
+            if (result == "pick")
+            {
+                // A command still running would drop the window prompt as it unwinds.
+                if (_editor.Busy) _editor.CancelAll();
+                var a = await _editor.GetPoint("First corner of plot window", new AskOpts { NoSnap = false });
+                if (a?.Point is { } pa && a.Option == null)
+                {
+                    var b = await _editor.GetPoint("Opposite corner", new AskOpts
+                    {
+                        Rubber = false,
+                        OnMove = p => _editor.Window = new WindowBox { X1 = pa.X, Y1 = pa.Y, X2 = p.X, Y2 = p.Y },
+                    });
+                    _editor.Window = null;
+                    _editor.DrawOverlay();
+                    if (b?.Point is { } pb && b.Option == null)
+                        st.Window = doc.PlotWindow =
+                        [
+                            Math.Min(pa.X, pb.X), Math.Min(pa.Y, pb.Y),
+                            Math.Max(pa.X, pb.X), Math.Max(pa.Y, pb.Y),
+                        ];
+                }
+                st.AreaMode = "window";
+                continue;
+            }
+            SavePlot(doc, st, result);
+            return;
+        }
+    }
+
+    private void SavePlot(Doc doc, PlotState st, string action)
+    {
+        var area = PlotRecord.AreaFor(st.AreaMode, st.Window, () => _cam.Bounds(), doc.Ed.Index);
+        var s = new PlotSettings
+        {
+            Paper = st.Paper,
+            Orientation = st.Orientation,
+            Area = area,
+            PaperScale = st.Fit ? null : (st.PaperMm, st.Units),
+            Units = doc.Drawing.Header.Units,
+            Margins = st.Margins,
+            Center = st.Center,
+            Monochrome = st.Monochrome,
+            Lineweights = st.Lineweights,
+            Title = doc.Name,
+        };
+        Toast("Preparing plot...");
+        try
+        {
+            var plot = Plot.ComputePlot(s, area);
+            // 1.5 mm point markers on the page
+            var fine = PlotRecord.RecordDrawing(doc.Drawing, doc.Ed.Index, 0.02 / plot.Scale, area, 1.5 / plot.Scale);
+            byte[] bytes;
+            var ext = action;
+            if (action == "pdf")
+            {
+                bytes = PdfExport.ExportPdf(fine, s);
+            }
+            else
+            {
+                var png = s.Clone();
+                png.Dpi = 200;
+                png.Background = "#ffffff";
+                bytes = PlotRaster.ExportPng(fine, png);
+            }
+            using var dlg = new SaveFileDialog
+            {
+                Title = Loc.T(action == "pdf" ? "Save plot as PDF" : "Save plot as PNG"),
+                Filter = Loc.T(action == "pdf" ? "PDF (*.pdf)|*.pdf" : "PNG image (*.png)|*.png"),
+                FileName = doc.Name + "." + ext,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            File.WriteAllBytes(dlg.FileName, bytes);
+            _cmdLine.Log(Loc.F("Saved {0}", Path.GetFileName(dlg.FileName)), "muted");
+            Toast("Plot saved");
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not plot the drawing. {0}", ex.Message), "error");
+        }
+    }
+
+    // Settings ---------------------------------------------------------------
+
+    public bool GetToggle(string key)
     {
         var s = _editor.Settings;
-        _osnapBtn.Checked = s.Osnap;
-        _orthoBtn.Checked = s.Ortho;
-        _polarBtn.Checked = s.Polar;
-        _gridBtn.Checked = s.Grid;
-        _dynBtn.Checked = s.Dyn;
-        _lwBtn.Checked = s.LwDisplay;
+        return key switch
+        {
+            "grid" => s.Grid,
+            "snap" => s.Snap,
+            "ortho" => s.Ortho,
+            "polar" => s.Polar,
+            "osnap" => s.Osnap,
+            "otrack" => s.Otrack,
+            "dyn" => s.Dyn,
+            "lwDisplay" => s.LwDisplay,
+            "selPreview" => s.SelPreview,
+            "showUcs" => s.ShowUcs,
+            "showCmdLine" => s.ShowCmdLine,
+            _ => false,
+        };
+    }
+
+    public void SetSetting(string key, object value)
+    {
+        var s = _editor.Settings;
+        switch (key)
+        {
+            case "polarInc":
+                s.PolarInc = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "snapSpacing":
+                s.SnapSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "gridSpacing":
+                s.GridSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "pickbox":
+                s.Pickbox = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "aperture":
+                s.Aperture = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "gripSize":
+                s.GripSize = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                break;
+            case "osnapModes":
+                s.OsnapModes = ((IEnumerable<string>)value).ToList();
+                break;
+            default:
+            {
+                var b = Convert.ToBoolean(value);
+                // Ortho and polar tracking are mutually exclusive.
+                if (b && key == "ortho") s.Polar = false;
+                else if (b && key == "polar") s.Ortho = false;
+                switch (key)
+                {
+                    case "grid": s.Grid = b; break;
+                    case "snap": s.Snap = b; break;
+                    case "ortho": s.Ortho = b; break;
+                    case "polar": s.Polar = b; break;
+                    case "osnap": s.Osnap = b; break;
+                    case "otrack": s.Otrack = b; break;
+                    case "dyn": s.Dyn = b; break;
+                    case "lwDisplay": s.LwDisplay = b; break;
+                    case "selPreview": s.SelPreview = b; break;
+                    case "showUcs": s.ShowUcs = b; break;
+                    case "showCmdLine": s.ShowCmdLine = b; break;
+                    case "trackpadPan": s.TrackpadPan = b; break;
+                }
+                break;
+            }
+        }
+        ApplySettings();
+        AppStore.SaveSettings(_editor.Settings);
+    }
+
+    public void ToggleSetting(string key)
+    {
+        var cur = GetToggle(key);
+        SetSetting(key, !cur);
+        var labels = new Dictionary<string, string>
+        {
+            ["grid"] = "Grid",
+            ["snap"] = "Snap",
+            ["ortho"] = "Ortho",
+            ["polar"] = "Polar tracking",
+            ["osnap"] = "Object snap",
+            ["otrack"] = "Object snap tracking",
+            ["dyn"] = "Dynamic input",
+            ["lwDisplay"] = "Lineweight display",
+        };
+        if (labels.TryGetValue(key, out var label))
+            _cmdLine.Log(Loc.F("{0} {1}", Loc.T(label), Loc.T(!cur ? "on" : "off")), "muted");
+    }
+
+    private void ApplySettings()
+    {
+        _painter.Options.Grid = _editor.Settings.Grid;
+        _painter.Options.GridSpacing = _editor.Settings.GridSpacing;
+        _painter.Options.LwDisplay = _editor.Settings.LwDisplay;
+        _editor.DrawOverlay();
+        _status.RefreshState();
+        _ribbon.RefreshState();
+        _canvas.Invalidate();
+    }
+
+    // Theme ------------------------------------------------------------------
+
+    public ThemeMode ThemePreference => _themePref;
+
+    public void SetThemeMode(ThemeMode mode)
+    {
+        _themePref = mode;
+        ThemeManager.Set(mode);
+        ApplyTheme();
+        AppStore.SaveTheme(mode);
+    }
+
+    // Language ---------------------------------------------------------------
+
+    public void SetLanguage(Lang lang)
+    {
+        if (lang == Loc.Current)
+        {
+            AppStore.SaveLanguage(lang);
+            return;
+        }
+        AppStore.SaveLanguage(lang);
+        Loc.Set(lang);
+        _cmdLine.ApplyTheme();
+        RefreshAll();
+        UpdateTitle();
+        _title.Invalidate();
+        _ribbon.RefreshState();
+        _docBar.Invalidate();
+        _status.RefreshState();
+        _nav.Invalidate();
+        _dock.Invalidate();
+        _canvas.Invalidate();
+    }
+
+    private void ApplyTheme()
+    {
+        var theme = ThemeManager.Active;
+        BackColor = theme.BgApp;
+        _workspace.BackColor = theme.BgApp;
+        _canvas.BackColor = theme.BgCanvas;
+        ApplyRendererTheme(theme.IsDark);
+        _overlay.Dark = theme.IsDark;
+        _cmdLine.ApplyTheme();
+        _title.Invalidate();
+        _ribbon.RefreshState();
+        _docBar.Invalidate();
+        _status.RefreshState();
+        _nav.Invalidate();
+        _dock.Invalidate();
+        _canvas.Invalidate();
+    }
+
+    private void ApplyRendererTheme(bool dark)
+    {
+        var t = _painter.Theme;
+        if (dark)
+        {
+            t.Bg = new SKColor(0x1f, 0x24, 0x2c);
+            t.Fg = new Rgb(255, 255, 255);
+            t.GridMinor = new SKColor(255, 255, 255, 11);
+            t.GridMajor = new SKColor(255, 255, 255, 26);
+            t.AxisX = new SKColor(242, 107, 107, 128);
+            t.AxisY = new SKColor(102, 217, 128, 128);
+            t.Highlight = new Rgb(92, 153, 255);
+        }
+        else
+        {
+            t.Bg = new SKColor(255, 255, 255);
+            t.Fg = new Rgb(0, 0, 0);
+            t.GridMinor = new SKColor(0, 0, 0, 13);
+            t.GridMajor = new SKColor(0, 0, 0, 26);
+            t.AxisX = new SKColor(204, 51, 51, 115);
+            t.AxisY = new SKColor(38, 153, 77, 115);
+            t.Highlight = new Rgb(31, 112, 235);
+        }
+        t.HoverAlpha = 0.7;
+    }
+
+    // Layout -----------------------------------------------------------------
+
+    private void ArrangeChrome()
+    {
+        var s = ChromeStyle.Scale(this);
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        var top = 0;
+        _title.Visible = !_clean;
+        _ribbon.Visible = !_clean;
+        _docBar.Visible = !_clean;
+        if (!_clean)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.SetBounds(0, top, w, titleH);
+            top += titleH;
+            var ribbonH = (int)Math.Ceiling((30 + (_ribbon.Collapsed ? 0 : 94)) * s);
+            _ribbon.SetBounds(0, top, w, ribbonH);
+            top += ribbonH;
+            var docH = (int)Math.Ceiling(32 * s);
+            _docBar.SetBounds(0, top, w, docH);
+            top += docH;
+        }
+        var statusH = _status.Height;
+        _status.SetBounds(0, h - statusH, w, statusH);
+        _workspace.SetBounds(0, top, w, Math.Max(10, h - top - statusH));
+
+        var wsW = _workspace.ClientSize.Width;
+        var wsH = _workspace.ClientSize.Height;
+        var dockW = 0;
+        if (_dock.Visible)
+        {
+            dockW = Math.Min(_dock.Width, Math.Max(10, wsW - 200));
+            _dock.SetBounds(wsW - dockW, 0, dockW, wsH);
+        }
+        var canvasW = Math.Max(10, wsW - dockW);
+        _canvas.SetBounds(0, 0, canvasW, wsH);
+        _nav.SetBounds(
+            Math.Max(0, canvasW - _nav.Width - (int)(12 * s)),
+            (int)(12 * s),
+            _nav.Width,
+            _nav.Height);
+        _nav.BringToFront();
+        if (_dock.Visible) _dock.BringToFront();
+        _canvas.Invalidate();
+    }
+
+    public void RibbonHeightChanged() => ArrangeChrome();
+
+    public void ToggleCleanScreen()
+    {
+        _clean = !_clean;
+        ArrangeChrome();
+        _cmdLine.Log(_clean
+            ? "Clean screen on. Press Ctrl+0 to restore the interface."
+            : "Clean screen off", "muted");
+    }
+
+    private void CloseFlyoutOrCancel()
+    {
+        _ribbon.CloseFlyout();
+        if (_editor.Busy) _editor.CancelAll();
+        else _canvas.Invalidate();
     }
 
     // Painting ---------------------------------------------------------------
 
-    internal void RenderScene(SKCanvas canvas, int width, int height)
+    private void EnsureSurface(int w, int h)
     {
-        if (width <= 0 || height <= 0) return;
-        _cam.SetSize(width, height);
-        _painter.Options.Grid = _editor.Settings.Grid;
-        _painter.Options.LwDisplay = _editor.Settings.LwDisplay;
-        _painter.Draw(canvas, _doc.Drawing, 1, _renderer.Selection, _renderer.Hover,
-            DrawPreviews, _renderer.DragMatrix, _renderer.Hidden);
-        _overlay.Render(canvas, width, height, 1);
+        if (_surface != null && _surface.Canvas.DeviceClipBounds.Width == w && _surface.Canvas.DeviceClipBounds.Height == h)
+            return;
+        _surface?.Dispose();
+        _surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        _bitmap ??= new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        if (_bitmap.Width != w || _bitmap.Height != h)
+        {
+            _bitmap.Dispose();
+            _bitmap = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        }
+    }
+
+    internal void PaintCanvas(Graphics g, Size size)
+    {
+        var w = size.Width;
+        var h = size.Height;
+        if (w <= 0 || h <= 0) return;
+        var s = ChromeStyle.Scale(_canvas);
+        var wCss = w / s;
+        var hCss = h / s;
+        _cam.SetSize(wCss, hCss);
+
+        if (_doc == null)
+        {
+            using (var bg = new SolidBrush(ThemeManager.Active.BgCanvas)) g.FillRectangle(bg, 0, 0, w, h);
+            PaintStartScreen(g, wCss, hCss, s);
+        }
+        else
+        {
+            EnsureSurface(w, h);
+            _painter.Options.Grid = _editor.Settings.Grid;
+            _painter.Options.GridSpacing = _editor.Settings.GridSpacing;
+            _painter.Options.LwDisplay = _editor.Settings.LwDisplay;
+            _painter.Draw(_surface!.Canvas, _doc.Drawing, s, _renderer.Selection, _renderer.Hover,
+                DrawPreviews, _renderer.DragMatrix, _renderer.Hidden);
+            _editor.DrawOverlay(now: true);
+            _overlay.Render(_surface.Canvas, wCss, hCss, s);
+            _surface.Canvas.Flush();
+            using var image = _surface.Snapshot();
+            var data = _bitmap!.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly,
+                PixelFormat.Format32bppPArgb);
+            image.ReadPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul),
+                data.Scan0, data.Stride, 0, 0);
+            _bitmap.UnlockBits(data);
+            g.DrawImageUnscaled(_bitmap, 0, 0);
+        }
+        _cmdLine.Paint(g, size);
+        PaintToasts(g, wCss, s);
     }
 
     private void DrawPreviews(IDisplaySink sink, EmitContext ctx)
@@ -239,179 +1299,865 @@ public sealed class MainForm : Form
         }
     }
 
+    private void PaintStartScreen(Graphics g, float cw, float ch, float s)
+    {
+        var theme = ThemeManager.Active;
+        var st = g.Save();
+        g.ScaleTransform(s, s);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        _startRects.Clear();
+
+        var titleFont = ChromeStyle.Ui(15, bold: true);
+        ChromeStyle.Text(g, "No drawing open", titleFont, theme.Fg,
+            new RectangleF(0, ch / 2 - 52, cw, 24), StringAlignment.Center);
+
+        var buttons = new (string Label, string Icon, bool Primary, Action Run)[]
+        {
+            ("New drawing", "file-plus", true, NewDrawing),
+            ("Open", "folder-open", false, () => OpenFile()),
+            ("Sample drawing", "file-text", false, OpenSample),
+        };
+        var font = ChromeStyle.Ui(12);
+        var widths = buttons
+            .Select(b => ChromeStyle.Measure(g, b.Label, font).Width + 16 + 8 + 16 + 16)
+            .ToArray();
+        var total = widths.Sum() + (buttons.Length - 1) * 8;
+        var x = (cw - total) / 2;
+        var y = ch / 2 - 18;
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            var (label, icon, primary, run) = buttons[i];
+            var box = new RectangleF(x, y, widths[i], 30);
+            ChromeStyle.Box(g, box, 6, primary ? theme.AccentStrong : theme.BgPanel,
+                primary ? theme.AccentStrong : theme.Border);
+            var fg = primary ? Color.White : theme.Fg;
+            ChromeStyle.Icon(g, icon, new RectangleF(box.X + 10, box.Y + 7, 16, 16), fg);
+            ChromeStyle.Text(g, label, font, fg,
+                new RectangleF(box.X + 34, box.Y, box.Width - 34, box.Height));
+            _startRects.Add((box, run));
+            x += widths[i] + 8;
+        }
+        g.Restore(st);
+    }
+
+    private void PaintToasts(Graphics g, float cw, float s)
+    {
+        if (_toasts.Count == 0) return;
+        var theme = ThemeManager.Active;
+        var st = g.Save();
+        g.ScaleTransform(s, s);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        var y = 16f;
+        var font = ChromeStyle.Ui(12);
+        foreach (var t in _toasts)
+        {
+            var tw = ChromeStyle.Measure(g, t.Text, font).Width + 28;
+            var box = new RectangleF((cw - tw) / 2, y, tw, 32);
+            ChromeStyle.Box(g, box, 6, theme.BgElev, t.Error ? theme.Danger : theme.BorderStrong);
+            ChromeStyle.Text(g, t.Text, font, t.Error ? theme.Danger : theme.Fg, box, StringAlignment.Center);
+            y += 38;
+        }
+        g.Restore(st);
+    }
+
     internal void InvalidateCanvas() => _canvas.Invalidate();
 
-    // Command line -----------------------------------------------------------
+    // Pointer ----------------------------------------------------------------
 
-    private void CmdKeyDown(object? sender, KeyEventArgs e)
+    internal bool NoDocument => _doc == null;
+    internal bool PanningActive => _panning;
+
+    internal void PointerDown(PointerInfo info)
     {
-        if (e.KeyCode == Keys.Enter)
+        if (_doc != null) _editor.PointerDown(info);
+    }
+
+    internal void PointerMove(PointerInfo info)
+    {
+        if (_doc != null) _editor.PointerMove(info);
+    }
+
+    internal void PointerUp(PointerInfo info)
+    {
+        if (_doc != null) _editor.PointerUp(info);
+    }
+
+    internal void PointerDoubleClick(PointerInfo info)
+    {
+        if (_doc != null) _editor.DoubleClick(info);
+    }
+
+    internal void WheelAt(PointerInfo info)
+    {
+        if (_doc != null) _editor.Wheel(info);
+    }
+
+    internal void ContextMenuAt(PointF css)
+    {
+        if (_doc != null) _editor.ContextMenuAt(css.X, css.Y);
+    }
+
+    internal void PointerLeave()
+    {
+        if (_doc != null) _editor.PointerLeave("mouse");
+    }
+
+    internal bool CmdLineDown(PointF css) => _cmdlineDown = _cmdLine.MouseDown(css);
+
+    internal bool TakeCmdLineDown()
+    {
+        var v = _cmdlineDown;
+        _cmdlineDown = false;
+        return v;
+    }
+
+    internal void CmdLineOver(PointF css) => _cmdLine.MouseMove(css);
+
+    internal bool CmdLineWheel(int delta) => _cmdLine.Wheel(delta);
+
+    internal void StartScreenClick(PointF css)
+    {
+        foreach (var (rect, run) in _startRects)
         {
-            e.SuppressKeyPress = true;
-            var text = _cmd.Text;
-            _cmd.Text = "";
-            _editor.Submit(text);
-        }
-        else if (e.KeyCode == Keys.Escape)
-        {
-            e.SuppressKeyPress = true;
-            _cmd.Text = "";
-            _editor.CancelAll();
-            _canvas.Invalidate();
-        }
-        else if (e.KeyCode == Keys.Up)
-        {
-            e.SuppressKeyPress = true;
-            if (_editor.LastCommand != null) _cmd.Text = _editor.LastCommand;
+            if (!rect.Contains(css)) continue;
+            run();
+            return;
         }
     }
 
-    internal string InputText => _cmd.Text;
+    // Keyboard ---------------------------------------------------------------
 
-    internal void SetInputText(string text)
+    internal void CanvasKeyDown(KeyEventArgs e)
     {
-        _cmd.Text = text;
-        _cmd.SelectionStart = text.Length;
-    }
-
-    internal void ShowPrompt(string? text, IReadOnlyList<PromptOption>? options, string? defaultLabel)
-    {
-        _promptLabel.Text = text == null
-            ? "Command:"
-            : defaultLabel != null && options is { Count: > 0 }
-                ? $"{text} <{defaultLabel}>:"
-                : $"{text}:";
-        _options.SuspendLayout();
-        _options.Controls.Clear();
-        if (options != null)
+        switch (e.KeyCode)
         {
-            foreach (var o in options)
+            case Keys.Delete:
+                e.SuppressKeyPress = true;
+                if (_doc != null && !_editor.Busy && _editor.Selection.Count > 0)
+                    RunNamedCommand("ERASE");
+                return;
+            case Keys.Enter:
+                e.SuppressKeyPress = true;
+                _cmdLine.Submit();
+                return;
+            case Keys.Left:
+            case Keys.Right:
+            case Keys.Up:
+            case Keys.Down:
             {
-                var b = new Button
-                {
-                    Text = o.Label,
-                    AutoSize = true,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    Padding = new Padding(8, 2, 8, 2),
-                    Margin = new Padding(0, 2, 6, 2),
-                    FlatStyle = FlatStyle.System,
-                };
-                var key = o.Key;
-                b.Click += (_, _) =>
-                {
-                    _editor.Submit(key);
-                    _cmd.Focus();
-                };
-                _options.Controls.Add(b);
+                e.SuppressKeyPress = true;
+                var step = (e.Shift ? 200 : 60);
+                var dx = e.KeyCode == Keys.Left ? step : e.KeyCode == Keys.Right ? -step : 0;
+                var dy = e.KeyCode == Keys.Up ? step : e.KeyCode == Keys.Down ? -step : 0;
+                _cam.PanBy(dx, dy);
+                _editor.ViewChanged();
+                return;
             }
         }
-        _options.ResumeLayout();
-        LayoutCommandBar();
     }
 
-    private void LayoutCommandBar()
+    internal void CanvasKeyPress(KeyPressEventArgs e)
     {
-        _bottom.Height = _promptRow.PreferredSize.Height + _options.PreferredSize.Height;
-    }
-
-    internal void LogLine(string text, string kind)
-    {
-        var color = kind switch
+        var ch = e.KeyChar;
+        if (ch == ' '
+            && !_cmdLine.InputFocused
+            && _editor.SpaceSubmits && !_editor.Busy)
         {
-            "error" => Color.FromArgb(255, 120, 120),
-            "muted" => Color.FromArgb(150, 155, 165),
-            "result" => Color.FromArgb(150, 220, 160),
-            "command" => Color.FromArgb(120, 170, 255),
-            "input" => Color.FromArgb(220, 220, 220),
-            _ => Color.Gainsboro,
-        };
-        _log.SelectionStart = _log.TextLength;
-        _log.SelectionLength = 0;
-        _log.SelectionColor = color;
-        _log.AppendText(text + "\n");
-        _log.SelectionColor = Color.Gainsboro;
-        _log.ScrollToCaret();
-        if (_log.Lines.Length > 400)
-        {
-            var keep = _log.Lines.Skip(_log.Lines.Length - 300).ToArray();
-            _log.Text = string.Join("\n", keep);
-            _log.ScrollToCaret();
+            e.Handled = true;
+            _cmdLine.Submit();
+            return;
         }
+        if (char.IsControl(ch)) return;
+        e.Handled = true;
+        _cmdLine.TypeChar(ch);
     }
 
-    internal void ShowCoords(double x, double y, Pt? basePoint)
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        var h = _doc.Drawing.Header;
-        var text = $"X: {Units.FormatLinear(x, h)}   Y: {Units.FormatLinear(y, h)}";
-        if (basePoint is { } b)
-            text += $"   dX: {Units.FormatLinear(x - b.X, h)}   dY: {Units.FormatLinear(y - b.Y, h)}";
-        _statusCoords.Text = text;
+        var key = keyData & Keys.KeyCode;
+        var ctrl = (keyData & Keys.Control) != 0;
+        var shift = (keyData & Keys.Shift) != 0;
+        var alt = (keyData & Keys.Alt) != 0;
+
+        if (key == Keys.Escape)
+        {
+            if (_textEditor != null && _textEditor.Focused) return base.ProcessCmdKey(ref msg, keyData);
+            if (_cmdLine.InputFocused)
+            {
+                _canvas.Focus();
+                return true;
+            }
+            CloseFlyoutOrCancel();
+            return true;
+        }
+
+        if (ctrl && !alt)
+        {
+            // Typing in the command line keeps C/X/V/A for the text box itself
+            // (the reference's inCmd guard).
+            if (key is (Keys.C or Keys.X or Keys.V or Keys.A)
+                && _cmdLine.InputFocused && _cmdLine.Input.TextLength > 0)
+                return base.ProcessCmdKey(ref msg, keyData);
+            switch (key)
+            {
+                case Keys.Z:
+                    if (shift) Redo();
+                    else Undo();
+                    return true;
+                case Keys.Y:
+                    Redo();
+                    return true;
+                case Keys.C:
+                    RunWhenIdle(shift ? "COPYBASE" : "COPYCLIP");
+                    return true;
+                case Keys.X:
+                    RunWhenIdle("CUTCLIP");
+                    return true;
+                case Keys.V:
+                    if (_editor.Busy)
+                    {
+                        // At a prompt, Paste brings text from the clipboard
+                        // (coordinates, a value) to the command line instead of
+                        // pasting objects, which would cancel the command.
+                        _cmdLine.RevealForTyping();
+                        _cmdLine.Input.Paste();
+                        return true;
+                    }
+                    RunWhenIdle("PASTECLIP");
+                    return true;
+                case Keys.A:
+                    RunWhenIdle("SELECTALL");
+                    return true;
+                case Keys.S:
+                    if (_doc != null) SaveDrawing(_doc, saveAs: shift);
+                    return true;
+                case Keys.O:
+                    OpenFile();
+                    return true;
+                case Keys.N:
+                    NewDrawing();
+                    return true;
+                case Keys.P:
+                    RunNamedCommand("PLOT");
+                    return true;
+                case Keys.K:
+                    OpenSearch();
+                    return true;
+                case Keys.D1:
+                    TogglePanel("properties");
+                    return true;
+                case Keys.D9:
+                    ToggleSetting("showCmdLine");
+                    return true;
+                case Keys.D0:
+                    ToggleCleanScreen();
+                    return true;
+                case Keys.Oemplus:
+                case Keys.Add:
+                    _editor.ZoomBy(1.6);
+                    return true;
+                case Keys.OemMinus:
+                case Keys.Subtract:
+                    _editor.ZoomBy(1 / 1.6);
+                    return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+        if (!ctrl && !alt)
+        {
+            switch (key)
+            {
+                case Keys.F1:
+                    RunNamedCommand("HELP");
+                    return true;
+                case Keys.F2:
+                    _cmdLine.ToggleHistory();
+                    return true;
+                case Keys.F3:
+                    ToggleSetting("osnap");
+                    return true;
+                case Keys.F7:
+                    ToggleSetting("grid");
+                    return true;
+                case Keys.F8:
+                    ToggleSetting("ortho");
+                    return true;
+                case Keys.F9:
+                    ToggleSetting("snap");
+                    return true;
+                case Keys.F10:
+                    ToggleSetting("polar");
+                    return true;
+                case Keys.F11:
+                    ToggleSetting("otrack");
+                    return true;
+                case Keys.F12:
+                    ToggleSetting("dyn");
+                    return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    internal void ShowToast(string message)
+    private void RunWhenIdle(string name)
     {
-        _statusToast.Text = message;
+        if (_editor.Busy) return;
+        RunNamedCommand(name);
+    }
+
+    // Shell commands ---------------------------------------------------------
+
+    internal void RunNamedCommand(string name, object? args = null)
+    {
+        var def = _editor.Find(name);
+        if (def == null)
+        {
+            _cmdLine.Log(Loc.F("{0}: this command is not available yet.", name), "muted");
+            return;
+        }
+        if (def.NeedsDoc && _doc == null)
+        {
+            _cmdLine.Log(Loc.F("{0}: open or create a drawing first.", Loc.T(def.Label ?? def.Name)), "muted");
+            return;
+        }
+        _ = _editor.RunAsync(def, args);
+    }
+
+    public void RunCommand(string name, object? args) => RunNamedCommand(name, args);
+
+    public void RunAppCommand(string name)
+    {
+        if (name == "OPEN_SAMPLE")
+        {
+            OpenSample();
+            return;
+        }
+        RunNamedCommand(name);
+    }
+
+    internal Task RunAppCommand(string method, object? args)
+    {
+        switch (method)
+        {
+            case "newDrawing":
+                NewDrawing();
+                break;
+            case "closeDrawing":
+                if (_doc != null) _ = CloseDocAsync(_doc);
+                break;
+            case "open":
+                OpenFile();
+                break;
+            case "save":
+                if (_doc != null) SaveDrawing(_doc, saveAs: false);
+                break;
+            case "saveAs":
+                if (_doc != null) SaveDrawing(_doc, saveAs: true);
+                break;
+            case "importFile":
+                OpenFile("Import DXF or DWG", "DXF/DWG (*.dxf;*.dwg)|*.dxf;*.dwg|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg");
+                break;
+            case "exportDxf":
+                ExportAs("dxf");
+                break;
+            case "exportDwg":
+                ExportAs("dwg");
+                break;
+            case "exportDialog":
+                ExportDialogCommand();
+                break;
+            case "plotDialog":
+                return PlotCommandAsync();
+            case "toggleProperties":
+                TogglePanel("properties");
+                break;
+            case "toggleLayers":
+                TogglePanel("layers");
+                break;
+            case "toggleBlocks":
+                TogglePanel("blocks");
+                break;
+            case "toggleCleanScreen":
+                ToggleCleanScreen();
+                break;
+            case "ltscalePrompt":
+                PromptLtScale();
+                break;
+            case "toggleSetting" when args is string key:
+                ToggleSetting(key);
+                break;
+            case "unitsDialog":
+                if (_doc != null) UnitsDialog.Show(this, _doc.Drawing);
+                break;
+            case "settingsDialog":
+                SettingsDialog.Show(this, _editor.Settings, _themePref, SetSetting, SetThemeMode, SetLanguage);
+                break;
+            case "draftingDialog":
+                DraftingDialog.Show(this, _editor.Settings, SetSetting);
+                break;
+            case "textStylesDialog":
+                if (_doc != null) StyleDialog.Show(this, _doc.Drawing, dim: false);
+                break;
+            case "dimStylesDialog":
+                if (_doc != null) StyleDialog.Show(this, _doc.Drawing, dim: true);
+                break;
+            case "linetypesDialog":
+                if (_doc != null) LinetypesDialog.Show(this, _doc.Drawing);
+                break;
+            case "quickSelect":
+                if (_doc != null) QuickSelectDialog.Show(this, _editor, msg => _cmdLine.Log(msg, "muted"));
+                break;
+            case "purge":
+                if (_doc != null) PurgeDialog.Show(this, _doc.Drawing, Toast);
+                break;
+            case "help":
+                HelpDialog.Show(this, CommandRegistry.CommandList(_editor.Commands));
+                break;
+            case "shortcuts":
+                ShortcutsDialog.Show(this);
+                break;
+            default:
+                _cmdLine.Log(Loc.F("{0}: this dialog is not available yet.", method), "muted");
+                break;
+        }
+        return Task.CompletedTask;
+    }
+
+    public void Toast(string text) => ShowToast(text, error: false);
+
+    private void ShowToast(string text, bool error)
+    {
+        _toasts.Add((text, DateTime.UtcNow.AddSeconds(2.6), error));
+        if (_toasts.Count > 3) _toasts.RemoveAt(0);
         _toastTimer.Stop();
         _toastTimer.Start();
+        _canvas.Invalidate();
     }
+
+    public void OpenSearch()
+    {
+        var name = CommandPaletteForm.ShowCommands(this, _editor);
+        if (name == null) return;
+        RunNamedCommand(name);
+    }
+
+    public void PromptTextHeight()
+    {
+        var hd = _doc?.Drawing.Header;
+        if (hd == null) return;
+        var text = PromptDialog.Show(this, "Text height", "Height in drawing units",
+            hd.TextHeight.ToString(CultureInfo.InvariantCulture),
+            v => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d > 0);
+        if (text == null) return;
+        ApplyStyle("textHeight", double.Parse(text, CultureInfo.InvariantCulture));
+    }
+
+    private void PromptLtScale()
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        var text = PromptDialog.Show(this, "Global linetype scale", "Linetype scale",
+            d.Header.Ltscale.ToString(CultureInfo.InvariantCulture),
+            v => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && x > 0);
+        if (text == null) return;
+        var value = double.Parse(text, CultureInfo.InvariantCulture);
+        d.Transaction("Linetype scale", () => d.UpdateHeader(h => h.Ltscale = value));
+    }
+
+    // Host callbacks ---------------------------------------------------------
+
+    public Form HostForm => this;
+    public CadEditor Ed => _editor;
+    public Drawing? ActiveDrawing => _doc?.Drawing;
+    public Control InputParent => _canvas;
+
+    public CommandDef? FindCommand(string name) => _editor.Find(name);
+
+    public void FocusDrawing() => _canvas.Focus();
+
+    public void FocusCanvas() => _canvas.Focus();
+
+    public void Redraw() => _canvas.Invalidate();
+
+    public void SubmitLine(string text)
+    {
+        _cmdLine.Input.Text = text;
+        _cmdLine.Submit();
+        _canvas.Focus();
+    }
+
+    // Properties and styles --------------------------------------------------
+
+    public void ApplyProperty(string key, object? value)
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        if (_editor.Selection.Count > 0)
+        {
+            var ids = _editor.Selection.ToList();
+            d.Transaction(Loc.F("Change {0}", Loc.T(key)), () =>
+            {
+                foreach (var id in ids)
+                {
+                    var cur = d.Get(id);
+                    if (cur == null) continue;
+                    var next = cur.Clone();
+                    switch (key)
+                    {
+                        case "color":
+                            next.Color = Convert.ToInt32(value);
+                            break;
+                        case "linetype":
+                            next.Linetype = (string)value!;
+                            break;
+                        case "lineweight":
+                            next.Lineweight = Convert.ToInt32(value);
+                            break;
+                        case "layer":
+                            next.Layer = (string)value!;
+                            break;
+                        default:
+                            return;
+                    }
+                    d.Replace(id, next);
+                }
+            });
+        }
+        else
+        {
+            d.Transaction(Loc.F("Current {0}", Loc.T(key)), () => d.UpdateHeader(h =>
+            {
+                switch (key)
+                {
+                    case "color":
+                        h.Ccolor = Convert.ToInt32(value);
+                        break;
+                    case "linetype":
+                        h.Cltype = (string)value!;
+                        break;
+                    case "lineweight":
+                        h.Clweight = Convert.ToInt32(value);
+                        break;
+                    case "layer":
+                        h.Clayer = (string)value!;
+                        break;
+                }
+            }));
+        }
+        _canvas.Focus();
+    }
+
+    void IPropertiesHost.ApplyCurrentProperty(string key, object? value) => ApplyProperty(key, value);
+
+    public void ApplyStyle(string kind, object? value)
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        d.Transaction(Loc.T("Change style"), () =>
+        {
+            d.UpdateHeader(h =>
+            {
+                switch (kind)
+                {
+                    case "textStyle":
+                        h.TextStyle = (string)value!;
+                        break;
+                    case "dimStyle":
+                        h.DimStyle = (string)value!;
+                        break;
+                    case "textHeight":
+                        h.TextHeight = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                        break;
+                }
+            });
+            if (_editor.Selection.Count == 0) return;
+            foreach (var id in _editor.Selection.ToList())
+            {
+                var e = d.Get(id);
+                if (e == null) continue;
+                if (kind == "textHeight" && e is TextEntity or MTextEntity)
+                {
+                    var next = e.Clone();
+                    if (next is TextEntity t) t.H = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    else if (next is MTextEntity m) m.H = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    d.Replace(id, next);
+                }
+                else if (kind == "textStyle" && e is TextEntity or MTextEntity)
+                {
+                    var next = e.Clone();
+                    if (next is TextEntity t) t.Style = (string)value!;
+                    else if (next is MTextEntity m) m.Style = (string)value!;
+                    d.Replace(id, next);
+                }
+                else if (kind == "dimStyle" && e is DimensionEntity or LeaderEntity)
+                {
+                    var next = e.Clone();
+                    if (next is DimensionEntity dim) dim.Style = (string)value!;
+                    else if (next is LeaderEntity l) l.Style = (string)value!;
+                    d.Replace(id, next);
+                }
+            }
+        });
+        _canvas.Focus();
+    }
+
+    public void SetCurrentLayer(string name) => _layerModel.SetCurrentLayer(name);
+
+    public void SetLayerProp(string name, string prop, bool value)
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        var l = d.Layers.GetValueOrDefault(name);
+        if (l == null) return;
+        if (prop == "frozen" && value && name == d.Header.Clayer)
+        {
+            ShowToast("The current layer cannot be frozen.", error: true);
+            return;
+        }
+        var next = l.Clone();
+        switch (prop)
+        {
+            case "on":
+                next.On = value;
+                break;
+            case "frozen":
+                next.Frozen = value;
+                break;
+            default:
+                next.Locked = value;
+                break;
+        }
+        d.Transaction("Layer properties", () => d.SetTable(TableKind.Layers, name, next));
+    }
+
+    public Task<int?> PickColor(int? current) =>
+        Task.FromResult(AciColorPicker.Pick(this, current));
+
+    // Doc tabs (IDocBarHost) -------------------------------------------------
+
+    IReadOnlyList<DocTabInfo> IDocBarHost.DocTabs =>
+        _docs.Select(d => new DocTabInfo(d.Name, d.Drawing.Modified, ReferenceEquals(d, _doc), d.Drawing)).ToList();
+
+    public void ActivateDoc(int index)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        Activate(_docs[index]);
+    }
+
+    public void CloseDoc(int index)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        _ = CloseDocAsync(_docs[index]);
+    }
+
+    public void SaveDoc(int index)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        SaveDrawing(_docs[index], saveAs: false);
+    }
+
+    public void SaveDocAs(int index)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        SaveDrawing(_docs[index], saveAs: true);
+    }
+
+    public void CloseOtherDocs(int index)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        _ = CloseOthersAsync(_docs[index]);
+    }
+
+    private async Task CloseOthersAsync(Doc keep)
+    {
+        foreach (var d in _docs.ToList())
+            if (!ReferenceEquals(d, keep)) await CloseDocAsync(d);
+    }
+
+    public void NewDoc() => NewDrawing();
+
+    // Dock (IDockHost) -------------------------------------------------------
+
+    public Control? PaletteControl(string id) => id switch
+    {
+        "properties" => _propsPalette,
+        "layers" => _layerManager,
+        "blocks" => _blockLib,
+        _ => null,
+    };
+
+    public string PaletteTitle(string id) => id switch
+    {
+        "properties" => "Properties",
+        "layers" => "Layers",
+        "blocks" => "Blocks",
+        _ => id,
+    };
+
+    public bool PaletteWide(string id) => id == "layers";
+
+    public void DockPanelsChanged()
+    {
+        ArrangeChrome();
+        SaveDockState(saveWidth: false);
+    }
+
+    public void DockResized() => SaveDockState(saveWidth: true);
+
+    private static readonly string[] KnownPalettes = ["properties", "layers", "blocks"];
+
+    private void RestoreDock()
+    {
+        var saved = AppStore.LoadDock();
+        // Only palettes this version has: a stored name it does not know
+        // would leave the dock showing nothing.
+        var open = saved.Open.Where(id => KnownPalettes.Contains(id)).ToList();
+        if (saved.Width > 0) _dock.Width = (int)(saved.Width * ChromeStyle.Scale(this));
+        // The other palettes stay open (their tabs show) but only the active
+        // one is displayed, like the reference's boot.
+        _dock.SeedOpen(open);
+        if (saved.Active != null && open.Contains(saved.Active) && Width / ChromeStyle.Scale(this) >= 1024)
+            WhenSized(() => ShowDock(saved.Active));
+    }
+
+    private void SaveDockState(bool saveWidth)
+    {
+        // The width is written when a resize ends, like the reference; opening
+        // or closing palettes keeps the stored width untouched.
+        var saved = saveWidth ? null : AppStore.LoadDock();
+        AppStore.SaveDock(new DockState
+        {
+            Open = [.. _dock.OpenIds],
+            Active = _dock.ActiveId,
+            Width = saveWidth ? (int)Math.Round(_dock.Width / ChromeStyle.Scale(this)) : saved!.Width,
+        });
+    }
+
+    private void TogglePanel(string id)
+    {
+        if (_dock.ActiveId == id && _dock.Visible) _dock.Close(id);
+        else ShowDock(id);
+    }
+
+    private void ShowDock(string id)
+    {
+        _dock.Open(id);
+        if (id == "properties") _propsPalette.RefreshPanel(force: true);
+        else if (id == "layers") _layerManager.RefreshPanel(force: true);
+        else if (id == "blocks") _blockLib.RefreshPanel(force: true);
+    }
+
+    private void RefreshPanels(bool force)
+    {
+        if (!_dock.Visible) return;
+        if (_dock.ActiveId == "properties") _propsPalette.RefreshPanel(force);
+        else if (_dock.ActiveId == "layers") _layerManager.RefreshPanel(force);
+        else if (_dock.ActiveId == "blocks") _blockLib.RefreshPanel(force);
+    }
+
+    internal void ViewMoved()
+    {
+        if (_doc != null) _doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+        _viewTimer.Stop();
+        _viewTimer.Start();
+    }
+
+    // View nav (IViewNavHost) ------------------------------------------------
+
+    public void Pan() => RunNamedCommand("PAN");
+    public void ZoomExtents() => _editor.ZoomExtents();
+    public void ZoomWindow() => RunNamedCommand("ZOOM", new CmdMisc.ZoomArgs { Mode = "window" });
+    public void ZoomIn() => _editor.ZoomBy(1.6);
+    public void ZoomOut() => _editor.ZoomBy(1 / 1.6);
+
+    // IPropertiesHost --------------------------------------------------------
+
+    IReadOnlySet<int> IPropertiesHost.Selection => _editor.Selection;
+
+    (double Cx, double Cy, double Width, double Height, double Scale) IPropertiesHost.View =>
+        (_cam.Cx, _cam.Cy, _cam.Width, _cam.Height, _cam.Scale);
+
+    // History and views ------------------------------------------------------
+
+    internal void Undo()
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        var label = d.Undo();
+        if (label == null)
+        {
+            _cmdLine.Log("Nothing to undo.", "muted");
+            return;
+        }
+        AfterHistory();
+        _cmdLine.Log(Loc.F("Undo: {0}", Loc.T(label)), "muted");
+    }
+
+    internal void Redo()
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        var label = d.Redo();
+        if (label == null)
+        {
+            _cmdLine.Log("Nothing to redo.", "muted");
+            return;
+        }
+        AfterHistory();
+        _cmdLine.Log(Loc.F("Redo: {0}", Loc.T(label)), "muted");
+    }
+
+    private void AfterHistory()
+    {
+        var d = _doc?.Drawing;
+        if (d == null) return;
+        var alive = _editor.Selection.Where(id => d.Entities.Contains(id)).ToList();
+        _editor.SetSelection(alive);
+        _editor.DrawOverlay();
+        _canvas.Invalidate();
+        UpdateTitle();
+        RefreshDocTabs();
+        RefreshPanels(force: false);
+    }
+
+    internal void PushView()
+    {
+        _viewStack.Add((_cam.Cx, _cam.Cy, _cam.Scale));
+        if (_viewStack.Count > 64) _viewStack.RemoveAt(0);
+    }
+
+    internal void ZoomPrevious()
+    {
+        if (_viewStack.Count == 0)
+        {
+            _cmdLine.Log("No previous view.", "muted");
+            return;
+        }
+        var (cx, cy, scale) = _viewStack[^1];
+        _viewStack.RemoveAt(_viewStack.Count - 1);
+        _cam.SetState(cx, cy, scale);
+        _editor.ViewChanged();
+    }
+
+    private void RunRegisteredCommand(string name) => _ = _editor.RunAsync(name);
 
     internal void CommandChanged(CommandDef? def)
     {
-        _statusInfo.Text = def?.Label ?? "Ready";
-        UpdateTitle();
+        _status.RefreshState();
+        _ribbon.RefreshState();
+        if (def == null && _doc != null)
+        {
+            UpdateTitle();
+            RefreshDocTabs();
+        }
     }
 
     internal void SelectionChanged()
     {
-        var n = _editor.Selection.Count;
-        _statusInfo.Text = n > 0 ? $"{n} selected" : (_editor.Active?.Def.Label ?? "Ready");
-    }
-
-    internal void UpdateTitle()
-    {
-        var star = _doc.Drawing.Modified ? " *" : "";
-        Text = $"BkCad - {_doc.Name}{star}";
-    }
-
-    internal void ShowContextMenu(double x, double y, IReadOnlyList<MenuEntry>? items)
-    {
-        if (items == null)
-        {
-            items =
-            [
-                new() { Label = "Undo", Shortcut = "Ctrl+Z", Action = Undo },
-                new() { Label = "Redo", Shortcut = "Ctrl+Y", Action = Redo },
-                MenuEntry.Sep(),
-                new() { Label = "Zoom extents", Action = () => _editor.ZoomExtents() },
-                new() { Label = "Select all", Action = () => _editor.SetSelection(_editor.AllEditable()) },
-            ];
-        }
-        var menu = new ContextMenuStrip();
-        void Add(IEnumerable<MenuEntry> entries, ToolStripItemCollection into)
-        {
-            foreach (var e in entries)
-            {
-                if (e.Separator)
-                {
-                    into.Add(new ToolStripSeparator());
-                    continue;
-                }
-                var mi = new ToolStripMenuItem(e.Label ?? "");
-                if (e.Shortcut != null) mi.ShortcutKeyDisplayString = e.Shortcut;
-                if (e.Action != null)
-                {
-                    var action = e.Action;
-                    mi.Click += (_, _) => action();
-                }
-                if (e.Submenu is { Count: > 0 })
-                {
-                    Add(e.Submenu, mi.DropDownItems);
-                }
-                into.Add(mi);
-            }
-        }
-        Add(items, menu.Items);
-        menu.Show(_canvas, new Point((int)x, (int)y));
+        _ribbon.RefreshState();
+        _status.RefreshState();
+        RefreshPanels(force: false);
     }
 
     // In-place text editing --------------------------------------------------
@@ -436,24 +2182,29 @@ public sealed class MainForm : Form
         var tcs = _textTcs;
         _textTcs = null;
         tcs?.TrySetResult(commit ? value : null);
-        _cmd.Focus();
+        _canvas.Focus();
         _canvas.Invalidate();
     }
 
     internal Task<string?> EditText(TextEditOptions opts)
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var s = _cam.ToScreen(opts.Anchor.X, opts.Anchor.Y);
+        var s = ChromeStyle.Scale(_canvas);
+        var anchor = _cam.ToScreen(opts.Anchor.X, opts.Anchor.Y);
         var text = new TextBox
         {
             Text = opts.Initial,
             Multiline = opts.Multiline,
             BorderStyle = BorderStyle.FixedSingle,
             BackColor = Color.FromArgb(250, 250, 250),
-            Font = new Font("Segoe UI", (float)Math.Clamp(opts.Height * _cam.Scale * 0.75, 8, 48)),
-            Location = new Point((int)s.X, (int)s.Y),
-            Width = Math.Max(120, opts.Multiline && opts.Width > 0 ? (int)(opts.Width * _cam.Scale) : 260),
-            Height = Math.Max(24, (int)(opts.Height * _cam.Scale * 1.4)),
+            Font = new Font("Segoe UI",
+                (float)Math.Clamp(opts.Height * _cam.Scale * s * 0.75, 8, 48)),
+            Location = new Point((int)(anchor.X * s), (int)(anchor.Y * s)),
+            Width = Math.Max((int)(120 * s),
+                opts.Multiline && opts.Width > 0 ? (int)(opts.Width * _cam.Scale * s) : (int)(260 * s)),
+            Height = opts.Multiline
+                ? Math.Max((int)(60 * s), (int)(opts.Height * _cam.Scale * s * 3.2))
+                : (int)(26 * s),
         };
         _textEditor = text;
         _textTcs = tcs;
@@ -484,325 +2235,239 @@ public sealed class MainForm : Form
 
     internal void EditEntity(int id)
     {
-        // The properties panel arrives later; for now report the picked object.
-        var e = _doc.Drawing.Get(id);
+        var e = _doc?.Drawing.Get(id);
         if (e == null) return;
-        LogLine($"{e.Type} (id {id}) on layer \"{e.Layer}\"", "result");
-    }
-
-    // History and views ------------------------------------------------------
-
-    internal void Undo()
-    {
-        var label = _doc.Drawing.Undo();
-        if (label == null)
+        if (e is TextEntity or MTextEntity or LeaderEntity)
         {
-            LogLine("Nothing to undo.", "muted");
+            _ = EditTextInPlace(id, e);
             return;
         }
-        AfterHistory();
-        LogLine($"Undo: {label}", "muted");
+        _editor.SetSelection([id]);
+        ShowDock("properties");
     }
 
-    internal void Redo()
+    /// <summary>The reference editEntity's TEXTEDIT: edit the text where it sits.</summary>
+    private async Task EditTextInPlace(int id, Entity e)
     {
-        var label = _doc.Drawing.Redo();
-        if (label == null)
+        _editor.ClearSelection();
+        _renderer.SetHidden(new HashSet<int> { id });
+        var (ax, ay) = e switch
         {
-            LogLine("Nothing to redo.", "muted");
-            return;
-        }
-        AfterHistory();
-        LogLine($"Redo: {label}", "muted");
-    }
-
-    private void AfterHistory()
-    {
-        var alive = _editor.Selection.Where(id => _doc.Drawing.Entities.Contains(id)).ToList();
-        _editor.SetSelection(alive);
-        _editor.DrawOverlay();
-        _canvas.Invalidate();
-        UpdateTitle();
-    }
-
-    internal void PushView()
-    {
-        _viewStack.Add((_cam.Cx, _cam.Cy, _cam.Scale));
-        if (_viewStack.Count > 64) _viewStack.RemoveAt(0);
-    }
-
-    internal void ZoomPrevious()
-    {
-        if (_viewStack.Count == 0)
-        {
-            LogLine("No previous view.", "muted");
-            return;
-        }
-        var (cx, cy, scale) = _viewStack[^1];
-        _viewStack.RemoveAt(_viewStack.Count - 1);
-        _cam.SetState(cx, cy, scale);
-        _editor.ViewChanged();
-    }
-
-    // Shell commands ---------------------------------------------------------
-
-    internal Task RunAppCommand(string method, object? args)
-    {
-        switch (method)
-        {
-            case "newDrawing":
-            case "closeDrawing":
-                OpenDrawing(new Drawing(), "Drawing1");
-                LogLine("New drawing.", "muted");
-                break;
-            case "open":
-                OpenFile();
-                break;
-            case "save":
-                SaveDrawing(false);
-                break;
-            case "saveAs":
-                SaveDrawing(true);
-                break;
-            case "importFile":
-                OpenFile("Import DXF or DWG", "DXF/DWG (*.dxf;*.dwg)|*.dxf;*.dwg|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg");
-                break;
-            case "exportDxf":
-                ExportAs("dxf");
-                break;
-            case "exportDwg":
-                ExportAs("dwg");
-                break;
-            case "toggleSetting" when args as string == "grid":
-                _editor.Settings.Grid = !_editor.Settings.Grid;
-                UpdateToggles();
-                _canvas.Invalidate();
-                break;
-            default:
-                LogLine($"{method}: this panel is not available yet.", "muted");
-                break;
-        }
-        return Task.CompletedTask;
-    }
-
-    internal void OpenDrawing(Drawing drawing, string name, string? file = null)
-    {
-        _changeSub.Dispose();
-        _doc = new EditorDoc { Drawing = drawing, Index = new SpatialIndex(drawing), Name = name, File = file };
-        _changeSub = Watch(drawing);
-        _editor.Attach(_doc);
-        _editor.ZoomExtents();
-        UpdateTitle();
-    }
-
-    private void OpenFile(string title = "Open drawing",
-        string filter = "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg|BkCad drawing (*.cad)|*.cad|All files (*.*)|*.*")
-    {
-        using var dlg = new OpenFileDialog { Title = title, Filter = filter };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        var path = dlg.FileName;
-        try
-        {
-            var kind = NativeFile.FileKind(path);
-            var drawing = kind switch
-            {
-                "native" => NativeFile.Decode(File.ReadAllBytes(path)),
-                "dxf" or "dwg" => Dxf.ImportFile(path),
-                _ => throw new InvalidDataException("Choose a .dwg, .dxf or .cad file."),
-            };
-            OpenDrawing(drawing, NativeFile.BaseName(path), path);
-            LogLine($"Opened {Path.GetFileName(path)} ({drawing.Entities.Count} objects)", "muted");
-        }
-        catch (Exception ex)
-        {
-            LogLine($"Could not open the file. {ex.Message}", "error");
-        }
-    }
-
-    private void SaveDrawing(bool saveAs)
-    {
-        var path = _doc.File;
-        if (saveAs || path == null || NativeFile.FileKind(path) is not ("dxf" or "dwg"))
-        {
-            using var dlg = new SaveFileDialog
-            {
-                Title = "Save drawing",
-                Filter = "DWG (*.dwg)|*.dwg|DXF (*.dxf)|*.dxf|BkCad drawing (*.cad)|*.cad",
-                FileName = _doc.Name,
-            };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            path = dlg.FileName;
-        }
-        try
-        {
-            if (NativeFile.FileKind(path) == "native") File.WriteAllBytes(path, NativeFile.Encode(_doc.Drawing));
-            else Dxf.ExportFile(_doc.Drawing, path);
-            _doc.File = path;
-            _doc.Name = NativeFile.BaseName(path);
-            _doc.Drawing.MarkSaved();
-            UpdateTitle();
-            LogLine($"Saved {Path.GetFileName(path)}", "muted");
-        }
-        catch (Exception ex)
-        {
-            LogLine($"Could not save the file. {ex.Message}", "error");
-        }
-    }
-
-    private void ExportAs(string kind)
-    {
-        using var dlg = new SaveFileDialog
-        {
-            Title = kind == "dxf" ? "Export DXF" : "Export DWG",
-            Filter = kind == "dxf" ? "DXF (*.dxf)|*.dxf" : "DWG (*.dwg)|*.dwg",
-            FileName = _doc.Name + NativeFile.KindExt(kind),
+            LeaderEntity l when l.Pts.Count >= 2 => (l.Pts[^2], l.Pts[^1]),
+            TextEntity t => (t.X, t.Y),
+            MTextEntity m => (m.X, m.Y),
+            _ => (0.0, 0.0),
         };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        try
+        var opts = new TextEditOptions
         {
-            Dxf.ExportFile(_doc.Drawing, dlg.FileName);
-            LogLine($"Exported {Path.GetFileName(dlg.FileName)}", "muted");
-        }
-        catch (Exception ex)
+            Anchor = new Pt(ax, ay),
+            Height = e switch
+            {
+                TextEntity t => t.H,
+                MTextEntity m => m.H,
+                LeaderEntity l => l.H,
+                _ => 2.5,
+            },
+            Rot = e is TextEntity t2 ? t2.Rot : e is MTextEntity m2 ? m2.Rot : 0,
+            Multiline = e is MTextEntity,
+            Width = e is MTextEntity mt ? mt.Width : 0,
+            Initial = EntityText(e) ?? "",
+            OnChange = val =>
+            {
+                var copy = e.Clone();
+                SetEntityText(copy, val);
+                _renderer.SetPreview([copy], null);
+            },
+        };
+        var v = await _ui.EditText(opts);
+        _renderer.SetHidden(null);
+        _renderer.SetPreview(null);
+        var d = _doc?.Drawing;
+        if (v != null && v != EntityText(e) && d != null)
         {
-            LogLine($"Could not export the file. {ex.Message}", "error");
+            d.Transaction("Edit text", () =>
+            {
+                var cur = d.Get(id);
+                if (cur == null) return;
+                if (v.Length == 0)
+                {
+                    d.Remove(id);
+                    return;
+                }
+                var next = cur.Clone();
+                SetEntityText(next, v);
+                d.Replace(id, next);
+            });
         }
+        _canvas.Focus();
+    }
+
+    private static string? EntityText(Entity e) => e switch
+    {
+        TextEntity t => t.Value,
+        MTextEntity m => m.Value,
+        LeaderEntity l => l.Text,
+        _ => null,
+    };
+
+    private static void SetEntityText(Entity e, string v)
+    {
+        switch (e)
+        {
+            case TextEntity t:
+                t.Value = v;
+                break;
+            case MTextEntity m:
+                m.Value = v;
+                break;
+            case LeaderEntity l:
+                l.Text = v;
+                break;
+        }
+    }
+
+    // Context menu -----------------------------------------------------------
+
+    internal void ShowContextMenu(double x, double y, IReadOnlyList<MenuEntry>? items)
+    {
+        if (items == null)
+        {
+            items =
+            [
+                new() { Label = "Undo", Shortcut = "Ctrl+Z", Action = Undo },
+                new() { Label = "Redo", Shortcut = "Ctrl+Y", Action = Redo },
+                MenuEntry.Sep(),
+                new() { Label = "Zoom extents", Action = () => _editor.ZoomExtents() },
+                new() { Label = "Select all", Action = () => _editor.SetSelection(_editor.AllEditable()) },
+            ];
+        }
+        var menu = new List<MenuItem>();
+        void Add(IEnumerable<MenuEntry> entries, List<MenuItem> into)
+        {
+            foreach (var e in entries)
+            {
+                if (e.Separator)
+                {
+                    into.Add(new MenuItem { Separator = true });
+                    continue;
+                }
+                var mi = new MenuItem
+                {
+                    Label = e.Label ?? "",
+                    Icon = MenuIcon.FromName(e.Icon),
+                    Shortcut = e.Shortcut,
+                    Action = e.Action,
+                };
+                if (e.Submenu is { Count: > 0 })
+                {
+                    mi.Submenu = new List<MenuItem>();
+                    Add(e.Submenu, mi.Submenu);
+                }
+                into.Add(mi);
+            }
+        }
+        Add(items, menu);
+        var p = _canvas.PointToScreen(new Point((int)x, (int)y));
+        MenuPopup.ShowMenu(this, menu, new Rectangle(p.X, p.Y, 0, 0));
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        _changeSub.Dispose();
+        ThemeManager.Changed -= ApplyTheme;
+        foreach (var d in _docs) d.Watch.Dispose();
+        _refreshTimer.Dispose();
+        _viewTimer.Dispose();
+        _toastTimer.Dispose();
+        _surface?.Dispose();
+        _bitmap?.Dispose();
         base.OnFormClosed(e);
     }
 
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-    {
-        if (keyData == (Keys.Control | Keys.Z))
-        {
-            Undo();
-            return true;
-        }
-        if (keyData == (Keys.Control | Keys.Y))
-        {
-            Redo();
-            return true;
-        }
-        if (keyData == (Keys.Control | Keys.S))
-        {
-            SaveDrawing(false);
-            return true;
-        }
-        if (keyData == (Keys.Control | Keys.O))
-        {
-            OpenFile();
-            return true;
-        }
-        if (keyData == (Keys.Control | Keys.N))
-        {
-            _ = RunAppCommand("newDrawing", null);
-            return true;
-        }
-        return base.ProcessCmdKey(ref msg, keyData);
-    }
-
-    // Input ------------------------------------------------------------------
-
-    internal void CanvasKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Escape)
-        {
-            _editor.CancelAll();
-            _canvas.Invalidate();
-            e.SuppressKeyPress = true;
-        }
-        else if (e.KeyCode == Keys.Delete)
-        {
-            if (_editor.Selection.Count > 0) _ = _editor.RunAsync("ERASE");
-            e.SuppressKeyPress = true;
-        }
-        else if (e.KeyCode == Keys.F3)
-        {
-            _editor.Settings.Osnap = !_editor.Settings.Osnap;
-            UpdateToggles();
-            e.SuppressKeyPress = true;
-        }
-    }
-
-    internal void CanvasKeyPress(KeyPressEventArgs e)
-    {
-        if (char.IsLetterOrDigit(e.KeyChar) || e.KeyChar is ' ' or '-' or '_')
-        {
-            _cmd.Focus();
-            _cmd.Text += e.KeyChar;
-            _cmd.SelectionStart = _cmd.Text.Length;
-            e.Handled = true;
-        }
-    }
-
-    internal void Pointer(PointerInfo info, bool down, bool up, bool doubleClick)
-    {
-        if (down) _editor.PointerDown(info);
-        else if (doubleClick) _editor.DoubleClick(info);
-        else if (up) _editor.PointerUp(info);
-        else _editor.PointerMove(info);
-    }
-
-    internal void WheelAt(PointerInfo info) => _editor.Wheel(info);
-
-    internal void ContextMenuAt(double sx, double sy) => _editor.ContextMenuAt(sx, sy);
-
-    /// <summary>The editor (inspection and tests).</summary>
-    public CadEditor Ed => _editor;
-
     // Nested helpers ---------------------------------------------------------
 
-    private sealed class CadCanvas : SKControl
+    private sealed class CadCanvas : Control
     {
         private readonly MainForm _f;
 
         public CadCanvas(MainForm f)
         {
             _f = f;
-            SetStyle(ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
-            BackColor = Color.FromArgb(33, 38, 46);
+            BackColor = ThemeManager.Active.BgCanvas;
         }
 
-        protected override void OnPaintSurface(SKPaintSurfaceEventArgs e)
+        private PointF Css(MouseEventArgs e)
         {
-            _f.RenderScene(e.Surface.Canvas, e.Info.Width, e.Info.Height);
+            var s = ChromeStyle.Scale(this);
+            return new PointF(e.X / s, e.Y / s);
         }
+
+        protected override void OnPaint(PaintEventArgs e) => _f.PaintCanvas(e.Graphics, ClientSize);
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Focus();
-            _f.Pointer(ToInfo(e, e.Button), down: true, up: false, doubleClick: e.Clicks == 2);
+            if (e.Button == MouseButtons.Left && _f.CmdLineDown(Css(e))) return;
+            if (_f.NoDocument)
+            {
+                if (e.Button == MouseButtons.Left) _f.StartScreenClick(Css(e));
+                return;
+            }
+            var info = ToInfo(e, e.Button);
+            _f.PointerDown(info);
+            if (e.Clicks == 2) _f.PointerDoubleClick(info);
             base.OnMouseDown(e);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            _f.Pointer(ToInfo(e, MouseButtons.None), down: false, up: false, doubleClick: false);
+            var css = Css(e);
+            if (_f.PanningActive)
+            {
+                Cursor = Cursors.Hand;
+                _f.PointerMove(ToInfo(e, MouseButtons.None));
+                return;
+            }
+            _f.CmdLineOver(css);
+            Cursor = Cursors.Cross;
+            _f.PointerMove(ToInfo(e, MouseButtons.None));
             base.OnMouseMove(e);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Right) _f.ContextMenuAt(e.X, e.Y);
-            else _f.Pointer(ToInfo(e, e.Button), down: false, up: true, doubleClick: false);
+            if (_f.TakeCmdLineDown()) return;
+            if (e.Button == MouseButtons.Right)
+            {
+                if (!_f.NoDocument) _f.ContextMenuAt(Css(e));
+            }
+            else if (!_f.NoDocument)
+            {
+                _f.PointerUp(ToInfo(e, e.Button));
+            }
             base.OnMouseUp(e);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
+            if (_f.CmdLineWheel(e.Delta)) return;
             var info = ToInfo(e, MouseButtons.None);
             info.DeltaY = e.Delta;
             _f.WheelAt(info);
             base.OnMouseWheel(e);
         }
 
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _f.PointerLeave();
+            base.OnMouseLeave(e);
+        }
+
         protected override bool IsInputKey(Keys keyData) =>
-            keyData is Keys.Delete or Keys.Escape or Keys.F3 || base.IsInputKey(keyData);
+            keyData is Keys.Delete or Keys.Enter or Keys.Left or Keys.Right or Keys.Up or Keys.Down
+            || base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -816,22 +2481,26 @@ public sealed class MainForm : Form
             if (!e.Handled) base.OnKeyPress(e);
         }
 
-        private PointerInfo ToInfo(MouseEventArgs e, MouseButtons button) => new()
+        private PointerInfo ToInfo(MouseEventArgs e, MouseButtons button)
         {
-            PointerId = 1,
-            PointerType = "mouse",
-            Button = button switch
+            var s = ChromeStyle.Scale(this);
+            return new PointerInfo
             {
-                MouseButtons.Left => 0,
-                MouseButtons.Middle => 1,
-                MouseButtons.Right => 2,
-                _ => -1,
-            },
-            ShiftKey = ModifierKeys.HasFlag(Keys.Shift),
-            CtrlKey = ModifierKeys.HasFlag(Keys.Control),
-            Sx = e.X,
-            Sy = e.Y,
-        };
+                PointerId = 1,
+                PointerType = "mouse",
+                Button = button switch
+                {
+                    MouseButtons.Left => 0,
+                    MouseButtons.Middle => 1,
+                    MouseButtons.Right => 2,
+                    _ => -1,
+                },
+                ShiftKey = ModifierKeys.HasFlag(Keys.Shift),
+                CtrlKey = ModifierKeys.HasFlag(Keys.Control),
+                Sx = e.X / s,
+                Sy = e.Y / s,
+            };
+        }
     }
 
     private sealed class CanvasRenderer : EditorRenderer
@@ -888,24 +2557,32 @@ public sealed class MainForm : Form
         public ShellUi(MainForm f) => _f = f;
 
         public override void Prompt(string? text, IReadOnlyList<PromptOption>? options = null, string? defaultLabel = null)
-            => _f.ShowPrompt(text, options, defaultLabel);
+            => _f._cmdLine.Prompt(text, options, defaultLabel);
 
-        public override void Log(string text, string kind = "info") => _f.LogLine(text, kind);
+        public override void Log(string text, string kind = "info") => _f._cmdLine.Log(text, kind);
 
-        public override void Coords(double x, double y, Pt? basePoint = null) => _f.ShowCoords(x, y, basePoint);
+        public override void Coords(double x, double y, Pt? basePoint = null) => _f._status.SetCoords(x, y, basePoint);
 
-        public override string Input() => _f.InputText;
+        public override string Input() => _f._cmdLine.Input.Text;
 
-        public override void SetInput(string text) => _f.SetInputText(text);
+        public override void SetInput(string text)
+        {
+            _f._cmdLine.Input.Text = text;
+            _f._cmdLine.Input.SelectionStart = text.Length;
+        }
 
-        public override void Status() { }
+        public override void Status() => _f._status.RefreshState();
 
         public override void ContextMenu(double x, double y, IReadOnlyList<MenuEntry>? items) =>
             _f.ShowContextMenu(x, y, items);
 
-        public override void Toast(string message) => _f.ShowToast(message);
+        public override void Toast(string message) => _f.ShowToast(message, error: false);
 
-        public override void ViewChanged() => _f.InvalidateCanvas();
+        public override void ViewChanged()
+        {
+            _f.InvalidateCanvas();
+            _f.ViewMoved();
+        }
 
         public override void CommandChanged(CommandDef? def) => _f.CommandChanged(def);
 
@@ -917,12 +2594,35 @@ public sealed class MainForm : Form
 
         public override Task<string?> EditText(TextEditOptions opts) => _f.EditText(opts);
 
-        public override (double Left, double Top, double Right, double Bottom)? ViewInsets() =>
-            (0, 0, 0, _f._bottom.Height);
+        public override Task<string?>? ChooseBlock() =>
+            Task.FromResult<string?>(_f._doc == null ? null : BlockLibraryControl.Choose(_f, _f._doc.Drawing));
 
-        public override double UcsLift() => 0;
+        public override void ShowHatchPanel(HatchSettings? settings, Action? refreshPreview) =>
+            _f._ribbon.ShowHatchPanel(settings, refreshPreview);
 
-        public override void Panning(bool on) => _f._canvas.Cursor = on ? Cursors.Hand : Cursors.Cross;
+        public override (double Left, double Top, double Right, double Bottom)? ViewInsets()
+        {
+            // The floating command line and the view nav sit over the drawing;
+            // zoom extents keeps clear of them (CSS pixels, like the reference).
+            var bottom = _f.Ed.Settings.ShowCmdLine ? 50.0 : 0.0;
+            var right = _f._nav.Width / ChromeStyle.Scale(_f._nav) + 12.0;
+            return (0, 0, right, bottom);
+        }
+
+        public override double UcsLift()
+        {
+            if (!_f.Ed.Settings.ShowCmdLine) return 0;
+            var w = _f._canvas.ClientSize.Width / ChromeStyle.Scale(_f._canvas);
+            var lineW = Math.Min(880, w - 140);
+            var lineLeft = (w - lineW) / 2;
+            return lineLeft <= 80 ? 108 : 0;
+        }
+
+        public override void Panning(bool on)
+        {
+            _f._panning = on;
+            _f._canvas.Cursor = on ? Cursors.Hand : Cursors.Cross;
+        }
 
         public override void Post(Action action)
         {
@@ -945,5 +2645,32 @@ public sealed class MainForm : Form
         public override void Undo() => _f.Undo();
         public override void Redo() => _f.Redo();
         public override Task RunAppCommand(string method, object? args) => _f.RunAppCommand(method, args);
+
+        public override void CopyToSystemClipboard(ClipboardData data)
+        {
+            try
+            {
+                System.Windows.Forms.Clipboard.SetText(ClipboardJson.Encode(data));
+            }
+            catch
+            {
+                // The system clipboard can be busy or hold another format; the
+                // in-app clipboard still works.
+            }
+        }
+
+        public override ClipboardData? ReadSystemClipboard()
+        {
+            try
+            {
+                return System.Windows.Forms.Clipboard.ContainsText()
+                    ? ClipboardJson.Decode(System.Windows.Forms.Clipboard.GetText())
+                    : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 }
