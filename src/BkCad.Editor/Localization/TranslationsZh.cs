@@ -17,6 +17,7 @@ public static partial class TranslationsZh
         AddEditor(m);
         AddApp(m);
         AddHelp(m);
+        AddThreeD(m);
         return m;
     }
 

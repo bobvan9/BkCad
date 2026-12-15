@@ -22,25 +22,25 @@ internal sealed class SvgShape
 
 internal static partial class SvgIcons
 {
-    private static readonly Dictionary<string, (List<SvgShape> Shapes, float Width)> Cache = new();
+    private static readonly Dictionary<string, (List<SvgShape> Shapes, float Width, float ViewBox)> Cache = new();
     private static readonly Regex Tag = new(@"<(\w+)([^>]*)/?>", RegexOptions.Compiled);
     private static readonly Regex Attr = new(@"([a-zA-Z-]+)=""([^""]*)""", RegexOptions.Compiled);
     private static readonly Regex Tokens = new(@"[AaCcHhLlMmQqSsTtVvZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?", RegexOptions.Compiled);
 
-    private const string ParametricPrefix = "para:";
+    private const string ThreeDPrefix = "3d:";
 
-    public static bool Has(string name) => name.StartsWith(ParametricPrefix, StringComparison.Ordinal)
-        ? Parametric.ParametricIcons.TryGet(name[ParametricPrefix.Length..], out _)
+    public static bool Has(string name) => name.StartsWith(ThreeDPrefix, StringComparison.Ordinal)
+        ? ThreeD.ThreeDIcons.TryGet(name[ThreeDPrefix.Length..], out _)
         : IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
-            || Parametric.ParametricIcons.TryGet(name, out _);
+            || ThreeD.ThreeDIcons.TryGet(name, out _);
 
     public static void Draw(Graphics g, string name, RectangleF box, Color color)
     {
-        var (shapes, width) = Get(name);
+        var (shapes, width, viewBox) = Get(name);
         if (shapes.Count == 0) return;
         var state = g.Save();
         g.TranslateTransform(box.X, box.Y);
-        g.ScaleTransform(box.Width / 24f, box.Height / 24f);
+        g.ScaleTransform(box.Width / viewBox, box.Height / viewBox);
         foreach (var s in shapes)
         {
             var opacity = s.Opacity;
@@ -79,16 +79,26 @@ internal static partial class SvgIcons
     private static Color WithAlpha(Color c, float f) =>
         Color.FromArgb((int)Math.Round(c.A * Math.Clamp(f, 0f, 1f)), c.R, c.G, c.B);
 
-    private static (List<SvgShape>, float) Get(string name)
+    private static (List<SvgShape>, float, float) Get(string name)
     {
         if (Cache.TryGetValue(name, out var hit)) return hit;
         string markup;
         var width = 2f;
-        if (name.StartsWith(ParametricPrefix, StringComparison.Ordinal))
+        var viewBox = 24f;
+        var inner = name.StartsWith(ThreeDPrefix, StringComparison.Ordinal) ? name[ThreeDPrefix.Length..] : name;
+        var isRel = inner.StartsWith("rel:", StringComparison.Ordinal);
+        if (isRel)
         {
-            // Parametric glyphs (ui/icons.ts) all draw at 24px with 1.5px strokes.
+            // Relation glyphs (RELATION_GLYPHS) draw on a 16px grid with 1.4px strokes.
+            viewBox = 16f;
+            width = 1.4f;
+            if (!ThreeD.ThreeDIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
+        }
+        else if (name.StartsWith(ThreeDPrefix, StringComparison.Ordinal))
+        {
+            // ThreeD glyphs (ui/icons.ts) all draw at 24px with 1.5px strokes.
             width = 1.5f;
-            if (!Parametric.ParametricIcons.TryGet(name[ParametricPrefix.Length..], out markup)) markup = "M12 7v10M7 12h10";
+            if (!ThreeD.ThreeDIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
         }
         else if (!IconsData.Lucide.TryGetValue(name, out markup))
         {
@@ -97,7 +107,7 @@ internal static partial class SvgIcons
             {
                 // CAD glyphs draw at 24px with 1.6px strokes.
             }
-            else if (Parametric.ParametricIcons.TryGet(name, out markup))
+            else if (ThreeD.ThreeDIcons.TryGet(name, out markup))
             {
                 width = 1.5f;
             }
@@ -107,7 +117,7 @@ internal static partial class SvgIcons
             }
         }
         var shapes = Parse(markup);
-        var entry = (shapes, width);
+        var entry = (shapes, width, viewBox);
         Cache[name] = entry;
         return entry;
     }

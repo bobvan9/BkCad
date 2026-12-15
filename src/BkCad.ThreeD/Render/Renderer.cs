@@ -1,0 +1,1744 @@
+// Ported from reference/everything/src/parametric/src/render/renderer.ts (AGPL-3.0-only).
+// WebGL2 renderer specialised for CAD: shaded B-rep meshes with per-face
+// state (hover/selection/colour), screen-space thick edges and overlay lines
+// (quads), points, translucent planes, section clipping, five display styles
+// and picking that returns both the entity id and the depth under the cursor.
+// Frames are rendered on demand.
+//
+// The WebGL shaders are kept as software passes over a BGRA pixel buffer with
+// a float depth buffer and a stencil buffer; the host paints the buffer.
+
+using System.Runtime.InteropServices;
+using BkCad.ThreeD.Kernel;
+using SkiaSharp;
+
+namespace BkCad.ThreeD.Render;
+
+public static class DisplayStyles
+{
+    public const string ShadedEdges = "shadedEdges";
+    public const string Shaded = "shaded";
+    public const string HiddenRemoved = "hiddenRemoved";
+    public const string HiddenVisible = "hiddenVisible";
+    public const string Wireframe = "wireframe";
+
+    public static bool IsValid(string? s) => s is ShadedEdges or Shaded or HiddenRemoved or HiddenVisible or Wireframe;
+}
+
+public sealed record SectionPlane(Vec3 Normal, double Offset);
+
+public readonly record struct PickWant(bool Face, bool Edge, bool Vertex)
+{
+    public static PickWant All => new(true, true, true);
+}
+
+public sealed record PickHit(string Kind, int Index, Vec3? Point);
+
+public sealed class LineBatch
+{
+    /// <summary>Pairs of points (6 floats per segment).</summary>
+    public float[] Positions { get; set; } = Array.Empty<float>();
+    /// <summary>RGBA per segment (normalised 0..255).</summary>
+    public byte[] Colors { get; set; } = Array.Empty<byte>();
+    public double Width { get; set; } = 1;
+    /// <summary>"test" or "always".</summary>
+    public string Depth { get; set; } = "test";
+    public double? Dash { get; set; }
+    public double? Bias { get; set; }
+    /// <summary>Overlay ids per segment for picking (optional).</summary>
+    public float[]? Ids { get; set; }
+    public double? Order { get; set; }
+    /// <summary>False: not cut by the section view (reference geometry, like plane fills).</summary>
+    public bool? Clip { get; set; }
+}
+
+public sealed class PointBatch
+{
+    public float[] Positions { get; set; } = Array.Empty<float>();
+    public byte[] Colors { get; set; } = Array.Empty<byte>();
+    /// <summary>size (px) and style (0 square, 1 disc, 2 ring) per point.</summary>
+    public float[] SizeStyle { get; set; } = Array.Empty<float>();
+    public string Depth { get; set; } = "test";
+    public double? Order { get; set; }
+}
+
+/// <summary>An opaque, shaded mesh with a colour per vertex.</summary>
+public sealed class SolidBatch
+{
+    public float[] Positions { get; set; } = Array.Empty<float>();
+    public float[] Normals { get; set; } = Array.Empty<float>();
+    /// <summary>RGBA per vertex (0..255).</summary>
+    public byte[] Colors { get; set; } = Array.Empty<byte>();
+    public uint[] Indices { get; set; } = Array.Empty<uint>();
+}
+
+public sealed class TriBatch
+{
+    public float[] Positions { get; set; } = Array.Empty<float>();
+    public byte[] Colors { get; set; } = Array.Empty<byte>();
+    public string Depth { get; set; } = "test";
+    public double? Order { get; set; }
+}
+
+/// <summary>Viewport colours (linear 0..1 RGB), read from the theme tokens.</summary>
+public sealed class RenderTheme
+{
+    public double[] Background { get; set; } = { 0.906, 0.918, 0.933 };
+    public double[] Model { get; set; } = { 0.725, 0.765, 0.812 };
+    public double[] Edge { get; set; } = { 0.106, 0.122, 0.141 };
+    public double[] Wire { get; set; } = { 0.106, 0.122, 0.141 };
+    public double[] HiddenEdge { get; set; } = { 0.545, 0.576, 0.616 };
+    public double[] Selection { get; set; } = { 0.184, 0.486, 0.965 };
+    public double[] Hover { get; set; } = { 0.949, 0.616, 0.220 };
+    public double[] Preview { get; set; } = { 0.949, 0.788, 0.298 };
+    public double[] PreviewCut { get; set; } = { 0.910, 0.416, 0.361 };
+    public double[] Cap { get; set; } = { 0.851, 0.486, 0.416 };
+}
+
+public sealed class Renderer
+{
+    public const byte STATE_NONE = 0;
+    public const byte STATE_HOVER = 1;
+    public const byte STATE_SELECTED = 2;
+    public const byte STATE_HIDDEN = 4;
+
+    // ---- public state ----
+
+    public Camera Camera { get; } = new();
+    public string DisplayStyle { get; set; } = DisplayStyles.ShadedEdges;
+    public double[]? ModelColor;
+    public SectionPlane? Section;
+    public bool ShowEdges = true;
+    public RenderTheme Theme { get; set; }
+    public bool PreviewCut;
+    public bool HasPreviewBody => _previewMesh != null && _previewKind == "body";
+    public double Dpr { get; private set; } = 1;
+    /// <summary>Called after a frame was drawn (the host repaints its surface).</summary>
+    public Action OnFrame { get; set; } = () => { };
+    /// <summary>Called before drawing a frame in which the camera moved.</summary>
+    public Action OnCamera { get; set; } = () => { };
+    /// <summary>Called when a frame is due; the host schedules a call to Frame(now).</summary>
+    public Action RenderRequested { get; set; } = () => { };
+    public Func<double> Now { get; set; } = () => Environment.TickCount64;
+    public bool Lost { get; private set; }
+
+    public int Width => _width;
+    public int Height => _height;
+    public bool Dirty { get; private set; } = true;
+
+    /// <summary>The BGRA frame buffer (0xAARRGGBB per pixel, Width × Height).</summary>
+    public ReadOnlySpan<uint> Pixels => _pixels;
+
+    public int ModelFaceCount
+    {
+        get
+        {
+            var m = _modelMesh;
+            if (m == null) return 0;
+            var c = 0.0;
+            foreach (var vf in m.VertexFace) if (vf + 1 > c) c = vf + 1;
+            return (int)c;
+        }
+    }
+
+    // ---- stored batches ----
+
+    private MeshData? _modelMesh;
+    private MeshData? _previewMesh;
+    private string _previewKind = "tool";
+    private byte[] _faceStateData = Array.Empty<byte>();
+    private byte[] _edgeStateData = Array.Empty<byte>();
+    private byte[] _faceColorData = Array.Empty<byte>();
+    private readonly Dictionary<string, LineBatch> _lines = new();
+    private readonly Dictionary<string, PointBatch> _points = new();
+    private readonly Dictionary<string, TriBatch> _tris = new();
+    private readonly Dictionary<string, SolidBatch> _solids = new();
+    private readonly Dictionary<string, Box?> _boxes = new();
+
+    private struct Box
+    {
+        public double X0, Y0, Z0, X1, Y1, Z1;
+    }
+
+    // ---- frame buffers ----
+
+    private int _width = 1, _height = 1;
+    private uint[] _pixels = new uint[1];
+    private float[] _depth = new float[1];
+    private byte[] _stencil = new byte[1];
+    private bool _framePending;
+    private readonly double[] _camSig = new double[12];
+
+    public Renderer(RenderTheme theme)
+    {
+        Theme = theme;
+        Camera.OnChange = () => RequestRender();
+    }
+
+    // ---- resources ----
+
+    private void SetBox(string key, float[]? positions)
+    {
+        // The origin marker is pixel-sized: far from the model it would only cost depth precision.
+        if (key.EndsWith(":origin", StringComparison.Ordinal)) return;
+        _boxes[key] = positions != null ? BoxOf(positions) : null;
+        Camera.SceneBounds = BoundsOf(_boxes.Keys);
+    }
+
+    private static Box? BoxOf(float[] positions)
+    {
+        if (positions.Length < 3) return null;
+        double x0 = double.PositiveInfinity, y0 = double.PositiveInfinity, z0 = double.PositiveInfinity;
+        double x1 = double.NegativeInfinity, y1 = double.NegativeInfinity, z1 = double.NegativeInfinity;
+        for (var i = 0; i + 2 < positions.Length; i += 3)
+        {
+            var x = positions[i];
+            var y = positions[i + 1];
+            var z = positions[i + 2];
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+        }
+        if (!double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(z0) ||
+            !double.IsFinite(x1) || !double.IsFinite(y1) || !double.IsFinite(z1)) return null;
+        return new Box { X0 = x0, Y0 = y0, Z0 = z0, X1 = x1, Y1 = y1, Z1 = z1 };
+    }
+
+    /// <summary>
+    /// Bounding sphere of what some sources draw ('model', 'preview', or an overlay as
+    /// `lines:key`, `points:key`, `tris:key`, `solid:key`), or null when they draw nothing.
+    /// </summary>
+    public SceneBoundingSphere? BoundsOf(IEnumerable<string> keys)
+    {
+        double x0 = double.PositiveInfinity, y0 = double.PositiveInfinity, z0 = double.PositiveInfinity;
+        double x1 = double.NegativeInfinity, y1 = double.NegativeInfinity, z1 = double.NegativeInfinity;
+        foreach (var key in keys)
+        {
+            if (!_boxes.TryGetValue(key, out var b) || b is not Box bb) continue;
+            if (bb.X0 < x0) x0 = bb.X0;
+            if (bb.Y0 < y0) y0 = bb.Y0;
+            if (bb.Z0 < z0) z0 = bb.Z0;
+            if (bb.X1 > x1) x1 = bb.X1;
+            if (bb.Y1 > y1) y1 = bb.Y1;
+            if (bb.Z1 > z1) z1 = bb.Z1;
+        }
+        if (!(x0 <= x1)) return null;
+        var cx = (x0 + x1) / 2;
+        var cy = (y0 + y1) / 2;
+        var cz = (z0 + z1) / 2;
+        var r = Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)) / 2;
+        return new SceneBoundingSphere(new Vec3(cx, cy, cz), r);
+    }
+
+    public void SetModel(MeshData? m, int faceCount, int edgeCount)
+    {
+        _modelMesh = m != null && m.Indices.Length > 0 ? m : null;
+        SetBox("model", _modelMesh?.Positions);
+        _faceStateData = new byte[Math.Max(0, faceCount)];
+        _edgeStateData = new byte[Math.Max(0, edgeCount)];
+        _faceColorData = new byte[Math.Max(0, faceCount) * 4];
+        RequestRender();
+    }
+
+    public void SetPreview(MeshData? m, string kind = "tool", bool isCut = false)
+    {
+        _previewMesh = m != null && m.Indices.Length > 0 ? m : null;
+        SetBox("preview", _previewMesh?.Positions);
+        _previewKind = kind;
+        PreviewCut = isCut;
+        RequestRender();
+    }
+
+    public void SetStates(byte[] face, byte[] edge)
+    {
+        _faceStateData = face;
+        _edgeStateData = edge;
+        RequestRender();
+    }
+
+    public void SetFaceColors(byte[] rgba)
+    {
+        _faceColorData = rgba;
+        RequestRender();
+    }
+
+    public void SetLines(string key, LineBatch? batch)
+    {
+        SetBox($"lines:{key}", batch?.Positions);
+        if (batch == null || batch.Positions.Length == 0) _lines.Remove(key);
+        else _lines[key] = batch;
+        RequestRender();
+    }
+
+    public void SetPoints(string key, PointBatch? batch)
+    {
+        SetBox($"points:{key}", batch?.Positions);
+        if (batch == null || batch.Positions.Length == 0) _points.Remove(key);
+        else _points[key] = batch;
+        RequestRender();
+    }
+
+    public void SetTris(string key, TriBatch? batch)
+    {
+        SetBox($"tris:{key}", batch?.Positions);
+        if (batch == null || batch.Positions.Length == 0) _tris.Remove(key);
+        else _tris[key] = batch;
+        RequestRender();
+    }
+
+    /// <summary>Shows (or with null removes) an opaque shaded mesh, drawn with the model.</summary>
+    public void SetSolid(string key, SolidBatch? batch)
+    {
+        SetBox($"solid:{key}", batch?.Positions);
+        if (batch == null || batch.Indices.Length == 0) _solids.Remove(key);
+        else _solids[key] = batch;
+        RequestRender();
+    }
+
+    // ---- frame ----
+
+    public void Resize(double cssW, double cssH, double dpr)
+    {
+        // A hidden view (a minimised window) measures 0 × 0: it keeps its last size,
+        // or a zoom to fit meanwhile would put the camera infinitely far away.
+        if (!(cssW >= 1 && cssH >= 1)) return;
+        Dpr = Math.Min(dpr, 2);
+        var w = Math.Max(1, (int)Math.Round(cssW * Dpr));
+        var h = Math.Max(1, (int)Math.Round(cssH * Dpr));
+        var changed = _width != w || _height != h || _pixels.Length != w * h;
+        if (changed)
+        {
+            _width = w;
+            _height = h;
+            _pixels = new uint[w * h];
+            _depth = new float[w * h];
+            _stencil = new byte[w * h];
+        }
+        Camera.Width = cssW;
+        Camera.Height = cssH;
+        if (!changed)
+        {
+            RequestRender();
+            return;
+        }
+        // Resizing clears the view: draw now so it does not flash on every frame of a splitter drag.
+        _framePending = false;
+        Dirty = true;
+        Frame(Now());
+    }
+
+    public void RequestRender()
+    {
+        Dirty = true;
+        if (_framePending) return;
+        _framePending = true;
+        RenderRequested();
+    }
+
+    /// <summary>Advances animations and redraws when the view is dirty or moving.</summary>
+    public void Frame(double now)
+    {
+        _framePending = false;
+        var animating = Camera.Tick(now);
+        if (CameraMoved())
+        {
+            OnCamera();
+            Dirty = true;
+        }
+        if (Dirty || animating)
+        {
+            Dirty = false;
+            Draw();
+            OnFrame();
+        }
+        if (animating) RequestRender();
+    }
+
+    private bool CameraMoved()
+    {
+        var c = Camera;
+        var s = _camSig;
+        var v = new[]
+        {
+            c.Target.X, c.Target.Y, c.Target.Z, c.Distance, c.Rot.X, c.Rot.Y, c.Rot.Z, c.Rot.W,
+            c.Ortho ? 1 : 0, c.Width, c.Height, c.Fov,
+        };
+        var changed = false;
+        for (var i = 0; i < v.Length; i++)
+        {
+            if (s[i] != v[i])
+            {
+                s[i] = v[i];
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private double[]? ClipVec()
+    {
+        if (Section == null) return null;
+        var n = Section.Normal;
+        return new[] { n.X, n.Y, n.Z, -Section.Offset };
+    }
+
+    // ---- draw ----
+
+    public void Draw()
+    {
+        if (Lost) return;
+        if (_pixels.Length != _width * _height)
+        {
+            _pixels = new uint[_width * _height];
+            _depth = new float[_width * _height];
+            _stencil = new byte[_width * _height];
+        }
+        var t = MainTarget();
+        var bg = Theme.Background;
+        Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1));
+        Array.Fill(_depth, 1f);
+        Array.Fill(_stencil, (byte)0);
+        ResetGlState();
+
+        var vp = Camera.ViewProj();
+        var view = Camera.View();
+        var clip = ClipVec();
+        var style = DisplayStyle;
+        var showBody = !HasPreviewBody;
+        var body = showBody ? _modelMesh : _previewMesh;
+
+        // Translucent and depth-tested overlays that should sit behind geometry edges.
+        if (body != null)
+        {
+            var flat = style == DisplayStyles.HiddenRemoved || style == DisplayStyles.HiddenVisible;
+            if (style != DisplayStyles.Wireframe)
+            {
+                EnablePolyOffset(1, 2e-5);
+                DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, ModelColor ?? Theme.Model);
+                DisablePolyOffset();
+                // Line styles fill the cut face like the faces, in the background colour.
+                if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? Theme.Background : Theme.Cap);
+            }
+            else if (showBody && FaceStateAny())
+            {
+                // Wireframe draws no faces: tint just the selected and hovered ones.
+                _depthTest = false;
+                _blend = true;
+                DrawMesh(t, body, vp, view, clip, 2, 1, true, Theme.Model);
+                _blend = false;
+                _depthTest = true;
+            }
+            if (style != DisplayStyles.Shaded || !showBody)
+            {
+                if (style == DisplayStyles.HiddenVisible && body.EdgePositions.Length >= 6)
+                {
+                    _depthFunc = DepthGreater;
+                    _depthMask = false;
+                    DrawSegs(t, body.EdgePositions, null, null, new[] { Theme.HiddenEdge[0], Theme.HiddenEdge[1], Theme.HiddenEdge[2], 1.0 },
+                        1, clip, false, false, true, 0, 4, false);
+                    _depthMask = true;
+                    _depthFunc = DepthLequal;
+                }
+                var wire = style == DisplayStyles.Wireframe;
+                var ec = flat || wire ? Theme.Wire : Theme.Edge;
+                if (wire) _depthTest = false;
+                if (body.EdgePositions.Length >= 6)
+                {
+                    DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
+                        1.25, clip, showBody, false, true, 2e-5, 0, false);
+                }
+                // Where the section plane cuts the body, like an edge (line styles show no cap colour).
+                var cut = SectionOutline(showBody ? _modelMesh : _previewMesh);
+                if (cut != null)
+                {
+                    DrawSegs(t, cut, null, null, new[] { ec[0], ec[1], ec[2], 1.0 },
+                        1.25, null, false, false, true, 2e-5, 0, false);
+                }
+                if (wire) _depthTest = true;
+            }
+            else if (body.EdgePositions.Length >= 6 && EdgeStateAny())
+            {
+                // Shaded mode still shows hovered/selected edges.
+                DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
+                    1.25, clip, true, true, true, 2e-5, 0, true);
+            }
+            if (!showBody && _modelMesh != null)
+            {
+                DrawModelStates(t, _modelMesh, vp, view, clip, style == DisplayStyles.Wireframe);
+            }
+        }
+
+        if (_solids.Count > 0)
+        {
+            EnablePolyOffset(1, 2e-5);
+            foreach (var solid in _solids.Values) DrawSolid(t, solid, vp, view, clip);
+            DisablePolyOffset();
+        }
+
+        foreach (var b in Ordered(_lines, "test")) DrawLineBatch(t, b, vp, clip);
+        foreach (var b in Ordered(_points, "test")) DrawPointBatch(t, b, vp, clip);
+
+        // Translucent geometry: tool preview and plane fills, without depth writes.
+        _blend = true;
+        _depthMask = false;
+        if (_previewMesh != null && _previewKind == "tool")
+        {
+            var c = PreviewCut ? Theme.PreviewCut : Theme.Preview;
+            DrawMesh(t, _previewMesh, vp, view, null, 0, 0.5, false, Theme.Model);
+            if (_previewMesh.EdgePositions.Length >= 6)
+            {
+                DrawSegs(t, _previewMesh.EdgePositions, null, null, new[] { c[0] * 0.6, c[1] * 0.6, c[2] * 0.6, 0.9 },
+                    1, null, false, false, true, 2e-5, 0, false);
+            }
+        }
+        foreach (var b in Ordered(_tris, "test")) DrawTriBatch(t, b, vp);
+        _depthTest = false;
+        foreach (var b in Ordered(_tris, "always")) DrawTriBatch(t, b, vp);
+        _depthMask = true;
+        foreach (var b in Ordered(_lines, "always")) DrawLineBatch(t, b, vp, null);
+        foreach (var b in Ordered(_points, "always")) DrawPointBatch(t, b, vp, null);
+        _blend = false;
+        _depthTest = true;
+    }
+
+    private bool FaceStateAny()
+    {
+        foreach (var s in _faceStateData) if ((s & 3) != 0) return true;
+        return false;
+    }
+
+    private bool EdgeStateAny()
+    {
+        foreach (var s in _edgeStateData) if ((s & 3) != 0) return true;
+        return false;
+    }
+
+    private IEnumerable<T> Ordered<T>(Dictionary<string, T> map, string depth) where T : class
+    {
+        double OrderOf(T b) => b switch
+        {
+            LineBatch l => l.Order ?? 0,
+            PointBatch p => p.Order ?? 0,
+            TriBatch tb => tb.Order ?? 0,
+            _ => 0,
+        };
+        string DepthOf(T b) => b switch
+        {
+            LineBatch l => l.Depth,
+            PointBatch p => p.Depth,
+            TriBatch tb => tb.Depth,
+            _ => "test",
+        };
+        return map.Values.Where(b => DepthOf(b) == depth).OrderBy(OrderOf).ThenBy(b => 0).ToArray();
+    }
+
+    /// <summary>
+    /// A feature's result previewed in place of the model (fillet, shell...) has
+    /// other faces and edges than the model, which is what the selection and
+    /// hover refer to and what is picked: draw the model's selected and hovered
+    /// faces and edges over the preview, or picks there show nothing.
+    /// </summary>
+    private void DrawModelStates(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wire)
+    {
+        var faces = FaceStateAny();
+        var edges = m.EdgePositions.Length >= 6 && EdgeStateAny();
+        if (!faces && !edges) return;
+        if (wire) _depthTest = false;
+        if (faces)
+        {
+            _blend = true;
+            _depthMask = false;
+            DrawMesh(t, m, vp, view, clip, 2, 1, true, Theme.Model);
+            _depthMask = true;
+            _blend = false;
+        }
+        if (edges)
+        {
+            DrawSegs(t, m.EdgePositions, m.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
+                1.25, clip, true, true, true, 2e-5, 0, true);
+        }
+        if (wire) _depthTest = true;
+    }
+
+    private SectionCut? _cut;
+
+    private sealed class SectionCut
+    {
+        public MeshData Mesh = null!;
+        public string Key = "";
+        public float[]? Positions;
+    }
+
+    /// <summary>Segments where the section plane cuts a mesh, cached until the plane or mesh changes.</summary>
+    private float[]? SectionOutline(MeshData? m)
+    {
+        var sec = Section;
+        var key = sec != null ? $"{sec.Normal.X},{sec.Normal.Y},{sec.Normal.Z},{sec.Offset}" : "";
+        if (_cut != null && ReferenceEquals(_cut.Mesh, m) && _cut.Key == key) return _cut.Positions;
+        _cut = null;
+        if (m == null || sec == null) return null;
+        var P = m.Positions;
+        var I = m.Indices;
+        double nx = sec.Normal.X, ny = sec.Normal.Y, nz = sec.Normal.Z;
+        var d = new float[P.Length / 3];
+        for (var i = 0; i < d.Length; i++)
+            d[i] = (float)(P[i * 3] * nx + P[i * 3 + 1] * ny + P[i * 3 + 2] * nz - sec.Offset);
+        var output = new List<float>();
+        for (var t = 0; t + 2 < I.Length; t += 3)
+        {
+            var found = 0;
+            for (var e = 0; e < 3; e++)
+            {
+                var u = I[t + e];
+                var v = I[t + (e + 1) % 3];
+                if ((d[u] > 0) == (d[v] > 0)) continue;
+                var k = d[u] / (d[u] - d[v]);
+                for (var j = 0; j < 3; j++) output.Add(P[u * 3 + j] + k * (P[v * 3 + j] - P[u * 3 + j]));
+                found++;
+            }
+            if (found == 1) output.RemoveRange(output.Count - 3, 3);
+        }
+        var positions = output.Count > 0 ? output.ToArray() : null;
+        _cut = new SectionCut { Mesh = m, Key = key, Positions = positions };
+        return positions;
+    }
+
+    // ---- section caps ----
+
+    private void DrawCap(Target t, MeshData m, string box, Mat4 vp, double[] clip, double[] color)
+    {
+        var bounds = BoundsOf(new[] { box });
+        if (bounds == null) return;
+        // Parity of the remaining surfaces behind each pixel's point on the plane: odd inside.
+        ParityPass(t, m, vp, clip);
+        // A square on the plane, around the mesh, drawn where the parity is odd.
+        var n = new Vec3(clip[0], clip[1], clip[2]);
+        var c = bounds.Center;
+        var center = Vec.Sub(c, Vec.Scale(n, Vec.Dot(n, c) + clip[3]));
+        var r = bounds.Radius * 1.5 + 1;
+        var a = Vec.Perpendicular(n);
+        var U = Vec.Scale(a, r);
+        var V = Vec.Scale(Vec.Cross(n, a), r);
+        var corners = new[]
+        {
+            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, -1)))),
+            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, -1)))),
+            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, 1)))),
+            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, 1)))),
+        };
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front) =>
+            StorePixel(t, x, y, color[0], color[1], color[2], 1.0);
+
+        _stencilTest = true;
+        _stencilRef = 1;
+        _stencilMask = 1;
+        EnablePolyOffset(1, 2e-5);
+        RasterTri(t, corners[0], corners[1], corners[2], Frag);
+        RasterTri(t, corners[1], corners[3], corners[2], Frag);
+        DisablePolyOffset();
+        _stencilTest = false;
+    }
+
+    private void ParityPass(Target t, MeshData m, Mat4 vp, double[] clip)
+    {
+        var P = m.Positions;
+        var I = m.Indices;
+        var ox = t.Ox;
+        var oy = t.Oy;
+        for (var i = 0; i + 2 < I.Length; i += 3)
+        {
+            var c0 = Mul(vp, P, I[i]);
+            var c1 = Mul(vp, P, I[i + 1]);
+            var c2 = Mul(vp, P, I[i + 2]);
+            if (c0.W <= 1e-9 || c1.W <= 1e-9 || c2.W <= 1e-9) continue;
+            var a = ToScreen(c0);
+            var b = ToScreen(c1);
+            var c = ToScreen(c2);
+            var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+            if (Math.Abs(area) < 1e-12) continue;
+            var x0 = Math.Max(0, (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) - 0.5) - ox);
+            var x1 = Math.Min(t.W - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) + 0.5) - ox);
+            var y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5) - oy);
+            var y1 = Math.Min(t.H - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) + 0.5) - oy);
+            var w0 = World(P, I[i]);
+            var w1 = World(P, I[i + 1]);
+            var w2 = World(P, I[i + 2]);
+            var iw0 = 1 / c0.W;
+            var iw1 = 1 / c1.W;
+            var iw2 = 1 / c2.W;
+            for (var y = y0; y <= y1; y++)
+            {
+                double py = y + oy + 0.5;
+                for (var x = x0; x <= x1; x++)
+                {
+                    double px = x + ox + 0.5;
+                    var l0 = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                    var l1 = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                    var l2 = 1 - l0 - l1;
+                    if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+                    var q0 = l0 * iw0;
+                    var q1 = l1 * iw1;
+                    var q2 = l2 * iw2;
+                    var sum = q0 + q1 + q2;
+                    if (sum == 0) sum = 1;
+                    q0 /= sum;
+                    q1 /= sum;
+                    q2 /= sum;
+                    var wx = q0 * w0.X + q1 * w1.X + q2 * w2.X;
+                    var wy = q0 * w0.Y + q1 * w1.Y + q2 * w2.Y;
+                    var wz = q0 * w0.Z + q1 * w1.Z + q2 * w2.Z;
+                    if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) continue;
+                    var idx = y * t.W + x;
+                    _stencil[idx] ^= 1;
+                }
+            }
+        }
+    }
+
+    // ---- shaders ----
+
+    private static readonly double[] L1 = Norm3(0.35, 0.55, 1.0);
+    private static readonly double[] L2 = Norm3(-0.6, -0.25, 0.55);
+
+    private static double[] Norm3(double x, double y, double z)
+    {
+        var l = Math.Sqrt(x * x + y * y + z * z);
+        return new[] { x / l, y / l, z / l };
+    }
+
+    /// <summary>flat: 0 shaded, 1 background fill (line styles), 2 only selected/hovered faces, translucent (wireframe).</summary>
+    private void DrawMesh(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, int flat, double alpha, bool useState, double[] color)
+    {
+        var bg = Theme.Background;
+        var sel = Theme.Selection;
+        var hover = Theme.Hover;
+        var faceState = _faceStateData;
+        var faceColor = _faceColorData;
+        var ortho = Camera.Ortho;
+        var P = m.Positions;
+        var N = m.Normals;
+        var F = m.VertexFace;
+        var I = m.Indices;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            double br = color[0], bgc = color[1], bb = color[2];
+            var st = 0;
+            if (useState)
+            {
+                var fi = _flatIdx;
+                if (fi * 4 + 3 < faceColor.Length && faceColor[fi * 4 + 3] > 0)
+                {
+                    br = faceColor[fi * 4] / 255.0;
+                    bgc = faceColor[fi * 4 + 1] / 255.0;
+                    bb = faceColor[fi * 4 + 2] / 255.0;
+                }
+                st = fi < faceState.Length ? faceState[fi] : 0;
+                if ((st & STATE_HIDDEN) != 0) return false;
+            }
+            if (flat != 0)
+            {
+                // Line styles: faces hide what is behind them in the background colour
+                // (1) or are not drawn at all (2, wireframe); a selected or hovered face
+                // still gets a light tint of the shaded style's colour.
+                if (flat == 2 && (st & 3) == 0) return false;
+                double tr = 0, tg = 0, tb = 0, k;
+                if ((st & STATE_SELECTED) != 0) { tr = sel[0]; tg = sel[1]; tb = sel[2]; k = 0.3; }
+                else if ((st & STATE_HOVER) != 0) { tr = hover[0]; tg = hover[1]; tb = hover[2]; k = 0.18; }
+                else k = 0;
+                if (flat == 2) return StorePixel(t, x, y, tr, tg, tb, k);
+                return StorePixel(t, x, y, bg[0] + (tr - bg[0]) * k, bg[1] + (tg - bg[1]) * k, bg[2] + (tb - bg[2]) * k, 1.0);
+            }
+            // Shaded
+            var nx = p0 * _cV0.X + p1 * _cV1.X + p2 * _cV2.X;
+            var ny = p0 * _cV0.Y + p1 * _cV1.Y + p2 * _cV2.Y;
+            var nz = p0 * _cV0.Z + p1 * _cV1.Z + p2 * _cV2.Z;
+            var nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 0) { nx /= nl; ny /= nl; nz /= nl; }
+            if (!front) { nx = -nx; ny = -ny; nz = -nz; }
+            double vx, vy, vz;
+            if (ortho) { vx = 0; vy = 0; vz = 1; }
+            else
+            {
+                var pvx = -(p0 * _bV0.X + p1 * _bV1.X + p2 * _bV2.X);
+                var pvy = -(p0 * _bV0.Y + p1 * _bV1.Y + p2 * _bV2.Y);
+                var pvz = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
+                var vl = Math.Sqrt(pvx * pvx + pvy * pvy + pvz * pvz);
+                if (vl > 0) { vx = pvx / vl; vy = pvy / vl; vz = pvz / vl; }
+                else { vx = 0; vy = 0; vz = 0; }
+            }
+            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
+            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
+            var ndv = Math.Max(nx * vx + ny * vy + nz * vz, 0);
+            var rim = Math.Pow(1 - ndv, 3);
+            var hx = L1[0] + vx; var hy = L1[1] + vy; var hz = L1[2] + vz;
+            var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
+            if (hl > 0) { hx /= hl; hy /= hl; hz /= hl; }
+            var sp = Math.Pow(Math.Max(nx * hx + ny * hy + nz * hz, 0), 60);
+            var hemi = 0.5 + 0.5 * ny;
+            var shade = 0.36 + 0.16 * hemi + 0.48 * d1 + 0.12 * d2;
+            var cr = br * shade + 0.2 * sp + br * rim * 0.06;
+            var cg = bgc * shade + 0.2 * sp + bgc * rim * 0.06;
+            var cb = bb * shade + 0.2 * sp + bb * rim * 0.06;
+            if ((st & STATE_SELECTED) != 0)
+            {
+                cr += (sel[0] - cr) * 0.62; cg += (sel[1] - cg) * 0.62; cb += (sel[2] - cb) * 0.62;
+            }
+            else if ((st & STATE_HOVER) != 0)
+            {
+                cr += (hover[0] - cr) * 0.45; cg += (hover[1] - cg) * 0.45; cb += (hover[2] - cb) * 0.45;
+            }
+            return StorePixel(t, x, y, cr, cg, cb, alpha);
+        }
+
+        for (var i = 0; i + 2 < I.Length; i += 3)
+        {
+            uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+            var w0 = World(P, i0);
+            var w1 = World(P, i1);
+            var w2 = World(P, i2);
+            var c0 = Mul(vp, w0);
+            var c1 = Mul(vp, w1);
+            var c2 = Mul(vp, w2);
+            _aV0 = w0; _aV1 = w1; _aV2 = w2;
+            _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
+            _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
+            _flatIdx = (int)(F[i0] + 0.5);
+            RasterTri(t, c0, c1, c2, Frag);
+        }
+    }
+
+    private void DrawSolid(Target t, SolidBatch solid, Mat4 vp, Mat4 view, double[]? clip)
+    {
+        var ortho = Camera.Ortho;
+        var P = solid.Positions;
+        var N = solid.Normals;
+        var C = solid.Colors;
+        var I = solid.Indices;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            var nx = p0 * _cV0.X + p1 * _cV1.X + p2 * _cV2.X;
+            var ny = p0 * _cV0.Y + p1 * _cV1.Y + p2 * _cV2.Y;
+            var nz = p0 * _cV0.Z + p1 * _cV1.Z + p2 * _cV2.Z;
+            var nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 0) { nx /= nl; ny /= nl; nz /= nl; }
+            if (!front) { nx = -nx; ny = -ny; nz = -nz; }
+            double vx, vy, vz;
+            if (ortho) { vx = 0; vy = 0; vz = 1; }
+            else
+            {
+                var pvx = -(p0 * _bV0.X + p1 * _bV1.X + p2 * _bV2.X);
+                var pvy = -(p0 * _bV0.Y + p1 * _bV1.Y + p2 * _bV2.Y);
+                var pvz = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
+                var vl = Math.Sqrt(pvx * pvx + pvy * pvy + pvz * pvz);
+                if (vl > 0) { vx = pvx / vl; vy = pvy / vl; vz = pvz / vl; }
+                else { vx = 0; vy = 0; vz = 0; }
+            }
+            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
+            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
+            var hx = L1[0] + vx; var hy = L1[1] + vy; var hz = L1[2] + vz;
+            var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
+            if (hl > 0) { hx /= hl; hy /= hl; hz /= hl; }
+            var sp = Math.Pow(Math.Max(nx * hx + ny * hy + nz * hz, 0), 40);
+            var hemi = 0.5 + 0.5 * ny;
+            var shade = 0.34 + 0.16 * hemi + 0.5 * d1 + 0.12 * d2;
+            var br = (p0 * _k0.R + p1 * _k1.R + p2 * _k2.R) * shade + 0.16 * sp;
+            var bgc = (p0 * _k0.G + p1 * _k1.G + p2 * _k2.G) * shade + 0.16 * sp;
+            var bb = (p0 * _k0.B + p1 * _k1.B + p2 * _k2.B) * shade + 0.16 * sp;
+            return StorePixel(t, x, y, br, bgc, bb, 1.0);
+        }
+
+        for (var i = 0; i + 2 < I.Length; i += 3)
+        {
+            uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+            var w0 = World(P, i0);
+            var w1 = World(P, i1);
+            var w2 = World(P, i2);
+            var c0 = Mul(vp, w0);
+            var c1 = Mul(vp, w1);
+            var c2 = Mul(vp, w2);
+            _aV0 = w0; _aV1 = w1; _aV2 = w2;
+            _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
+            _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
+            _k0 = Col(C, i0); _k1 = Col(C, i1); _k2 = Col(C, i2);
+            RasterTri(t, c0, c1, c2, Frag);
+        }
+    }
+
+    private struct Col4
+    {
+        public double R, G, B, A;
+    }
+
+    private static Col4 Col(byte[] colors, uint i)
+    {
+        var o = (int)i * 4;
+        if (o + 3 >= colors.Length) return new Col4 { A = 1 };
+        return new Col4 { R = colors[o] / 255.0, G = colors[o + 1] / 255.0, B = colors[o + 2] / 255.0, A = colors[o + 3] / 255.0 };
+    }
+
+    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double dash, bool onlyStates)
+    {
+        var edgeState = _edgeStateData;
+        var sel = Theme.Selection;
+        var hover = Theme.Hover;
+        var wDev = width * Dpr;
+        var dashDev = dash * Dpr;
+        var halfW = _width / 2.0;
+        var halfH = _height / 2.0;
+        var vp = Camera.ViewProj();
+        var count = positions.Length / 6;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            var dist = p0 * _s0 + p1 * _s1 + p2 * _s2;
+            if (dashDev > 0 && dist % (dashDev * 2) > dashDev) return false;
+            double r, g, b, a;
+            if (fromColor)
+            {
+                if (useColor && colors != null && _segIndex * 4 + 3 < colors.Length)
+                {
+                    var o = _segIndex * 4;
+                    r = colors[o] / 255.0; g = colors[o + 1] / 255.0; b = colors[o + 2] / 255.0; a = colors[o + 3] / 255.0;
+                }
+                else { r = color[0]; g = color[1]; b = color[2]; a = color[3]; }
+            }
+            else { r = color[0]; g = color[1]; b = color[2]; a = color[3]; }
+            if (useState)
+            {
+                var st = _segId >= 0 && _segId < edgeState.Length ? edgeState[_segId] : (byte)0;
+                if ((st & STATE_HIDDEN) != 0) return false;
+                if ((st & STATE_SELECTED) != 0) { r = sel[0]; g = sel[1]; b = sel[2]; a = 1; }
+                else if ((st & STATE_HOVER) != 0) { r = hover[0]; g = hover[1]; b = hover[2]; a = 1; }
+            }
+            return StorePixel(t, x, y, r, g, b, a);
+        }
+
+        if (onlyStates) _blend = true;
+        for (var i = 0; i < count; i++)
+        {
+            var o = i * 6;
+            var A = new Vec3(positions[o], positions[o + 1], positions[o + 2]);
+            var B = new Vec3(positions[o + 3], positions[o + 4], positions[o + 5]);
+            var ca = Mul(vp, A);
+            var cb = Mul(vp, B);
+            if (ca.W <= 1e-9 || cb.W <= 1e-9) continue;
+            var sax = ca.X / ca.W * halfW; var say = ca.Y / ca.W * halfH;
+            var sbx = cb.X / cb.W * halfW; var sby = cb.Y / cb.W * halfH;
+            var dx = sbx - sax; var dy = sby - say;
+            var l = Math.Sqrt(dx * dx + dy * dy);
+            double dirx = l > 1e-6 ? dx / l : 1, diry = l > 1e-6 ? dy / l : 0;
+            var nrmx = -diry; var nrmy = dirx;
+            _segId = ids != null && i < ids.Length ? (int)(ids[i] + 0.5) : 0;
+            _segIndex = i;
+            // Quad corners: (x along the segment 0..1, y across -1..1).
+            Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
+            for (var k = 0; k < 4; k++)
+            {
+                double xAlong = k >= 2 ? 1 : 0;
+                double side = (k & 1) == 0 ? -1 : 1;
+                var cx = ca.X + (cb.X - ca.X) * xAlong;
+                var cy = ca.Y + (cb.Y - ca.Y) * xAlong;
+                var cz = ca.Z + (cb.Z - ca.Z) * xAlong;
+                var cw = ca.W + (cb.W - ca.W) * xAlong;
+                var offx = nrmx * side * wDev * 0.5 + dirx * (xAlong * 2 - 1) * wDev * 0.5;
+                var offy = nrmy * side * wDev * 0.5 + diry * (xAlong * 2 - 1) * wDev * 0.5;
+                cx += offx / halfW * cw;
+                cy += offy / halfH * cw;
+                cz -= bias * cw;
+                quads[k] = (cx, cy, cz, cw, Vec.Lerp(A, B, xAlong), xAlong * l);
+            }
+            // Triangle strip (0,1,2),(2,1,3): (0,-1),(1,-1),(0,1),(1,1).
+            SegmentTri(t, quads[0], quads[1], quads[2], Frag);
+            SegmentTri(t, quads[2], quads[1], quads[3], Frag);
+        }
+        if (onlyStates) _blend = false;
+    }
+
+    private void SegmentTri(Target t, (double X, double Y, double Z, double W, Vec3 World, double Dist) a,
+        (double X, double Y, double Z, double W, Vec3 World, double Dist) b,
+        (double X, double Y, double Z, double W, Vec3 World, double Dist) c, Fragment frag)
+    {
+        _aV0 = a.World; _aV1 = b.World; _aV2 = c.World;
+        _s0 = a.Dist; _s1 = b.Dist; _s2 = c.Dist;
+        RasterTri(t, new ClipPoint(a.X, a.Y, a.Z, a.W), new ClipPoint(b.X, b.Y, b.Z, b.W), new ClipPoint(c.X, c.Y, c.Z, c.W), frag);
+    }
+
+    private void DrawLineBatch(Target t, LineBatch b, Mat4 vp, double[]? clip)
+    {
+        DrawSegs(t, b.Positions, b.Ids, b.Colors, new[] { 0.0, 0.0, 0.0, 1.0 }, b.Width,
+            b.Clip == false ? null : clip, false, true, true, b.Bias ?? 4e-5, b.Dash ?? 0, false);
+    }
+
+    private void DrawPointBatch(Target t, PointBatch b, Mat4 vp, double[]? clip)
+    {
+        DrawPoints(t, b.Positions, b.Colors, b.SizeStyle, vp, clip, 1e-4, 1);
+    }
+
+    private void DrawPoints(Target t, float[] positions, byte[] colors, float[] sizeStyle, Mat4 vp, double[]? clip, double bias, int mode)
+    {
+        var halfW = _width / 2.0;
+        var halfH = _height / 2.0;
+        var count = positions.Length / 3;
+        var ortho = Camera.Ortho;
+        var view = Camera.View();
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (mode == 2)
+            {
+                // Pick point: id is the instance index.
+                WritePick(t, x, y, (3u << 28) | (uint)_ptIndex, -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]));
+                return true;
+            }
+            var u = p0 * _cV0.X + p1 * _cV1.X + p2 * _cV2.X;
+            var v = p0 * _cV0.Y + p1 * _cV1.Y + p2 * _cV2.Y;
+            var r = Math.Sqrt(u * u + v * v);
+            if (_ptStyle == 1 && r > 1) return false;
+            if (_ptStyle == 2 && (r > 1 || r < 0.55)) return false;
+            return StorePixel(t, x, y, _k0.R, _k0.G, _k0.B, _k0.A);
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var p = new Vec3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+            var cp = Mul(vp, p);
+            if (cp.W <= 1e-9) continue;
+            var size = mode == 2 ? 11 * Dpr : sizeStyle[i * 2] * Dpr;
+            _ptIndex = i;
+            _ptStyle = mode == 2 ? 0 : (int)(sizeStyle[i * 2 + 1] + 0.5);
+            if (mode != 2)
+            {
+                var o = i * 4;
+                _k0 = o + 3 < colors.Length
+                    ? new Col4 { R = colors[o] / 255.0, G = colors[o + 1] / 255.0, B = colors[o + 2] / 255.0, A = colors[o + 3] / 255.0 }
+                    : new Col4 { A = 1 };
+            }
+            Span<ClipPoint> corners = stackalloc ClipPoint[4];
+            Span<Vec3> uvs = stackalloc Vec3[4];
+            for (var k = 0; k < 4; k++)
+            {
+                double ux = (k & 1) == 0 ? -1 : 1;
+                double uy = k < 2 ? -1 : 1;
+                corners[k] = new ClipPoint(
+                    cp.X + ux * size * 0.5 / halfW * cp.W,
+                    cp.Y + uy * size * 0.5 / halfH * cp.W,
+                    cp.Z - bias * cp.W,
+                    cp.W);
+                uvs[k] = new Vec3(ux, uy, 0);
+            }
+            PointTri(t, corners[0], corners[1], corners[2], uvs[0], uvs[1], uvs[2], p, Frag);
+            PointTri(t, corners[2], corners[1], corners[3], uvs[2], uvs[1], uvs[3], p, Frag);
+        }
+    }
+
+    private void PointTri(Target t, ClipPoint a, ClipPoint b, ClipPoint c, Vec3 uvA, Vec3 uvB, Vec3 uvC, Vec3 world, Fragment frag)
+    {
+        _aV0 = world; _aV1 = world; _aV2 = world;
+        _cV0 = uvA; _cV1 = uvB; _cV2 = uvC;
+        RasterTri(t, a, b, c, frag);
+    }
+
+    private void DrawTriBatch(Target t, TriBatch b, Mat4 vp)
+    {
+        var P = b.Positions;
+        var C = b.Colors;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var r = p0 * _k0.R + p1 * _k1.R + p2 * _k2.R;
+            var g = p0 * _k0.G + p1 * _k1.G + p2 * _k2.G;
+            var bb = p0 * _k0.B + p1 * _k1.B + p2 * _k2.B;
+            var a = p0 * _k0.A + p1 * _k1.A + p2 * _k2.A;
+            return StorePixel(t, x, y, r, g, bb, a);
+        }
+
+        for (var i = 0; i + 2 < P.Length / 3; i += 3)
+        {
+            var c0 = Mul(vp, new Vec3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
+            var c1 = Mul(vp, new Vec3(P[(i + 1) * 3], P[(i + 1) * 3 + 1], P[(i + 1) * 3 + 2]));
+            var c2 = Mul(vp, new Vec3(P[(i + 2) * 3], P[(i + 2) * 3 + 1], P[(i + 2) * 3 + 2]));
+            _k0 = Col(C, (uint)i); _k1 = Col(C, (uint)(i + 1)); _k2 = Col(C, (uint)(i + 2));
+            RasterTri(t, c0, c1, c2, Frag);
+        }
+    }
+
+    // ---- rasterizer ----
+
+    private delegate bool Fragment(int x, int y, float z, double p0, double p1, double p2, bool front);
+
+    private sealed class Target
+    {
+        public int W, H, Ox, Oy;
+        public uint[]? Color;
+        public float[] Depth = Array.Empty<float>();
+        public byte[]? Stencil;
+        public uint[]? Ids;
+        public float[]? EyeDepth;
+    }
+
+    private Target MainTarget() => new()
+    {
+        W = _width, H = _height, Ox = 0, Oy = 0, Color = _pixels, Depth = _depth, Stencil = _stencil,
+    };
+
+    private readonly struct ClipPoint
+    {
+        public readonly double X, Y, Z, W;
+        public ClipPoint(double x, double y, double z, double w) { X = x; Y = y; Z = z; W = w; }
+    }
+
+    private readonly record struct ScreenVert(double X, double Y, double Z, double InvW);
+
+    private ScreenVert ToScreen(ClipPoint c)
+    {
+        var iw = c.W != 0 ? 1 / c.W : 0;
+        var x = (c.X * iw * 0.5 + 0.5) * _width;
+        var y = (1 - (c.Y * iw * 0.5 + 0.5)) * _height;
+        var z = c.Z * iw * 0.5 + 0.5;
+        return new ScreenVert(x, y, z, iw);
+    }
+
+    private static ClipPoint Mul(Mat4 m, double x, double y, double z) => new(
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+        m[3] * x + m[7] * y + m[11] * z + m[15]);
+
+    private static ClipPoint Mul(Mat4 m, Vec3 p) => Mul(m, p.X, p.Y, p.Z);
+
+    private static ClipPoint Mul(Mat4 m, float[] positions, uint index)
+    {
+        var o = (int)index * 3;
+        return Mul(m, positions[o], positions[o + 1], positions[o + 2]);
+    }
+
+    private static Vec3 World(float[] positions, uint index)
+    {
+        var o = (int)index * 3;
+        return new Vec3(positions[o], positions[o + 1], positions[o + 2]);
+    }
+
+    private static Vec3 Normal(float[] normals, uint index)
+    {
+        var o = (int)index * 3;
+        if (o + 2 >= normals.Length) return new Vec3(0, 0, 1);
+        return new Vec3(normals[o], normals[o + 1], normals[o + 2]);
+    }
+
+    private static Vec3 MulPoint(Mat4 m, Vec3 p) => new(
+        m[0] * p.X + m[4] * p.Y + m[8] * p.Z + m[12],
+        m[1] * p.X + m[5] * p.Y + m[9] * p.Z + m[13],
+        m[2] * p.X + m[6] * p.Y + m[10] * p.Z + m[14]);
+
+    private static Vec3 MulDir(Mat4 m, Vec3 d) => new(
+        m[0] * d.X + m[4] * d.Y + m[8] * d.Z,
+        m[1] * d.X + m[5] * d.Y + m[9] * d.Z,
+        m[2] * d.X + m[6] * d.Y + m[10] * d.Z);
+
+    // GL state emulation (only the switches the renderer sets).
+    private bool _depthTest = true;
+    private int _depthFunc;
+    private bool _depthMask = true;
+    private bool _blend;
+    private bool _colorMask = true;
+    private bool _stencilTest;
+    private int _stencilRef;
+    private int _stencilMask = 0xff;
+    private bool _markCaps;
+    private double _polyFactor, _polyUnits;
+    private const int DepthLequal = 0, DepthAlways = 1, DepthGreater = 2;
+
+    private void ResetGlState()
+    {
+        _depthTest = true;
+        _depthFunc = DepthLequal;
+        _depthMask = true;
+        _blend = false;
+        _colorMask = true;
+        _stencilTest = false;
+        _markCaps = false;
+        _polyFactor = 0;
+        _polyUnits = 0;
+    }
+
+    private void EnablePolyOffset(double factor, double units)
+    {
+        _polyFactor = factor;
+        _polyUnits = units;
+    }
+
+    private void DisablePolyOffset()
+    {
+        _polyFactor = 0;
+        _polyUnits = 0;
+    }
+
+    // Per-fragment attributes of the triangle being rasterized.
+    private Vec3 _aV0, _aV1, _aV2;
+    private Vec3 _bV0, _bV1, _bV2;
+    private Vec3 _cV0, _cV1, _cV2;
+    private double _s0, _s1, _s2;
+    private Col4 _k0, _k1, _k2;
+    private int _flatIdx;
+    private int _segId, _segIndex;
+    private int _ptIndex, _ptStyle;
+
+    private static bool DepthPass(int func, float z, float refZ) => func switch
+    {
+        DepthAlways => true,
+        DepthGreater => z > refZ,
+        _ => z <= refZ,
+    };
+
+    private static uint Pack(double r, double g, double b, double a)
+    {
+        static uint C(double v) => (uint)Math.Clamp((int)Math.Round(Math.Clamp(v, 0, 1) * 255), 0, 255);
+        return (C(a) << 24) | (C(r) << 16) | (C(g) << 8) | C(b);
+    }
+
+    private bool StorePixel(Target t, int x, int y, double r, double g, double b, double a)
+    {
+        var idx = y * t.W + x;
+        if (t.Color != null && _colorMask)
+        {
+            if (_blend)
+            {
+                var dst = t.Color[idx];
+                var dr = ((dst >> 16) & 255) / 255.0;
+                var dg = ((dst >> 8) & 255) / 255.0;
+                var db = (dst & 255) / 255.0;
+                r = r * a + dr * (1 - a);
+                g = g * a + dg * (1 - a);
+                b = b * a + db * (1 - a);
+            }
+            t.Color[idx] = Pack(r, g, b, 1);
+        }
+        return true;
+    }
+
+    private static void WritePick(Target t, int x, int y, uint id, double eyeDepth)
+    {
+        var idx = y * t.W + x;
+        if (t.Ids != null) t.Ids[idx] = id;
+        if (t.EyeDepth != null) t.EyeDepth[idx] = (float)eyeDepth;
+    }
+
+    private bool _fragZOverrideOn;
+    private float _fragZOverride;
+
+    private void RasterTri(Target t, ClipPoint ca, ClipPoint cb, ClipPoint cc, Fragment frag)
+    {
+        if (ca.W <= 1e-9 || cb.W <= 1e-9 || cc.W <= 1e-9) return;
+        var a = ToScreen(ca);
+        var b = ToScreen(cb);
+        var c = ToScreen(cc);
+        var area = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+        if (Math.Abs(area) < 1e-12) return;
+        var front = area < 0;
+        var ox = t.Ox;
+        var oy = t.Oy;
+        var x0 = Math.Max(0, (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) - 0.5) - ox);
+        var x1 = Math.Min(t.W - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) + 0.5) - ox);
+        var y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5) - oy);
+        var y1 = Math.Min(t.H - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) + 0.5) - oy);
+        if (x0 > x1 || y0 > y1) return;
+        var polyOn = _polyFactor != 0 || _polyUnits != 0;
+        double dzdx = 0, dzdy = 0;
+        if (polyOn)
+        {
+            dzdx = (a.Z * (b.Y - c.Y) + b.Z * (c.Y - a.Y) + c.Z * (a.Y - b.Y)) / area;
+            dzdy = (a.Z * (c.X - b.X) + b.Z * (a.X - c.X) + c.Z * (b.X - a.X)) / area;
+            if (double.IsNaN(dzdx)) dzdx = 0;
+            if (double.IsNaN(dzdy)) dzdy = 0;
+        }
+        var offset = polyOn ? Math.Abs(dzdx) * _polyFactor + Math.Abs(dzdy) * _polyFactor + _polyUnits : 0;
+        var depthTest = _depthTest;
+        var depthFunc = _depthFunc;
+        var depthMask = _depthMask;
+        var stencilTest = _stencilTest;
+        var stencilRef = _stencilRef & _stencilMask;
+        var stencilMask = _stencilMask;
+        var markCaps = _markCaps;
+        var depth = t.Depth;
+        for (var y = y0; y <= y1; y++)
+        {
+            double py = y + oy + 0.5;
+            for (var x = x0; x <= x1; x++)
+            {
+                double px = x + ox + 0.5;
+                var l0 = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
+                var l1 = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
+                var l2 = 1 - l0 - l1;
+                if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+                var z = (float)(l0 * a.Z + l1 * b.Z + l2 * c.Z + offset);
+                var idx = y * t.W + x;
+                if (depthTest && !DepthPass(depthFunc, z, depth[idx])) continue;
+                if (stencilTest && (t.Stencil![idx] & stencilMask) != stencilRef) continue;
+                var q0 = l0 * a.InvW;
+                var q1 = l1 * b.InvW;
+                var q2 = l2 * c.InvW;
+                var sum = q0 + q1 + q2;
+                if (sum == 0) sum = 1;
+                _fragZOverrideOn = false;
+                var wrote = frag(x, y, z, q0 / sum, q1 / sum, q2 / sum, front);
+                if (!wrote) continue;
+                if (markCaps && t.Stencil != null) t.Stencil[idx] = front ? (byte)0 : (byte)1;
+                if (depthTest && depthMask) depth[idx] = _fragZOverrideOn ? _fragZOverride : z;
+            }
+        }
+    }
+
+    // ---- capture ----
+
+    /// <summary>Draws a frame now and returns it as JPEG bytes, scaled so its longer side is at most maxSide pixels.</summary>
+    public byte[]? Capture(double maxSide = 1024)
+    {
+        if (Lost) return null;
+        Draw();
+        var scale = Math.Min(1, maxSide / Math.Max(_width, _height));
+        var ow = Math.Max(1, (int)Math.Round(_width * scale));
+        var oh = Math.Max(1, (int)Math.Round(_height * scale));
+        using var full = ToBitmap(_pixels, _width, _height);
+        SKBitmap? scaled = null;
+        try
+        {
+            SKBitmap bmp = full;
+            if (ow != _width || oh != _height)
+            {
+                scaled = new SKBitmap(new SKImageInfo(ow, oh, SKColorType.Bgra8888, SKAlphaType.Opaque));
+                using (var canvas = new SKCanvas(scaled))
+                {
+                    canvas.Clear(SKColors.Black);
+                    using var paint = new SKPaint { IsAntialias = false };
+                    canvas.DrawBitmap(full, new SKRect(0, 0, ow, oh), paint);
+                }
+                bmp = scaled;
+            }
+            using var image = SKImage.FromBitmap(bmp);
+            using var data = image.Encode(SKEncodedImageFormat.Jpeg, 85);
+            return data.ToArray();
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
+    }
+
+    /// <summary>Copies the frame buffer into a BGRA bitmap of the renderer's size (for a host canvas).</summary>
+    public void CopyPixelsTo(SKBitmap bitmap)
+    {
+        var src = MemoryMarshal.AsBytes(_pixels.AsSpan());
+        var dst = bitmap.GetPixelSpan();
+        if (dst.Length < src.Length) throw new InvalidOperationException("bitmap too small");
+        src.CopyTo(dst);
+    }
+
+    private static SKBitmap ToBitmap(uint[] pixels, int w, int h)
+    {
+        var bmp = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        var src = MemoryMarshal.AsBytes(pixels.AsSpan());
+        var dst = bmp.GetPixelSpan();
+        if (dst.Length < src.Length) throw new InvalidOperationException("bitmap too small");
+        src.CopyTo(dst);
+        return bmp;
+    }
+
+    // ---- picking ----
+
+    private sealed class PickRegion
+    {
+        public int X0, Y0, W, H, Px, Py;
+    }
+
+    private Target? RenderPick(double x, double y, PickWant want, double radius)
+    {
+        var m = _modelMesh;
+        if (m == null || Lost) return null;
+        var dpr = Dpr;
+        var r = (int)Math.Ceiling(radius * dpr);
+        var size = r * 2 + 1;
+        var px = (int)Math.Floor(x * dpr);
+        var py = (int)Math.Floor(y * dpr);
+        if (px < 0 || py < 0 || px >= _width || py >= _height) return null;
+        var x0 = Math.Max(0, px - r);
+        var y0 = Math.Max(0, py - r);
+        var w = Math.Min(size, _width - x0);
+        var h = Math.Min(size, _height - y0);
+        if (w <= 0 || h <= 0) return null;
+        var t = new Target
+        {
+            W = w, H = h, Ox = x0, Oy = y0,
+            Depth = new float[w * h],
+            Ids = new uint[w * h],
+            EyeDepth = new float[w * h],
+        };
+        Array.Fill(t.Depth, 1f);
+        var region = new PickRegion { X0 = x0, Y0 = y0, W = w, H = h, Px = px, Py = py };
+        _region = region;
+
+        // State of renderPick: depth LEQUAL, no blending, colour writes on.
+        ResetGlState();
+        var vp = Camera.ViewProj();
+        var view = Camera.View();
+        var clip = ClipVec();
+        var wire = DisplayStyle == DisplayStyles.Wireframe;
+
+        if (!wire || want.Face)
+        {
+            var caps = clip != null && !wire;
+            PickMeshPass(t, m, vp, view, clip, want.Face, caps, wire);
+            if (caps)
+            {
+                PickCapDepth(t, m, vp, view, clip!, want.Face);
+            }
+        }
+        if (want.Edge && m.EdgePositions.Length >= 6)
+        {
+            PickSegs(t, m, vp, view, clip, wire);
+        }
+        if (want.Vertex && m.Vertices.Length >= 9)
+        {
+            PickPoints(t, m, vp, view, clip, wire);
+        }
+        ResetGlState();
+        _markCaps = false;
+        return t;
+    }
+
+    private PickRegion? _region;
+
+    private void PickMeshPass(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wantFace, bool caps, bool wire)
+    {
+        var P = m.Positions;
+        var F = m.VertexFace;
+        var I = m.Indices;
+        var faceState = _faceStateData;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            var fi = _flatIdx;
+            var st = fi < faceState.Length ? faceState[fi] : 0;
+            if ((st & STATE_HIDDEN) != 0) return false;
+            if (wantFace)
+            {
+                var eye = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
+                WritePick(t, x, y, (1u << 28) | (uint)fi, eye);
+            }
+            return true;
+        }
+
+        if (!wire) EnablePolyOffset(1, 2e-5);
+        _markCaps = caps;
+        for (var i = 0; i + 2 < I.Length; i += 3)
+        {
+            uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+            var w0 = World(P, i0);
+            var w1 = World(P, i1);
+            var w2 = World(P, i2);
+            var c0 = Mul(vp, w0);
+            var c1 = Mul(vp, w1);
+            var c2 = Mul(vp, w2);
+            _aV0 = w0; _aV1 = w1; _aV2 = w2;
+            var pv0 = MulPoint(view, w0); var pv1 = MulPoint(view, w1); var pv2 = MulPoint(view, w2);
+            _bV0 = pv0; _bV1 = pv1; _bV2 = pv2;
+            _flatIdx = (int)(F[i0] + 0.5);
+            RasterTri(t, c0, c1, c2, Frag);
+        }
+        _markCaps = false;
+        if (!wire) DisablePolyOffset();
+    }
+
+    private void PickCapDepth(Target t, MeshData m, Mat4 vp, Mat4 view, double[] clip, bool wantFace)
+    {
+        var P = m.Positions;
+        var I = m.Indices;
+        var eye = Camera.Eye;
+        var back = Camera.Back;
+        var ortho = Camera.Ortho;
+        var viewDir = new Vec3(-back.X, -back.Y, -back.Z);
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            if (front) return false;
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            double dx, dy, dz;
+            if (ortho) { dx = viewDir.X; dy = viewDir.Y; dz = viewDir.Z; }
+            else
+            {
+                dx = wx - eye.X; dy = wy - eye.Y; dz = wz - eye.Z;
+                var dl = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (dl > 0) { dx /= dl; dy /= dl; dz /= dl; }
+            }
+            var dn = clip[0] * dx + clip[1] * dy + clip[2] * dz;
+            if (Math.Abs(dn) < 1e-6) return false;
+            var tt = (clip[0] * wx + clip[1] * wy + clip[2] * wz + clip[3]) / dn;
+            var qx = wx - dx * tt;
+            var qy = wy - dy * tt;
+            var qz = wz - dz * tt;
+            var cq = Mul(vp, qx, qy, qz);
+            if (cq.W <= 1e-12) return false;
+            var zw = Math.Clamp(cq.Z / cq.W * 0.5 + 0.5, 0.0, 1.0);
+            var zfrag = Math.Min((double)z, zw);
+            _fragZOverrideOn = true;
+            _fragZOverride = (float)zfrag;
+            if (wantFace)
+            {
+                var surfEye = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
+                var planeEye = -(view[2] * qx + view[6] * qy + view[10] * qz + view[14]);
+                WritePick(t, x, y, 0, Math.Min(surfEye, planeEye));
+            }
+            return true;
+        }
+
+        // capDepth: stencil EQUAL 1, depth ALWAYS, colour masked off.
+        _depthFunc = DepthAlways;
+        _depthMask = true;
+        _stencilTest = true;
+        _stencilRef = 1;
+        _stencilMask = 0xff;
+        var colorMask = _colorMask;
+        _colorMask = false;
+        var depthTest = _depthTest;
+        _depthTest = true;
+        for (var i = 0; i + 2 < I.Length; i += 3)
+        {
+            uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+            var w0 = World(P, i0);
+            var w1 = World(P, i1);
+            var w2 = World(P, i2);
+            var c0 = Mul(vp, w0);
+            var c1 = Mul(vp, w1);
+            var c2 = Mul(vp, w2);
+            _aV0 = w0; _aV1 = w1; _aV2 = w2;
+            _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
+            // The cap pass must not write ids: swap the target's id buffers off.
+            var ids = t.Ids;
+            var eyeD = t.EyeDepth;
+            if (!wantFace) { t.Ids = null; t.EyeDepth = null; }
+            RasterTri(t, c0, c1, c2, Frag);
+            t.Ids = ids;
+            t.EyeDepth = eyeD;
+        }
+        _colorMask = colorMask;
+        _depthTest = depthTest;
+        _depthFunc = DepthLequal;
+        _stencilTest = false;
+    }
+
+    private void PickSegs(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wire)
+    {
+        var edgeState = _edgeStateData;
+        var positions = m.EdgePositions;
+        var edgeIds = m.EdgeIds;
+        var wDev = 7 * Dpr;
+        var bias = 2e-4;
+        var halfW = _width / 2.0;
+        var halfH = _height / 2.0;
+        var count = positions.Length / 6;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            var eye = -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]);
+            WritePick(t, x, y, (2u << 28) | (uint)_segId, eye);
+            return true;
+        }
+
+        if (wire) _depthTest = false;
+        for (var i = 0; i < count; i++)
+        {
+            var o = i * 6;
+            var A = new Vec3(positions[o], positions[o + 1], positions[o + 2]);
+            var B = new Vec3(positions[o + 3], positions[o + 4], positions[o + 5]);
+            var ca = Mul(vp, A);
+            var cb = Mul(vp, B);
+            if (ca.W <= 1e-9 || cb.W <= 1e-9) continue;
+            var sax = ca.X / ca.W * halfW; var say = ca.Y / ca.W * halfH;
+            var sbx = cb.X / cb.W * halfW; var sby = cb.Y / cb.W * halfH;
+            var dx = sbx - sax; var dy = sby - say;
+            var l = Math.Sqrt(dx * dx + dy * dy);
+            double dirx = l > 1e-6 ? dx / l : 1, diry = l > 1e-6 ? dy / l : 0;
+            var nrmx = -diry; var nrmy = dirx;
+            _segId = i * 2 < edgeIds.Length ? (int)(edgeIds[i * 2] + 0.5) : 0;
+            Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
+            for (var k = 0; k < 4; k++)
+            {
+                double xAlong = k >= 2 ? 1 : 0;
+                double side = (k & 1) == 0 ? -1 : 1;
+                var cx = ca.X + (cb.X - ca.X) * xAlong;
+                var cy = ca.Y + (cb.Y - ca.Y) * xAlong;
+                var cz = ca.Z + (cb.Z - ca.Z) * xAlong;
+                var cw = ca.W + (cb.W - ca.W) * xAlong;
+                var offx = nrmx * side * wDev * 0.5 + dirx * (xAlong * 2 - 1) * wDev * 0.5;
+                var offy = nrmy * side * wDev * 0.5 + diry * (xAlong * 2 - 1) * wDev * 0.5;
+                cx += offx / halfW * cw;
+                cy += offy / halfH * cw;
+                cz -= bias * cw;
+                quads[k] = (cx, cy, cz, cw, Vec.Lerp(A, B, xAlong), xAlong * l);
+            }
+            SegmentTri(t, quads[0], quads[1], quads[2], Frag);
+            SegmentTri(t, quads[2], quads[1], quads[3], Frag);
+        }
+        _depthTest = true;
+    }
+
+    private void PickPoints(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wire)
+    {
+        var verts = m.Vertices;
+        var halfW = _width / 2.0;
+        var halfH = _height / 2.0;
+        var count = verts.Length / 3;
+
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+        {
+            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            var eye = -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]);
+            WritePick(t, x, y, (3u << 28) | (uint)_ptIndex, eye);
+            return true;
+        }
+
+        if (wire) _depthTest = false;
+        var size = 11 * Dpr;
+        for (var i = 0; i < count; i++)
+        {
+            var p = new Vec3(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
+            var cp = Mul(vp, p);
+            if (cp.W <= 1e-9) continue;
+            _ptIndex = i;
+            Span<ClipPoint> corners = stackalloc ClipPoint[4];
+            for (var k = 0; k < 4; k++)
+            {
+                double ux = (k & 1) == 0 ? -1 : 1;
+                double uy = k < 2 ? -1 : 1;
+                corners[k] = new ClipPoint(
+                    cp.X + ux * size * 0.5 / halfW * cp.W,
+                    cp.Y + uy * size * 0.5 / halfH * cp.W,
+                    cp.Z - 0.0005 * cp.W,
+                    cp.W);
+            }
+            var zero = new Vec3(0, 0, 0);
+            _aV0 = p; _aV1 = p; _aV2 = p;
+            RasterTri(t, corners[0], corners[1], corners[2], Frag);
+            RasterTri(t, corners[2], corners[1], corners[3], Frag);
+        }
+        _depthTest = true;
+    }
+
+    /// <summary>
+    /// Picks at CSS pixel (x, y). want filters entity kinds; vertices and
+    /// edges win over faces within radius pixels.
+    /// </summary>
+    public PickHit? Pick(double x, double y, PickWant? want = null, double radius = 6) =>
+        PickCore(x, y, want ?? PickWant.All, radius);
+
+    /// <summary>Same as Pick in the browser edition's asynchronous variant (hover pre-selection).</summary>
+    public Task<PickHit?> PickAsync(double x, double y, PickWant? want = null, double radius = 6) =>
+        Task.FromResult(PickCore(x, y, want ?? PickWant.All, radius));
+
+    private PickHit? PickCore(double x, double y, PickWant want, double radius)
+    {
+        var t = RenderPick(x, y, want, radius);
+        if (t == null || _region == null) return null;
+        var r = _region;
+        var ids = t.Ids!;
+        var depths = t.EyeDepth;
+        var w = t.W;
+        var h = t.H;
+        var cx = r.Px - r.X0 - 0; // top-left coordinates match the scan
+        var cy = r.Py - r.Y0;
+        int bestKind = 0, bestIdx = 0;
+        double bestD = 0, bestDepth = 0;
+        var found = false;
+        static int Rank(int k) => k == 3 ? 0 : k == 2 ? 1 : 2;
+        for (var j = 0; j < h; j++)
+        {
+            for (var i = 0; i < w; i++)
+            {
+                var v = ids[j * w + i];
+                if (v == 0) continue;
+                var kind = (int)(v >> 28);
+                var idx = (int)(v & 0x0fffffff);
+                var d = Math.Sqrt((i - cx) * (i - cx) + (j - cy) * (j - cy));
+                if (kind == 1 && d > 0.5) continue;
+                var pr = Rank(kind);
+                if (!found || pr < Rank(bestKind) || (pr == Rank(bestKind) && d < bestD))
+                {
+                    found = true;
+                    bestKind = kind;
+                    bestIdx = idx;
+                    bestD = d;
+                    bestDepth = depths != null ? depths[j * w + i] : 0;
+                }
+            }
+        }
+        if (!found) return null;
+        var cam = Camera;
+        var pickKind = bestKind == 1 ? "face" : bestKind == 2 ? "edge" : "vertex";
+        Vec3? point = null;
+        // Any depth is valid with a depth target: an orthographic view zoomed in
+        // past a face draws it behind the eye, at a negative eye distance.
+        if (depths != null && double.IsFinite(bestDepth))
+        {
+            var (o, dir) = cam.Ray(x, y);
+            if (cam.Ortho)
+            {
+                // Move the ray origin onto the eye plane; depth is measured from it.
+                var eye = cam.Eye;
+                var back = cam.Back;
+                var s2 = (o.X - eye.X) * back.X + (o.Y - eye.Y) * back.Y + (o.Z - eye.Z) * back.Z;
+                point = Vec.Add(Vec.Add(o, Vec.Scale(dir, s2)), Vec.Scale(dir, bestDepth));
+            }
+            else
+            {
+                var dn = -(dir.X * cam.Back.X + dir.Y * cam.Back.Y + dir.Z * cam.Back.Z);
+                point = Vec.Add(cam.Eye, Vec.Scale(dir, bestDepth / Math.Max(1e-9, dn)));
+            }
+        }
+        return new PickHit(pickKind, bestIdx, point);
+    }
+
+    public void Dispose()
+    {
+        _lines.Clear();
+        _points.Clear();
+        _tris.Clear();
+        _solids.Clear();
+        _modelMesh = null;
+        _previewMesh = null;
+        _cut = null;
+    }
+}

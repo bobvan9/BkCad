@@ -11,7 +11,7 @@ using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.App.Panels;
-using BkCad.App.Parametric;
+using BkCad.App.ThreeD;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
@@ -75,8 +75,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private bool _clean;
     private bool _panning;
     private bool _cmdlineDown;
-    private bool _parametricMode;
-    private ParametricWorkspace _parametric = null!;
+    private bool _threeDMode;
+    private ThreeDWorkspace _threeD = null!;
 
     private readonly PropertiesModel _propsModel;
     private readonly LayerModel _layerModel;
@@ -166,8 +166,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Controls.Add(_docBar);
         Controls.Add(_ribbon);
         Controls.Add(_title);
-        _parametric = new ParametricWorkspace(this) { Visible = false };
-        Controls.Add(_parametric);
+        _threeD = new ThreeDWorkspace(this) { Visible = false };
+        Controls.Add(_threeD);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -579,9 +579,9 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     internal void UpdateTitle()
     {
-        if (_parametricMode)
+        if (_threeDMode)
         {
-            _parametric.SyncChrome();
+            _threeD.SyncChrome();
             return;
         }
         var name = _doc?.Name ?? "";
@@ -590,25 +590,25 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
     }
 
-    internal void SetParametricTitle(string name, bool modified)
+    internal void SetThreeDTitle(string name, bool modified)
     {
         _title.SetTitle(name, modified);
-        Text = (modified ? "* " : "") + name + " - Parametric";
-        _title.RefreshParametric();
+        Text = (modified ? "* " : "") + name + " - 3D";
+        _title.RefreshThreeD();
     }
 
-    public bool ParametricMode => _parametricMode;
-    ParametricWorkspace ITitleHost.Parametric => _parametric;
+    public bool ThreeDMode => _threeDMode;
+    ThreeDWorkspace ITitleHost.ThreeD => _threeD;
 
-    public void SetParametricMode(bool parametric)
+    public void SetThreeDMode(bool threeD)
     {
-        if (_parametricMode == parametric) return;
-        _parametricMode = parametric;
+        if (_threeDMode == threeD) return;
+        _threeDMode = threeD;
         ArrangeChrome();
-        if (parametric)
+        if (threeD)
         {
-            _parametric.Activate();
-            _parametric.FocusViewport();
+            _threeD.Activate();
+            _threeD.FocusViewport();
         }
         else
         {
@@ -616,7 +616,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshParametric();
+        _title.RefreshThreeD();
     }
 
     private async Task CloseDocAsync(Doc doc)
@@ -1150,8 +1150,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
-        _parametric?.Invalidate();
-        _title.RefreshParametric();
+        _threeD?.Invalidate();
+        _title.RefreshThreeD();
         _canvas.Invalidate();
     }
 
@@ -1170,8 +1170,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
-        _parametric?.OnAppThemeChanged();
-        _title.RefreshParametric();
+        _threeD?.OnAppThemeChanged();
+        _title.RefreshThreeD();
         _canvas.Invalidate();
     }
 
@@ -1210,7 +1210,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
 
-        if (_parametricMode)
+        if (_threeDMode)
         {
             var titleH = (int)Math.Ceiling(40 * s);
             _title.Visible = true;
@@ -1219,12 +1219,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _status.Visible = false;
             _workspace.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
-            _parametric.Visible = true;
-            _parametric.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            _parametric.BringToFront();
+            _threeD.Visible = true;
+            _threeD.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _threeD.BringToFront();
             return;
         }
-        _parametric.Visible = false;
+        _threeD.Visible = false;
         _status.Visible = true;
         _workspace.Visible = true;
 
@@ -1536,10 +1536,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (_parametricMode)
+        if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
-            if (_parametric.HandleKey(keyData)) return true;
+            if (_threeD.HandleKey(keyData)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
         var key = keyData & Keys.KeyCode;
@@ -1669,7 +1669,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessDialogKey(Keys keyData)
     {
-        if (_parametricMode && _parametric.HandleDialogKey(keyData)) return true;
+        if (_threeDMode && _threeD.HandleDialogKey(keyData)) return true;
         return base.ProcessDialogKey(keyData);
     }
 

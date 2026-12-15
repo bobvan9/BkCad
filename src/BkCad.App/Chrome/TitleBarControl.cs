@@ -4,7 +4,7 @@
 // (AGPL-3.0-only).
 
 using System.Diagnostics;
-using BkCad.App.Parametric;
+using BkCad.App.ThreeD;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -17,9 +17,9 @@ internal interface ITitleHost
     void RunAppCommand(string name);
     void OpenSearch();
     void Toast(string text);
-    bool ParametricMode { get; }
-    void SetParametricMode(bool parametric);
-    ParametricWorkspace Parametric { get; }
+    bool ThreeDMode { get; }
+    void SetThreeDMode(bool threeD);
+    ThreeDWorkspace ThreeD { get; }
 }
 
 internal sealed partial class TitleBarControl : Control
@@ -70,9 +70,9 @@ internal sealed partial class TitleBarControl : Control
         var s = ChromeStyle.BeginScale(e.Graphics, this);
         var theme = ThemeManager.Active;
         var w = Width / s;
-        if (_host.ParametricMode && _host.Parametric.Ready)
+        if (_host.ThreeDMode && _host.ThreeD.Ready)
         {
-            PaintParametric(e.Graphics, w);
+            PaintThreeD(e.Graphics, w);
             return;
         }
         using (var bg = new SolidBrush(theme.BgApp)) e.Graphics.FillRectangle(bg, 0, 0, w, H);
@@ -87,17 +87,13 @@ internal sealed partial class TitleBarControl : Control
         ChromeStyle.Icon(e.Graphics, "chevron-down", new RectangleF(35, 14, 12, 12), theme.FgMuted);
         _regions.Add(new Region { Rect = app, Tag = "app", Tip = new TipSpec("Application menu"), Click = ShowAppMenu });
 
-        var parametric = _host.ParametricMode;
-        var nameMinX = 190f;
-        if (parametric)
-        {
-            // CAD | Parametric mode switch instead of the CAD quick access tools.
-            nameMinX = ModeSwitch(e.Graphics, theme, 54) + 12;
-        }
-        else
+        var threeD = _host.ThreeDMode;
+        var switchRight = ModeSwitch(e.Graphics, theme, 54);
+        var nameMinX = switchRight + 12;
+        if (!threeD)
         {
             // Quick access tools.
-            var x = 52f;
+            var x = switchRight + 8;
             x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
             x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
             x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
@@ -105,7 +101,8 @@ internal sealed partial class TitleBarControl : Control
             x = Qat(e.Graphics, theme, x, "UNDO", "undo", "Undo", "Ctrl+Z");
             x = Qat(e.Graphics, theme, x, "REDO", "redo", "Redo", "Ctrl+Y");
             x = QatSep(e.Graphics, theme, x);
-            Qat(e.Graphics, theme, x, "PLOT", "printer", "Plot", "Ctrl+P");
+            x = Qat(e.Graphics, theme, x, "PLOT", "printer", "Plot", "Ctrl+P");
+            nameMinX = x + 8;
         }
 
         // Right side: search, theme, help, GitHub, account.
@@ -154,7 +151,7 @@ internal sealed partial class TitleBarControl : Control
             Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
             Click = ShowThemeMenu,
         });
-        if (!parametric)
+        if (!threeD)
         {
             right -= 6 + 220;
             var search = new RectangleF(right, 6, 220, 28);
@@ -194,9 +191,9 @@ internal sealed partial class TitleBarControl : Control
     private float ModeSwitch(Graphics g, UiTheme theme, float x)
     {
         var font = ChromeStyle.Ui(11, bold: true);
-        var cadW = ChromeStyle.Measure(g, "CAD", font).Width + 18;
-        var parW = ChromeStyle.Measure(g, "Parametric", font).Width + 18;
-        var box = new RectangleF(x, 6, cadW + parW + 4, 28);
+        var twoDW = ChromeStyle.Measure(g, "2D", font).Width + 18;
+        var threeDW = ChromeStyle.Measure(g, "3D", font).Width + 18;
+        var box = new RectangleF(x, 6, twoDW + threeDW + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
         void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
@@ -208,10 +205,10 @@ internal sealed partial class TitleBarControl : Control
             _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
         }
 
-        Seg("CAD", x + 2, cadW, !_host.ParametricMode, "mode:cad", "Switch to CAD",
-            () => _host.SetParametricMode(false));
-        Seg("Parametric", x + 2 + cadW, parW, _host.ParametricMode, "mode:parametric", "Switch to Parametric",
-            () => _host.SetParametricMode(true));
+        Seg("2D", x + 2, twoDW, !_host.ThreeDMode, "mode:2d", "Switch to 2D",
+            () => _host.SetThreeDMode(false));
+        Seg("3D", x + 2 + twoDW, threeDW, _host.ThreeDMode, "mode:3d", "Switch to 3D",
+            () => _host.SetThreeDMode(true));
         return box.Right;
     }
 

@@ -17,8 +17,10 @@ platform-agnostic; the desktop shell is WinForms with SkiaSharp rendering.
 | `src/BkCad.Rendering` | Camera, painter / display items (SkiaSharp-agnostic seam used by tests) |
 | `src/BkCad.Editor` | Editor engine: command registry and the full command set, grips, picking, snaps, selection windows, input stack, previews |
 | `src/BkCad.Io` | File I/O: DXF import/export, native drawing JSON, ACadSharp (DWG) interop hooks |
-| `src/BkCad.App` | WinForms desktop shell (canvas, floating command line, context menu) |
+| `src/BkCad.App` | WinForms desktop shell (2D drafting canvas, command line, context menu; the 3D workspace lives in `src/BkCad.App/ThreeD`) |
+| `src/BkCad.ThreeD` | 3D engine: import-only model builder on OpenCascade via NetOcc, measure, section and mass properties, STEP/IGES/STL export and STEP/IGES/SolidWorks import |
 | `tests/BkCad.Tests` | xUnit suite mirroring the upstream vitest suite |
+| `tests/BkCad.ThreeD.Tests` | xUnit suite for the 3D modeling engine |
 
 ## Build and test
 
@@ -88,21 +90,21 @@ layer as its features land.
   Files dragged in from Explorer open like the Open dialog opens them: only
   `.dwg`/`.dxf`/`.cad` are taken, a file that is already open comes forward,
   and an untouched empty drawing is replaced.
-- Parametric app: the headless parametric kernel (sketch solver, feature
-  builder on OpenCascade via NetOcc, drawing views, CAM toolpaths, FEA) lives
-  in `src/BkCad.Parametric` with its own xUnit suite
-  (`tests/BkCad.Parametric.Tests`). The WinForms parametric workspace
-  (`src/BkCad.App/Parametric`, reached by the title bar's CAD | Parametric
-  switch) currently covers the title bar with menus and command search, the
-  CommandManager ribbon, the design tree (rename, filter, rollback),
-  viewport view toolbar and toasts, the PropertyManager feature panels
-  (Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Hole, linear/circular
-  pattern, Mirror, Plane, Loft, Sweep — live preview, pick list boxes,
-  validation and OK/Cancel both in the pane and at the viewport corner),
-  and the Equations, Material, Properties, Options, Mass properties,
-  Shortcuts and About dialogs. Sheet tabs, the sketch editor,
-  drawing/assembly/CAM/FEA panels and the parametric Chinese UI strings are
-  still to come.
+- 3D modeling app: a selective port of the upstream parametric app. The
+  headless 3D engine (import-only model builder on OpenCascade via NetOcc,
+  measure, section, mass properties, STEP/IGES/STL export and
+  STEP/IGES/SolidWorks import) lives in `src/BkCad.ThreeD` with its own xUnit
+  suite (`tests/BkCad.ThreeD.Tests`). Feature modeling and its kernel, the
+  sketch editor and its solver, the design tree, assemblies, CAM, FEA,
+  drawing views, surfaces, weldments, assistant, share and sheet metal were
+  dropped and are not part of the port. The WinForms 3D workspace
+  (`src/BkCad.App/ThreeD`, reached by the title bar's 2D | 3D switch) covers
+  the title bar with menus and command search, the CommandManager ribbon,
+  viewport view toolbar and toasts, the PropertyManager host, the Measure and
+  Section View tool panels, STEP/IGES/STL export and STEP/IGES/SolidWorks
+  import, and the Material, Properties, Options, Mass properties,
+  Appearance, Shortcuts and About dialogs, all localized in Simplified
+  Chinese. Sheet tabs are still to come.
 
 - Localization: the whole UI is available in Simplified Chinese — ribbon,
   menus, command-line prompts and messages, palettes, dialogs, and the help
