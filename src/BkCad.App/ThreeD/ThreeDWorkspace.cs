@@ -42,8 +42,6 @@ internal sealed partial class ThreeDWorkspace : Control
     private bool _activated;
     private bool _loading;
     private PartLocation? _location;
-    private (string Path, FileVersion Version)? _known;
-    private PartLocation? _savedElsewhere;
     private int _revision;
     private int _documentVersion;
     private CancellationTokenSource? _openRequest;
@@ -57,8 +55,6 @@ internal sealed partial class ThreeDWorkspace : Control
     private string _rebuildText = "";
     private string _rebuildTitle = "";
     private RectangleF _unitsRect, _rebuildRect;
-    private readonly Dictionary<string, int> _untitledCounts = new() { ["Part"] = 1, ["Assembly"] = 0 };
-    private bool _nudged;
 
     public ThreeDWorkspace(MainForm host)
     {
@@ -129,7 +125,7 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         try
         {
-            var text = Files.LocalStorage?.GetItem("threed:settings");
+            var text = Files.LocalStorage?.GetItem("3d:settings") ?? Files.LocalStorage?.GetItem("threed:settings");
             if (!string.IsNullOrEmpty(text))
             {
                 var node = JsonNode.Parse(text);
@@ -147,7 +143,7 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         try
         {
-            Files.StoreLocally("threed:settings", JsonSerializer.Serialize(_settings, CamelJson));
+            Files.StoreLocally("3d:settings", JsonSerializer.Serialize(_settings, CamelJson));
         }
         catch (Exception e)
         {
@@ -333,8 +329,6 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             _documentVersion++;
             _openRequest?.Cancel();
-            _savedElsewhere = null;
-            _known = null;
             ApplyModelColor();
             RefreshAll();
         }
@@ -666,6 +660,12 @@ internal sealed partial class ThreeDWorkspace : Control
         var alt = (keyData & Keys.Alt) != 0;
         var shift = (keyData & Keys.Shift) != 0;
 
+        if (ctrl && !alt && code == Keys.K)
+        {
+            _host.FocusThreeDSearch();
+            return true;
+        }
+
         if (_start.Visible && _start.Focused && _start.HandleKey(keyData)) return true;
 
         if (_pm.TextFocus)
@@ -931,29 +931,6 @@ internal sealed partial class ThreeDWorkspace : Control
         return v == "discard" && docVersion == _documentVersion;
     }
 
-    /// <summary>nextUntitled: Part2, Part3... skipping names already used by open, local and recent parts.</summary>
-    private string NextUntitled(string current, string prefix = "Part")
-    {
-        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { current };
-        foreach (var r in Files.RecentParts()) taken.Add(r.Name);
-        foreach (var localName in Files.LocalPartNames()) taken.Add(localName);
-        var n = _untitledCounts.TryGetValue(prefix, out var c) ? c : (prefix == "Assembly" ? 0 : 1);
-        string name;
-        do
-        {
-            n++;
-            name = prefix + n;
-        } while (taken.Contains(name));
-        _untitledCounts[prefix] = n;
-        return name;
-    }
-
-    private async Task NewPartAsync()
-    {
-        if (!await ConfirmDiscardAsync("start a new part")) return;
-        NewDocument(NextUntitled(_session.DocName));
-    }
-
     private PartDocument? ParsePart(string text)
     {
         try
@@ -974,12 +951,11 @@ internal sealed partial class ThreeDWorkspace : Control
         return _openRequest.Token;
     }
 
-    /// <summary>open: lists the parts (cloud and browser) in the Open dialog and opens the chosen one.</summary>
+    /// <summary>open: lists the saved parts in the Open dialog and opens the chosen one.</summary>
     private async Task OpenAsync()
     {
         var signal = BeginOpen();
-        var cloudError = "";
-        var listTask = Files.ListParts(e => cloudError = Puter.StorageError(e));
+        var listTask = Files.ListParts();
         List<FileEntry> entries;
         ThreeDToast? slowToast = null;
         if (await Task.WhenAny(listTask, Task.Delay(400)) != listTask)
@@ -1009,7 +985,7 @@ internal sealed partial class ThreeDWorkspace : Control
             }
         }
         if (signal.IsCancellationRequested) return;
-        var result = ThreeDOpenDialog.Show(_host, entries, ex => AddToast("error", "Could not delete the part", Puter.StorageError(ex)), cloudError);
+        var result = ThreeDOpenDialog.Show(_host, entries, ex => AddToast("error", "Could not delete the part", ex.Message));
         if (signal.IsCancellationRequested || result == null) return;
         var (action, entry) = result.Value;
         if (action == "open" && entry != null)
@@ -1020,26 +996,12 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             await OpenFromDeviceAsync(signal);
         }
-        else if (action == "browse")
-        {
-            PickedCloudFile? r = null;
-            try
-            {
-                r = await Files.PickCloudFile();
-            }
-            catch (Exception e)
-            {
-                AddToast("error", null, Puter.StorageError(e));
-            }
-            if (r != null && !signal.IsCancellationRequested)
-                await OpenBlobAsync(r.Data, r.FileName, r.Location, signal, r.Version);
-        }
     }
 
     private static bool CanOpen(string name)
     {
         var low = name.ToLowerInvariant();
-        return low.EndsWith(Files.EXT, StringComparison.Ordinal) || low.EndsWith(".json", StringComparison.Ordinal)
+        return Files.IsPartFile(name) || low.EndsWith(".json", StringComparison.Ordinal)
             || Files.IsStepFile(name) || Files.IsIgesFile(name) || Files.IsSolidWorksFile(name);
     }
 
@@ -1048,10 +1010,21 @@ internal sealed partial class ThreeDWorkspace : Control
         var openSignal = signal ?? BeginOpen();
         using var dlg = new OpenFileDialog
         {
-            Filter = Loc.T("Parts and models|*.parametric;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"),
+            Title = Loc.T("Open 3D file"),
+            Filter = Loc.T("Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"),
         };
         if (dlg.ShowDialog(_host) != DialogResult.OK) return;
-        var path = dlg.FileName;
+        await OpenDevicePathAsync(dlg.FileName, openSignal);
+    }
+
+    internal Task OpenStartupFileAsync(string path)
+    {
+        _start.HideCard();
+        return OpenDevicePathAsync(path, BeginOpen());
+    }
+
+    private async Task OpenDevicePathAsync(string path, CancellationToken openSignal)
+    {
         var name = Path.GetFileName(path);
         if (!CanOpen(name))
         {
@@ -1092,7 +1065,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (step != null && !openSignal.IsCancellationRequested) await OpenStepAsync(step, name, openSignal);
                 return;
             }
-            if (await OpenPartTextAsync(text, null, Path.GetFileNameWithoutExtension(name), null, openSignal))
+            if (await OpenPartTextAsync(text, null, Path.GetFileNameWithoutExtension(name), openSignal))
             {
                 _session.Store.Dirty = true;
                 SyncChrome();
@@ -1120,10 +1093,10 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
-            var missing = Puter.IsMissing(e);
-            if (missing) Files.ForgetRecent(loc);
-            if (missing && loc.Type == "local")
+            var missing = e is FileNotFoundException or DirectoryNotFoundException;
+            if (missing)
             {
+                Files.ForgetRecent(loc);
                 try
                 {
                     await Files.DeletePart(loc);
@@ -1132,73 +1105,33 @@ internal sealed partial class ThreeDWorkspace : Control
                 {
                 }
             }
-            var signInFirst = loc.Type == "cloud" && !Puter.CloudAvailable() && Puter.Sdk() != null;
-            List<(string Label, Action Run, bool Primary)>? actions = signInFirst
-                ? new List<(string, Action, bool)> { (Loc.T("Sign in"), () => { _ = SignInThenOpenAsync(loc, name); }, true) }
-                : null;
             AddToast("error", "Could not open the part",
                 missing
                     ? Loc.F("\"{0}\" no longer exists. It may have been moved or deleted.", name ?? Loc.T("The part"))
-                    : Puter.StorageError(e),
-                actions, signInFirst ? 9000 : null);
+                    : e.Message);
             return;
         }
         finally
         {
             if (reading != null) RemoveToast(reading);
         }
-        if (!signal.IsCancellationRequested) await OpenPartTextAsync(read.Text, loc, name, read.Version, signal);
+        if (!signal.IsCancellationRequested) await OpenPartTextAsync(read.Text, loc, name, signal);
     }
 
-    private async Task SignInThenOpenAsync(PartLocation loc, string? name)
-    {
-        if (await DoSignInAsync()) await OpenLocationAsync(loc, name);
-    }
-
-    private async Task<bool> OpenPartTextAsync(string text, PartLocation? loc, string? name, FileVersion? version, CancellationToken signal = default)
+    private async Task<bool> OpenPartTextAsync(string text, PartLocation? loc, string? name, CancellationToken signal = default)
     {
         var doc = ParsePart(text);
         if (doc == null) return false;
         if (signal.IsCancellationRequested || !await ConfirmDiscardAsync("open another part") || signal.IsCancellationRequested) return false;
-        OpenDoc(doc, loc, name, version);
+        OpenDoc(doc, loc, name);
         return true;
     }
 
-    private void OpenDoc(PartDocument doc, PartLocation? loc, string? name, FileVersion? version)
+    private void OpenDoc(PartDocument doc, PartLocation? loc, string? name)
     {
-        var fileName = loc != null ? Files.PartFileName(loc) : "";
-        if (fileName.Length > 0) doc.Name = fileName;
-        else if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
+        if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
         LoadPartDocument(doc, loc);
-        if (loc != null)
-        {
-            SetLocation(loc, version);
-            Files.RememberRecent(loc, doc.Name);
-        }
-    }
-
-    private async Task<bool> OpenBlobAsync(byte[] data, string fileName, PartLocation? loc, CancellationToken signal, FileVersion? version = null)
-    {
-        if (signal.IsCancellationRequested || TooLarge(data.Length, fileName)) return false;
-        if (Files.IsSolidWorksFile(fileName))
-        {
-            await OpenSolidWorksAsync(data, fileName, signal);
-            return false;
-        }
-        var text = Encoding.UTF8.GetString(data);
-        if (signal.IsCancellationRequested) return false;
-        if (Files.IsStepFile(fileName))
-        {
-            await OpenStepAsync(text, fileName, signal);
-            return false;
-        }
-        if (Files.IsIgesFile(fileName))
-        {
-            var step = await ConvertIgesAsync(text, fileName);
-            if (step != null && !signal.IsCancellationRequested) await OpenStepAsync(step, fileName, signal);
-            return false;
-        }
-        return await OpenPartTextAsync(text, loc, Path.GetFileNameWithoutExtension(fileName), version, signal);
+        if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
     private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal)
@@ -1346,24 +1279,10 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private void SetLocation(PartLocation loc, FileVersion? version)
-    {
-        _location = loc;
-        _known = loc.Type == "cloud" && version != null ? (loc.Path, version) : null;
-    }
-
     private void MarkSaved(int revision)
     {
         if (revision == _revision) _session.Store.Dirty = false;
         _session.Store.Emit("saved");
-    }
-
-    private async Task<string?> SavedSinceAsync(PartLocation loc)
-    {
-        if (_savedElsewhere != null && Files.SameLocation(loc, _savedElsewhere)) return "tab";
-        if (loc.Type != "cloud" || _known == null || _known.Value.Path != loc.Path) return null;
-        var now = await Files.CloudVersion(loc.Path);
-        return now.Checked && now.Value != null && Files.VersionChanged(now.Value, _known.Value.Version) ? "elsewhere" : null;
     }
 
     internal async Task<bool> SaveAsync()
@@ -1389,41 +1308,17 @@ internal sealed partial class ThreeDWorkspace : Control
         var isNew = loc == null;
         if (loc == null) loc = await Files.NewLocation(_session.DocName);
         if (docVersion != _documentVersion) return false;
-        string? conflict = isNew ? null : await SavedSinceAsync(loc);
-        if (docVersion != _documentVersion) return false;
-        if (conflict != null)
-        {
-            var choice = ThreeDDialog.Show(_host, Loc.T("Replace the saved part?"),
-                Loc.F("\"{0}\" was saved {1} after you opened it here. Replace that version with yours, or keep both by saving yours as a copy?",
-                    _session.DocName,
-                    Loc.T(conflict == "tab" ? "in another tab" : "elsewhere (on another device, or by someone it is shared with)")),
-                new ThreeDDialogButton { Label = Loc.T("Cancel"), Value = "cancel", Left = true },
-                new ThreeDDialogButton { Label = Loc.T("Save as a copy"), Value = "copy" },
-                new ThreeDDialogButton { Label = Loc.T("Replace"), Value = "replace", Danger = true });
-            if (docVersion != _documentVersion || (choice != "replace" && choice != "copy")) return false;
-            if (choice == "copy")
-            {
-                loc = await Files.NewLocation(_session.DocName);
-                isNew = true;
-                if (docVersion != _documentVersion) return false;
-            }
-        }
         var doc = _session.Store.Doc;
         var text = Document.SerializeDocument(doc);
         var revision = _revision;
         try
         {
-            var saved = await Files.SavePart(loc, doc.Name, text, isNew);
+            var saved = await Files.SavePart(loc, doc.Name, text);
             if (docVersion != _documentVersion) return true;
-            SetLocation(saved.Location, saved.Version);
-            if (_savedElsewhere != null && Files.SameLocation(loc, _savedElsewhere)) _savedElsewhere = null;
-            var fileName = isNew ? Files.PartFileName(saved.Location) : "";
+            _location = saved.Location;
             var unchanged = revision == _revision;
-            if (fileName.Length > 0 && fileName != _session.Store.Doc.Name)
-                _session.Store.Change(Loc.T("Rename part"), d => d.Name = fileName);
             MarkSaved(unchanged ? _revision : revision);
-            AddToast("success", null, Loc.F("Saved to {0}", Loc.T(Files.LocationLabel(_location))), null, 2500);
-            if (saved.Location.Type == "local" && !Puter.CloudAvailable()) MaybeNudgeSignIn();
+            AddToast("success", null, Loc.T("Saved to this computer"), null, 2500);
             return true;
         }
         catch (Exception e)
@@ -1432,34 +1327,10 @@ internal sealed partial class ThreeDWorkspace : Control
             {
                 (Loc.T("Download a copy"), () => { _ = ExportAsAsync("part"); }, false),
             };
-            if (Puter.IsPermissionError(e) || (_location?.Type == "cloud" && !Puter.CloudAvailable()))
+            if (e is UnauthorizedAccessException)
                 actions.Insert(0, (Loc.T("Save As..."), () => { _ = SaveAsAsync(); }, false));
-            else if (Puter.IsNetworkError(e))
-                actions.Insert(0, (Loc.T("Save in this browser"), () => { _ = SaveInBrowserAsync(); }, false));
-            AddToast("error", "Could not save", Puter.StorageError(e), actions, 15000);
+            AddToast("error", "Could not save", e.Message, actions, 15000);
             return false;
-        }
-    }
-
-    private async Task SaveInBrowserAsync()
-    {
-        var docVersion = _documentVersion;
-        var doc = _session.Store.Doc;
-        var revision = _revision;
-        try
-        {
-            var saved = await Files.SavePart(Files.NewLocalLocation(), doc.Name, Document.SerializeDocument(doc), true);
-            if (docVersion != _documentVersion) return;
-            SetLocation(saved.Location, null);
-            MarkSaved(revision);
-            AddToast("success", null,
-                Loc.F("Saved in this browser. Once you are online again, Save As puts \"{0}\" back in your Puter cloud.", doc.Name), null, 9000);
-        }
-        catch (Exception e)
-        {
-            AddToast("error", "Could not save", Puter.StorageError(e),
-                new List<(string Label, Action Run, bool Primary)> { (Loc.T("Download a copy"), () => { _ = ExportAsAsync("part"); }, false) },
-                15000);
         }
     }
 
@@ -1483,61 +1354,33 @@ internal sealed partial class ThreeDWorkspace : Control
             var loc = await Files.NewLocation(clean);
             if (docVersion != _documentVersion) return;
             var revision = _revision;
-            var saved = await Files.SavePart(loc, clean, SerializeNamed(_session.Store.Doc, clean), true);
+            var saved = await Files.SavePart(loc, clean, SerializeNamed(_session.Store.Doc, clean));
             if (docVersion != _documentVersion) return;
             var unchanged = revision == _revision;
-            var newName = Files.PartFileName(saved.Location);
-            if (string.IsNullOrEmpty(newName)) newName = clean;
-            if (_session.Store.Doc.Name != newName)
-                _session.Store.Change(Loc.T("Rename part"), d => d.Name = newName);
-            SetLocation(saved.Location, saved.Version);
+            if (_session.Store.Doc.Name != clean)
+                _session.Store.Change(Loc.T("Rename part"), d => d.Name = clean);
+            _location = saved.Location;
             MarkSaved(unchanged ? _revision : revision);
-            AddToast("success", null, Loc.F("Saved to {0}", Loc.T(Files.LocationLabel(saved.Location))), null, 2500);
-            if (saved.Location.Type == "local" && !Puter.CloudAvailable()) MaybeNudgeSignIn();
+            AddToast("success", null, Loc.T("Saved to this computer"), null, 2500);
         }
         catch (Exception e)
         {
-            AddToast("error", "Could not save", Puter.StorageError(e),
+            AddToast("error", "Could not save", e.Message,
                 new List<(string Label, Action Run, bool Primary)> { (Loc.T("Download a copy"), () => { _ = ExportAsAsync("part"); }, false) },
                 15000);
         }
     }
 
-    internal async Task RenameAsync(string? given = null)
+    internal Task RenameAsync(string? given = null)
     {
         var docVersion = _documentVersion;
         var name = given ?? ThreeDDialog.Prompt(_host, Loc.T("Rename part"), Loc.T("Part name"), _session.Store.Doc.Name,
             v => string.IsNullOrWhiteSpace(v) ? Loc.T("Enter a name") : null);
-        if (name == null || docVersion != _documentVersion) return;
+        if (name == null || docVersion != _documentVersion) return Task.CompletedTask;
         var clean = Files.SafeName(name);
-        var loc = _location;
-        if (loc != null && loc.Type == "cloud" && loc.Path.Split('/').Last() != clean + Files.EXT)
-        {
-            try
-            {
-                var result = await Files.RenameCloudPart(loc, clean);
-                Files.ForgetRecent(loc);
-                Files.RememberRecent(result.Location, clean);
-                if (docVersion != _documentVersion) return;
-                var known = _known != null && _known.Value.Path == loc.Path ? _known.Value.Version : (FileVersion?)null;
-                SetLocation(result.Location, result.Version ?? known);
-            }
-            catch (Exception e)
-            {
-                if (docVersion == _documentVersion)
-                {
-                    var code = (e as PuterError)?.Code ?? (e as PuterError)?.Error?.Code;
-                    var taken = code == "conflict" || code == "item_with_same_name_exists";
-                    AddToast("error", "Could not rename the part",
-                        taken
-                            ? Loc.F("A file named \"{0}\" already exists in this folder. Choose another name.", clean + Files.EXT)
-                            : Puter.StorageError(e));
-                }
-                return;
-            }
-        }
         if (_session.Store.Doc.Name != clean)
             _session.Store.Change(Loc.T("Rename part"), d => d.Name = clean);
+        return Task.CompletedTask;
     }
 
     internal Task ExportAsAsync(string format)
@@ -1549,7 +1392,7 @@ internal sealed partial class ThreeDWorkspace : Control
             using var partDlg = new SaveFileDialog
             {
                 FileName = name + Files.EXT,
-                Filter = Loc.T("3D part (*.parametric)|*.parametric|All files (*.*)|*.*"),
+                Filter = Loc.T("3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"),
             };
             if (partDlg.ShowDialog(_host) != DialogResult.OK) return Task.CompletedTask;
             try
@@ -1612,7 +1455,7 @@ internal sealed partial class ThreeDWorkspace : Control
         // Any file can be picked (All Files): only models are imported.
         if (!Files.IsStepFile(name) && !Files.IsIgesFile(name) && !Files.IsSolidWorksFile(name))
         {
-            var part = name.ToLowerInvariant().EndsWith(Files.EXT, StringComparison.Ordinal);
+            var part = Files.IsPartFile(name);
             AddToast("error", "Import failed",
                 Loc.F("{0} is not a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt).", name) +
                 (part ? Loc.T(" To work on a part file, open it with Open.") : ""), null, 8000);
@@ -1693,57 +1536,6 @@ internal sealed partial class ThreeDWorkspace : Control
         InsertFeature(f);
         if (docVersion == _documentVersion) _viewport.ZoomToFit();
         AddToast("success", null, Loc.F("Imported {0}", fileName));
-    }
-
-    private async Task<bool> DoSignInAsync()
-    {
-        try
-        {
-            var ok = await Puter.SignIn();
-            if (ok) await OnSignedInAsync();
-            return ok;
-        }
-        catch (Exception e)
-        {
-            AddToast("error", "Sign-in failed", e.Message);
-            return false;
-        }
-    }
-
-    private Task OnSignedInAsync()
-    {
-        var local = _location?.Type == "local";
-        AddToast("success", null,
-            local
-                ? Loc.F("Signed in. New parts will be saved to your Puter cloud. \"{0}\" stays in this browser until you save it to the cloud with Save As.", _session.DocName)
-                : Loc.T("Signed in. Your parts will now be saved to your Puter cloud."),
-            local
-                ? new List<(string Label, Action Run, bool Primary)> { (Loc.T("Save As..."), () => { _commands.Run("saveAs"); }, false) }
-                : null,
-            local ? 9000 : null);
-        return Task.CompletedTask;
-    }
-
-    private void MaybeNudgeSignIn()
-    {
-        if (_nudged || Puter.Sdk() == null) return;
-        _nudged = true;
-        AddToast("info", null,
-            Loc.T("Saved in this browser only. Sign in to Puter to keep your parts in the cloud and open them anywhere."),
-            new List<(string Label, Action Run, bool Primary)> { (Loc.T("Sign in"), () => { _ = NudgeSignInAsync(); }, true) },
-            9000);
-    }
-
-    private async Task NudgeSignInAsync()
-    {
-        try
-        {
-            await Puter.SignIn();
-        }
-        catch (Exception e)
-        {
-            AddToast("error", null, e.Message);
-        }
     }
 
     private void SetPartUnits(UnitSystem units)

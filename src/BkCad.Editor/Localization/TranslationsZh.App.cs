@@ -86,6 +86,13 @@ public static partial class TranslationsZh
         m["Index colors"] = "索引颜色";
         m["No change"] = "无更改";
         m["No drawing open"] = "未打开图形";
+        m["Choose a workspace"] = "选择工作模式";
+        m["2D Drawing"] = "2D 绘图";
+        m["3D Viewer"] = "3D 查看";
+        m["Create a new drawing or open an existing 2D drawing."] = "新建图形或打开已有的二维图纸。";
+        m["Open a 3D part or model file."] = "打开三维零件或模型文件。";
+        m["Open File"] = "打开文件";
+        m["Open 3D file"] = "打开 3D 文件";
         m["Lineweight display"] = "线宽显示";
         m["Sample drawing"] = "示例图形";
         m["Sample plate"] = "示例图纸";

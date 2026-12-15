@@ -1,14 +1,12 @@
 // Start screen, ported from reference/everything/src/parametric/src/app/start.ts
-// and app.css (.start / .start-card): logo, primary actions, units for new parts,
-// recent parts and the footer.
+// and app.css (.start / .start-card): logo, primary actions, recent parts and
+// the footer.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
 using BkCad.ThreeD;
 using BkCad.ThreeD.App;
-using BkCad.ThreeD.Model;
 using BkCad.ThreeD.Platform;
-using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.App.ThreeD;
 
@@ -103,13 +101,6 @@ internal sealed partial class ThreeDWorkspace
             Invalidate();
         }
 
-        private async Task NewPartAsync()
-        {
-            if (!await _ws.ConfirmDiscardAsync("start a new part")) return;
-            HideCard();
-            _ws.NewDocument("Part1");
-        }
-
         private async Task OpenRecentAsync(RecentPart recent)
         {
             await _ws.OpenLocationAsync(recent.Location, recent.Name);
@@ -120,30 +111,6 @@ internal sealed partial class ThreeDWorkspace
             Invalidate();
         }
 
-        private List<MenuItem> StartUnitMenuItems() =>
-            Units.UNIT_SYSTEMS.Values.Select(u => new MenuItem
-            {
-                Label = u.Label,
-                Radio = true,
-                Checked = u.Id.ToString() == _ws._settings.DefaultUnits,
-                Action = () =>
-                {
-                    var id = u.Id.ToString();
-                    _ws.ChangeSettings(st => st with { DefaultUnits = id });
-                    _ws.SaveSettings();
-                    Invalidate();
-                },
-            }).ToList();
-
-        private void OpenUnitsMenu(RectangleF selRect)
-        {
-            var s = ChromeStyle.Scale(this);
-            var pt = PointToScreen(new Point(
-                (int)Math.Round(selRect.Left * s),
-                (int)Math.Round(selRect.Bottom * s)));
-            MenuPopup.ShowMenu(_ws._host, StartUnitMenuItems(), new Rectangle(pt.X, pt.Y, 0, 0), theme: ThreeDTheme.Ui());
-        }
-
         private void RunHit(int i)
         {
             EnsureLayout();
@@ -151,12 +118,6 @@ internal sealed partial class ThreeDWorkspace
             var hit = _hits[i];
             switch (hit.Kind)
             {
-                case "units":
-                    OpenUnitsMenu(hit.Rect);
-                    break;
-                case "github":
-                    _ws.OpenRepo();
-                    break;
                 case "recent":
                     if (hit.Recent != null) _ = OpenRecentAsync(hit.Recent);
                     break;
@@ -231,41 +192,13 @@ internal sealed partial class ThreeDWorkspace
             // Primary actions.
             var actions = new (string Icon, string Title, string Desc, Action Run)[]
             {
-                (ThreeDIcon("new"), "New part", "Start from a blank part", () => { _ = NewPartAsync(); }),
                 (ThreeDIcon("open"), "Open",
-                    Puter.CloudAvailable() ? "Open a part from your Puter cloud or this browser" : "Open a part saved in this browser",
+                    "Open a part saved on this computer",
                     () => { HideCard(); _ = _ws.OpenAsync(); }),
                 (ThreeDIcon("upload"), "Open from device", "Open a part file, or a STEP, IGES or SolidWorks file",
                     () => { HideCard(); _ = _ws.OpenFromDeviceAsync(); }),
             };
             y = LayoutActions(g, x, y, innerW, actions, paint, D) + 18;
-
-            // Units for new parts: .row (label + select).
-            {
-                const string label = "Units for new parts";
-                var labFont = ChromeStyle.Ui(12);
-                var labW = (float)Math.Ceiling(ChromeStyle.Measure(g, label, labFont).Width);
-                var selFont = ChromeStyle.Ui(13);
-                var cur = Units.UNIT_SYSTEMS[ThreeDWorkspace.ParseUnits(_ws._settings.DefaultUnits)].Label;
-                var selW = (float)Math.Ceiling(ChromeStyle.Measure(g, cur, selFont).Width) + 36;
-                var selRect = new RectangleF(x + labW + 6, y, selW, 28);
-                var idx = _hits.Count;
-                var ry = y;
-                D(g2 =>
-                {
-                    ChromeStyle.Text(g2, label, labFont, ThreeDTheme.Color("--text-2"),
-                        new RectangleF(x, ry, labW + 1, 28));
-                    var hot = _hoverIdx == idx;
-                    ChromeStyle.Box(g2, selRect, 3, ThreeDTheme.Color("--panel"),
-                        ThreeDTheme.Color(hot ? "--accent" : "--border-strong"));
-                    ChromeStyle.Text(g2, cur, selFont, ThreeDTheme.Color("--text"),
-                        new RectangleF(selRect.X + 8, selRect.Y, selRect.Width - 8, 28));
-                    ChromeStyle.Icon(g2, ThreeDIcon("chevronDown"),
-                        new RectangleF(selRect.Right - 8 - 12, selRect.Y + 8, 12, 12), ThreeDTheme.Color("--text-2"));
-                });
-                _hits.Add(new StartHit { Rect = selRect, Kind = "units" });
-                y += 28 + 18;
-            }
 
             // Recent parts (at most six).
             var recents = Files.RecentParts().Take(6).ToList();
@@ -278,12 +211,11 @@ internal sealed partial class ThreeDWorkspace
                 {
                     var rr = new RectangleF(x, y, innerW, 47);
                     var idx = _hits.Count;
-                    var cloud = r.Location.Type == "cloud";
                     D(g2 =>
                     {
                         var hot = _hoverIdx == idx;
                         if (hot) ChromeStyle.Fill(g2, rr, 5, ThreeDTheme.Color("--hover"));
-                        ChromeStyle.Icon(g2, ThreeDIcon(cloud ? "cloud" : "device"),
+                        ChromeStyle.Icon(g2, ThreeDIcon("device"),
                             new RectangleF(rr.X + 9, rr.Y + (47 - 16) / 2, 16, 16), ThreeDTheme.Color("--text"));
                         var tx = rr.X + 33;
                         var tw = Math.Max(10, rr.Width - 42);
@@ -318,32 +250,8 @@ internal sealed partial class ThreeDWorkspace
                 if (itemH > lineH) lineH = itemH;
             }
 
-            if (!Puter.IsSignedIn() && Puter.Env() != "app" && Puter.Sdk() != null)
             {
-                const string label = "Sign in to save to the cloud";
-                var lw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, footFont).Width);
-                var bw = 1 + 9 + 14 + 6 + lw + 9 + 1;
-                Wrap(bw, 26);
-                var rect = new RectangleF(fx, fy, bw, 26);
-                var idx = _hits.Count;
-                D(g2 =>
-                {
-                    var hot = _hoverIdx == idx;
-                    ChromeStyle.Box(g2, rect, 5,
-                        ThreeDTheme.Color(hot ? "--hover" : "--panel"),
-                        ThreeDTheme.Color("--border-strong"));
-                    ChromeStyle.Icon(g2, ThreeDIcon("signIn"), new RectangleF(rect.X + 10, rect.Y + 6, 14, 14),
-                        ThreeDTheme.Color("--text"));
-                    ChromeStyle.Text(g2, label, footFont, ThreeDTheme.Color("--text"),
-                        new RectangleF(rect.X + 30, rect.Y, lw + 2, 26));
-                });
-                _hits.Add(new StartHit { Rect = rect, Kind = "action", Run = () => { _ = _ws.DoSignInAsync(); } });
-                fx += bw + 10;
-                lineStart = false;
-            }
-
-            {
-                const string note = "You can use 3D without an account; parts are then saved in this browser.";
+                const string note = "Parts you save stay on this computer.";
                 var noteBoxW = Math.Min((float)Math.Ceiling(ChromeStyle.Measure(g, note, footFont).Width), innerW);
                 var noteH = (float)Math.Ceiling(WrapHeight(g, note, footFont, noteBoxW));
                 Wrap(noteBoxW, noteH);
@@ -353,25 +261,6 @@ internal sealed partial class ThreeDWorkspace
                     new RectangleF(rx, ry, noteBoxW, noteH + 1), StringAlignment.Near, wrap: true, ellipsis: false));
                 fx += noteBoxW + 10;
                 lineStart = false;
-            }
-
-            {
-                const string link = "Open source on GitHub";
-                var linkW = (float)Math.Ceiling(ChromeStyle.Measure(g, link, footFont).Width);
-                const float linkH = 17f;
-                Wrap(linkW, linkH);
-                var lr = new RectangleF(fx, fy, linkW, linkH);
-                var idx = _hits.Count;
-                D(g2 =>
-                {
-                    ChromeStyle.Text(g2, link, footFont, ThreeDTheme.Color("--text-2"), lr);
-                    using (var pen = new Pen(ThreeDTheme.Color("--text-2"), 1f))
-                        g2.DrawLine(pen, lr.X, lr.Bottom - 1.5f, lr.Right, lr.Bottom - 1.5f);
-                    if (_focusIdx == idx && Focused)
-                        ChromeStyle.Stroke(g2, new RectangleF(lr.X - 3, lr.Y - 2, lr.Width + 6, lr.Height + 4), 6,
-                            ThreeDTheme.Color("--focus"), 2);
-                });
-                _hits.Add(new StartHit { Rect = lr, Kind = "github" });
             }
 
             var contentH = fy + lineH + innerPad;
@@ -480,7 +369,7 @@ internal sealed partial class ThreeDWorkspace
                 _hoverIdx = idx;
                 Invalidate();
             }
-            Cursor = idx >= 0 && _hits[idx].Kind != "units" ? Cursors.Hand : Cursors.Default;
+            Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseLeave(EventArgs e)

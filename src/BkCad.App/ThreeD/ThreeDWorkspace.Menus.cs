@@ -41,10 +41,9 @@ internal sealed partial class ThreeDWorkspace
         {
             ("File", () =>
             {
-                var items = new List<MenuItem> { M("new") };
+                var items = new List<MenuItem> { M("open"), M("openDevice") };
                 items.AddRange(new[]
                 {
-                    M("open"), M("openDevice"),
                     new MenuItem { Label = "Recent", Icon = MenuIcon.FromName(ThreeDIcon("files")), Submenu = RecentMenuItems() },
                     Sep(), M("save"), M("saveAs"), M("downloadPart"), Sep(),
                     M("importStep"), M("exportStep"), M("exportIges"), M("exportStl"), Sep(),
@@ -93,7 +92,7 @@ internal sealed partial class ThreeDWorkspace
             {
                 M("shortcuts"),
                 new() { Label = "Getting Started", Icon = MenuIcon.FromName(ThreeDIcon("help")), Action = ShowGettingStarted },
-                Sep(), M("github"), M("about"),
+                Sep(), M("about"),
             }),
         };
     }
@@ -105,7 +104,7 @@ internal sealed partial class ThreeDWorkspace
         return parts.Take(10).Select(r => new MenuItem
         {
             Label = Loc.T(r.Name) + "  (" + Loc.T(Files.LocationLabel(r.Location)) + ")",
-            Icon = MenuIcon.FromName(ThreeDIcon(r.Location.Type == "cloud" ? "cloud" : "device")),
+            Icon = MenuIcon.FromName(ThreeDIcon("device")),
             Action = () => { _ = OpenLocationAsync(r.Location, r.Name); },
         }).ToList();
     }

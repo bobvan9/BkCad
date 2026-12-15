@@ -9,7 +9,7 @@ namespace BkCad.ThreeD.App;
 public sealed record Settings
 {
     public bool ShowPlanes { get; set; }
-    public bool ShowOrigin { get; set; }
+    public bool ShowOrigin { get; set; } = true;
     public bool InvertZoom { get; set; }
     public int Quality { get; set; } = 1;
     public string DefaultUnits { get; set; } = "MMGS";

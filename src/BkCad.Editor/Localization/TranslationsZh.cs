@@ -238,8 +238,6 @@ public static partial class TranslationsZh
         m["Application menu"] = "应用程序菜单";
         m["Edited"] = "已修改";
         m["Search commands"] = "搜索命令";
-        m["Sign in"] = "登录";
-        m["Sign-in is only available in the browser edition."] = "登录仅在浏览器版本中可用。";
         m["Source code on GitHub"] = "GitHub 上的源代码";
         m["System"] = "系统";
         m["Dark"] = "深色";

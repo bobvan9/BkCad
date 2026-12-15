@@ -180,7 +180,7 @@ internal sealed partial class ThreeDWorkspace
 {
     private ThreeDCommandRegistry _commands = null!;
 
-    internal static string ThreeDIcon(string name) => name == "github" ? "github" : "3d:" + name;
+    internal static string ThreeDIcon(string name) => "3d:" + name;
 
     private void RegisterCommands()
     {
@@ -240,7 +240,6 @@ internal sealed partial class ThreeDWorkspace
         }
 
         // ---- file ----
-        Cmd("new", "New", () => { _ = NewPartAsync(); }, "new", "Control+N", "Start a new part.");
         Cmd("open", "Open...", () => { _ = OpenAsync(); }, "open", "Ctrl+O", "Open a saved part.");
         Cmd("openDevice", "Open from Device...", () => { _ = OpenFromDeviceAsync(); }, "upload", null,
             "Open a part file, or a STEP, IGES or SolidWorks file, from this device.");
@@ -348,7 +347,6 @@ internal sealed partial class ThreeDWorkspace
         // ---- help ----
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
-        Cmd("github", "Source Code on GitHub", OpenRepo, "github");
         Cmd("about", "About 3D", ShowAbout, "info");
         _ribbonLayout = null;
     }
@@ -380,18 +378,6 @@ internal sealed partial class ThreeDWorkspace
             return r.X != null ? Planes.PlaneFrame(f.O, f.N, r.X) : f;
         }
         return null;
-    }
-
-    private void OpenRepo()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://github.com/heyputer/everything") { UseShellExecute = true });
-        }
-        catch (Exception e)
-        {
-            Debug.WriteLine(e);
-        }
     }
 
     // ---- measurement formatting shared by the status bar and the panels ----

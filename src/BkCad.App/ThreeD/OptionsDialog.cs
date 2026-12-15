@@ -204,7 +204,7 @@ internal sealed class OptionsDialog : ThreeDFormDialog
                 new RectangleF(br.X + 31, br.Y, br.Width - 31, 28), StringAlignment.Near, ellipsis: false);
         }
 
-        ChromeStyle.Text(g, "Default units for new parts", labelFont, ThreeDTheme.Color("--text-2"), ViewRect(_unitsLabelRect), StringAlignment.Near);
+        ChromeStyle.Text(g, "Default units", labelFont, ThreeDTheme.Color("--text-2"), ViewRect(_unitsLabelRect), StringAlignment.Near);
         var unitsLabel = Enum.TryParse<UnitSystem>(_units, out var u) ? Units.UNIT_SYSTEMS[u].Label : _units;
         PaintSelectBox(g, _unitsRect, unitsLabel);
         ChromeStyle.Text(g, "Image quality", labelFont, ThreeDTheme.Color("--text-2"), ViewRect(_qualityLabelRect), StringAlignment.Near);

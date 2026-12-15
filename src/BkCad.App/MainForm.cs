@@ -77,6 +77,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private bool _cmdlineDown;
     private bool _threeDMode;
     private ThreeDWorkspace _threeD = null!;
+    private readonly StartupChoice? _startup;
 
     private readonly PropertiesModel _propsModel;
     private readonly LayerModel _layerModel;
@@ -111,8 +112,13 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private Bitmap? _bitmap;
     private SKSurface? _surface;
 
-    public MainForm(Drawing drawing, string name)
+    public MainForm(Drawing drawing, string name) : this(drawing, name, null) { }
+
+    internal MainForm(StartupChoice startup) : this(new Drawing(), "Drawing1", startup) { }
+
+    private MainForm(Drawing drawing, string name, StartupChoice? startup)
     {
+        _startup = startup;
         Loc.Set(AppStore.LoadLanguage());
         _themePref = AppStore.LoadTheme();
         ThemeManager.Set(_themePref);
@@ -212,21 +218,74 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             ArrangeChrome();
             ApplyTheme();
             _sized = true;
+            SyncCanvasCameraSize();
             foreach (var fn in _afterSize.ToArray()) fn();
             _afterSize.Clear();
             _canvas.Focus();
             _cmdLine.Log("Ready. Type a command, or pick a tool from the ribbon. Press F1 for help.", "muted");
+            ApplyStartup();
         };
 
         EnableFileDrop(this);
 
         // Only one window restores and records the session; others start fresh.
         _ownsSession = AcquireSessionLock();
-        if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
+        if (startup == null)
+        {
+            if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
+        }
+        else
+        {
+            KeepPreviousSession();
+            AddDoc(drawing, name, null);
+        }
         ApplySettings();
         RestoreDock();
         if (!_ownsSession)
             ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
+    }
+
+    private void SyncCanvasCameraSize()
+    {
+        var w = _canvas.ClientSize.Width;
+        var h = _canvas.ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        var s = ChromeStyle.Scale(_canvas);
+        _cam.SetSize(w / s, h / s);
+    }
+
+    private void ApplyStartup()
+    {
+        if (_startup == null) return;
+        if (_startup.Kind == StartupKind.Open2D && _startup.Path is { Length: > 0 } drawingPath)
+        {
+            OpenPath(drawingPath);
+        }
+        else if (_startup.Kind == StartupKind.Open3D && _startup.Path is { Length: > 0 } modelPath)
+        {
+            SetThreeDMode(true);
+            _ = _threeD.OpenStartupFileAsync(modelPath);
+        }
+    }
+
+    /// <summary>Keeps recovery records from an earlier run listed when the chooser starts fresh.</summary>
+    private void KeepPreviousSession()
+    {
+        if (!_ownsSession) return;
+        try
+        {
+            var (readable, session) = _recovery.GetSession();
+            if (!readable)
+            {
+                _sessionUnread = true;
+                return;
+            }
+            if (session is { Docs.Count: > 0 }) _sessionKept = [.. session.Docs];
+        }
+        catch
+        {
+            // Recovery is best effort.
+        }
     }
 
     // The reference's beforeunload: write pending recovery copies now, and
@@ -1814,6 +1873,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         if (name == null) return;
         RunNamedCommand(name);
     }
+
+    internal void FocusThreeDSearch() => _title.FocusThreeDSearch();
 
     public void PromptTextHeight()
     {

@@ -46,13 +46,13 @@ public static partial class TranslationsZh
         m["Light Theme"] = "浅色主题";
         m["Dark Theme"] = "深色主题";
         m["Keyboard Shortcuts"] = "键盘快捷键";
-        m["Source Code on GitHub"] = "GitHub 上的源代码";
+        m["Switch to 2D"] = "切换到 2D";
+        m["Switch to 3D"] = "切换到 3D";
         m["More commands to the left"] = "更多命令（向左滚动）";
         m["More commands to the right"] = "更多命令（向右滚动）";
         m["About 3D"] = "关于 3D";
 
         // Command descriptions (tooltips and search).
-        m["Start a new part."] = "新建零件。";
         m["Open a saved part."] = "打开已保存的零件。";
         m["Open a part file, or a STEP, IGES or SolidWorks file, from this device."] = "从本设备打开零件文件，或 STEP、IGES、SolidWorks 文件。";
         m["Save the part."] = "保存零件。";
@@ -93,7 +93,6 @@ public static partial class TranslationsZh
         m["Unit system"] = "单位制";
         m["Search"] = "搜索";
         m["Rename {0}"] = "重命名 {0}";
-        m["The Apps launcher is only available in the browser edition."] = "应用启动器仅在浏览器版本中可用。";
         m["{0} is not available right now."] = "{0} 当前不可用。";
         m["3D view"] = "3D 视图";
         m["Start"] = "开始";
@@ -143,7 +142,6 @@ public static partial class TranslationsZh
         m["Appearance"] = "外观";
         m["Save changes?"] = "保存更改？";
         m["\"{0}\" has unsaved changes. Save them before you {1}?"] = "“{0}”有未保存的更改。是否先保存再{1}？";
-        m["start a new part"] = "新建零件";
         m["open another part"] = "打开其他零件";
         m["Don't save"] = "不保存";
         m["More changes were made while saving. They are still open and unsaved."] = "保存期间又有更多更改，这些更改仍未保存。";
@@ -173,17 +171,9 @@ public static partial class TranslationsZh
         m["This IGES file is too large to import (60 MB limit)."] = "此 IGES 文件过大，无法输入（上限 60 MB）。";
         m["This SolidWorks file is too large to open (200 MB limit)."] = "此 SolidWorks 文件过大，无法打开（上限 200 MB）。";
         m["This file is too large to open as a part (200 MB limit)."] = "此文件过大，无法作为零件打开（上限 200 MB）。";
-        m["Replace the saved part?"] = "替换已保存的零件？";
-        m["\"{0}\" was saved {1} after you opened it here. Replace that version with yours, or keep both by saving yours as a copy?"] = "“{0}”在您打开后已于{1}保存。要用您的版本替换该版本，还是将您的版本另存为副本以保留两者？";
-        m["in another tab"] = "其他标签页中";
-        m["elsewhere (on another device, or by someone it is shared with)"] = "其他位置（其他设备上，或由共享者）";
-        m["Save as a copy"] = "另存为副本";
-        m["Replace"] = "替换";
-        m["Saved to {0}"] = "已保存到 {0}";
+        m["Saved to this computer"] = "已保存到此电脑";
         m["Download a copy"] = "下载副本";
-        m["Save in this browser"] = "保存到此浏览器";
         m["Could not save"] = "无法保存";
-        m["Saved in this browser. Once you are online again, Save As puts \"{0}\" back in your Puter cloud."] = "已保存到此浏览器。重新联网后，使用“另存为”可将“{0}”放回 Puter 云端。";
         m["Save As"] = "另存为";
         m["Part name"] = "零件名称";
         m["Enter a name"] = "请输入名称";
@@ -196,25 +186,14 @@ public static partial class TranslationsZh
         m[" To work on a part file, open it with Open."] = " 要编辑零件文件，请使用“打开”命令。";
         m["Imported {0}"] = "已输入 {0}";
         m["{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt)."] = "{0} 不是 3D 可打开的文件。请选择零件 ({1})、STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges) 或 SolidWorks 零件 (.sldprt)。";
-        m["Sign-in failed"] = "登录失败";
-        m["Signed in. New parts will be saved to your Puter cloud. \"{0}\" stays in this browser until you save it to the cloud with Save As."] = "已登录。新零件将保存到您的 Puter 云端。“{0}”会留在此浏览器中，直到您使用“另存为”将其保存到云端。";
-        m["Signed in. Your parts will now be saved to your Puter cloud."] = "已登录。您的零件现在将保存到 Puter 云端。";
-        m["Saved in this browser only. Sign in to Puter to keep your parts in the cloud and open them anywhere."] = "仅保存在此浏览器中。登录 Puter 可将零件保存在云端，并在任何地方打开。";
-        m["Find a part"] = "查找零件";
-        m["Search parts"] = "搜索零件";
         m["From device..."] = "从设备...";
-        m["Browse Puter..."] = "浏览 Puter...";
-        m["Your cloud parts could not be listed: {0}"] = "无法列出您的云端零件：{0}";
-        m["No parts saved in this browser."] = "此浏览器中没有已保存的零件。";
-        m["No saved parts yet."] = "尚无已保存的零件。";
-        m["No parts saved in this browser yet. Sign in to Puter to keep parts in your cloud storage."] = "此浏览器中尚无已保存的零件。登录 Puter 可将零件保存在云端存储中。";
+        m["No parts saved on this computer yet."] = "此电脑上还没有已保存的零件。";
         m["Delete part"] = "删除零件";
-        m["Delete \"{0}\"? It will be moved to your Puter Trash."] = "删除“{0}”？它将被移至 Puter 回收站。";
         m["Delete \"{0}\"? This cannot be undone."] = "删除“{0}”？此操作无法撤销。";
 
         // File dialog filters.
-        m["Parts and models|*.parametric;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"] = "零件与模型|*.parametric;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|所有文件 (*.*)|*.*";
-        m["3D part (*.parametric)|*.parametric|All files (*.*)|*.*"] = "3D 零件 (*.parametric)|*.parametric|所有文件 (*.*)|*.*";
+        m["Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|所有文件 (*.*)|*.*";
+        m["3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"] = "3D 零件 (*.bk3d)|*.bk3d|所有文件 (*.*)|*.*";
         m["STEP (*.step;*.stp)|*.step;*.stp|All files (*.*)|*.*"] = "STEP (*.step;*.stp)|*.step;*.stp|所有文件 (*.*)|*.*";
         m["IGES (*.igs;*.iges)|*.igs;*.iges|All files (*.*)|*.*"] = "IGES (*.igs;*.iges)|*.igs;*.iges|所有文件 (*.*)|*.*";
         m["STL (*.stl)|*.stl|All files (*.*)|*.*"] = "STL (*.stl)|*.stl|所有文件 (*.*)|*.*";
@@ -222,18 +201,12 @@ public static partial class TranslationsZh
 
         // Start card.
         m["Import, view, measure and export 3D parts."] = "输入、查看、测量和输出三维零件。";
-        m["New part"] = "新建零件";
-        m["Start from a blank part"] = "从空白零件开始";
-        m["Open a part from your Puter cloud or this browser"] = "从 Puter 云端或此浏览器打开零件";
-        m["Open a part saved in this browser"] = "打开保存在此浏览器中的零件";
+        m["Open a part saved on this computer"] = "打开保存在此电脑上的零件";
         m["Open from device"] = "从设备打开";
         m["Open a part file, or a STEP, IGES or SolidWorks file"] = "打开零件文件，或 STEP、IGES、SolidWorks 文件";
-        m["Units for new parts"] = "新零件的单位";
-        m["Sign in to save to the cloud"] = "登录以保存到云端";
-        m["You can use 3D without an account; parts are then saved in this browser."] = "无需账户即可使用 3D；零件将保存在此浏览器中。";
-        m["Open source on GitHub"] = "GitHub 上的开源代码";
+        m["Parts you save stay on this computer."] = "保存的零件仅存放在此电脑上。";
         m["Not saved"] = "未保存";
-        m["This browser"] = "此浏览器";
+        m["This computer"] = "此电脑";
 
         // Units.
         m["MMGS (millimeter, gram, second)"] = "MMGS（毫米、克、秒）";
@@ -309,7 +282,7 @@ public static partial class TranslationsZh
         m["Fast (coarse tessellation)"] = "快速（粗略细分）";
         m["Normal"] = "正常";
         m["Fine (smooth curves)"] = "精细（平滑曲线）";
-        m["Default units for new parts"] = "新零件的默认单位";
+        m["Default units"] = "默认单位";
         m["Image quality"] = "图像质量";
         m["Reverse mouse wheel zoom direction"] = "反转鼠标滚轮缩放方向";
         m["Part Properties"] = "零件属性";
@@ -386,22 +359,9 @@ public static partial class TranslationsZh
         m["The part file is damaged (no feature list)."] = "零件文件已损坏（缺少特征列表）。";
         m["The part file is damaged (invalid feature)."] = "零件文件已损坏（特征无效）。";
         m["The part file is damaged (invalid feature identifiers)."] = "零件文件已损坏（特征标识符无效）。";
-        m["Puter is not available right now. Check your connection and try again."] = "Puter 当前不可用，请检查网络连接后重试。";
-        m["The sign-in window was blocked. Allow pop-ups for this site and try again."] = "登录窗口被阻止。请允许此站点弹出窗口后重试。";
-        m["Your Puter storage is full. Free up space or upgrade your plan, then save again."] = "您的 Puter 存储空间已满。请清理空间或升级方案后重新保存。";
         m["Too many requests right now. Wait a moment and try again."] = "当前请求过多，请稍候片刻后重试。";
-        m["You do not have permission to change this file (it may be shared with you as view only). Save your own copy with Save As."] = "您没有更改此文件的权限（可能仅以只读方式共享给您）。请使用“另存为”保存您自己的副本。";
-        m["Puter took too long to answer. Check your connection and try again."] = "Puter 响应超时，请检查网络连接后重试。";
-        m["Puter could not be reached. Check your connection and try again."] = "无法连接到 Puter，请检查网络连接后重试。";
-        m["Your Puter session has ended. Sign in again, then try again."] = "您的 Puter 会话已结束，请重新登录后重试。";
-        m["This browser has run out of storage space for parts. Delete parts you no longer need, download this one, or sign in to save it to your Puter cloud."] = "此浏览器的零件存储空间已用尽。请删除不再需要的零件、下载此零件，或登录以保存到 Puter 云端。";
-        m["Something went wrong while talking to Puter."] = "与 Puter 通信时出现问题。";
-        m["Browser storage is not available."] = "浏览器存储不可用。";
-        m["Puter storage is not available."] = "Puter 存储不可用。";
-        m["Sign in to Puter to save this part to your cloud, or use Save As to keep it in this browser."] = "登录 Puter 可将此零件保存到云端，或使用“另存为”将其保存在此浏览器中。";
-        m["Sign in to Puter to open parts saved in your cloud."] = "登录 Puter 以打开保存在云端的零件。";
-        m["Sign in to Puter to rename parts saved in your cloud."] = "登录 Puter 以重命名保存在云端的零件。";
-        m["The part was not deleted: your Puter Trash could not be found."] = "未删除零件：找不到您的 Puter 回收站。";
+        m["This computer has run out of storage space for parts. Delete parts you no longer need or download this one."] = "此电脑的零件存储空间已用尽。请删除不再需要的零件，或下载此零件。";
+        m["Part storage on this computer is not available."] = "此电脑上的零件存储不可用。";
 
         // Geometry kernel errors.
         m["The imported body adds no material: it lies inside the part."] = "输入的实体未增加材料：它位于零件内部。";

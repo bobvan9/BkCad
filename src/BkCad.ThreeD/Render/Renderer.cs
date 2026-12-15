@@ -300,14 +300,45 @@ public sealed class Renderer
 
     // ---- frame ----
 
+    private double _cssW = 1, _cssH = 1, _baseDpr = 1, _renderScale = 1;
+    private bool _interactive;
+
+    public bool Interactive => _interactive;
+
     public void Resize(double cssW, double cssH, double dpr)
     {
         // A hidden view (a minimised window) measures 0 × 0: it keeps its last size,
         // or a zoom to fit meanwhile would put the camera infinitely far away.
         if (!(cssW >= 1 && cssH >= 1)) return;
-        Dpr = Math.Min(dpr, 2);
-        var w = Math.Max(1, (int)Math.Round(cssW * Dpr));
-        var h = Math.Max(1, (int)Math.Round(cssH * Dpr));
+        _cssW = cssW;
+        _cssH = cssH;
+        _baseDpr = Math.Min(dpr, 2);
+        ApplyRenderSize();
+    }
+
+    // While the user orbits or zooms, the software rasterizer renders fewer pixels
+    // and the host scales the frame up; the full resolution returns when idle.
+    public void SetInteractive(bool interactive)
+    {
+        if (_interactive == interactive) return;
+        _interactive = interactive;
+        var scale = 1.0;
+        if (interactive)
+        {
+            var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
+            if (fullPixels > 700_000) scale = Math.Max(0.3, Math.Sqrt(700_000 / fullPixels));
+        }
+        if (Math.Abs(scale - _renderScale) < 1e-9) return;
+        _renderScale = scale;
+        ApplyRenderSize();
+    }
+
+    private void ApplyRenderSize()
+    {
+        var dpr = _baseDpr * _renderScale;
+        Dpr = dpr;
+        var w = Math.Max(1, (int)Math.Round(_cssW * dpr));
+        var h = Math.Max(1, (int)Math.Round(_cssH * dpr));
         var changed = _width != w || _height != h || _pixels.Length != w * h;
         if (changed)
         {
@@ -317,8 +348,8 @@ public sealed class Renderer
             _depth = new float[w * h];
             _stencil = new byte[w * h];
         }
-        Camera.Width = cssW;
-        Camera.Height = cssH;
+        Camera.Width = _cssW;
+        Camera.Height = _cssH;
         if (!changed)
         {
             RequestRender();
@@ -722,78 +753,99 @@ public sealed class Renderer
         var N = m.Normals;
         var F = m.VertexFace;
         var I = m.Indices;
+        // Orthographic views have a constant view and half vector.
+        double ox0 = 0, oy0 = 0, oz0 = 1;
+        var ohx = L1[0] + ox0; var ohy = L1[1] + oy0; var ohz = L1[2] + oz0;
+        var ohl = Math.Sqrt(ohx * ohx + ohy * ohy + ohz * ohz);
+        if (ohl > 0) { ohx /= ohl; ohy /= ohl; ohz /= ohl; }
+        // Per-triangle resolved colour/state, set in the triangle loop.
+        var flatFill = false;
+        double fr = 0, fg = 0, fb = 0, fa = 1;
+        var baseR = color[0]; var baseG = color[1]; var baseB = color[2];
+        double tintR = 0, tintG = 0, tintB = 0, tintMix = 0;
+        // Orthographic triangles whose vertex normals agree have one colour everywhere.
+        var constShade = false;
+        double cfR = 0, cfG = 0, cfB = 0, ckR = 0, ckG = 0, ckB = 0;
+
+        void ShadeConst(double nx, double ny, double nz, out double cr, out double cg, out double cb)
+        {
+            var nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 0) { var inv = 1 / nl; nx *= inv; ny *= inv; nz *= inv; }
+            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
+            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
+            var ndv = Math.Max(nz, 0);
+            var r0 = 1 - ndv;
+            var rim = r0 * r0 * r0;
+            var sp0 = Math.Max(nx * ohx + ny * ohy + nz * ohz, 0);
+            var s2 = sp0 * sp0; var s4 = s2 * s2; var s8 = s4 * s4; var s16 = s8 * s8; var s32 = s16 * s16;
+            var sp = s32 * s16 * s8 * s4;
+            var hemi = 0.5 + 0.5 * ny;
+            var shade = 0.36 + 0.16 * hemi + 0.48 * d1 + 0.12 * d2;
+            cr = baseR * shade + 0.2 * sp + baseR * rim * 0.06;
+            cg = baseG * shade + 0.2 * sp + baseG * rim * 0.06;
+            cb = baseB * shade + 0.2 * sp + baseB * rim * 0.06;
+            if (tintMix > 0)
+            {
+                cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
+            }
+        }
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
         {
-            var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
-            var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
-            var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
-            double br = color[0], bgc = color[1], bb = color[2];
-            var st = 0;
-            if (useState)
+            if (clip != null)
             {
-                var fi = _flatIdx;
-                if (fi * 4 + 3 < faceColor.Length && faceColor[fi * 4 + 3] > 0)
-                {
-                    br = faceColor[fi * 4] / 255.0;
-                    bgc = faceColor[fi * 4 + 1] / 255.0;
-                    bb = faceColor[fi * 4 + 2] / 255.0;
-                }
-                st = fi < faceState.Length ? faceState[fi] : 0;
-                if ((st & STATE_HIDDEN) != 0) return false;
+                var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+                var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+                var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+                if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
             }
-            if (flat != 0)
+            if (flatFill) return StorePixel(t, x, y, fr, fg, fb, fa);
+            if (constShade)
             {
-                // Line styles: faces hide what is behind them in the background colour
-                // (1) or are not drawn at all (2, wireframe); a selected or hovered face
-                // still gets a light tint of the shaded style's colour.
-                if (flat == 2 && (st & 3) == 0) return false;
-                double tr = 0, tg = 0, tb = 0, k;
-                if ((st & STATE_SELECTED) != 0) { tr = sel[0]; tg = sel[1]; tb = sel[2]; k = 0.3; }
-                else if ((st & STATE_HOVER) != 0) { tr = hover[0]; tg = hover[1]; tb = hover[2]; k = 0.18; }
-                else k = 0;
-                if (flat == 2) return StorePixel(t, x, y, tr, tg, tb, k);
-                return StorePixel(t, x, y, bg[0] + (tr - bg[0]) * k, bg[1] + (tg - bg[1]) * k, bg[2] + (tb - bg[2]) * k, 1.0);
+                return front
+                    ? StorePixel(t, x, y, cfR, cfG, cfB, alpha)
+                    : StorePixel(t, x, y, ckR, ckG, ckB, alpha);
             }
             // Shaded
-            var nx = p0 * _cV0.X + p1 * _cV1.X + p2 * _cV2.X;
-            var ny = p0 * _cV0.Y + p1 * _cV1.Y + p2 * _cV2.Y;
-            var nz = p0 * _cV0.Z + p1 * _cV1.Z + p2 * _cV2.Z;
+            var nx = _cV0.X + p1 * _cD1.X + p2 * _cD2.X;
+            var ny = _cV0.Y + p1 * _cD1.Y + p2 * _cD2.Y;
+            var nz = _cV0.Z + p1 * _cD1.Z + p2 * _cD2.Z;
             var nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-            if (nl > 0) { nx /= nl; ny /= nl; nz /= nl; }
+            if (nl > 0) { var inv = 1 / nl; nx *= inv; ny *= inv; nz *= inv; }
             if (!front) { nx = -nx; ny = -ny; nz = -nz; }
-            double vx, vy, vz;
-            if (ortho) { vx = 0; vy = 0; vz = 1; }
+            double vx, vy, vz, hx, hy, hz;
+            if (ortho)
+            {
+                vx = ox0; vy = oy0; vz = oz0; hx = ohx; hy = ohy; hz = ohz;
+            }
             else
             {
                 var pvx = -(p0 * _bV0.X + p1 * _bV1.X + p2 * _bV2.X);
                 var pvy = -(p0 * _bV0.Y + p1 * _bV1.Y + p2 * _bV2.Y);
                 var pvz = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
                 var vl = Math.Sqrt(pvx * pvx + pvy * pvy + pvz * pvz);
-                if (vl > 0) { vx = pvx / vl; vy = pvy / vl; vz = pvz / vl; }
+                if (vl > 0) { var inv = 1 / vl; vx = pvx * inv; vy = pvy * inv; vz = pvz * inv; }
                 else { vx = 0; vy = 0; vz = 0; }
+                hx = L1[0] + vx; hy = L1[1] + vy; hz = L1[2] + vz;
+                var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
+                if (hl > 0) { var inv = 1 / hl; hx *= inv; hy *= inv; hz *= inv; }
             }
             var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
             var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
             var ndv = Math.Max(nx * vx + ny * vy + nz * vz, 0);
-            var rim = Math.Pow(1 - ndv, 3);
-            var hx = L1[0] + vx; var hy = L1[1] + vy; var hz = L1[2] + vz;
-            var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
-            if (hl > 0) { hx /= hl; hy /= hl; hz /= hl; }
-            var sp = Math.Pow(Math.Max(nx * hx + ny * hy + nz * hz, 0), 60);
+            var r0 = 1 - ndv;
+            var rim = r0 * r0 * r0;
+            var sp0 = Math.Max(nx * hx + ny * hy + nz * hz, 0);
+            var s2 = sp0 * sp0; var s4 = s2 * s2; var s8 = s4 * s4; var s16 = s8 * s8; var s32 = s16 * s16;
+            var sp = s32 * s16 * s8 * s4;
             var hemi = 0.5 + 0.5 * ny;
             var shade = 0.36 + 0.16 * hemi + 0.48 * d1 + 0.12 * d2;
-            var cr = br * shade + 0.2 * sp + br * rim * 0.06;
-            var cg = bgc * shade + 0.2 * sp + bgc * rim * 0.06;
-            var cb = bb * shade + 0.2 * sp + bb * rim * 0.06;
-            if ((st & STATE_SELECTED) != 0)
+            var cr = baseR * shade + 0.2 * sp + baseR * rim * 0.06;
+            var cg = baseG * shade + 0.2 * sp + baseG * rim * 0.06;
+            var cb = baseB * shade + 0.2 * sp + baseB * rim * 0.06;
+            if (tintMix > 0)
             {
-                cr += (sel[0] - cr) * 0.62; cg += (sel[1] - cg) * 0.62; cb += (sel[2] - cb) * 0.62;
-            }
-            else if ((st & STATE_HOVER) != 0)
-            {
-                cr += (hover[0] - cr) * 0.45; cg += (hover[1] - cg) * 0.45; cb += (hover[2] - cb) * 0.45;
+                cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
             }
             return StorePixel(t, x, y, cr, cg, cb, alpha);
         }
@@ -801,6 +853,47 @@ public sealed class Renderer
         for (var i = 0; i + 2 < I.Length; i += 3)
         {
             uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
+            var fi = (int)(F[i0] + 0.5);
+            baseR = color[0]; baseG = color[1]; baseB = color[2];
+            var st = 0;
+            if (useState)
+            {
+                if (fi * 4 + 3 < faceColor.Length && faceColor[fi * 4 + 3] > 0)
+                {
+                    baseR = faceColor[fi * 4] / 255.0;
+                    baseG = faceColor[fi * 4 + 1] / 255.0;
+                    baseB = faceColor[fi * 4 + 2] / 255.0;
+                }
+                st = fi < faceState.Length ? faceState[fi] : 0;
+                if ((st & STATE_HIDDEN) != 0) continue;
+            }
+            if (flat != 0)
+            {
+                // Line styles: faces hide what is behind them in the background colour
+                // (1) or are not drawn at all (2, wireframe); a selected or hovered face
+                // still gets a light tint of the shaded style's colour.
+                if (flat == 2 && (st & 3) == 0) continue;
+                double tr = 0, tg = 0, tb = 0, k;
+                if ((st & STATE_SELECTED) != 0) { tr = sel[0]; tg = sel[1]; tb = sel[2]; k = 0.3; }
+                else if ((st & STATE_HOVER) != 0) { tr = hover[0]; tg = hover[1]; tb = hover[2]; k = 0.18; }
+                else k = 0;
+                flatFill = true;
+                if (flat == 2) { fr = tr; fg = tg; fb = tb; fa = k; }
+                else
+                {
+                    fr = bg[0] + (tr - bg[0]) * k;
+                    fg = bg[1] + (tg - bg[1]) * k;
+                    fb = bg[2] + (tb - bg[2]) * k;
+                    fa = 1.0;
+                }
+            }
+            else
+            {
+                flatFill = false;
+                if ((st & STATE_SELECTED) != 0) { tintR = sel[0]; tintG = sel[1]; tintB = sel[2]; tintMix = 0.62; }
+                else if ((st & STATE_HOVER) != 0) { tintR = hover[0]; tintG = hover[1]; tintB = hover[2]; tintMix = 0.45; }
+                else tintMix = 0;
+            }
             var w0 = World(P, i0);
             var w1 = World(P, i1);
             var w2 = World(P, i2);
@@ -810,7 +903,15 @@ public sealed class Renderer
             _aV0 = w0; _aV1 = w1; _aV2 = w2;
             _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
             _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
-            _flatIdx = (int)(F[i0] + 0.5);
+            _cD1 = new Vec3(_cV1.X - _cV0.X, _cV1.Y - _cV0.Y, _cV1.Z - _cV0.Z);
+            _cD2 = new Vec3(_cV2.X - _cV0.X, _cV2.Y - _cV0.Y, _cV2.Z - _cV0.Z);
+            _flatIdx = fi;
+            constShade = flat == 0 && ortho && _cV0 == _cV1 && _cV1 == _cV2;
+            if (constShade)
+            {
+                ShadeConst(_cV0.X, _cV0.Y, _cV0.Z, out cfR, out cfG, out cfB);
+                ShadeConst(-_cV0.X, -_cV0.Y, -_cV0.Z, out ckR, out ckG, out ckB);
+            }
             RasterTri(t, c0, c1, c2, Frag);
         }
     }
@@ -1198,6 +1299,7 @@ public sealed class Renderer
     private Vec3 _aV0, _aV1, _aV2;
     private Vec3 _bV0, _bV1, _bV2;
     private Vec3 _cV0, _cV1, _cV2;
+    private Vec3 _cD1, _cD2;
     private double _s0, _s1, _s2;
     private Col4 _k0, _k1, _k2;
     private int _flatIdx;
@@ -1211,12 +1313,14 @@ public sealed class Renderer
         _ => z <= refZ,
     };
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static uint Pack(double r, double g, double b, double a)
     {
-        static uint C(double v) => (uint)Math.Clamp((int)Math.Round(Math.Clamp(v, 0, 1) * 255), 0, 255);
+        static uint C(double v) => v <= 0 ? 0u : v >= 1 ? 255u : (uint)(v * 255 + 0.5);
         return (C(a) << 24) | (C(r) << 16) | (C(g) << 8) | C(b);
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private bool StorePixel(Target t, int x, int y, double r, double g, double b, double a)
     {
         var idx = y * t.W + x;
@@ -1281,27 +1385,70 @@ public sealed class Renderer
         var stencilMask = _stencilMask;
         var markCaps = _markCaps;
         var depth = t.Depth;
+        var tWidth = t.W;
+        var invArea = 1.0 / area;
+        // Barycentric weights are linear in screen space: step them along each row.
+        var stepL0 = (b.Y - c.Y) * invArea;
+        var stepL1 = (c.Y - a.Y) * invArea;
+        var dzA = a.Z - c.Z;
+        var dzB = b.Z - c.Z;
+        var zBase = c.Z + offset;
+        var perspective = a.InvW != b.InvW || b.InvW != c.InvW;
+        var aw = a.InvW;
+        var bw = b.InvW;
+        var cw = c.InvW;
+        var px0 = x0 + ox + 0.5;
+        if (depthTest && depthMask && depthFunc == DepthLequal && !stencilTest && !markCaps && !perspective && t.Color != null)
+        {
+            for (var y = y0; y <= y1; y++)
+            {
+                double py = y + oy + 0.5;
+                var l0 = (b.X * (c.Y - py) - c.X * (b.Y - py) + px0 * (b.Y - c.Y)) * invArea;
+                var l1 = (c.X * (a.Y - py) - a.X * (c.Y - py) + px0 * (c.Y - a.Y)) * invArea;
+                var rowBase = y * tWidth;
+                for (var x = x0; x <= x1; x++, l0 += stepL0, l1 += stepL1)
+                {
+                    var l2 = 1 - l0 - l1;
+                    if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+                    var z = (float)(zBase + l0 * dzA + l1 * dzB);
+                    var idx = rowBase + x;
+                    if (!(z <= depth[idx])) continue;
+                    if (!frag(x, y, z, l0, l1, l2, front)) continue;
+                    depth[idx] = z;
+                }
+            }
+            return;
+        }
         for (var y = y0; y <= y1; y++)
         {
             double py = y + oy + 0.5;
-            for (var x = x0; x <= x1; x++)
+            var l0 = (b.X * (c.Y - py) - c.X * (b.Y - py) + px0 * (b.Y - c.Y)) * invArea;
+            var l1 = (c.X * (a.Y - py) - a.X * (c.Y - py) + px0 * (c.Y - a.Y)) * invArea;
+            var rowBase = y * tWidth;
+            for (var x = x0; x <= x1; x++, l0 += stepL0, l1 += stepL1)
             {
-                double px = x + ox + 0.5;
-                var l0 = ((b.X - px) * (c.Y - py) - (c.X - px) * (b.Y - py)) / area;
-                var l1 = ((c.X - px) * (a.Y - py) - (a.X - px) * (c.Y - py)) / area;
                 var l2 = 1 - l0 - l1;
                 if (l0 < 0 || l1 < 0 || l2 < 0) continue;
-                var z = (float)(l0 * a.Z + l1 * b.Z + l2 * c.Z + offset);
-                var idx = y * t.W + x;
+                var z = (float)(zBase + l0 * dzA + l1 * dzB);
+                var idx = rowBase + x;
                 if (depthTest && !DepthPass(depthFunc, z, depth[idx])) continue;
                 if (stencilTest && (t.Stencil![idx] & stencilMask) != stencilRef) continue;
-                var q0 = l0 * a.InvW;
-                var q1 = l1 * b.InvW;
-                var q2 = l2 * c.InvW;
-                var sum = q0 + q1 + q2;
-                if (sum == 0) sum = 1;
+                double p0, p1, p2;
+                if (!perspective)
+                {
+                    p0 = l0; p1 = l1; p2 = l2;
+                }
+                else
+                {
+                    var q0 = l0 * aw;
+                    var q1 = l1 * bw;
+                    var q2 = l2 * cw;
+                    var sum = q0 + q1 + q2;
+                    var inv = sum == 0 ? 1 : 1 / sum;
+                    p0 = q0 * inv; p1 = q1 * inv; p2 = q2 * inv;
+                }
                 _fragZOverrideOn = false;
-                var wrote = frag(x, y, z, q0 / sum, q1 / sum, q2 / sum, front);
+                var wrote = frag(x, y, z, p0, p1, p2, front);
                 if (!wrote) continue;
                 if (markCaps && t.Stencil != null) t.Stencil[idx] = front ? (byte)0 : (byte)1;
                 if (depthTest && depthMask) depth[idx] = _fragZOverrideOn ? _fragZOverride : z;
@@ -1392,6 +1539,7 @@ public sealed class Renderer
             Depth = new float[w * h],
             Ids = new uint[w * h],
             EyeDepth = new float[w * h],
+            Stencil = new byte[w * h],
         };
         Array.Fill(t.Depth, 1f);
         var region = new PickRegion { X0 = x0, Y0 = y0, W = w, H = h, Px = px, Py = py };
@@ -1509,11 +1657,11 @@ public sealed class Renderer
             var zfrag = Math.Min((double)z, zw);
             _fragZOverrideOn = true;
             _fragZOverride = (float)zfrag;
-            if (wantFace)
+            if (wantFace && t.EyeDepth != null)
             {
                 var surfEye = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
                 var planeEye = -(view[2] * qx + view[6] * qy + view[10] * qz + view[14]);
-                WritePick(t, x, y, 0, Math.Min(surfEye, planeEye));
+                t.EyeDepth[y * t.W + x] = (float)Math.Min(surfEye, planeEye);
             }
             return true;
         }

@@ -2,10 +2,9 @@
 // (bindShell command search and syncChrome) — AGPL-3.0-only. TitleBarControl
 // paints this in place of the CAD title bar while the parametric workspace is
 // active: brand, menubar, quick access, document title and state, command
-// search with its results popup, assistant, share, GitHub, Apps, account and
-// the narrow-window menu button.
+// search with its results popup, the 2D | 3D switch and the narrow-window menu
+// button.
 
-using System.Drawing.Drawing2D;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 
@@ -90,13 +89,18 @@ internal sealed partial class TitleBarControl
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
-        right -= 30f;                 // account
-        right -= 4f + 28f;            // apps
-        if (w > 1180) right -= 4f + 28f; // github
-        right -= 4f + 28f;            // share
-        right -= 4f + 28f;            // assistant
-        right -= 4f;
+        right -= ModeSwitchWidth();   // 2D | 3D switch at the far right
+        right -= 6f + 30f;            // help
+        right -= 30f;                 // theme
+        right -= 6f;
         return new RectangleF(right - sw, 6, sw, 28);
+    }
+
+    private static float SearchBadgeReserve()
+    {
+        using var bmp = new Bitmap(1, 1);
+        using var g = Graphics.FromImage(bmp);
+        return ChromeStyle.Measure(g, "Ctrl K", ChromeStyle.Ui(11, mono: true)).Width + 12 + 6;
     }
 
     private void PlaceSearchBox()
@@ -112,12 +116,21 @@ internal sealed partial class TitleBarControl
         _searchBox.SetBounds(
             (int)Math.Round((box.X + 28) * s),
             (int)Math.Round((box.Y + (box.Height - bh) / 2) * s),
-            (int)Math.Round(Math.Max(10, box.Width - 28 - 8) * s),
+            (int)Math.Round(Math.Max(10, box.Width - 28 - SearchBadgeReserve()) * s),
             (int)Math.Round(bh * s));
         _searchBox.BackColor = ThreeDTheme.Color("--panel");
         _searchBox.ForeColor = ThreeDTheme.Color("--text");
         var ph = Loc.T(w > 1180 ? "Search commands" : "Search");
         if (_searchBox.PlaceholderText != ph) _searchBox.PlaceholderText = ph;
+    }
+
+    /// <summary>Moves keyboard focus to the command search box (Ctrl+K in the 3D workspace).</summary>
+    internal void FocusThreeDSearch()
+    {
+        if (!_host.ThreeDMode || !_host.ThreeD.Ready) return;
+        EnsureSearchControls();
+        PlaceSearchBox();
+        FocusSearch();
     }
 
     protected override void OnResize(EventArgs e)
@@ -161,10 +174,6 @@ internal sealed partial class TitleBarControl
             });
             x = mr.Right + TbGap;
         }
-
-        // CAD | ThreeD switch (BkCad shell addition, drawn as in the CAD bar).
-        x = ModeSwitch(g, ThemeManager.Active, x);
-        x += TbGap;
 
         // .tb-brand: icon and name (the name hides at ≤1240px).
         ChromeStyle.Fill(g, new RectangleF(x, 9, 22, 22), 5, accent);
@@ -243,7 +252,6 @@ internal sealed partial class TitleBarControl
             g.DrawLine(pen, bx + 4.5f, 10, bx + 4.5f, 30);
             return bx + 4f + 1f + 4f + 1f;
         }
-        x = QuickButton(x, "new");
         x = QuickButton(x, "open");
         x = QuickButton(x, "save");
         x = QuickSep(x);
@@ -290,27 +298,34 @@ internal sealed partial class TitleBarControl
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right, laid out from the right edge: account, apps, github,
-        // share, assistant, search.
-        var rp = w - 8f;
-        rp -= 30f;
-        var accountRect = new RectangleF(rp, 5, 30, 30);
-        rp -= 4f;
-        rp -= 28f;
-        var appsRect = new RectangleF(rp, 6, 28, 28);
-        rp -= 4f;
-        RectangleF? githubRect = null;
-        if (w > 1180)
+        // .tb-right: command search, theme, help and the 2D | 3D switch at the far right.
+        var switchW = ModeSwitchWidth(g);
+        ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
+        var rp = w - 8f - switchW - 6f;
+        var helpRect = new RectangleF(rp - 30, 5, 30, 30);
+        if (_hot == "help") ChromeStyle.Fill(g, helpRect, 4, hover);
+        ChromeStyle.Icon(g, "help", new RectangleF(helpRect.X + 6, 11, 18, 18), fg2);
+        _regions.Add(new Region
         {
-            rp -= 28f;
-            githubRect = new RectangleF(rp, 6, 28, 28);
-            rp -= 4f;
-        }
-        rp -= 28f;
-        var shareRect = new RectangleF(rp, 6, 28, 28);
-        rp -= 4f;
-        rp -= 28f;
-        var assistantRect = new RectangleF(rp, 6, 28, 28);
+            Rect = helpRect, Tag = "help", Tip = new TipSpec("Help", null, "F1"),
+            Click = () => ThreeD.Commands.Run("shortcuts"),
+        });
+        rp -= 30f;
+        var themeIcon = _host.ThemePreference switch
+        {
+            ThemeMode.Light => "sun",
+            ThemeMode.Dark => "moon",
+            _ => "monitor",
+        };
+        var themeRect = new RectangleF(rp - 30, 5, 30, 30);
+        if (_hot == "theme") ChromeStyle.Fill(g, themeRect, 4, hover);
+        ChromeStyle.Icon(g, themeIcon, new RectangleF(themeRect.X + 6, 11, 18, 18), fg2);
+        _regions.Add(new Region
+        {
+            Rect = themeRect, Tag = "theme",
+            Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
+            Click = ShowThemeMenu,
+        });
 
         // Command search input (the TextBox child sits on top of the box).
         var searchFocused = _searchBox?.Focused == true;
@@ -318,71 +333,12 @@ internal sealed partial class TitleBarControl
             searchFocused ? ThreeDTheme.Color("--focus") : border, searchFocused ? 2f : 1f);
         ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("search"),
             new RectangleF(searchRect.X + 8, searchRect.Y + 7, 14, 14), fg3);
+        var kbd = "Ctrl K";
+        var kw = ChromeStyle.Measure(g, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
+        var kr = new RectangleF(searchRect.Right - 6 - kw, searchRect.Y + 5, kw, 18);
+        ChromeStyle.Box(g, kr, 4, ThreeDTheme.Color("--panel-2"), border);
+        ChromeStyle.Text(g, kbd, ChromeStyle.Ui(11, mono: true), fg3, kr, StringAlignment.Center);
         _regions.Add(new Region { Rect = searchRect, Tag = "search", Click = FocusSearch });
-
-        void CommandIcon(RectangleF r, string tag, string id)
-        {
-            var c = cmds.Get(id);
-            if (c == null) return;
-            var enabled = cmds.IsEnabled(id);
-            var hot = _hot == tag && enabled;
-            if (hot) ChromeStyle.Fill(g, r, 3, hover);
-            var col = hot ? fg : fg2;
-            if (!enabled) col = ChromeStyle.Mixed(fg2, chrome, 0.62f);
-            ChromeStyle.Icon(g, c.Icon ?? ThreeDWorkspace.ThreeDIcon("settings"),
-                new RectangleF(r.X + (r.Width - 18) / 2, r.Y + (r.Height - 18) / 2, 18, 18), col);
-            var cid = id;
-            var tip = new TipSpec(c.Label, c.Description,
-                c.Shortcut == null ? null : ThreeDCommandRegistry.FormatShortcut(c.Shortcut));
-            _regions.Add(new Region
-            {
-                Rect = r, Tag = tag, Tip = enabled ? tip : null,
-                Click = () => { if (cmds.IsEnabled(cid)) cmds.Run(cid); },
-            });
-        }
-        CommandIcon(assistantRect, "qc:assistant", "assistant");
-        CommandIcon(shareRect, "qc:share", "share");
-
-        if (githubRect is { } gr)
-        {
-            var hot = _hot == "github";
-            if (hot) ChromeStyle.Fill(g, gr, 3, hover);
-            ChromeStyle.Icon(g, "github", new RectangleF(gr.X + 5, gr.Y + 5, 18, 18), hot ? fg : fg2);
-            _regions.Add(new Region
-            {
-                Rect = gr, Tag = "github", Tip = new TipSpec("Source code on GitHub"),
-                Click = () => ThreeD.Commands.Run("github"),
-            });
-        }
-
-        {
-            var hot = _hot == "apps";
-            if (hot) ChromeStyle.Fill(g, appsRect, 3, hover);
-            ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("apps"),
-                new RectangleF(appsRect.X + 5, appsRect.Y + 5, 18, 18), hot ? fg : fg2);
-            _regions.Add(new Region
-            {
-                Rect = appsRect, Tag = "apps", Tip = new TipSpec("Apps"),
-                Click = () => ThreeD.ShowInfoToast("The Apps launcher is only available in the browser edition."),
-            });
-        }
-
-        {
-            using (var path = new GraphicsPath())
-            {
-                path.AddEllipse(accountRect);
-                using var br = new SolidBrush(ThreeDTheme.Color("--panel-2"));
-                g.FillPath(br, path);
-            }
-            ChromeStyle.Stroke(g, accountRect, 15, border);
-            ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("users"),
-                new RectangleF(accountRect.X + 7, accountRect.Y + 7, 16, 16), fg2);
-            _regions.Add(new Region
-            {
-                Rect = accountRect, Tag = "account", Tip = new TipSpec("Account"),
-                Click = () => ThreeD.ShowInfoToast("Sign-in is only available in the browser edition."),
-            });
-        }
     }
 
     // ---- title menus ----

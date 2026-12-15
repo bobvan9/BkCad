@@ -46,9 +46,6 @@ internal sealed class ThreeDSession
         Store.Load(doc);
     }
 
-    public void NewPart(string name = "Part1", UnitSystem units = UnitSystem.MMGS) =>
-        LoadDocument(Document.NewDocument(name, units));
-
     /// <summary>Rebuilds the model from the document's features.</summary>
     public BuildResult Rebuild()
     {

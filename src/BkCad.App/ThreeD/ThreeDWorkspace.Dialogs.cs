@@ -51,7 +51,7 @@ internal sealed partial class ThreeDWorkspace
         });
         if (renaming)
         {
-            // The batch ends with the cloud rename: a failure then leaves the name unchanged.
+            // The batch ends with the rename: a failure then leaves the name unchanged.
             var open = true;
             Action? off = null;
             void End()
@@ -147,7 +147,7 @@ internal sealed partial class ThreeDWorkspace
 
     private void ShowAbout()
     {
-        using var dlg = new AboutDialog(OpenRepo, OpenNotices);
+        using var dlg = new AboutDialog(OpenNotices);
         dlg.ShowDialog(_host);
     }
 

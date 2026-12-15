@@ -1,5 +1,5 @@
 // Title bar: the application menu, quick access tools, the centered drawing
-// name with its Edited pill, search, theme, help, GitHub and account.
+// name with its Edited pill, search, theme, help and the 2D | 3D switch.
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
 // (AGPL-3.0-only).
 
@@ -88,12 +88,11 @@ internal sealed partial class TitleBarControl : Control
         _regions.Add(new Region { Rect = app, Tag = "app", Tip = new TipSpec("Application menu"), Click = ShowAppMenu });
 
         var threeD = _host.ThreeDMode;
-        var switchRight = ModeSwitch(e.Graphics, theme, 54);
-        var nameMinX = switchRight + 12;
+        float nameMinX = 54 + 8;
         if (!threeD)
         {
             // Quick access tools.
-            var x = switchRight + 8;
+            var x = 54f;
             x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
             x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
             x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
@@ -105,31 +104,14 @@ internal sealed partial class TitleBarControl : Control
             nameMinX = x + 8;
         }
 
-        // Right side: search, theme, help, GitHub, account.
+        // Right side: search, theme, help, then the 2D | 3D switch at the far right.
         var right = w - 6;
-        var avatar = 30f;
-        right -= avatar;
-        var accountRect = new RectangleF(right, 5, avatar, 30);
-        if (_hot == "account") ChromeStyle.Fill(e.Graphics, accountRect, 15, theme.BgHover);
-        ChromeStyle.Icon(e.Graphics, "user", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
-        _regions.Add(new Region
-        {
-            Rect = accountRect, Tag = "account", Tip = new TipSpec("Sign in"),
-            Click = () => _host.Toast("Sign-in is only available in the browser edition."),
-        });
-        right -= 2 + 30;
-        var github = new RectangleF(right, 5, 30, 30);
-        if (_hot == "github") ChromeStyle.Fill(e.Graphics, github, 4, theme.BgHover);
-        ChromeStyle.Icon(e.Graphics, "github", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
-        _regions.Add(new Region
-        {
-            Rect = github, Tag = "github", Tip = new TipSpec("Source code on GitHub"),
-            Click = () => Process.Start(new ProcessStartInfo("https://github.com/bobvan9/BkCad") { UseShellExecute = true }),
-        });
-        right -= 30;
-        var help = new RectangleF(right, 5, 30, 30);
+        var switchW = ModeSwitchWidth(e.Graphics);
+        ModeSwitch(e.Graphics, theme, right - switchW);
+        right -= switchW + 6;
+        var help = new RectangleF(right - 30, 5, 30, 30);
         if (_hot == "help") ChromeStyle.Fill(e.Graphics, help, 4, theme.BgHover);
-        ChromeStyle.Icon(e.Graphics, "help", new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        ChromeStyle.Icon(e.Graphics, "help", new RectangleF(help.X + 6, 11, 18, 18), theme.FgMuted);
         _regions.Add(new Region
         {
             Rect = help, Tag = "help", Tip = new TipSpec("Help", null, "F1"),
@@ -142,15 +124,16 @@ internal sealed partial class TitleBarControl : Control
             ThemeMode.Dark => "moon",
             _ => "monitor",
         };
-        var themeRect = new RectangleF(right, 5, 30, 30);
+        var themeRect = new RectangleF(right - 30, 5, 30, 30);
         if (_hot == "theme") ChromeStyle.Fill(e.Graphics, themeRect, 4, theme.BgHover);
-        ChromeStyle.Icon(e.Graphics, themeIcon, new RectangleF(right + 6, 11, 18, 18), theme.FgMuted);
+        ChromeStyle.Icon(e.Graphics, themeIcon, new RectangleF(themeRect.X + 6, 11, 18, 18), theme.FgMuted);
         _regions.Add(new Region
         {
             Rect = themeRect, Tag = "theme",
             Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
             Click = ShowThemeMenu,
         });
+        right -= 30;
         if (!threeD)
         {
             right -= 6 + 220;
@@ -186,6 +169,19 @@ internal sealed partial class TitleBarControl : Control
             ChromeStyle.Stroke(e.Graphics, pr, 9.5f, theme.Border);
             ChromeStyle.Text(e.Graphics, "Edited", ChromeStyle.Ui(11), theme.FgMuted, pr, StringAlignment.Center);
         }
+    }
+
+    private static float ModeSwitchWidth(Graphics g)
+    {
+        var font = ChromeStyle.Ui(11, bold: true);
+        return ChromeStyle.Measure(g, "2D", font).Width + ChromeStyle.Measure(g, "3D", font).Width + 40;
+    }
+
+    private static float ModeSwitchWidth()
+    {
+        using var bmp = new Bitmap(1, 1);
+        using var g = Graphics.FromImage(bmp);
+        return ModeSwitchWidth(g);
     }
 
     private float ModeSwitch(Graphics g, UiTheme theme, float x)
@@ -281,7 +277,8 @@ internal sealed partial class TitleBarControl : Control
         var reg = _regions.FirstOrDefault(r => r.Tag == "theme");
         var x = reg != null ? (int)(reg.Rect.Right * s) : Width - 40;
         var p = PointToScreen(new Point(x, (int)(36 * s)));
-        MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0), alignRight: true);
+        MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0), alignRight: true,
+            theme: _host.ThreeDMode && _host.ThreeD.Ready ? ThreeDTheme.Ui() : null);
     }
 
     // Input -----------------------------------------------------------------

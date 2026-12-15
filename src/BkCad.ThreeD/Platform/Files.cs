@@ -1,14 +1,10 @@
 // Ported from reference/everything/src/parametric/src/platform/files.ts (AGPL-3.0-only).
-// Part files. Every open document has a location:
-//   { type: 'cloud', path }  a .parametric file in the user's Puter storage
-//   { type: 'local', id }    a file in this browser's private storage (OPFS)
-// Signed-in users save to the cloud by default; anyone can work signed out
-// with browser storage and import or download files at any time.
+// Part files are stored on this computer: each open document has a location
+//   { id }  a part file (.bk3d) in the local parts folder
 // Files never go into the key-value store.
 //
-// Browser storage seams (localStorage, the OPFS directory, Web Locks and the
-// save channel between tabs/windows) are injectable; the WinForms host wires
-// up native equivalents (the browser DOM pickers and downloads live in the UI layer).
+// Storage seams (localStorage, the parts directory, locks) are injectable; the
+// WinForms host wires up native equivalents under the app data directory.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -67,15 +63,12 @@ public interface IWebLocks
     Task<List<string>> QueryHeld();
 }
 
-/// <summary>A part file's location: a cloud path or a local storage id.</summary>
+/// <summary>A part file's location: its id in the local parts folder.</summary>
 public sealed class PartLocation
 {
-    public string Type { get; set; } = "local"; // "cloud" | "local"
-    public string Path { get; set; } = "";
     public string Id { get; set; } = "";
 
-    public static PartLocation Cloud(string path) => new() { Type = "cloud", Path = path };
-    public static PartLocation Local(string id) => new() { Type = "local", Id = id };
+    public static PartLocation Local(string id) => new() { Id = id };
 }
 
 public sealed class FileEntry
@@ -84,19 +77,6 @@ public sealed class FileEntry
     public PartLocation Location { get; set; } = new();
     public double Modified { get; set; }
     public double? Size { get; set; }
-}
-
-/// <summary>One saved version of a cloud file: it changes whenever anyone saves the file.</summary>
-public sealed record FileVersion(double Modified, double? Size);
-
-/// <summary>A cloud file's full path and current version.</summary>
-public sealed record CloudEntry(string Path, FileVersion? Version);
-
-/// <summary>Result of a cloud check; <see cref="Checked"/> false means it could not be checked (offline, say).</summary>
-public readonly record struct Maybe<T>(bool Checked, T? Value) where T : class
-{
-    public static Maybe<T> Unknown => default;
-    public static Maybe<T> Of(T? value) => new(true, value);
 }
 
 public sealed class FileIndexRow
@@ -114,30 +94,28 @@ public sealed class RecentPart
     public double Opened { get; set; }
 }
 
-public sealed record LoadResult(string Text, FileVersion? Version);
-public sealed record SaveResult(PartLocation Location, FileVersion? Version);
-public sealed record RenameResult(PartLocation Location, FileVersion? Version);
+public sealed record LoadResult(string Text);
+public sealed record SaveResult(PartLocation Location);
 public sealed record OrphanRecovery(string File, string Text);
-public sealed record PickedCloudFile(byte[] Data, string FileName, PartLocation Location, string Name, FileVersion? Version);
-public sealed record PickedCloudSave(PartLocation Location, FileVersion? Version);
-public sealed record SaveChannelMessage(string Type, PartLocation? Location = null, PartLocation? From = null, PartLocation? To = null, string? Name = null);
+public sealed record SaveChannelMessage(string Type, PartLocation? Location = null);
 
 public static class Files
 {
-    public const string EXT = ".parametric";
+    public const string EXT = ".bk3d";
+    public const string LEGACY_EXT = ".parametric";
     /// <summary>Files that open as an imported body rather than as a part document.</summary>
     public static readonly string[] IMPORT_EXTS = { ".step", ".stp", ".igs", ".iges", ".sldprt" };
     public static bool IsStepFile(string name) => name.EndsWith(".step", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".stp", StringComparison.OrdinalIgnoreCase);
     public static bool IsIgesFile(string name) => name.EndsWith(".igs", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".iges", StringComparison.OrdinalIgnoreCase);
     public static bool IsSolidWorksFile(string name) =>
         name.EndsWith(".sldprt", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sldasm", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".slddrw", StringComparison.OrdinalIgnoreCase);
-    public const string CLOUD_DIR = "Parts";
     /// <summary>A part file's name, whatever the case of its extension.</summary>
-    public static bool IsPartFile(string name) => name.ToLowerInvariant().EndsWith(EXT, StringComparison.Ordinal);
+    public static bool IsPartFile(string name) =>
+        name.EndsWith(EXT, StringComparison.OrdinalIgnoreCase) || name.EndsWith(LEGACY_EXT, StringComparison.OrdinalIgnoreCase);
     private const string LOCAL_DIR = "parametric-parts";
     private const string LOCAL_INDEX = "parametric:local-parts";
     private const string RECENT_KEY = "parametric:recent";
-    private const string NO_LOCAL_STORAGE = "This browser cannot store parts locally. Download the part or sign in to save it to your Puter cloud.";
+    private const string NO_LOCAL_STORAGE = "Part storage on this computer is not available.";
 
     // ---- Host seams ----
 
@@ -263,9 +241,7 @@ public static class Files
         var arr = new JsonArray();
         foreach (var r in list)
         {
-            var loc = r.Location.Type == "cloud"
-                ? new JsonObject { ["type"] = "cloud", ["path"] = r.Location.Path }
-                : new JsonObject { ["type"] = "local", ["id"] = r.Location.Id };
+            var loc = new JsonObject { ["type"] = "local", ["id"] = r.Location.Id };
             arr.Add(new JsonObject { ["location"] = loc, ["name"] = r.Name, ["opened"] = r.Opened });
         }
         return arr.ToJsonString();
@@ -348,15 +324,23 @@ public static class Files
     private static async Task<string> LocalRead(string id)
     {
         var dir = await OpfsDir();
-        if (dir == null) throw new Exception("Browser storage is not available.");
-        var fh = await dir.GetFileHandle($"{id}{EXT}", false);
-        return await (await fh.GetFile()).Text();
+        if (dir == null) throw new Exception(NO_LOCAL_STORAGE);
+        try
+        {
+            var fh = await dir.GetFileHandle($"{id}{EXT}", false);
+            return await (await fh.GetFile()).Text();
+        }
+        catch (Exception e) when (IsMissing(e))
+        {
+            var fh = await dir.GetFileHandle($"{id}{LEGACY_EXT}", false);
+            return await (await fh.GetFile()).Text();
+        }
     }
 
     private static async Task LocalDelete(string id)
     {
         var dir = await OpfsDir();
-        if (dir == null) throw new Exception("Browser storage is not available.");
+        if (dir == null) throw new Exception(NO_LOCAL_STORAGE);
         try
         {
             await dir.RemoveEntry($"{id}{EXT}");
@@ -365,107 +349,28 @@ public static class Files
         {
             // Only a missing file counts as already deleted. Other failures must keep
             // the part discoverable so the user can retry or download it.
-            if (!Puter.IsMissing(e)) throw;
+            if (!IsMissing(e)) throw;
+            try
+            {
+                await dir.RemoveEntry($"{id}{LEGACY_EXT}");
+            }
+            catch (Exception legacyError)
+            {
+                if (!IsMissing(legacyError)) throw;
+            }
         }
         WriteIndex(ReadIndex().Where(p => p.Id != id).ToList());
     }
 
-    // ---- Cloud (Puter FS) ----
-
-    private static async Task<PuterFSItem> CloudWrite(string path, string text, bool isNew)
-    {
-        var fs = Puter.Sdk()?.Fs;
-        if (fs == null) throw new Exception("Puter storage is not available.");
-        // Signed out (in another tab, say): writing would open Puter's sign-in instead.
-        if (!Puter.CloudAvailable()) throw new Exception("Sign in to Puter to save this part to your cloud, or use Save As to keep it in this browser.");
-        // A new part never replaces a file another tab created under the same name meanwhile.
-        var opts = isNew
-            ? new Dictionary<string, object?> { ["overwrite"] = false, ["dedupeName"] = true, ["createMissingParents"] = true }
-            : new Dictionary<string, object?> { ["overwrite"] = true, ["createMissingParents"] = true };
-        return await fs.Write!(path, text, opts);
-    }
-
-    public static FileVersion? VersionOf(PuterFSItem? item)
-    {
-        if (item?.Modified is double m && double.IsFinite(m) && m > 0)
-            return new FileVersion(Puter.ToMs(m), item.Size is double s ? s : null);
-        return null;
-    }
-
-    public static bool VersionChanged(FileVersion now, FileVersion then) =>
-        now.Modified != then.Modified || (now.Size != null && then.Size != null && now.Size != then.Size);
-
-    /// <summary>
-    /// A cloud file's current version: null when the file no longer exists,
-    /// unknown when it could not be checked (offline, say), so callers go ahead.
-    /// </summary>
-    public static async Task<Maybe<FileVersion>> CloudVersion(string path)
-    {
-        var entry = await CloudEntry(path);
-        if (entry.Checked && entry.Value == null) return Maybe<FileVersion>.Of(null);
-        var version = entry.Value?.Version;
-        return version != null ? Maybe<FileVersion>.Of(version) : Maybe<FileVersion>.Unknown;
-    }
-
-    /// <summary>
-    /// A cloud file's full path (a path from the home folder, ~/..., spelled out)
-    /// and current version; null when it no longer exists, unknown when it could not be checked.
-    /// </summary>
-    public static async Task<Maybe<CloudEntry>> CloudEntry(string path)
-    {
-        var fs = Puter.Sdk()?.Fs;
-        if (fs?.Stat == null || !Puter.CloudAvailable()) return Maybe<CloudEntry>.Unknown;
-        try
-        {
-            var item = await fs.Stat(path);
-            var full = item?.Path is string p && p.StartsWith('/') ? p : path;
-            return Maybe<CloudEntry>.Of(new CloudEntry(full, VersionOf(item)));
-        }
-        catch (Exception e)
-        {
-            return Puter.IsMissing(e) ? Maybe<CloudEntry>.Of(null) : Maybe<CloudEntry>.Unknown;
-        }
-    }
-
-    private static async Task<string> CloudRead(string path)
-    {
-        var p = Puter.Sdk();
-        if (p?.Fs == null) throw new Exception("Puter is not available right now. Check your connection and try again.");
-        if (!Puter.CloudAvailable()) throw new Exception("Sign in to Puter to open parts saved in your cloud.");
-        var data = await p.Fs.Read!(path);
-        return new UTF8Encoding(false).GetString(data);
-    }
-
-    /// <summary>A free path for a new cloud part named <paramref name="name"/>.</summary>
-    public static async Task<string> UniqueCloudPath(string name)
-    {
-        var fs = Puter.Sdk()!.Fs!;
-        var baseName = SafeName(name);
-        var existing = new HashSet<string>();
-        try
-        {
-            var items = await fs.Readdir!(CLOUD_DIR, null);
-            existing = new HashSet<string>(items.Select(i => i.Name.ToLowerInvariant()));
-        }
-        catch (Exception err)
-        {
-            if (!Puter.IsMissing(err)) throw;
-        }
-        var n = 1;
-        var file = $"{baseName}{EXT}";
-        while (existing.Contains(file.ToLowerInvariant())) file = $"{baseName} ({++n}){EXT}";
-        return $"{CLOUD_DIR}/{file}";
-    }
+    private static bool IsMissing(Exception e) =>
+        e is FileNotFoundException or DirectoryNotFoundException
+        || Regex.IsMatch(e.Message ?? "", "not_found|does not exist|404", RegexOptions.IgnoreCase);
 
     // ---- Public API ----
 
-    public static async Task<PartLocation> NewLocation(string name)
-    {
-        if (Puter.CloudAvailable()) return PartLocation.Cloud(await UniqueCloudPath(name));
-        return NewLocalLocation();
-    }
+    public static Task<PartLocation> NewLocation(string name) => Task.FromResult(NewLocalLocation());
 
-    /// <summary>A new file in this browser's storage.</summary>
+    /// <summary>A new file in local storage.</summary>
     public static PartLocation NewLocalLocation()
     {
         var existing = new HashSet<string>(ReadIndex().Select(p => p.Id));
@@ -487,26 +392,13 @@ public static class Files
         return (await SavePart(location, name, text)).Location;
     }
 
-    /// <summary>
-    /// Writes a part's JSON text; <paramref name="isNew"/> for a file that does not exist yet. Returns
-    /// where it was written (a new cloud file can get a free name) and, for a cloud
-    /// file, the version written.
-    /// </summary>
-    public static async Task<SaveResult> SavePart(PartLocation location, string name, string text, bool isNew = false)
+    /// <summary>Writes a part's JSON text. Returns where it was written.</summary>
+    public static async Task<SaveResult> SavePart(PartLocation location, string name, string text)
     {
-        if (location.Type == "cloud")
-        {
-            var item = await CloudWrite(location.Path, text, isNew);
-            var loc = PartLocation.Cloud(!string.IsNullOrEmpty(item?.Path) ? item!.Path : location.Path);
-            RememberRecent(loc, name);
-            AnnounceSaved(loc);
-            var version = VersionOf(item) ?? (await CloudVersion(loc.Path)).Value ?? null;
-            return new SaveResult(loc, version);
-        }
         await LocalWrite(location.Id, name, text);
         RememberRecent(location, name);
         AnnounceSaved(location);
-        return new SaveResult(location, null);
+        return new SaveResult(location);
     }
 
     // ---- The list of parts changed (a save, rename or delete here or in another tab) ----
@@ -514,7 +406,6 @@ public static class Files
     private static readonly List<Action> partsListeners = new();
     private static readonly List<Action<PartLocation>> deletedListeners = new();
     private static readonly List<Action<PartLocation>> savedElsewhereListeners = new();
-    private static readonly List<Action<PartLocation, PartLocation, string>> renamedElsewhereListeners = new();
 
     /// <summary>Calls <paramref name="fn"/> after a part is saved, renamed or deleted (in this tab or another). Returns an unsubscribe.</summary>
     public static Action OnPartsChanged(Action fn)
@@ -547,8 +438,7 @@ public static class Files
     private static PartLocation? MessageLocation(PartLocation? loc)
     {
         if (loc == null) return null;
-        if (loc.Type == "cloud" && loc.Path.Length > 0) return PartLocation.Cloud(loc.Path);
-        if (loc.Type == "local" && loc.Id.Length > 0) return PartLocation.Local(loc.Id);
+        if (loc.Id.Length > 0) return PartLocation.Local(loc.Id);
         return null;
     }
 
@@ -561,13 +451,6 @@ public static class Files
             var loc = MessageLocation(m.Location);
             if (loc != null) foreach (var fn in savedElsewhereListeners.ToList()) fn(loc);
         }
-        else if (m.Type == "renamed")
-        {
-            var from = MessageLocation(m.From);
-            var to = MessageLocation(m.To);
-            if (from != null && to != null && !string.IsNullOrEmpty(m.Name))
-                foreach (var fn in renamedElsewhereListeners.ToList()) fn(from, to, m.Name!);
-        }
         else if (m.Type == "deleted")
         {
             var loc = MessageLocation(m.Location);
@@ -575,58 +458,18 @@ public static class Files
         }
     }
 
-    /// <summary>Calls <paramref name="fn"/> when another tab of this browser saves a part.</summary>
+    /// <summary>Calls <paramref name="fn"/> when another instance saves a part.</summary>
     public static void OnSavedElsewhere(Action<PartLocation> fn) => savedElsewhereListeners.Add(fn);
 
-    /// <summary>Calls <paramref name="fn"/> when another tab of this browser renames a cloud part's file.</summary>
-    public static void OnRenamedElsewhere(Action<PartLocation, PartLocation, string> fn) => renamedElsewhereListeners.Add(fn);
+    public static Task<string> LoadText(PartLocation location) => LocalRead(location.Id);
 
-    public static Task<string> LoadText(PartLocation location) => location.Type == "cloud" ? CloudRead(location.Path) : LocalRead(location.Id);
-
-    /// <summary>A part's text and, for a cloud file, the version read (null when it could not be checked).</summary>
-    public static async Task<LoadResult> LoadPart(PartLocation location)
-    {
-        if (location.Type != "cloud") return new LoadResult(await LocalRead(location.Id), null);
-        // Asked first: a save landing between the two reads the safe way, as a change to confirm.
-        var version = CloudVersion(location.Path);
-        var text = await CloudRead(location.Path);
-        return new LoadResult(text, (await version).Value);
-    }
-
-    /// <summary>
-    /// Moves a cloud part to the user's Puter Trash, where it can be restored from
-    /// (delete would remove it for good). Puter records where it came from.
-    /// </summary>
-    private static async Task TrashCloud(string path)
-    {
-        var fs = Puter.Sdk()!.Fs!;
-        if (fs.Move == null)
-        {
-            await fs.Delete!(path, null);
-            return;
-        }
-        // A name given skips the SDK's check of the destination. Puter gives a part
-        // whose name is in the Trash already a free one ("Bracket (1).parametric")
-        // and records where it came from, as for the desktop's own Delete.
-        try
-        {
-            await fs.Move(path, "~/Trash", new Dictionary<string, object?> { ["newName"] = path.Split('/').Last(), ["dedupeName"] = true });
-        }
-        catch (Exception e)
-        {
-            if (!Puter.IsMissing(e)) throw;
-            // Gone already (deleted elsewhere): it is deleted. Otherwise the Trash is
-            // missing, and the part stays rather than being deleted for good.
-            var left = await CloudEntry(path);
-            if (left.Checked && left.Value == null) return;
-            throw new Exception("The part was not deleted: your Puter Trash could not be found.");
-        }
-    }
+    /// <summary>A part's text read from local storage.</summary>
+    public static async Task<LoadResult> LoadPart(PartLocation location) =>
+        new(await LocalRead(location.Id));
 
     public static async Task DeletePart(PartLocation location)
     {
-        if (location.Type == "cloud") await TrashCloud(location.Path);
-        else await LocalDelete(location.Id);
+        await LocalDelete(location.Id);
         ForgetRecent(location);
         PartsChanged();
         foreach (var fn in deletedListeners.ToList()) fn(location);
@@ -643,58 +486,12 @@ public static class Files
     /// <summary>Calls <paramref name="fn"/> when a part is deleted, in this tab or another tab of this browser.</summary>
     public static void OnPartDeleted(Action<PartLocation> fn) => deletedListeners.Add(fn);
 
-    public static async Task<PartLocation> RenameCloud(PartLocation location, string newName)
-    {
-        return (await RenameCloudPart(location, newName)).Location;
-    }
-
-    /// <summary>Renames a cloud part's file; returns its new location and version.</summary>
-    public static async Task<RenameResult> RenameCloudPart(PartLocation location, string newName)
-    {
-        if (!Puter.CloudAvailable()) throw new Exception("Sign in to Puter to rename parts saved in your cloud.");
-        var snap = SafeName(newName);
-        var item = await Puter.Sdk()!.Fs!.Rename!(location.Path, $"{snap}{EXT}");
-        var renamed = PartLocation.Cloud(!string.IsNullOrEmpty(item?.Path) ? item!.Path : Regex.Replace(location.Path, "[^/]+$", _ => $"{snap}{EXT}"));
-        PartsChanged();
-        // Another tab with the part open would otherwise save it under its old name again.
-        try
-        {
-            SendSaveMessage?.Invoke(new SaveChannelMessage("renamed", From: location, To: renamed, Name: snap));
-        }
-        catch
-        {
-            /* other tabs are not told */
-        }
-        return new RenameResult(renamed, VersionOf(item));
-    }
-
     private static double Or0(double v) => double.IsNaN(v) ? 0 : v;
 
-    /// <summary>
-    /// Parts the user can open: cloud folder listing plus browser storage. When
-    /// the cloud cannot be listed (offline, say), the parts in this browser are
-    /// still returned and <paramref name="onCloudError"/> is told why the cloud ones are missing.
-    /// </summary>
-    public static async Task<List<FileEntry>> ListParts(Action<Exception>? onCloudError = null)
+    /// <summary>Parts the user can open from local storage.</summary>
+    public static async Task<List<FileEntry>> ListParts()
     {
         var outp = new List<FileEntry>();
-        if (Puter.CloudAvailable())
-        {
-            try
-            {
-                var items = await Puter.Sdk()!.Fs!.Readdir!(CLOUD_DIR, null);
-                foreach (var it in items)
-                {
-                    // Renamed on the desktop, a part's extension can be in capitals.
-                    if (it.IsDir == true || !IsPartFile(it.Name)) continue;
-                    outp.Add(new FileEntry { Name = it.Name[..^EXT.Length], Location = PartLocation.Cloud(it.Path), Modified = Puter.ToMs(it.Modified), Size = it.Size });
-                }
-            }
-            catch (Exception err)
-            {
-                if (!Puter.IsMissing(err)) onCloudError?.Invoke(err);
-            }
-        }
         foreach (var p in await LocalParts()) outp.Add(new FileEntry { Name = p.Name, Location = PartLocation.Local(p.Id), Modified = p.Modified, Size = p.Size });
         return outp.OrderByDescending(e => Or0(e.Modified)).ToList();
     }
@@ -715,7 +512,7 @@ public static class Files
         {
             await foreach (var (file, handle) in dir.Entries())
             {
-                var m = Regex.Match(file, "^(part-[A-Za-z0-9_-]+)[.]parametric$");
+                var m = Regex.Match(file, "^(part-[A-Za-z0-9_-]+)[.](bk3d|parametric)$", RegexOptions.IgnoreCase);
                 if (!m.Success || known.Contains(m.Groups[1].Value) || !handle.IsFile) continue;
                 var f = await handle.GetFile();
                 if (f.Size == 0) continue;
@@ -739,18 +536,14 @@ public static class Files
         return index.Concat(found).ToList();
     }
 
-    /// <summary>The part name a cloud file's name gives ('' for parts kept in this browser).</summary>
-    public static string PartFileName(PartLocation loc) =>
-        loc.Type == "cloud" ? Regex.Replace(loc.Path.Split('/').Last(), "[.](parametric|json)$", "", RegexOptions.IgnoreCase) : "";
-
-    /// <summary>The names of the parts listed in this browser.</summary>
+    /// <summary>The names of the parts listed in local storage.</summary>
     public static List<string> LocalPartNames() => ReadIndex().Select(p => p.Name).ToList();
 
-    /// <summary>The browser-storage listing of a part kept in this browser.</summary>
+    /// <summary>The listing entry of a part kept in local storage.</summary>
     public static FileIndexRow? ReadIndexEntry(string id) => ReadIndex().FirstOrDefault(p => p.Id == id);
 
     public static bool SameLocation(PartLocation? a, PartLocation? b) =>
-        a != null && b != null && a.Type == b.Type && (a.Type == "cloud" ? a.Path == b.Path : a.Id == b.Id);
+        a != null && b != null && a.Id == b.Id;
 
     public static List<RecentPart> RecentParts()
     {
@@ -778,7 +571,6 @@ public static class Files
 
     private static PartLocation? MessageLocationFromJson(JsonObject loc)
     {
-        if (JsonUtil.Str(loc["type"]) == "cloud" && JsonUtil.Str(loc["path"]) is string path && path.Length > 0) return PartLocation.Cloud(path);
         if (JsonUtil.Str(loc["type"]) == "local" && JsonUtil.Str(loc["id"]) is string id && id.Length > 0) return PartLocation.Local(id);
         return null;
     }
@@ -805,38 +597,7 @@ public static class Files
     public static string LocationLabel(PartLocation? loc)
     {
         if (loc == null) return "Not saved";
-        if (loc.Type == "cloud") return Regex.Replace(loc.Path, "^.*/AppData/[^/]+/", "");
-        return "This browser";
-    }
-
-    /// <summary>Opens a file chosen from Puter storage: a part, or a STEP, IGES or SolidWorks file to import.</summary>
-    public static async Task<PickedCloudFile?> PickCloudFile()
-    {
-        var p = Puter.Sdk();
-        if (p?.Ui?.ShowOpenFilePicker == null) return null;
-        var accept = new List<object> { EXT, ".json" };
-        foreach (var e in IMPORT_EXTS) accept.Add(e);
-        var pick = p.Ui.ShowOpenFilePicker(new Dictionary<string, object?> { ["accept"] = accept, ["path"] = $"%appdata%/{CLOUD_DIR}" });
-        var item = await pick;
-        if (item == null) return null;
-        var file = item is List<PuterFSItem> list ? list[0] : (PuterFSItem)item;
-        var data = await file.Read!();
-        return new PickedCloudFile(data, file.Name, PartLocation.Cloud(file.Path),
-            Regex.Replace(file.Name, "[.](parametric|json)$", "", RegexOptions.IgnoreCase), VersionOf(file));
-    }
-
-    /// <summary>Save As into a user-chosen Puter folder.</summary>
-    public static async Task<PickedCloudSave?> PickCloudSave(string text, string name)
-    {
-        var p = Puter.Sdk();
-        if (p?.Ui?.ShowSaveFilePicker == null) return null;
-        var pick = p.Ui.ShowSaveFilePicker(new UTF8Encoding(false).GetBytes(text), $"{SafeName(name)}{EXT}");
-        var item = await pick;
-        if (item == null) return null;
-        var location = PartLocation.Cloud(item.Path);
-        AnnounceSaved(location);
-        var version = VersionOf(item) ?? (await CloudVersion(item.Path)).Value ?? null;
-        return new PickedCloudSave(location, version);
+        return "This computer";
     }
 
     /// <summary>File types for a file input: the extensions, plus the media types they are known by.</summary>
@@ -863,7 +624,7 @@ public static class Files
             }
         }
         // iPhone and iPad pickers grey out files of types they do not know
-        // (.parametric, .sldprt): there, any file can be picked and is checked after.
+        // (.bk3d, .sldprt): there, any file can be picked and is checked after.
         var ua = UserAgent ?? "";
         if (ua.Length > 0 && (Regex.IsMatch(ua, "iPhone|iPad|iPod") || (ua.Contains("Macintosh", StringComparison.Ordinal) && MaxTouchPoints > 1))) Add("application/octet-stream");
         return string.Join(",", types);

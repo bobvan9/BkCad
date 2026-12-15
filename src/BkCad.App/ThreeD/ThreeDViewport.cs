@@ -48,6 +48,7 @@ internal sealed class ThreeDViewport : Control
     private readonly Renderer renderer;
     private readonly System.Windows.Forms.Timer loop = new() { Interval = 16 };
     private readonly System.Windows.Forms.Timer rehover = new() { Interval = 100 };
+    private readonly System.Windows.Forms.Timer settle = new() { Interval = 150 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly List<PlaneVis> planes = new();
     private readonly List<CameraState> history = new();
@@ -67,7 +68,7 @@ internal sealed class ThreeDViewport : Control
     private double[] selectionColor = { 0.184, 0.486, 0.965 };
 
     public bool ShowPlanes;
-    public bool ShowOrigin;
+    public bool ShowOrigin = true;
     public bool InvertZoom;
     /// <summary>The point last picked in the view.</summary>
     public Vec3? LastPoint { get; private set; }
@@ -112,6 +113,11 @@ internal sealed class ThreeDViewport : Control
         renderer.RenderRequested = () => { if (!loop.Enabled && IsHandleCreated) loop.Enabled = true; };
 
         loop.Tick += (_, _) => Tick();
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            if (kind == GestureKind.None && !renderer.Camera.Animating) renderer.SetInteractive(false);
+        };
         rehover.Tick += (_, _) =>
         {
             rehover.Stop();
@@ -134,11 +140,26 @@ internal sealed class ThreeDViewport : Control
 
     private double NowMs() => clock.Elapsed.TotalMilliseconds;
 
+    private void BeginInteraction()
+    {
+        renderer.SetInteractive(true);
+        settle.Stop();
+        settle.Start();
+    }
+
+    private void ScheduleSettle()
+    {
+        if (!renderer.Interactive) return;
+        settle.Stop();
+        settle.Start();
+    }
+
     private void Tick()
     {
         if (!IsHandleCreated || IsDisposed) { loop.Enabled = false; return; }
+        if (renderer.Camera.Animating) BeginInteraction();
         renderer.Frame(NowMs());
-        if (!renderer.Camera.Animating && !renderer.Dirty) loop.Enabled = false;
+        if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None) loop.Enabled = false;
     }
 
     public void ApplyTheme()
@@ -584,17 +605,20 @@ internal sealed class ThreeDViewport : Control
             {
                 kind = GestureKind.Pan;
                 gx = x; gy = y;
+                BeginInteraction();
             }
             else if (b == 1 && ev.Shift)
             {
                 kind = GestureKind.Zoom;
                 gx = x; gy = y; gox = x; goy = y;
                 FocusZoomAt(x, y);
+                BeginInteraction();
             }
             else if (b == 2 && (ev.Ctrl || ev.Shift))
             {
                 kind = GestureKind.Pan;
                 gx = x; gy = y;
+                BeginInteraction();
             }
             else
             {
@@ -650,6 +674,7 @@ internal sealed class ThreeDViewport : Control
                 gy = y;
                 break;
         }
+        if (kind != GestureKind.Pending) renderer.SetInteractive(true);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -667,6 +692,7 @@ internal sealed class ThreeDViewport : Control
         var g = kind;
         kind = GestureKind.None;
         Capture = false;
+        ScheduleSettle();
         if (g == GestureKind.None)
         {
             OverlayUp?.Invoke((float)x, (float)y);
@@ -727,6 +753,7 @@ internal sealed class ThreeDViewport : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        BeginInteraction();
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
         var y = e.Y / s;
@@ -789,6 +816,7 @@ internal sealed class ThreeDViewport : Control
         else if (!ctrl && !e.Alt && e.KeyCode == Keys.F) ZoomToFit();
         else handled = false;
         if (!handled) return;
+        BeginInteraction();
         e.Handled = true;
         e.SuppressKeyPress = true;
     }
@@ -870,6 +898,16 @@ internal sealed class ThreeDViewport : Control
         {
             e.Graphics.DrawImageUnscaled(buffer, 0, 0);
         }
+        else if (renderer.Interactive)
+        {
+            // Interactive frames render at a smaller size; nearest-neighbour scaling
+            // is an order of magnitude faster than GDI+ bilinear for this upscale.
+            var cm = e.Graphics.CompositingMode;
+            e.Graphics.CompositingMode = CompositingMode.SourceCopy;
+            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+            e.Graphics.DrawImage(buffer, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
+            e.Graphics.CompositingMode = cm;
+        }
         else
         {
             e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
@@ -894,8 +932,10 @@ internal sealed class ThreeDViewport : Control
         {
             loop.Stop();
             rehover.Stop();
+            settle.Stop();
             loop.Dispose();
             rehover.Dispose();
+            settle.Dispose();
             buffer?.Dispose();
             renderer.Dispose();
         }

@@ -22,9 +22,22 @@ internal static class ThreeDDesktop
     {
         if (installed) return;
         installed = true;
-        StoreDir = Path.Combine(AppStore.Dir, "threed");
+        StoreDir = Path.Combine(AppStore.Dir, "3d");
+        var legacyDir = Path.Combine(AppStore.Dir, "threed");
+        if (!Directory.Exists(StoreDir) && Directory.Exists(legacyDir))
+        {
+            try
+            {
+                Directory.Move(legacyDir, StoreDir);
+            }
+            catch
+            {
+                // Leave the old folder in place if it cannot be moved right now.
+            }
+        }
         Directory.CreateDirectory(StoreDir);
         Directory.CreateDirectory(PartsDir);
+        MigrateLegacyPartFiles(PartsDir);
         Files.LocalStorage = new DesktopLocalStorage(Path.Combine(StoreDir, "localstorage.json"));
         Files.GetOpfsDir = () =>
         {
@@ -39,6 +52,22 @@ internal static class ThreeDDesktop
             }
         };
         Files.UserAgent = "BkCad";
+    }
+
+    private static void MigrateLegacyPartFiles(string partsDir)
+    {
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(partsDir, "*" + Files.LEGACY_EXT))
+            {
+                var target = Path.ChangeExtension(path, Files.EXT);
+                if (!File.Exists(target)) File.Move(path, target);
+            }
+        }
+        catch
+        {
+            // Leave any file that cannot be renamed now; Files still reads the old extension.
+        }
     }
 }
 

@@ -22,7 +22,6 @@ internal sealed class ThreeDOpenDialog : Form
     {
         public FileEntry Entry = new();
         public string Name = "";
-        public bool Cloud;
         public string Meta = "";
         public float Y;
         public float H;
@@ -33,9 +32,6 @@ internal sealed class ThreeDOpenDialog : Form
 
     private readonly List<FileEntry> _entries;
     private readonly Action<Exception> _onDeleteError;
-    private readonly string _cloudError;
-    private readonly bool _cloudAvailable;
-    private readonly bool _canBrowse;
 
     private readonly List<Row> _rows = new();
     private readonly List<(RectangleF Rect, string Value, string Label)> _footButtons = new();
@@ -45,8 +41,6 @@ internal sealed class ThreeDOpenDialog : Form
     private float _contentH;
     private float _maxScroll;
     private float _scrollY;
-    private float _alertY = -1;
-    private float _alertH;
     private float _emptyY = -1;
     private float _emptyH;
     private string _emptyText = "";
@@ -65,13 +59,10 @@ internal sealed class ThreeDOpenDialog : Form
 
     private (string Action, FileEntry? Entry)? _result;
 
-    private ThreeDOpenDialog(List<FileEntry> entries, Action<Exception> onDeleteError, string? cloudError)
+    private ThreeDOpenDialog(List<FileEntry> entries, Action<Exception> onDeleteError)
     {
         _entries = entries.ToList();
         _onDeleteError = onDeleteError;
-        _cloudError = cloudError ?? "";
-        _cloudAvailable = Puter.CloudAvailable();
-        _canBrowse = _cloudAvailable && Puter.Sdk()?.Ui?.ShowOpenFilePicker != null;
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -86,9 +77,9 @@ internal sealed class ThreeDOpenDialog : Form
     }
 
     public static (string Action, FileEntry? Entry)? Show(Form? owner, List<FileEntry> entries,
-        Action<Exception> onDeleteError, string? cloudError = null)
+        Action<Exception> onDeleteError)
     {
-        using var dlg = new ThreeDOpenDialog(entries, onDeleteError, cloudError);
+        using var dlg = new ThreeDOpenDialog(entries, onDeleteError);
         dlg.ShowDialog(owner);
         return dlg._result;
     }
@@ -184,7 +175,6 @@ internal sealed class ThreeDOpenDialog : Form
             leftX += bw + 8;
         }
         AddLeft("From device...", "device");
-        if (_canBrowse) AddLeft("Browse Puter...", "browse");
         {
             const string label = "Cancel";
             var bw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width) + 26;
@@ -199,28 +189,11 @@ internal sealed class ThreeDOpenDialog : Form
         var fullW = _w - 32;
         var y = 0f;
         var nameFont = ChromeStyle.Ui(13);
-        var metaFont = ChromeStyle.Ui(11);
-
-        if (_cloudError.Length > 0)
-        {
-            _alertY = y;
-            _alertH = (float)Math.Ceiling(WrappedHeight(g, AlertText(), nameFont, fullW));
-            y += _alertH;
-        }
-        else
-        {
-            _alertY = -1;
-            _alertH = 0;
-        }
 
         if (_entries.Count == 0)
         {
             _emptyY = y;
-            _emptyText = _cloudError.Length > 0
-                ? "No parts saved in this browser."
-                : _cloudAvailable
-                    ? "No saved parts yet."
-                    : "No parts saved in this browser yet. Sign in to Puter to keep parts in your cloud storage.";
+            _emptyText = "No parts saved on this computer yet.";
             _emptyH = (float)Math.Ceiling(WrappedHeight(g, _emptyText, nameFont, fullW));
             y += _emptyH;
         }
@@ -235,7 +208,6 @@ internal sealed class ThreeDOpenDialog : Form
                 {
                     Entry = e,
                     Name = e.Name,
-                    Cloud = e.Location.Type == "cloud",
                     Meta = meta,
                     Y = y,
                     H = RowH,
@@ -371,19 +343,12 @@ internal sealed class ThreeDOpenDialog : Form
         }
     }
 
-    private string AlertText() => Loc.F("Your cloud parts could not be listed: {0}", _cloudError);
-
     private void PaintBody(Graphics g)
     {
         var nameFont = ChromeStyle.Ui(13);
         var metaFont = ChromeStyle.Ui(11);
         var pFont = ChromeStyle.Ui(13);
 
-        if (_alertY >= 0)
-        {
-            ChromeStyle.Text(g, AlertText(), pFont, ThreeDTheme.Color("--text-2"),
-                BodyContent(_alertY, _alertH + 1), StringAlignment.Near, wrap: true, ellipsis: false);
-        }
         if (_emptyY >= 0)
         {
             ChromeStyle.Text(g, _emptyText, pFont, ThreeDTheme.Color("--text-2"),
@@ -397,10 +362,8 @@ internal sealed class ThreeDOpenDialog : Form
             if (item.Bottom < HeadH || item.Y > HeadH + _bodyH) continue;
             var itemHot = (_hoverKind == HitItem && _hoverIndex == i) || _selRow == i;
             if (itemHot) ChromeStyle.Fill(g, item, 5, ThreeDTheme.Color("--hover"));
-            var iconName = row.Cloud ? "cloud" : "device";
-            var iconColor = row.Cloud ? "--accent" : "--text-3";
-            ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon(iconName),
-                new RectangleF(item.X + 9, item.Y + (item.Height - 18) / 2, 18, 18), ThreeDTheme.Color(iconColor));
+            ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("device"),
+                new RectangleF(item.X + 9, item.Y + (item.Height - 18) / 2, 18, 18), ThreeDTheme.Color("--text-3"));
             var tx = item.X + 35;
             var tw = Math.Max(10, item.Right - 1 - 8 - tx);
             ChromeStyle.Text(g, row.Name, nameFont, ThreeDTheme.Color("--text"),
@@ -546,10 +509,7 @@ internal sealed class ThreeDOpenDialog : Form
     {
         if (index < 0 || index >= _rows.Count) return;
         var entry = _rows[index].Entry;
-        var cloud = entry.Location.Type == "cloud";
-        var message = cloud
-            ? Loc.F("Delete \"{0}\"? It will be moved to your Puter Trash.", entry.Name)
-            : Loc.F("Delete \"{0}\"? This cannot be undone.", entry.Name);
+        var message = Loc.F("Delete \"{0}\"? This cannot be undone.", entry.Name);
         if (!ThreeDDialog.Confirm(this, Loc.T("Delete part"), message, Loc.T("Delete"), danger: true)) return;
         try
         {

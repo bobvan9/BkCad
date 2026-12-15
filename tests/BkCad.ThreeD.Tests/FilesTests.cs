@@ -1,13 +1,12 @@
 // Ported from reference/everything/src/parametric/tests/files.test.ts (AGPL-3.0-only).
-// Part storage: listing, storage error wording, local deletion, damaged index
-// rows, safe file names and the recovery copies left by closing tabs.
+// Part storage: listing, local deletion, damaged index rows, safe file names and
+// the recovery copies left by closing tabs.
 
 using System.Text.Json.Nodes;
 using BkCad.ThreeD.Platform;
 
 namespace BkCad.ThreeD.Tests;
 
-[Collection("Puter")]
 public class FilesTests : IDisposable
 {
     private sealed class MemStorage : ILocalStorage
@@ -33,7 +32,7 @@ public class FilesTests : IDisposable
             {
                 if (before == null) items.RemoveAll(it => it.K == key);
                 else items[idx] = before.Value;
-                throw new PuterError("Quota exceeded") { Name = "QuotaExceededError" };
+                throw new InvalidOperationException("Quota exceeded");
             }
         }
 
@@ -54,7 +53,6 @@ public class FilesTests : IDisposable
 
     public void Dispose()
     {
-        Puter.SetPuterForTests(null);
         Files.LocalStorage = null;
         Files.GetOpfsDir = null;
         Files.Locks = null;
@@ -73,71 +71,12 @@ public class FilesTests : IDisposable
     // ---- listParts ----
 
     [Fact]
-    public async Task StillListsThePartsInThisBrowserWhenTheCloudCannotBeListed()
+    public async Task ListsLocalPartsOrderedByMostRecentlyModified()
     {
         var ls = UseStorage();
-        ls.SetItem("parametric:local-parts", """[{"id":"part-1","name":"Offline bracket","modified":1,"size":10}]""");
-        Puter.SetPuterForTests(new PuterSDK
-        {
-            Env = "web",
-            Auth = new PuterAuth { IsSignedIn = () => true },
-            Fs = new PuterFS { Readdir = (_, _) => throw new PuterNetworkError("Failed to fetch") },
-        });
-        var errors = new List<Exception>();
-        var parts = await Files.ListParts(e => errors.Add(e));
-        Assert.Equal(new[] { "Offline bracket" }, parts.Select(p => p.Name).ToArray());
-        Assert.Single(errors);
-    }
-
-    [Fact]
-    public async Task ListsCloudPartsWhoseExtensionIsInCapitals()
-    {
-        UseStorage();
-        Puter.SetPuterForTests(new PuterSDK
-        {
-            Env = "web",
-            Auth = new PuterAuth { IsSignedIn = () => true },
-            Fs = new PuterFS
-            {
-                Readdir = (_, _) => Task.FromResult(new List<PuterFSItem>
-                {
-                    new() { Name = "Gear.PARAMETRIC", Path = "/u/AppData/x/Parts/Gear.PARAMETRIC", Modified = 2 },
-                    new() { Name = "notes.txt", Path = "/u/AppData/x/Parts/notes.txt", Modified = 1 },
-                }),
-            },
-        });
+        ls.SetItem("parametric:local-parts", """[{"id":"part-1","name":"Offline bracket","modified":1,"size":10},{"id":"part-2","name":"Plate","modified":5,"size":20}]""");
         var parts = await Files.ListParts();
-        Assert.Equal(new[] { "Gear" }, parts.Select(p => p.Name).ToArray());
-    }
-
-    [Fact]
-    public async Task TreatsAMissingCloudFolderAsNoCloudPartsNotAsAnError()
-    {
-        UseStorage();
-        Puter.SetPuterForTests(new PuterSDK
-        {
-            Env = "web",
-            Auth = new PuterAuth { IsSignedIn = () => true },
-            Fs = new PuterFS { Readdir = (_, _) => throw new PuterError { Code = "subject_does_not_exist" } },
-        });
-        var errors = new List<Exception>();
-        Assert.Empty(await Files.ListParts(e => errors.Add(e)));
-        Assert.Empty(errors);
-    }
-
-    // ---- storageError ----
-
-    [Fact]
-    public void StorageErrorExplainsNetworkFailuresAndAFullBrowserStorageInPlainWords()
-    {
-        foreach (var m in new[] { "Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed" })
-            Assert.Matches("could not be reached", Puter.StorageError(new PuterNetworkError(m)));
-        Assert.Matches("run out of storage space",
-            Puter.StorageError(new PuterError("The operation failed because it would cause the application to exceed its storage quota.") { Name = "QuotaExceededError" }));
-        Assert.Matches("Puter storage is full", Puter.StorageError(new PuterError { Code = "storage_limit_reached" }));
-        Assert.Equal("Permission denied", Puter.StorageError(new Exception("Permission denied")));
-        foreach (var e in new[] { new PuterError("Forbidden") { Status = 403 }, new PuterError { Code = "forbidden" }, new PuterError("Access denied") { Code = "access_denied" } })
-            Assert.Matches("do not have permission.*Save As", Puter.StorageError(e));
+        Assert.Equal(new[] { "Plate", "Offline bracket" }, parts.Select(p => p.Name).ToArray());
     }
 
     // ---- local deletion ----
@@ -153,9 +92,9 @@ public class FilesTests : IDisposable
     [Fact]
     public async Task KeepsTheFileListedAndReportsADeletionFailure()
     {
-        var failure = new PuterError("The file is in use") { Name = "NoModificationAllowedError" };
+        var failure = new IOException("The file is in use");
         SetupLocalDeletion(() => Task.FromException(failure));
-        var thrown = await Assert.ThrowsAsync<PuterError>(() => Files.DeletePart(PartLocation.Local("part-1")));
+        var thrown = await Assert.ThrowsAsync<IOException>(() => Files.DeletePart(PartLocation.Local("part-1")));
         Assert.Same(failure, thrown);
         Assert.Single(await Files.ListParts());
         Assert.Single(Files.RecentParts());
@@ -179,7 +118,7 @@ public class FilesTests : IDisposable
     {
         SetupLocalDeletion(() =>
         {
-            if (missing) throw new PuterError("Gone") { Name = "NotFoundError" };
+            if (missing) throw new FileNotFoundException("Gone");
             return Task.CompletedTask;
         });
         await Files.DeletePart(PartLocation.Local("part-1"));
@@ -197,12 +136,12 @@ public class FilesTests : IDisposable
             """[null,5,{},{"id":"bad","name":5},{"id":"","name":"Empty id"},{"id":"p1","name":"Bracket","modified":10,"size":20},{"id":"p2","name":"Plate","modified":"invalid","size":null}]""");
         var parts = await Files.ListParts();
         Assert.Equal(
-            new (string, string, string, double, double?)[]
+            new (string, string, double, double?)[]
             {
-                ("Bracket", "local", "p1", 10, 20),
-                ("Plate", "local", "p2", 0, 0),
+                ("Bracket", "p1", 10, 20),
+                ("Plate", "p2", 0, 0),
             },
-            parts.Select(p => (p.Name, p.Location.Type, p.Location.Id, p.Modified, p.Size)).ToArray());
+            parts.Select(p => (p.Name, p.Location.Id, p.Modified, p.Size)).ToArray());
     }
 
     [Fact]
@@ -210,16 +149,26 @@ public class FilesTests : IDisposable
     {
         var ls = UseStorage();
         ls.SetItem("parametric:recent",
-            """[null,{},{"name":"Broken","location":{"type":"cloud"}},{"name":"Broken","location":{"type":"local","id":5}},{"name":"Broken","location":{"type":"other","id":"x"}},{"name":"Kept","location":{"type":"cloud","path":"Parts/kept.parametric"},"opened":1},{"name":"Also kept","location":{"type":"local","id":"p1"},"opened":null}]""");
+            """[null,{},{"name":"Broken","location":{"type":"local"}},{"name":"Broken","location":{"type":"local","id":5}},{"name":"Broken","location":{"type":"other","id":"x"}},{"name":"Dropped","location":{"type":"cloud","path":"Parts/kept.bk3d"},"opened":1},{"name":"Also kept","location":{"type":"local","id":"p1"},"opened":null}]""");
         Assert.Equal(
-            new (string, string, string, double)[]
+            new (string, string, double)[]
             {
-                ("Kept", "cloud", "Parts/kept.parametric", 1),
-                ("Also kept", "local", "p1", 0),
+                ("Also kept", "p1", 0),
             },
-            Files.RecentParts().Select(r => (r.Name, r.Location.Type, r.Location.Type == "cloud" ? r.Location.Path : r.Location.Id, r.Opened)).ToArray());
+            Files.RecentParts().Select(r => (r.Name, r.Location.Id, r.Opened)).ToArray());
         Files.RememberRecent(PartLocation.Local("new"), "New");
-        Assert.Equal(new[] { "New", "Kept", "Also kept" }, Files.RecentParts().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "New", "Also kept" }, Files.RecentParts().Select(p => p.Name).ToArray());
+    }
+
+    // ---- part file names ----
+
+    [Fact]
+    public void AcceptsNewAndLegacyPartExtensions()
+    {
+        Assert.True(Files.IsPartFile("Gear.bk3d"));
+        Assert.True(Files.IsPartFile("Gear.BK3D"));
+        Assert.True(Files.IsPartFile("Gear.parametric"));
+        Assert.False(Files.IsPartFile("Gear.txt"));
     }
 
     // ---- safeName ----

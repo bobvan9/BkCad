@@ -216,6 +216,25 @@ public class RendererTests
     }
 
     [Fact]
+    public void PicksThroughAnActiveSectionWithoutCrashing()
+    {
+        var r = FrontRenderer();
+        r.SetModel(Quad(), 1, 1);
+        r.Section = new SectionPlane(new Vec3(1, 0, 0), 0);
+        r.Draw();
+        var face = r.Pick(70, 80, new PickWant(Face: true, Edge: false, Vertex: false), 2);
+        Assert.NotNull(face);
+        Assert.Equal("face", face!.Kind);
+        Assert.Equal(0, face.Index);
+
+        var r2 = FrontRenderer();
+        r2.SetModel(Quad(), 1, 1);
+        r2.Section = new SectionPlane(new Vec3(1, 0, 0), 0);
+        r2.Draw();
+        Assert.Null(r2.Pick(5, 5, new PickWant(Face: true, Edge: false, Vertex: false), 2));
+    }
+
+    [Fact]
     public void SectionHorizontalEdgeOfCutIsDrawn()
     {
         // A larger quad cut by the plane z = 0 is not cut at all; a vertical quad crossed by x = 0 is.

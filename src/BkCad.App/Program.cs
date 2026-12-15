@@ -1,4 +1,4 @@
-// Entry point: the shell starts on an empty Drawing1 (like the reference), or
+// Entry point: the launch chooser picks 2D drafting or the 3D viewer first, or
 // a headless screenshot (`BkCad.App --screenshot out.png`) for quick checks.
 
 using BkCad.Core;
@@ -18,7 +18,9 @@ static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(new Drawing(), "Drawing1"));
+        using var chooser = new StartupChooserForm();
+        if (chooser.ShowDialog() != DialogResult.OK || chooser.Choice is not { } choice) return;
+        Application.Run(new MainForm(choice));
     }
 
     private static int Screenshot(string path)
