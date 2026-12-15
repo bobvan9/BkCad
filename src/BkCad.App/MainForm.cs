@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.App.Panels;
+using BkCad.App.Parametric;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
@@ -74,6 +75,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private bool _clean;
     private bool _panning;
     private bool _cmdlineDown;
+    private bool _parametricMode;
+    private ParametricWorkspace _parametric = null!;
 
     private readonly PropertiesModel _propsModel;
     private readonly LayerModel _layerModel;
@@ -163,6 +166,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Controls.Add(_docBar);
         Controls.Add(_ribbon);
         Controls.Add(_title);
+        _parametric = new ParametricWorkspace(this) { Visible = false };
+        Controls.Add(_parametric);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -574,10 +579,44 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     internal void UpdateTitle()
     {
+        if (_parametricMode)
+        {
+            _parametric.SyncChrome();
+            return;
+        }
         var name = _doc?.Name ?? "";
         var modified = _doc?.Drawing.Modified ?? false;
         _title.SetTitle(name.Length > 0 ? name : "BkCad", modified);
         Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
+    }
+
+    internal void SetParametricTitle(string name, bool modified)
+    {
+        _title.SetTitle(name, modified);
+        Text = (modified ? "* " : "") + name + " - Parametric";
+        _title.RefreshParametric();
+    }
+
+    public bool ParametricMode => _parametricMode;
+    ParametricWorkspace ITitleHost.Parametric => _parametric;
+
+    public void SetParametricMode(bool parametric)
+    {
+        if (_parametricMode == parametric) return;
+        _parametricMode = parametric;
+        ArrangeChrome();
+        if (parametric)
+        {
+            _parametric.Activate();
+            _parametric.FocusViewport();
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshParametric();
     }
 
     private async Task CloseDocAsync(Doc doc)
@@ -1111,6 +1150,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
+        _parametric?.Invalidate();
+        _title.RefreshParametric();
         _canvas.Invalidate();
     }
 
@@ -1129,6 +1170,8 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
+        _parametric?.OnAppThemeChanged();
+        _title.RefreshParametric();
         _canvas.Invalidate();
     }
 
@@ -1166,6 +1209,24 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         var w = ClientSize.Width;
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
+
+        if (_parametricMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _parametric.Visible = true;
+            _parametric.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _parametric.BringToFront();
+            return;
+        }
+        _parametric.Visible = false;
+        _status.Visible = true;
+        _workspace.Visible = true;
 
         var top = 0;
         _title.Visible = !_clean;
@@ -1475,6 +1536,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_parametricMode)
+        {
+            if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
+            if (_parametric.HandleKey(keyData)) return true;
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         var key = keyData & Keys.KeyCode;
         var ctrl = (keyData & Keys.Control) != 0;
         var shift = (keyData & Keys.Shift) != 0;
@@ -1598,6 +1665,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             }
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (_parametricMode && _parametric.HandleDialogKey(keyData)) return true;
+        return base.ProcessDialogKey(keyData);
     }
 
     private void RunWhenIdle(string name)

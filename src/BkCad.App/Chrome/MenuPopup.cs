@@ -52,16 +52,21 @@ internal sealed class MenuPopup : Form
     private static bool _bulkClosing;
 
     private readonly List<MenuItem> _items;
-    private readonly UiTheme _theme = ThemeManager.Active;
+    private readonly UiTheme _theme;
     private int _hot = -1;
     private MenuPopup? _child;
     private bool _ignoreDeactivate;
     private readonly bool _parentMenu;
+    private readonly Action<int>? _onNavigate;
+    private readonly bool _focusLast;
 
-    private MenuPopup(List<MenuItem> items, bool parentMenu)
+    private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Action<int>? onNavigate = null, bool focusLast = false)
     {
         _items = items;
         _parentMenu = parentMenu;
+        _theme = theme;
+        _onNavigate = onNavigate;
+        _focusLast = focusLast;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -84,18 +89,24 @@ internal sealed class MenuPopup : Form
         }
     }
 
-    public static MenuPopup? ShowMenu(Form owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false)
+    public static MenuPopup? ShowMenu(Form owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
+        UiTheme? theme = null, Action<int>? onNavigate = null, bool focusLast = false)
     {
         CloseAll();
-        var menu = new MenuPopup(items.Where(i => i != null).ToList(), parentMenu: false);
+        var menu = new MenuPopup(items.Where(i => i != null).ToList(), parentMenu: false, theme ?? ThemeManager.Active,
+            onNavigate, focusLast);
         menu.ComputeSize();
         menu.Place(anchor, alignRight);
         Open.Add(menu);
         menu.Show(owner);
         menu.Focus();
-        menu.PickFirst();
+        if (focusLast) menu.PickLast();
+        else menu.PickFirst();
         return menu;
     }
+
+    /// <summary>Dismisses every open menu (Escape outside a focused menu, viewport clicks).</summary>
+    public static void CloseAllMenus() => CloseAll();
 
     private static void CloseAll()
     {
@@ -194,6 +205,18 @@ internal sealed class MenuPopup : Form
     {
         _hot = -1;
         for (var i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Separator || _items[i].Header != null || _items[i].Disabled) continue;
+            _hot = i;
+            break;
+        }
+        Invalidate();
+    }
+
+    private void PickLast()
+    {
+        _hot = -1;
+        for (var i = _items.Count - 1; i >= 0; i--)
         {
             if (_items[i].Separator || _items[i].Header != null || _items[i].Disabled) continue;
             _hot = i;
@@ -360,7 +383,7 @@ internal sealed class MenuPopup : Form
             var s = DeviceDpi / 96f;
             var pt = PointToScreen(new Point((int)((r.Right - 2) * s), (int)((r.Y - 4) * s)));
             var screen = Screen.FromPoint(pt).WorkingArea;
-            var child = new MenuPopup(it.Submenu, parentMenu: true);
+            var child = new MenuPopup(it.Submenu, parentMenu: true, _theme);
             child.ComputeSize();
             _ignoreDeactivate = true;
             child.Place(new Rectangle(pt.X, pt.Y, 0, 0), alignRight: false);
@@ -417,9 +440,19 @@ internal sealed class MenuPopup : Form
                     CloseFromHere();
                     return true;
                 }
+                if (_onNavigate != null)
+                {
+                    CloseAll();
+                    _onNavigate(-1);
+                }
                 return true;
             case Keys.Right:
                 if (_hot >= 0 && list[_hot].Submenu != null) Activate(_hot);
+                else if (!_parentMenu && _onNavigate != null)
+                {
+                    CloseAll();
+                    _onNavigate(1);
+                }
                 return true;
             case Keys.Enter:
             case Keys.Space:

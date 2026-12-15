@@ -88,6 +88,21 @@ layer as its features land.
   Files dragged in from Explorer open like the Open dialog opens them: only
   `.dwg`/`.dxf`/`.cad` are taken, a file that is already open comes forward,
   and an untouched empty drawing is replaced.
+- Parametric app: the headless parametric kernel (sketch solver, feature
+  builder on OpenCascade via NetOcc, drawing views, CAM toolpaths, FEA) lives
+  in `src/BkCad.Parametric` with its own xUnit suite
+  (`tests/BkCad.Parametric.Tests`). The WinForms parametric workspace
+  (`src/BkCad.App/Parametric`, reached by the title bar's CAD | Parametric
+  switch) currently covers the title bar with menus and command search, the
+  CommandManager ribbon, the design tree (rename, filter, rollback),
+  viewport view toolbar and toasts, the PropertyManager feature panels
+  (Extrude, Revolve, Fillet, Chamfer, Shell, Draft, Hole, linear/circular
+  pattern, Mirror, Plane, Loft, Sweep — live preview, pick list boxes,
+  validation and OK/Cancel both in the pane and at the viewport corner),
+  and the Equations, Material, Properties, Options, Mass properties,
+  Shortcuts and About dialogs. Sheet tabs, the sketch editor,
+  drawing/assembly/CAM/FEA panels and the parametric Chinese UI strings are
+  still to come.
 
 - Localization: the whole UI is available in Simplified Chinese — ribbon,
   menus, command-line prompts and messages, palettes, dialogs, and the help

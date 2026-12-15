@@ -27,7 +27,12 @@ internal static partial class SvgIcons
     private static readonly Regex Attr = new(@"([a-zA-Z-]+)=""([^""]*)""", RegexOptions.Compiled);
     private static readonly Regex Tokens = new(@"[AaCcHhLlMmQqSsTtVvZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?", RegexOptions.Compiled);
 
-    public static bool Has(string name) => IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name);
+    private const string ParametricPrefix = "para:";
+
+    public static bool Has(string name) => name.StartsWith(ParametricPrefix, StringComparison.Ordinal)
+        ? Parametric.ParametricIcons.TryGet(name[ParametricPrefix.Length..], out _)
+        : IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
+            || Parametric.ParametricIcons.TryGet(name, out _);
 
     public static void Draw(Graphics g, string name, RectangleF box, Color color)
     {
@@ -77,12 +82,29 @@ internal static partial class SvgIcons
     private static (List<SvgShape>, float) Get(string name)
     {
         if (Cache.TryGetValue(name, out var hit)) return hit;
-        string? markup;
+        string markup;
         var width = 2f;
-        if (!IconsData.Lucide.TryGetValue(name, out markup))
+        if (name.StartsWith(ParametricPrefix, StringComparison.Ordinal))
+        {
+            // Parametric glyphs (ui/icons.ts) all draw at 24px with 1.5px strokes.
+            width = 1.5f;
+            if (!Parametric.ParametricIcons.TryGet(name[ParametricPrefix.Length..], out markup)) markup = "M12 7v10M7 12h10";
+        }
+        else if (!IconsData.Lucide.TryGetValue(name, out markup))
         {
             width = 1.6f;
-            if (!IconsData.Cad.TryGetValue(name, out markup)) markup = "M12 7v10M7 12h10";
+            if (IconsData.Cad.TryGetValue(name, out markup))
+            {
+                // CAD glyphs draw at 24px with 1.6px strokes.
+            }
+            else if (Parametric.ParametricIcons.TryGet(name, out markup))
+            {
+                width = 1.5f;
+            }
+            else
+            {
+                markup = "M12 7v10M7 12h10";
+            }
         }
         var shapes = Parse(markup);
         var entry = (shapes, width);

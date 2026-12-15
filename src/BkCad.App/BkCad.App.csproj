@@ -6,10 +6,19 @@
     <ProjectReference Include="..\BkCad.Rendering\BkCad.Rendering.csproj" />
     <ProjectReference Include="..\BkCad.Editor\BkCad.Editor.csproj" />
     <ProjectReference Include="..\BkCad.Io\BkCad.Io.csproj" />
+    <ProjectReference Include="..\BkCad.Parametric\BkCad.Parametric.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp.Views.WindowsForms" Version="4.159.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- About -> Third-party notices, as served at ./licenses/ by the browser edition. -->
+    <Content Include="..\..\reference\everything\src\parametric\public\licenses\**\*.txt"
+             Link="licenses\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -18,6 +27,7 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
 

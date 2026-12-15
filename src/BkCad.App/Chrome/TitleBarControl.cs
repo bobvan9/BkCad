@@ -4,6 +4,7 @@
 // (AGPL-3.0-only).
 
 using System.Diagnostics;
+using BkCad.App.Parametric;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -16,9 +17,12 @@ internal interface ITitleHost
     void RunAppCommand(string name);
     void OpenSearch();
     void Toast(string text);
+    bool ParametricMode { get; }
+    void SetParametricMode(bool parametric);
+    ParametricWorkspace Parametric { get; }
 }
 
-internal sealed class TitleBarControl : Control
+internal sealed partial class TitleBarControl : Control
 {
     private const float H = 40;
 
@@ -57,6 +61,7 @@ internal sealed class TitleBarControl : Control
     {
         base.OnDpiChangedAfterParent(e);
         Height = (int)Math.Ceiling(H * ChromeStyle.Scale(this));
+        if (_searchBox != null) PlaceSearchBox();
         Invalidate();
     }
 
@@ -65,6 +70,11 @@ internal sealed class TitleBarControl : Control
         var s = ChromeStyle.BeginScale(e.Graphics, this);
         var theme = ThemeManager.Active;
         var w = Width / s;
+        if (_host.ParametricMode && _host.Parametric.Ready)
+        {
+            PaintParametric(e.Graphics, w);
+            return;
+        }
         using (var bg = new SolidBrush(theme.BgApp)) e.Graphics.FillRectangle(bg, 0, 0, w, H);
         using (var pen = new Pen(theme.Border)) e.Graphics.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
         _regions.Clear();
@@ -77,16 +87,26 @@ internal sealed class TitleBarControl : Control
         ChromeStyle.Icon(e.Graphics, "chevron-down", new RectangleF(35, 14, 12, 12), theme.FgMuted);
         _regions.Add(new Region { Rect = app, Tag = "app", Tip = new TipSpec("Application menu"), Click = ShowAppMenu });
 
-        // Quick access tools.
-        var x = 52f;
-        x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
-        x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
-        x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
-        x = QatSep(e.Graphics, theme, x);
-        x = Qat(e.Graphics, theme, x, "UNDO", "undo", "Undo", "Ctrl+Z");
-        x = Qat(e.Graphics, theme, x, "REDO", "redo", "Redo", "Ctrl+Y");
-        x = QatSep(e.Graphics, theme, x);
-        Qat(e.Graphics, theme, x, "PLOT", "printer", "Plot", "Ctrl+P");
+        var parametric = _host.ParametricMode;
+        var nameMinX = 190f;
+        if (parametric)
+        {
+            // CAD | Parametric mode switch instead of the CAD quick access tools.
+            nameMinX = ModeSwitch(e.Graphics, theme, 54) + 12;
+        }
+        else
+        {
+            // Quick access tools.
+            var x = 52f;
+            x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
+            x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
+            x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
+            x = QatSep(e.Graphics, theme, x);
+            x = Qat(e.Graphics, theme, x, "UNDO", "undo", "Undo", "Ctrl+Z");
+            x = Qat(e.Graphics, theme, x, "REDO", "redo", "Redo", "Ctrl+Y");
+            x = QatSep(e.Graphics, theme, x);
+            Qat(e.Graphics, theme, x, "PLOT", "printer", "Plot", "Ctrl+P");
+        }
 
         // Right side: search, theme, help, GitHub, account.
         var right = w - 6;
@@ -134,31 +154,34 @@ internal sealed class TitleBarControl : Control
             Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
             Click = ShowThemeMenu,
         });
-        right -= 6 + 220;
-        var search = new RectangleF(right, 6, 220, 28);
-        ChromeStyle.Box(e.Graphics, search, 6, theme.BgInput, theme.Border);
-        if (_hot == "search") ChromeStyle.Stroke(e.Graphics, search, 6, theme.BorderStrong);
-        ChromeStyle.Icon(e.Graphics, "search", new RectangleF(right + 9, 12, 15, 15), theme.FgFaint);
-        ChromeStyle.Text(e.Graphics, "Search commands", ChromeStyle.Ui(12), theme.FgFaint,
-            new RectangleF(right + 32, 6, 150, 28));
-        var kbd = "Ctrl K";
-        var kw = ChromeStyle.Measure(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
-        var kr = new RectangleF(search.Right - 6 - kw, 11, kw, 18);
-        ChromeStyle.Box(e.Graphics, kr, 4, theme.BgChrome, theme.Border);
-        ChromeStyle.Text(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true), theme.FgMuted, kr, StringAlignment.Center);
-        _regions.Add(new Region
+        if (!parametric)
         {
-            Rect = search, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
-            Click = () => _host.OpenSearch(),
-        });
+            right -= 6 + 220;
+            var search = new RectangleF(right, 6, 220, 28);
+            ChromeStyle.Box(e.Graphics, search, 6, theme.BgInput, theme.Border);
+            if (_hot == "search") ChromeStyle.Stroke(e.Graphics, search, 6, theme.BorderStrong);
+            ChromeStyle.Icon(e.Graphics, "search", new RectangleF(right + 9, 12, 15, 15), theme.FgFaint);
+            ChromeStyle.Text(e.Graphics, "Search commands", ChromeStyle.Ui(12), theme.FgFaint,
+                new RectangleF(right + 32, 6, 150, 28));
+            var kbd = "Ctrl K";
+            var kw = ChromeStyle.Measure(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
+            var kr = new RectangleF(search.Right - 6 - kw, 11, kw, 18);
+            ChromeStyle.Box(e.Graphics, kr, 4, theme.BgChrome, theme.Border);
+            ChromeStyle.Text(e.Graphics, kbd, ChromeStyle.Ui(11, mono: true), theme.FgMuted, kr, StringAlignment.Center);
+            _regions.Add(new Region
+            {
+                Rect = search, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
+                Click = () => _host.OpenSearch(),
+            });
+        }
 
         // Centered drawing name.
         var nameFont = ChromeStyle.Ui(12, bold: true);
         var nameW = ChromeStyle.Measure(e.Graphics, _title, nameFont).Width;
         var pillW = _edited ? 11 + ChromeStyle.Measure(e.Graphics, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
         var total = nameW + pillW;
-        var cx = Math.Max(190, (w - total) / 2);
-        if (cx + total > right - 8) cx = Math.Max(190, right - 8 - total);
+        var cx = Math.Max(nameMinX, (w - total) / 2);
+        if (cx + total > right - 8) cx = Math.Max(nameMinX, right - 8 - total);
         ChromeStyle.Text(e.Graphics, _title, nameFont, theme.Fg, new RectangleF(cx, 0, nameW + 1, H));
         if (_edited)
         {
@@ -166,6 +189,30 @@ internal sealed class TitleBarControl : Control
             ChromeStyle.Stroke(e.Graphics, pr, 9.5f, theme.Border);
             ChromeStyle.Text(e.Graphics, "Edited", ChromeStyle.Ui(11), theme.FgMuted, pr, StringAlignment.Center);
         }
+    }
+
+    private float ModeSwitch(Graphics g, UiTheme theme, float x)
+    {
+        var font = ChromeStyle.Ui(11, bold: true);
+        var cadW = ChromeStyle.Measure(g, "CAD", font).Width + 18;
+        var parW = ChromeStyle.Measure(g, "Parametric", font).Width + 18;
+        var box = new RectangleF(x, 6, cadW + parW + 4, 28);
+        ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
+
+        void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
+        {
+            var r = new RectangleF(sx, 8, sw, 24);
+            if (active) ChromeStyle.Fill(g, r, 4, theme.AccentSoft);
+            else if (_hot == tag) ChromeStyle.Fill(g, r, 4, theme.BgHover);
+            ChromeStyle.Text(g, label, font, active ? theme.AccentText : theme.FgMuted, r, StringAlignment.Center);
+            _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
+        }
+
+        Seg("CAD", x + 2, cadW, !_host.ParametricMode, "mode:cad", "Switch to CAD",
+            () => _host.SetParametricMode(false));
+        Seg("Parametric", x + 2 + cadW, parW, _host.ParametricMode, "mode:parametric", "Switch to Parametric",
+            () => _host.SetParametricMode(true));
+        return box.Right;
     }
 
     private float Qat(Graphics g, UiTheme theme, float x, string cmd, string icon, string label, string keys)
