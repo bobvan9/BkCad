@@ -236,7 +236,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         var ctx = gpu.Context;
         var vertexCount = mesh.Positions.Length / 3;
         if (vertexCount == 0 || mesh.Indices.Length < 3 || faces.Length == 0) return;
-        EnsureBuffers(gpu.Device, vertexCount, mesh.Indices.Length, faces.Length);
+        EnsureBuffers(gpu, vertexCount, mesh.Indices.Length, faces.Length);
 
         // Only the frame constants and the face records change when the camera moves, so the vertex
         // arrays are rebuilt when the mesh or one of its arrays is a different object. A MeshData is
@@ -244,17 +244,19 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         if (!ReferenceEquals(boundMesh, mesh) || !ReferenceEquals(boundPos, mesh.Positions) ||
             !ReferenceEquals(boundIdx, mesh.Indices))
         {
-            UploadVerts(ctx, mesh, vertexCount);
+            UploadVerts(gpu, mesh, vertexCount);
             boundMesh = mesh; boundPos = mesh.Positions; boundIdx = mesh.Indices;
             drawn = mesh.Indices.Length - mesh.Indices.Length % 3;
         }
-        Write(ctx, faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, Math.Min(faces.Length, faceCap / 2))));
+        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, Math.Min(faces.Length, faceCap / 2))));
 
         var f = frameConstants;
-        Write(ctx, consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuFrame, byte>(ref f), GpuFrame.Size));
+        gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuFrame, byte>(ref f), GpuFrame.Size));
 
         ctx.OMSetRenderTargets(gpu.RenderTarget, gpu.Depth);
         ctx.OMSetDepthStencilState(depthState, 0);
+        // The edge pass runs with blending on and shares this device; the faces write it opaquely.
+        ctx.OMSetBlendState(null);
         ctx.RSSetState(raster);
         ctx.RSSetViewport(new Vortice.Mathematics.Viewport
         {
@@ -283,8 +285,9 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         return faces;
     }
 
-    private void EnsureBuffers(ID3D11Device device, int vertexCount, int indexCount, int faceCount)
+    private void EnsureBuffers(GpuDevice gpu, int vertexCount, int indexCount, int faceCount)
     {
+        var device = gpu.Device;
         if (verts is null || vertexCount > vertCap)
         {
             vertCap = Math.Max(Round(vertexCount), vertCap * 2);
@@ -304,8 +307,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             faceCap = Math.Max(Round(faceCount * 2), faceCap * 2);
             Dispose(ref faceBuf);
             facesView?.Dispose();
-            faceBuf = device.CreateBuffer((uint)(faceCap * 16), BindFlags.ShaderResource, ResourceUsage.Dynamic,
-                CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u);
+            faceBuf = gpu.Structured(faceCap);
             // D3D takes the stride and the element count from a structured buffer, so the view
             // needs no description.
             facesView = device.CreateShaderResourceView(faceBuf, null);
@@ -329,7 +331,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         device.CreateBuffer((uint)bytes, bind, ResourceUsage.Dynamic, CpuAccessFlags.Write,
             ResourceOptionFlags.None, 0u);
 
-    private void UploadVerts(ID3D11DeviceContext ctx, MeshData mesh, int count)
+    private void UploadVerts(GpuDevice gpu, MeshData mesh, int count)
     {
         var p = mesh.Positions;
         var normals = mesh.Normals;
@@ -348,21 +350,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
                 Face = i < vf.Length ? (uint)(vf[i] + 0.5f) : 0u,
             };
         }
-        Write(ctx, verts!, MemoryMarshal.AsBytes(scratch.AsSpan(0, count)));
-        Write(ctx, indices!, mesh.Indices.AsSpan(0, mesh.Indices.Length - mesh.Indices.Length % 3));
-    }
-
-    private static void Write<T>(ID3D11DeviceContext ctx, ID3D11Buffer buffer, ReadOnlySpan<T> data) where T : unmanaged
-    {
-        var box = ctx.Map(buffer, 0u, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
-        try
-        {
-            Unsafe.CopyBlock((void*)box.DataPointer, Unsafe.AsPointer(ref MemoryMarshal.GetReference(data)), (uint)Unsafe.SizeOf<T>() * (uint)data.Length);
-        }
-        finally
-        {
-            ctx.Unmap(buffer, 0);
-        }
+        gpu.Upload(verts!, MemoryMarshal.AsBytes(scratch.AsSpan(0, count)));
+        gpu.Upload(indices!, mesh.Indices.AsSpan(0, mesh.Indices.Length - mesh.Indices.Length % 3));
     }
 
     public void Dispose()

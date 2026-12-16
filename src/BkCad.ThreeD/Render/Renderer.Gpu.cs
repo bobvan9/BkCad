@@ -7,12 +7,15 @@
 // clearly faster to take over. Both backends agree per pixel (GpuShadingTests), so the choice is
 // about speed alone, and a machine that cannot start D3D11 simply never leaves the rasteriser.
 //
-// What the GPU takes over is the model's face batches. Everything else stays on the CPU rasteriser
-// and depth-tests against the depth this pass reads back: the edge overlay, section caps, lines,
-// points, the translucent preview, the pick pass. That is why the eligible set is narrow: a section
-// plane needs the cap pass, the line styles need the flat fill, and a feature preview needs the
-// model drawn as tint only, none of which the mesh pass implements yet. The overlay then runs on one
-// thread, since the band pool would be rasterising faces the frame already has.
+// What the GPU takes over is the model's face batches and the edge overlay that sits on them,
+// section plane included: the faces discard in front of it and the overlay carries its own cut
+// outline. What stays on the CPU rasteriser is everything else, depth-testing against the depth this
+// pass reads back: the cut face, which is a parity count over the mesh rather than a shading pass,
+// the line and point batches, the tool solids, the translucent preview, the pick pass. That is why
+// the eligible set is narrow: the line styles fill the body flat instead of shading it, and a
+// feature preview needs the model drawn as tint only, neither of which these passes implement yet.
+// The remaining passes then run on one thread, since the band pool would be rasterising faces the
+// frame already has.
 
 using System.Numerics;
 using BkCad.ThreeD.Kernel;
@@ -55,6 +58,10 @@ public sealed partial class Renderer
     /// <summary>Which backend drew the faces of the last frame, for a host's status readout.</summary>
     public string ActiveBackend => _facesOnGpu ? "gpu" : "cpu";
 
+    /// <summary>Whether the edge overlay of the last frame was drawn by the GPU pass too, which is what
+    /// makes the rasteriser's own overlay block skip.</summary>
+    internal bool EdgesOnGpu => _edgesOnGpu;
+
     /// <summary>Set by the tests, which need a deterministic rasteriser rather than the fastest one.</summary>
     internal GpuTier? GpuTierOverride;
 
@@ -63,8 +70,11 @@ public sealed partial class Renderer
 
     private GpuDevice? _gpu;
     private GpuMeshPass? _gpuPass;
+    private GpuEdgePass? _gpuEdges;
     private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
+    private Vector4[] _edgeCols = Array.Empty<Vector4>();
     private bool _facesOnGpu;
+    private bool _edgesOnGpu;
     private bool? _gpuFaster;
     private int _gpuThread = -1;
     private int _trialStage;
@@ -73,10 +83,14 @@ public sealed partial class Renderer
     private MeshData? _faceCountMesh;
     private int _faceCount;
 
-    /// <summary>Draws this frame's faces into the CPU's pixel and depth arrays and reports whether it did.</summary>
+    /// <summary>Draws this frame's faces and edge overlay into the CPU's pixel and depth arrays and
+    /// reports whether it did. The overlay is optional: a frame with no edges, or no edge states to
+    /// show, leaves <see cref="_edgesOnGpu"/> false and the rasteriser's own edge block runs, which
+    /// draws nothing in exactly the same circumstances.</summary>
     private bool TryGpuFaces()
     {
         _facesOnGpu = false;
+        _edgesOnGpu = false;
         if (!WantsGpu()) return false;
         var mesh = _modelMesh!;
         if (!EnsureGpu()) return false;
@@ -84,13 +98,81 @@ public sealed partial class Renderer
         // Renderer.Pack stores the background as Encode(ToLinear(theme)), and an UNORM target keeps
         // whatever it is handed, so the clear gets that same final byte rather than the theme's.
         var bg = Srgb.ToLinear(Theme.Background);
+        var clip = ClipVec();
         _gpu!.Resize(_width, _height);
         _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
-        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(Camera, null));
+        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(Camera, clip));
+        if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
         _gpu.Readback(_pixels);
         _gpu.ReadbackDepth(_depth);
         _facesOnGpu = true;
         return true;
+    }
+
+    /// <summary>Draws the analytic edge overlay the shaded styles put over the faces, if this frame
+    /// has one, and reports whether it did. The rules are Renderer.DrawSoftware's: ShadedEdges shows
+    /// every edge that is not hidden, Shaded shows only the selected and hovered ones.</summary>
+    private bool GpuEdgeOverlay(MeshData mesh, double[]? clip)
+    {
+        var segs = mesh.EdgePositions.Length / 6;
+        if (segs == 0) return false;
+        var onlyStates = DisplayStyle == DisplayStyles.Shaded;
+        if (onlyStates && !EdgeStateAny()) return false;
+        if (onlyStates == false && !ShowEdges) return false;
+        var k = GpuEdgeConst.From(Camera, _width, _height, EdgeWidth * RasterDpr, EdgeBias, clip);
+        _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates), segs, k);
+        // Where the section plane cuts the body, drawn like an edge and only for this style, which is
+        // the block's own rule in DrawSoftware. Its points lie in the plane, so no discard applies.
+        if (onlyStates) return true;
+        var cut = SectionOutline(mesh);
+        if (cut != null)
+        {
+            var n = cut.Length / 6;
+            _gpuEdges.Render(_gpu!, cut, FillEdgeCols(n, Linear(Theme.Edge, 1f)), n,
+                GpuEdgeConst.From(Camera, _width, _height, EdgeWidth * RasterDpr, EdgeBias, null));
+        }
+        return true;
+    }
+
+    /// <summary>Reuses the segment colour scratch for a run that is one flat colour, which is what the
+    /// section outline is.</summary>
+    private Vector4[] FillEdgeCols(int segs, Vector4 col)
+    {
+        if (_edgeCols.Length < segs) _edgeCols = new Vector4[Math.Max(segs, 64)];
+        for (var i = 0; i < segs; i++) _edgeCols[i] = col;
+        return _edgeCols;
+    }
+
+    /// <summary>The per-segment colour DrawSegs' Frag resolves: the theme's edge colour, a state
+    /// override, or nothing but depth. A hidden edge gets a negative alpha so the shader discards it,
+    /// because the rasteriser skips those before it writes colour or depth.</summary>
+    private Vector4[] BuildEdgeCols(MeshData mesh, int segs, bool onlyStates)
+    {
+        if (_edgeCols.Length < segs) _edgeCols = new Vector4[Math.Max(segs, 64)];
+        var ids = mesh.EdgeIds;
+        var state = _edgeStateData;
+        var baseCol = Linear(Theme.Edge, 1f);
+        var sel = Linear(Theme.Selection, 1f);
+        var hover = Linear(Theme.Hover, 1f);
+        for (var i = 0; i < segs; i++)
+        {
+            var id = ids != null && i < ids.Length ? (int)(ids[i] + 0.5f) : 0;
+            var st = id >= 0 && id < state.Length ? state[id] : (byte)0;
+            _edgeCols[i] = (st & STATE_HIDDEN) != 0 ? HiddenEdge
+                : (st & STATE_SELECTED) != 0 ? sel
+                : (st & STATE_HOVER) != 0 ? hover
+                : onlyStates ? DepthOnly : baseCol;
+        }
+        return _edgeCols;
+    }
+
+    private static readonly Vector4 HiddenEdge = new(0, 0, 0, -1);
+    private static readonly Vector4 DepthOnly = new(0, 0, 0, 0);
+
+    private static Vector4 Linear(double[] srgb, float a)
+    {
+        var l = Srgb.ToLinear(srgb);
+        return new Vector4((float)l[0], (float)l[1], (float)l[2], a);
     }
 
     private bool WantsGpu()
@@ -105,7 +187,7 @@ public sealed partial class Renderer
     private bool GpuEligible()
     {
         if (Lost || _isWorker || _bandActive) return false;
-        if (HasPreviewBody || Section != null) return false;
+        if (HasPreviewBody) return false;
         if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
         var m = _modelMesh;
         if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return false;
@@ -121,7 +203,7 @@ public sealed partial class Renderer
 
     private bool EnsureGpu()
     {
-        if (_gpu is not null) return _gpuPass is not null;
+        if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null;
         try
         {
             var want = GpuTierOverride ?? (GpuEnv == "warp" ? GpuTier.Warp : GpuTier.Hardware);
@@ -133,6 +215,7 @@ public sealed partial class Renderer
             }
             _gpu = gpu;
             _gpuPass = new GpuMeshPass(gpu);
+            _gpuEdges = new GpuEdgePass(gpu);
             return true;
         }
         catch
@@ -219,8 +302,11 @@ public sealed partial class Renderer
     private void ReleaseGpu()
     {
         _gpuPass?.Dispose();
+        _gpuEdges?.Dispose();
         _gpu?.Dispose();
         _gpuPass = null;
+        _gpuEdges = null;
         _gpu = null;
+        _edgeCols = Array.Empty<Vector4>();
     }
 }

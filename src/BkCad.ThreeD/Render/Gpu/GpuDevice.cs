@@ -5,6 +5,8 @@
 // An immediate context belongs to one thread, so an instance is owned by whoever renders;
 // the CPU rasteriser remains the default path and this class only serves an opted-in backend.
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -198,6 +200,26 @@ internal sealed unsafe class GpuDevice : IDisposable
         finally
         {
             ctx.Unmap(stagingDepth, 0);
+        }
+    }
+
+    /// <summary>A dynamic buffer of 16-byte records that a shader reads as a structured buffer.</summary>
+    internal ID3D11Buffer Structured(int records) =>
+        device.CreateBuffer((uint)(records * 16), BindFlags.ShaderResource, ResourceUsage.Dynamic,
+            CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 16u);
+
+    /// <summary>Copies a dynamic buffer's contents in, discarding the previous frame's.</summary>
+    public void Upload<T>(ID3D11Buffer buffer, ReadOnlySpan<T> data) where T : unmanaged
+    {
+        var box = ctx.Map(buffer, 0u, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            Unsafe.CopyBlock((void*)box.DataPointer, Unsafe.AsPointer(ref MemoryMarshal.GetReference(data)),
+                (uint)Unsafe.SizeOf<T>() * (uint)data.Length);
+        }
+        finally
+        {
+            ctx.Unmap(buffer, 0);
         }
     }
 

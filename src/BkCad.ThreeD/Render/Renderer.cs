@@ -529,12 +529,18 @@ public sealed partial class Renderer
         if (body != null)
         {
             var flat = style == DisplayStyles.HiddenRemoved || style == DisplayStyles.HiddenVisible;
-            if (style != DisplayStyles.Wireframe && !_facesOnGpu)
+            if (style != DisplayStyles.Wireframe)
             {
-                EnablePolyOffset(1, 2e-5);
-                DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
-                DisablePolyOffset();
-                // Line styles fill the cut face like the faces, in the background colour.
+                if (!_facesOnGpu)
+                {
+                    EnablePolyOffset(1, 2e-5);
+                    DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
+                    DisablePolyOffset();
+                }
+                // Line styles fill the cut face like the faces, in the background colour. The parity
+                // count is over the mesh rather than the frame, so it applies whatever drew the faces;
+                // on a GPU frame the overlay it would have been drawn under is already in the buffer,
+                // kept there by its own depth bias.
                 if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
             }
             else if (style == DisplayStyles.Wireframe && showBody && FaceStateAny())
@@ -549,7 +555,7 @@ public sealed partial class Renderer
             // The edge overlay. Shaded shows no edges, and the shaded-with-edges
             // style can switch it off; the line styles are drawn from the edges.
             var edges = body.EdgePositions.Length >= 6 && (ShowEdges || style != DisplayStyles.ShadedEdges);
-            if ((style != DisplayStyles.Shaded || !showBody) && edges)
+            if (!_edgesOnGpu && (style != DisplayStyles.Shaded || !showBody) && edges)
             {
                 if (style == DisplayStyles.HiddenVisible)
                 {
@@ -574,7 +580,7 @@ public sealed partial class Renderer
                 }
                 if (wire) _depthTest = true;
             }
-            else if (edges && EdgeStateAny())
+            else if (!_edgesOnGpu && edges && EdgeStateAny())
             {
                 // Shaded mode still shows hovered/selected edges.
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
@@ -1612,14 +1618,17 @@ public sealed partial class Renderer
         var view = Camera.View();
         var clip = ClipVec();
         var wire = DisplayStyle == DisplayStyles.Wireframe;
+        // The region's triangles, looked up instead of walked: on a large body this is the
+        // difference between a hover costing a frame and costing microseconds.
+        var tris = PickTris(t, m);
 
         if (!wire || want.Face)
         {
             var caps = clip != null && !wire;
-            PickMeshPass(t, m, vp, view, clip, want.Face, caps, wire);
+            PickMeshPass(t, m, vp, view, clip, want.Face, caps, wire, tris);
             if (caps)
             {
-                PickCapDepth(t, m, vp, view, clip!, want.Face);
+                PickCapDepth(t, m, vp, view, clip!, want.Face, tris);
             }
         }
         if (want.Edge && m.EdgePositions.Length >= 6)
@@ -1636,8 +1645,85 @@ public sealed partial class Renderer
     }
 
     private PickRegion? _region;
+    private readonly TriTree _pickTree = new();
+    private readonly double[] _pickPlanes = new double[16];
 
-    private void PickMeshPass(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wantFace, bool caps, bool wire)
+    /// <summary>Off in the tests, which compare a tree-assisted pick against the walk it replaced.
+    /// Set to false and every pick reads the whole index buffer, as it did before the tree.</summary>
+    internal bool PickReject = true;
+
+    /// <summary>Triangles the last pick read out of the tree, which is zero whenever it fell back to
+    /// walking the body.</summary>
+    internal int PickCandidates => _pickTree.LastCandidates;
+
+    /// <summary>The triangles this pick region can see, or null when it can see enough of the body
+    /// that walking is the cheaper answer. The tree is built here, on a model's first pick, because
+    /// that is the moment its cost has a hover to hide inside.</summary>
+    private ArraySegment<int>? PickTris(Target t, MeshData m)
+    {
+        if (!PickReject) return null;
+        var planes = TryPickPlanes(t);
+        if (planes == 0) return null;
+        if (!_pickTree.Ready(m)) _pickTree.Build(m);
+        return _pickTree.Query(_pickPlanes, planes, out var tris) ? (ArraySegment<int>?)tris : null;
+    }
+
+    /// <summary>The four side planes of a pick region: the plane through each edge of its screen box
+    /// and the camera, which for an ortho view is the plane carrying that edge along the view
+    /// direction. Those device pixels carry the half pixel RasterTri adds around a triangle's screen
+    /// box. Depth is deliberately unbounded, because RasterTri drops only a triangle whose w is
+    /// non-positive: a region bounded at the near plane would hide the hit from a pick taken while
+    /// zoomed into a solid. Fewer than four planes come back when an edge is degenerate or the
+    /// projection cannot be inverted, in which case the caller walks the body as it always has.</summary>
+    private int TryPickPlanes(Target t)
+    {
+        var inv = Vec.Invert4(Camera.ViewProj());
+        if (inv is null) return 0;
+        var nx0 = Math.Max(0, t.Ox - 1) / (double)_width * 2 - 1;
+        var nx1 = Math.Min(_width, t.Ox + t.W + 1) / (double)_width * 2 - 1;
+        var ny0 = 1 - Math.Min(_height, t.Oy + t.H + 1) / (double)_height * 2;
+        var ny1 = 1 - Math.Max(0, t.Oy - 1) / (double)_height * 2;
+        Span<Vec3> c = stackalloc Vec3[4];
+        for (var i = 0; i < 4; i++)
+        {
+            var x = (i & 1) == 0 ? nx0 : nx1;
+            var y = (i & 2) == 0 ? ny0 : ny1;
+            c[i] = Vec.TransformPoint(inv, new Vec3(x, y, -1));
+            if (!double.IsFinite(c[i].X) || !double.IsFinite(c[i].Y) || !double.IsFinite(c[i].Z)) return 0;
+        }
+        var mid = Vec.TransformPoint(inv, new Vec3((nx0 + nx1) / 2, (ny0 + ny1) / 2, -1));
+        if (!double.IsFinite(mid.X) || !double.IsFinite(mid.Y) || !double.IsFinite(mid.Z)) return 0;
+
+        var ortho = Camera.Ortho;
+        var sweep = new Vec3(-Camera.Back.X, -Camera.Back.Y, -Camera.Back.Z);
+        var eye = Camera.Eye;
+        Span<int> edge = stackalloc[] { 0, 2, 1, 3, 0, 1, 2, 3 };
+        var n = 0;
+        for (var i = 0; i < 4; i++)
+        {
+            var a = c[edge[i * 2]];
+            var b = c[edge[i * 2 + 1]];
+            // The edge and the direction it sweeps out the region bound one plane each.
+            var dir = ortho ? sweep : new Vec3(eye.X - a.X, eye.Y - a.Y, eye.Z - a.Z);
+            var ex = b.X - a.X; var ey = b.Y - a.Y; var ez = b.Z - a.Z;
+            var px = ey * dir.Z - ez * dir.Y;
+            var py = ez * dir.X - ex * dir.Z;
+            var pz = ex * dir.Y - ey * dir.X;
+            var len = Math.Sqrt(px * px + py * py + pz * pz);
+            if (len < 1e-12) continue;
+            px /= len; py /= len; pz /= len;
+            // Inward-facing, so the region's own centre ray is on the inside of all four.
+            if (px * (mid.X - a.X) + py * (mid.Y - a.Y) + pz * (mid.Z - a.Z) < 0) { px = -px; py = -py; pz = -pz; }
+            var p = n * 4;
+            _pickPlanes[p] = px; _pickPlanes[p + 1] = py; _pickPlanes[p + 2] = pz;
+            _pickPlanes[p + 3] = -(px * a.X + py * a.Y + pz * a.Z);
+            n++;
+        }
+        return n;
+    }
+
+    private void PickMeshPass(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, bool wantFace,
+        bool caps, bool wire, ArraySegment<int>? tris)
     {
         var P = m.Positions;
         var F = m.VertexFace;
@@ -1663,8 +1749,14 @@ public sealed partial class Renderer
 
         if (!wire) EnablePolyOffset(1, 2e-5);
         _markCaps = caps;
-        for (var i = 0; i + 2 < I.Length; i += 3)
+        // The tree's answer, or the whole body: either way the triangles are visited in index order,
+        // so RasterTri receives the sequence it has always received.
+        var list = tris ?? default;
+        var arr = list.Array;
+        var n = arr == null ? I.Length / 3 : list.Count;
+        for (var k = 0; k < n; k++)
         {
+            var i = (arr == null ? k : arr[list.Offset + k]) * 3;
             uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
             var w0 = World(P, i0);
             var w1 = World(P, i1);
@@ -1682,7 +1774,8 @@ public sealed partial class Renderer
         if (!wire) DisablePolyOffset();
     }
 
-    private void PickCapDepth(Target t, MeshData m, Mat4 vp, Mat4 view, double[] clip, bool wantFace)
+    private void PickCapDepth(Target t, MeshData m, Mat4 vp, Mat4 view, double[] clip, bool wantFace,
+        ArraySegment<int>? tris)
     {
         var P = m.Positions;
         var I = m.Indices;
@@ -1737,8 +1830,12 @@ public sealed partial class Renderer
         _colorMask = false;
         var depthTest = _depthTest;
         _depthTest = true;
-        for (var i = 0; i + 2 < I.Length; i += 3)
+        var list = tris ?? default;
+        var arr = list.Array;
+        var n = arr == null ? I.Length / 3 : list.Count;
+        for (var k = 0; k < n; k++)
         {
+            var i = (arr == null ? k : arr[list.Offset + k]) * 3;
             uint i0 = I[i], i1 = I[i + 1], i2 = I[i + 2];
             var w0 = World(P, i0);
             var w1 = World(P, i1);

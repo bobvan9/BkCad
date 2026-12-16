@@ -44,6 +44,71 @@ public class RendererTests
         return r;
     }
 
+    /// <summary>A sphere dense enough that the pick index builds (it declines under 2048 triangles):
+    /// meridians as analytic edges, a subset of the grid points as topological vertices.</summary>
+    private static MeshData DenseSphere(int segU, int segV)
+    {
+        var cols = segU + 1;
+        var verts = cols * (segV + 1);
+        var pos = new float[verts * 3];
+        var nrm = new float[verts * 3];
+        var vf = new float[verts];
+        for (var v = 0; v <= segV; v++)
+            for (var u = 0; u <= segU; u++)
+            {
+                var i = v * cols + u;
+                var phi = Math.PI * v / segV;
+                var th = 2 * Math.PI * u / (double)segU;
+                var x = (float)(Math.Sin(phi) * Math.Cos(th));
+                var y = (float)Math.Cos(phi);
+                var z = (float)(Math.Sin(phi) * Math.Sin(th));
+                pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+                nrm[i * 3] = x; nrm[i * 3 + 1] = y; nrm[i * 3 + 2] = z;
+                vf[i] = Math.Min(7, v * 8 / segV);
+            }
+        var idx = new uint[segU * segV * 6];
+        var k = 0;
+        for (var v = 0; v < segV; v++)
+            for (var u = 0; u < segU; u++)
+            {
+                var a = (uint)(v * cols + u);
+                var b = a + 1;
+                var d = a + (uint)cols;
+                idx[k++] = a; idx[k++] = d; idx[k++] = b;
+                idx[k++] = b; idx[k++] = d; idx[k++] = d + 1;
+            }
+        var seg = new List<float>();
+        var ids = new List<float>();
+        for (var m = 0; m < 24; m++)
+        {
+            var th = 2 * Math.PI * m / 24.0;
+            for (var s = 0; s < 8; s++)
+                for (var t = s; t <= s + 1; t++)
+                {
+                    var phi = Math.PI * t / 8.0;
+                    seg.Add((float)(Math.Sin(phi) * Math.Cos(th)));
+                    seg.Add((float)Math.Cos(phi));
+                    seg.Add((float)(Math.Sin(phi) * Math.Sin(th)));
+                }
+            for (var s = 0; s < 8; s++) ids.Add(m);
+        }
+        var corners = new List<float>();
+        for (var i = 0; i < verts; i += 97)
+        {
+            corners.Add(pos[i * 3]); corners.Add(pos[i * 3 + 1]); corners.Add(pos[i * 3 + 2]);
+        }
+        return new MeshData
+        {
+            Positions = pos,
+            Normals = nrm,
+            Indices = idx,
+            VertexFace = vf,
+            EdgePositions = seg.ToArray(),
+            EdgeIds = ids.ToArray(),
+            Vertices = corners.ToArray(),
+        };
+    }
+
     private static (double R, double G, double B) Pixel(Renderer r, int x, int y)
     {
         var p = r.Pixels[y * r.Width + x];
@@ -237,6 +302,53 @@ public class RendererTests
         Assert.Equal("face", noEdge?.Kind);
         var none = r.Pick(100, 100, new PickWant(Face: false, Edge: false, Vertex: false));
         Assert.Null(none);
+    }
+
+    [Fact]
+    public void IndexedPickMatchesTheWalkItReplaces()
+    {
+        var mesh = DenseSphere(96, 48);
+        var tris = mesh.Indices.Length / 3;
+        Renderer Mk(bool reject, SectionPlane? sec)
+        {
+            var r = new Renderer(TestTheme());
+            r.Camera.SetState(new CameraState(Vec3.Zero, 12, Camera.Views[ViewNames.Isometric], false));
+            r.Resize(320, 240, 1);
+            r.SetModel(mesh, 8, mesh.EdgeIds.Length);
+            r.Section = sec;
+            r.PickReject = reject;
+            r.Draw();
+            return r;
+        }
+        var indexed = Mk(true, null);
+        var walked = Mk(false, null);
+        var faces = new PickWant(true, false, false);
+        var hits = 0;
+        var misses = 0;
+        for (var y = 4; y < 240; y += 9)
+            for (var x = 6; x < 320; x += 11)
+            {
+                // Both the ranked answer and the face alone, so a triangle the index dropped but the
+                // walk would have drawn cannot hide behind an edge.
+                Assert.Equal(walked.Pick(x, y), indexed.Pick(x, y));
+                Assert.Equal(walked.Pick(x, y, faces), indexed.Pick(x, y, faces));
+                if (indexed.Pick(x, y) == null) misses++; else hits++;
+            }
+        Assert.True(hits > 20 && misses > 20, $"the scan should straddle the body: {hits} hits, {misses} misses");
+
+        // The index has to be why they agree, not a detour neither pick took.
+        indexed.Pick(160, 120);
+        Assert.True(indexed.PickCandidates > 0, "the pick walked the body instead of looking up its triangles");
+        Assert.True(indexed.PickCandidates * 4 < tris, $"the index reported {indexed.PickCandidates} of {tris} triangles");
+
+        // A sectioned pick runs the cap depth pass over the same list, on both sides of the plane.
+        var sec = new SectionPlane(new Vec3(0, 1, 0), 0);
+        var si = Mk(true, sec);
+        var sw = Mk(false, sec);
+        for (var y = 84; y < 160; y += 7)
+            for (var x = 120; x < 200; x += 9)
+                Assert.Equal(sw.Pick(x, y), si.Pick(x, y));
+        Assert.True(si.PickCandidates > 0, "the sectioned pick walked the body");
     }
 
     [Fact]

@@ -169,11 +169,11 @@ public class GpuShadingTests
     }
 
     /// <summary>
-    /// The section discard, checked on its own: the software rasteriser also draws the cut face in
-    /// the cap colour, which is a pass the GPU does not have yet, so a clipped frame is not
-    /// comparable pixel for pixel. The plane x <= 0 through the cube is checkable exactly, because
-    /// in a front ortho view world x maps straight to the screen column, so the kept half has to
-    /// be the left half of an otherwise identical frame.
+    /// The section discard, checked on its own: the cut face is drawn by the rasteriser in both
+    /// paths, so at this pass level a clipped frame is not comparable pixel for pixel. The plane
+    /// x <= 0 through the cube is checkable exactly, because in a front ortho view world x maps
+    /// straight to the screen column, so the kept half has to be the left half of an otherwise
+    /// identical frame. (GpuBackendTests compares a whole sectioned frame, cap included.)
     /// </summary>
     [Theory]
     [InlineData("warp")]
