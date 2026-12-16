@@ -90,7 +90,7 @@ public class RendererTests
                     seg.Add((float)Math.Cos(phi));
                     seg.Add((float)(Math.Sin(phi) * Math.Sin(th)));
                 }
-            for (var s = 0; s < 8; s++) ids.Add(m);
+            for (var s = 0; s < 8; s++) { ids.Add(m); ids.Add(m); }
         }
         var corners = new List<float>();
         for (var i = 0; i < verts; i += 97)
@@ -170,6 +170,44 @@ public class RendererTests
         r.Draw();
         var face = Pixel(r, 100, 100);
         Assert.True(face.R > 0.3 && face.R - face.G > 0.5, $"with the overlay off the face shows, got {face}");
+    }
+
+    /// <summary>A plate seen face-on with an edge hidden four units behind its face, and an edge of the
+    /// plate itself. The overlay pulls its edges towards the viewer by the mesh's chord tolerance, a
+    /// fixed world distance, so however far the view zooms out the pull stays far smaller than the gap
+    /// behind the plate: the hidden edge stays hidden while the plate's own edge stays drawn.</summary>
+    [Fact]
+    public void HiddenEdgeStaysHiddenBehindAFaceHoweverFarTheViewIsZoomedOut()
+    {
+        var pos = new float[] { -8000, -8000, 12, 8000, -8000, 12, 8000, 8000, 12, -8000, 8000, 12 };
+        var mesh = new MeshData
+        {
+            Positions = pos,
+            Normals = Enumerable.Repeat(new float[] { 0, 0, 1 }, 4).SelectMany(n => n).ToArray(),
+            Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+            VertexFace = new float[] { 0, 0, 0, 0 },
+            EdgePositions = new float[]
+            {
+                -5000, 0, 8, 5000, 0, 8,
+                -5000, 2000, 12, 5000, 2000, 12,
+            },
+            EdgeIds = new float[] { 0, 0, 1, 1 },
+            Vertices = pos,
+            ChordTolerance = 0.05,
+        };
+        var r = new Renderer(TestTheme());
+        r.Camera.SetState(new CameraState(Vec3.Zero, 20000, Camera.Views[ViewNames.Front], true));
+        r.Resize(200, 200, 1);
+        r.SetModel(mesh, 1, 2);
+        r.DisplayStyle = DisplayStyles.ShadedEdges;
+        r.Draw();
+        // The far clip is 20410 here, and a fixed share of it used to pull the hidden edge over six
+        // units nearer, straight through the four-unit gap behind the plate.
+        var through = Pixel(r, 100, 100);
+        Assert.True(through.R > 0.3 && through.R - through.G > 0.5, $"the hidden edge bled through the face: {through}");
+        var own = false;
+        for (var y = 55; y <= 70; y++) if (IsDark(Pixel(r, 100, y))) own = true;
+        Assert.True(own, "the plate's own edge should still be drawn over the face");
     }
 
     [Fact]
@@ -314,7 +352,7 @@ public class RendererTests
             var r = new Renderer(TestTheme());
             r.Camera.SetState(new CameraState(Vec3.Zero, 12, Camera.Views[ViewNames.Isometric], false));
             r.Resize(320, 240, 1);
-            r.SetModel(mesh, 8, mesh.EdgeIds.Length);
+            r.SetModel(mesh, 8, 24);
             r.Section = sec;
             r.PickReject = reject;
             r.Draw();
@@ -425,7 +463,7 @@ public class RendererTests
         var m = Quad();
         const int edgeCount = 5000;
         var edges = new float[edgeCount * 6];
-        var ids = new float[edgeCount];
+        var ids = new float[edgeCount * 2];
         for (var i = 0; i < edgeCount; i++)
         {
             var y = -1 + 2.0 * i / (edgeCount - 1);

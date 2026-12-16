@@ -550,6 +550,24 @@ public sealed partial class ModelBuilder
             vertices[i * 3 + 2] = (float)verts[i].Z;
         }
         var faces = new List<FaceInfo>();
+        var edgePull = new float[edges.Count];
+        for (var i = 0; i < edges.Count; i++)
+        {
+            var e = edges[i];
+            // Only a straight edge between planar faces is drawn exactly; a curved edge or a curved
+            // face carries tessellation error and needs the chord tolerance pull.
+            var exact = e.Desc.Type == "line";
+            if (exact)
+            {
+                foreach (var fi in e.Faces)
+                {
+                    if (fi < 0 || fi >= st.Faces.Count) { exact = false; break; }
+                    var d = st.Faces[fi].Desc;
+                    if (d.Type != "plane" && !d.Planar) { exact = false; break; }
+                }
+            }
+            edgePull[i] = exact ? 0f : (float)tol;
+        }
         foreach (var f in st.Faces)
         {
             var d = f.Desc;
@@ -583,6 +601,8 @@ public sealed partial class ModelBuilder
                 EdgePositions = keptLines.ToArray(),
                 EdgeIds = keptIds.ToArray(),
                 Vertices = vertices,
+                ChordTolerance = tol,
+                EdgePull = edgePull,
             },
             Faces = faces,
             Edges = edgeInfos,

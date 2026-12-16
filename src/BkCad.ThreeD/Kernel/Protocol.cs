@@ -66,6 +66,14 @@ public sealed class MeshData
     public float[] EdgeIds { get; set; } = Array.Empty<float>();
     /// <summary>Unique topological vertices.</summary>
     public float[] Vertices { get; set; } = Array.Empty<float>();
+    /// <summary>Chord tolerance in model units the faces were tessellated with; 0 for an exact mesh.</summary>
+    public double ChordTolerance { get; set; }
+    /// <summary>
+    /// Pull towards the viewer per edge id, in model units: the depth the edge overlay needs to
+    /// stay visible over its own faces. Zero for a straight edge between planar faces, whose mesh
+    /// is exact; otherwise <see cref="ChordTolerance"/>. Empty: every edge pulls by the chord tolerance.
+    /// </summary>
+    public float[] EdgePull { get; set; } = Array.Empty<float>();
 }
 
 public sealed class FeatureStatus

@@ -138,6 +138,68 @@ public class GpuBackendTests
         Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
     }
 
+    /// <summary>The overlay's world-space pull moves the segment ends towards the viewer on both
+    /// backends: the CPU along the view axis or the end's own view ray in double, the GPU with the
+    /// same vectors as float constants and a per-vertex rsqrt in the shader. A mesh with a chord
+    /// tolerance to pull by must land on the rasteriser's pixels, in ortho and in perspective, and
+    /// when the mesh carries a per-edge pull table each segment has to move by its own amount rather
+    /// than by the uniform fallback.</summary>
+    [Theory]
+    [InlineData("warp", ViewNames.Front, true, false)]
+    [InlineData("hardware", ViewNames.Front, true, false)]
+    [InlineData("warp", ViewNames.Isometric, false, false)]
+    [InlineData("hardware", ViewNames.Isometric, false, false)]
+    [InlineData("warp", ViewNames.Front, true, true)]
+    [InlineData("hardware", ViewNames.Front, true, true)]
+    [InlineData("warp", ViewNames.Isometric, false, true)]
+    [InlineData("hardware", ViewNames.Isometric, false, true)]
+    public void GpuEdgePullMatchesTheSoftwareOverlay(string tier, string view, bool ortho, bool perEdge)
+    {
+        static MeshData Pulled(bool perEdge)
+        {
+            var m = CubeWithEdges();
+            m.ChordTolerance = 0.3;
+            if (perEdge)
+            {
+                // Even edges are drawn exactly (no pull), odd ones take the chord tolerance. The
+                // front face's left edge (6) is even, so the table changes visible depth on both views.
+                m.EdgePull = Enumerable.Range(0, 12).Select(e => e % 2 == 0 ? 0f : 0.3f).ToArray();
+            }
+            return m;
+        }
+        var cpu = NewRenderer(BackendMode.Cpu, view, ortho, 6, Pulled(perEdge), 6);
+        var gpu = NewRenderer(BackendMode.Gpu, view, ortho, 6, Pulled(perEdge), 6, tier: Tier(tier));
+        gpu.GpuReadbackForced = true;
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
+        var (worst, bad, n, at) = Compare(a, b);
+        // Measured: identical outside the boundary ring in ortho on both tiers, and 2 of 21316 pixels
+        // differ in perspective, both on the cube's silhouette where an edge sample on one side faces
+        // the face on the other: the shifted corner crosses a sample boundary on float rounding.
+        Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+        if (!perEdge) return;
+        // The fixture has to split the two paths: the table must move the depth away from the uniform
+        // pull somewhere, and the GPU has to land on the table's depth, not the uniform one.
+        var uniform = NewRenderer(BackendMode.Cpu, view, ortho, 6, Pulled(false), 6);
+        Frame(uniform);
+        var split = 0; var splitWorst = 0f; var gpuWorst = 0f;
+        for (var i = 0; i < a.Length; i++)
+        {
+            var vsUniform = Math.Abs(cpu.DepthBuffer[i] - uniform.DepthBuffer[i]);
+            if (vsUniform <= 1e-5) continue;
+            split++;
+            splitWorst = Math.Max(splitWorst, vsUniform);
+            // Boundary samples belong to a different primitive on the GPU; the colour filter drops them.
+            if (a[i] != b[i]) continue;
+            gpuWorst = Math.Max(gpuWorst, Math.Abs(cpu.DepthBuffer[i] - gpu.DepthBuffer[i]));
+        }
+        // Measured: 92 samples split in the front view (the one front-face edge the table leaves
+        // unpulled) and many more in the isometric one.
+        Assert.True(split > 50, $"the per-edge table only moved {split} depth samples off the uniform pull");
+        Assert.True(gpuWorst <= 2e-4, $"the GPU depth is {gpuWorst:E2} off the per-edge pull (uniform differs by {splitWorst:E2})");
+    }
+
     [Theory]
     [InlineData("warp", ViewNames.Isometric, false, 6)]
     [InlineData("hardware", ViewNames.Front, true, 6)]
@@ -172,8 +234,8 @@ public class GpuBackendTests
             }
         Assert.True(far > 0, "nothing was left uncovered, so the clear cannot be seen");
         Assert.True(interior > 1000, $"only {interior} comparable pixels");
-        // 2e-4 is the edge overlay's own bias (Renderer.EdgeBias), so anything smaller than that
-        // cannot change which segments survive.
+        // The two rasterisers agree to float rounding; 2e-4 depth units is the slack allowed for it
+        // and still small enough that a wrong bias or depth convention cannot pass.
         Assert.True(diff == 0, $"{diff} of {interior} interior depth values differ, worst {worst:E2}");
         Assert.True(worst <= 2e-4, $"worst depth difference {worst:E2}");
     }
@@ -230,15 +292,18 @@ public class GpuBackendTests
         Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
         var (both, onlyCpu, onlyGpu, wrong) = OverlayStats(bare, a, bareGpu, b);
         var framed = Compare(a, b);
-        // Measured on this fixture, warp and hardware alike: the 945 pixels the rasteriser's overlay
-        // lights are the same 945 the GPU lights, in the same colours, and the hidden edge contributes
-        // nothing on either side. The 22 pixels the framed comparison counts are the mesh rim under the
-        // lines, which the face cases cover.
-        Assert.True(both > 900, $"the states only lit {both} shared overlay pixels");
-        Assert.True(onlyCpu == 0, $"{onlyCpu} overlay pixels are missing from the GPU frame");
+        // Measured on this fixture: the 720 overlay pixels the rasteriser lights on the adapter are
+        // the same 720 the GPU lights, in the same colours (frame worst 1 LSB); the hidden edge
+        // contributes nothing on either side. The cube's three back edges are hovered too, but they
+        // sit behind its faces and stay occluded on both backends. WARP lights 719 of the 720 and
+        // misses the one boundary sample at 87,67 where its fill rule hands the pixel to the face
+        // instead of the line quad — the same rasteriser tie that shows up in the depth test below.
+        var rimSlack = tier == "warp" ? 1 : 0;
+        Assert.True(both > 700, $"the states only lit {both} shared overlay pixels");
+        Assert.True(onlyCpu <= rimSlack, $"{onlyCpu} overlay pixels are missing from the GPU frame");
         Assert.True(onlyGpu == 0, $"{onlyGpu} overlay pixels are lit by the GPU and not the rasteriser");
         Assert.True(wrong == 0, $"{wrong} overlay pixels differ in colour, framed worst {framed.worst}");
-        Assert.True(framed.bad <= 40, $"{framed.bad} framed pixels differ, worst {framed.worst} at {framed.at}");
+        Assert.True(framed.bad <= rimSlack, $"{framed.bad} framed pixels differ, worst {framed.worst} at {framed.at}");
     }
 
     /// <summary>Per-pixel classification of what an overlay pass changed, in the interior ring:
@@ -275,8 +340,11 @@ public class GpuBackendTests
     [InlineData("hardware", DisplayStyles.Shaded)]
     public void HiddenEdgesPaintNothingOnEitherBackend(string tier, string style)
     {
+        // Edge 3 runs along x at y=+1, z=+1: the crease between the two front faces of the cube seen
+        // from the isometric view, so hiding it has to change the picture. (The back edges 0, 4 and 8
+        // stay behind the faces whether or not they are hidden, which would make them useless here.)
         var on = new byte[12];
-        for (var e = 0; e < on.Length; e++) on[e] = e == 0 ? Renderer.STATE_HIDDEN : Renderer.STATE_HOVER;
+        for (var e = 0; e < on.Length; e++) on[e] = e == 3 ? Renderer.STATE_HIDDEN : Renderer.STATE_HOVER;
         var off = new byte[12];
         for (var e = 0; e < off.Length; e++) off[e] = Renderer.STATE_HOVER;
 
@@ -318,18 +386,19 @@ public class GpuBackendTests
         Assert.True(onlyCpu == 0, $"{onlyCpu} pixels of the trace are missing from the GPU frame");
         Assert.True(onlyGpu == 0, $"{onlyGpu} pixels are lit by the GPU discard and not by the skip");
         Assert.True(rim < both, $"the whole trace is face rim: {rim} of {both} pixels");
-        // Measured: 93 pixels on the trace, the same set on both sides, and byte-identical on the 63 to
-        // 71 of them that are not on the mesh rim. The rim count itself differs between the tiers, 22 for
-        // WARP and 30 for the adapter, which is the two rasterisers handing a boundary sample to
-        // different faces rather than anything this pass decides.
+        // Measured: 110 pixels on the trace, the same set on both sides, and identical on every one of
+        // them. The rim count differs between the tiers, 17 for the adapter and 1 for WARP, which is
+        // the two rasterisers handing a boundary sample to different faces rather than anything this
+        // pass decides.
         Assert.True(wrong == 0, $"{wrong} pixels of the hidden edge's trace differ in colour, of " +
             $"{both} in the trace and {rim} on the face rim");
     }
 
     /// <summary>The frame the overlay leaves behind, seen through the depth buffer: the CPU pass pulls
-    /// its own corners nearer by EdgeBias and writes that depth, so the D3D equivalent must put the
-    /// same number in the readback or the lines, points and tool solids that depth-test afterwards
-    /// would be occluded differently. Compared only where both backends put the same colour too.</summary>
+    /// each segment's ends towards the viewer by the edge's pull distance — the per-edge amount when
+    /// the mesh carries one, the mesh's chord tolerance otherwise — and writes that depth, so the
+    /// D3D equivalent must move them the same way or the lines, points and tool solids that depth-test
+    /// afterwards would be occluded differently. Compared only where both backends put the same colour too.</summary>
     [Theory]
     [InlineData("warp")]
     [InlineData("hardware")]
@@ -366,7 +435,7 @@ public class GpuBackendTests
                 if (d > worst) { worst = d; at = $"{x},{y}"; }
                 if (d > 2e-4) diff++;
                 // The overlay's pull toward the viewer, measured against the frame without it, which is
-                // how the bias reaches the passes that depth-test afterwards. Occluded segments, on the
+                // how the pull reaches the passes that depth-test afterwards. Occluded segments, on the
                 // cube's outline, leave the number alone, so this only grows where the line is lit.
                 var push = off.DepthBuffer[i] - on.DepthBuffer[i];
                 var refPush = refOff.DepthBuffer[i] - refOn.DepthBuffer[i];
@@ -377,8 +446,11 @@ public class GpuBackendTests
                 }
             }
         Assert.True(lines > 100, $"only {lines} edge pixels in the reference frame");
-        // Measured, the colour filter excludes nothing: the two backends light the same line pixels.
-        Assert.True(covered == lines, $"only {covered} of {lines} line pixels agree in colour");
+        // Measured: the reference lights 728 line pixels; the adapter matches all 728 in colour and
+        // WARP 727, missing one boundary sample where its fill rule hands the pixel to the face
+        // instead of the line quad (the same tie GpuEdgeStatesMatchTheRasterisers sees at 87,67).
+        // 724 of the pixels sit in front of a face, diff 0, worst depth 1.2e-7 and worst pull 1.8e-7.
+        Assert.True(covered >= lines - (tier == "warp" ? 1 : 0), $"only {covered} of {lines} line pixels agree in colour");
         Assert.True(moved > 100, $"only {moved} line pixels were in front of a face");
         Assert.True(diff == 0, $"{diff} of {covered} line depths differ, worst {worst:E2} at {at}");
         Assert.True(worst <= 2e-4, $"worst line depth difference {worst:E2}");

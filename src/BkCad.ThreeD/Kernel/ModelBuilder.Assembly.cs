@@ -58,10 +58,12 @@ public sealed partial class ModelBuilder
         var vertexFaces = new List<float>();
         var edgePositions = new List<float>();
         var edgeIds = new List<float>();
+        var edgePull = new List<float>();
         var vertices = new List<float>();
         var faceInfos = new List<FaceInfo>();
         var edgeInfos = new List<EdgeInfo>();
         Vec3? min = null, max = null;
+        var chordTolerance = 0.0;
 
         foreach (var leaf in assembly.Leaves)
         {
@@ -98,7 +100,10 @@ public sealed partial class ModelBuilder
                 foreach (var vf in mesh.VertexFace) vertexFaces.Add(vf + faceOffset);
                 edgePositions.AddRange(mesh.EdgePositions);
                 foreach (var id in mesh.EdgeIds) edgeIds.Add(id + edgeOffset);
+                if (mesh.EdgePull.Length == built.Cache.Edges.Count) edgePull.AddRange(mesh.EdgePull);
+                else for (var k = 0; k < built.Cache.Edges.Count; k++) edgePull.Add((float)mesh.ChordTolerance);
                 vertices.AddRange(mesh.Vertices);
+                chordTolerance = Math.Max(chordTolerance, mesh.ChordTolerance);
             }
             faceInfos.AddRange(built.Cache.Faces);
             foreach (var e in built.Cache.Edges)
@@ -142,6 +147,8 @@ public sealed partial class ModelBuilder
                 EdgePositions = edgePositions.ToArray(),
                 EdgeIds = edgeIds.ToArray(),
                 Vertices = vertices.ToArray(),
+                ChordTolerance = chordTolerance,
+                EdgePull = edgePull.ToArray(),
             },
             Faces = faceInfos,
             Edges = edgeInfos,

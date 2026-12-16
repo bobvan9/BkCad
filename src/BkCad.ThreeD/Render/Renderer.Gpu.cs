@@ -73,6 +73,7 @@ public sealed partial class Renderer
     private GpuEdgePass? _gpuEdges;
     private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
     private Vector4[] _edgeCols = Array.Empty<Vector4>();
+    private float[] _edgePulls = Array.Empty<float>();
     private bool _facesOnGpu;
     private bool _edgesOnGpu;
     private bool? _gpuFaster;
@@ -126,8 +127,8 @@ public sealed partial class Renderer
         var onlyStates = DisplayStyle == DisplayStyles.Shaded;
         if (onlyStates && !EdgeStateAny()) return false;
         if (onlyStates == false && !ShowEdges) return false;
-        var k = GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgeBias, clip);
-        _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates), segs, k);
+        var k = GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgePull(mesh), clip);
+        _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates), segs, k, BuildEdgePulls(mesh, segs));
         // Where the section plane cuts the body, drawn like an edge and only for this style, which is
         // the block's own rule in DrawSoftware. Its points lie in the plane, so no discard applies.
         if (onlyStates) return true;
@@ -136,7 +137,7 @@ public sealed partial class Renderer
         {
             var n = cut.Length / 6;
             _gpuEdges.Render(_gpu!, cut, FillEdgeCols(n, Linear(Theme.Edge, 1f)), n,
-                GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgeBias, null));
+                GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgePull(mesh), null));
         }
         return true;
     }
@@ -163,7 +164,7 @@ public sealed partial class Renderer
         var hover = Linear(Theme.Hover, 1f);
         for (var i = 0; i < segs; i++)
         {
-            var id = ids != null && i < ids.Length ? (int)(ids[i] + 0.5f) : 0;
+            var id = ids != null && i * 2 < ids.Length ? (int)(ids[i * 2] + 0.5f) : 0;
             var st = id >= 0 && id < state.Length ? state[id] : (byte)0;
             _edgeCols[i] = (st & STATE_HIDDEN) != 0 ? HiddenEdge
                 : (st & STATE_SELECTED) != 0 ? sel
@@ -171,6 +172,28 @@ public sealed partial class Renderer
                 : onlyStates ? DepthOnly : baseCol;
         }
         return _edgeCols;
+    }
+
+    /// <summary>The per-segment pull DrawSegs resolves from the edge ids, or null when the mesh
+    /// carries no per-edge amounts and every segment takes the uniform chord tolerance.</summary>
+    private float[]? BuildEdgePulls(MeshData mesh, int segs)
+    {
+        var pulls = mesh.EdgePull;
+        if (pulls.Length == 0) return null;
+        if (_edgePulls.Length < segs) _edgePulls = new float[Math.Max(segs, 64)];
+        var ids = mesh.EdgeIds;
+        var fallback = (float)EdgePull(mesh);
+        for (var i = 0; i < segs; i++)
+        {
+            var pl = fallback;
+            if (ids != null && i * 2 < ids.Length)
+            {
+                var id = (int)(ids[i * 2] + 0.5f);
+                if ((uint)id < (uint)pulls.Length) pl = pulls[id];
+            }
+            _edgePulls[i] = pl;
+        }
+        return _edgePulls;
     }
 
     private static readonly Vector4 HiddenEdge = new(0, 0, 0, -1);
@@ -316,5 +339,6 @@ public sealed partial class Renderer
         _gpuEdges = null;
         _gpu = null;
         _edgeCols = Array.Empty<Vector4>();
+        _edgePulls = Array.Empty<float>();
     }
 }

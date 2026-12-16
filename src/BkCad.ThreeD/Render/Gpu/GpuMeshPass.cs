@@ -212,12 +212,13 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             FillMode = FillMode.Solid,
             CullMode = CullMode.None,
             FrontCounterClockwise = true,
-            // Renderer.DrawSoftware wraps DrawMesh in EnablePolyOffset(1, 2e-5) so the edge overlay,
-            // which pulls itself 3e-4 nearer, wins on a face's own boundary. D3D's slope term is
-            // max(|dz/dx|,|dz/dy|) where the CPU adds both, so this is the same push and never more;
-            // 2e-5 of the 24-bit depth the bias field is scaled by.
-            SlopeScaledDepthBias = 1.0f,
-            DepthBias = (int)(2e-5 * (1 << 24)),
+            // Renderer.DrawSoftware wraps DrawMesh in EnablePolyOffset(FacePolyOffset) just to keep
+            // an exact mesh's edges (which are not pulled) off the face plane despite float rounding;
+            // the same value and no slope term here. A slope term reaches millimetres per pixel at a
+            // grazing view and pushed a cover face back past the edges hidden behind it, and a flat
+            // push much larger than the rounding needs does the same by a smaller margin.
+            SlopeScaledDepthBias = 0f,
+            DepthBias = (int)(Renderer.FacePolyOffset * (1 << 24)),
             DepthClipEnable = true,
             ScissorEnable = false,
         });

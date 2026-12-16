@@ -1,6 +1,5 @@
-// Launch chooser: shown before the main window so the user picks the PDF
-// editor, 2D drafting (new or existing drawing) or the 3D viewer (open a part
-// or model file).
+// Launch chooser: shown before the main window, offering a new PDF, a new
+// DWG drawing, or a single Open button that picks the workspace by file type.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -20,21 +19,17 @@ internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
 
 internal sealed class StartupChooserForm : Form
 {
-    private const float CssW = 1128f;
-    private const float CssH = 432f;
+    private const float CssW = 600f;
+    private const float CssH = 300f;
 
-    private const string DrawingFilter =
-        "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg|BkCad drawing (*.cad)|*.cad|All files (*.*)|*.*";
+    private const string OpenFilter =
+        "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json|" +
+        "PDF documents (*.pdf)|*.pdf|" +
+        "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|" +
+        "3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|" +
+        "All files (*.*)|*.*";
 
-    private const string ModelFilter =
-        "Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*";
-
-    private const string PdfFilter =
-        "PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*";
-
-    private readonly record struct Layout(
-        RectangleF CardPdf, RectangleF Card2D, RectangleF Card3D,
-        RectangleF New2D, RectangleF Open2D, RectangleF NewPdf, RectangleF OpenPdf, RectangleF Open3D);
+    private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF Open);
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -61,7 +56,7 @@ internal sealed class StartupChooserForm : Form
         ForeColor = ThemeManager.Active.Fg;
         DoubleBuffered = true;
         ResizeRedraw = true;
-        AccessibleName = Loc.T("Choose a workspace");
+        AccessibleName = "BkCad";
         DpiChanged += (_, _) =>
         {
             ApplySize();
@@ -90,44 +85,32 @@ internal sealed class StartupChooserForm : Form
         if (ClientSize != size) ClientSize = size;
     }
 
-    private static Layout BuildLayout(float w, float h)
+    private static Layout BuildLayout(float w)
     {
-        var contentW = Math.Min(1080f, Math.Max(320f, w - 48f));
+        var contentW = Math.Min(504f, Math.Max(320f, w - 48f));
         var x = (w - contentW) / 2f;
-        const float gap = 20f;
-        var cardW = (contentW - gap * 2) / 3f;
-        const float cardH = 252f;
-        var top = Math.Max(146f, (h - cardH) / 2f + 16f);
-        var cP = new RectangleF(x, top, cardW, cardH);
-        var c2 = new RectangleF(x + cardW + gap, top, cardW, cardH);
-        var c3 = new RectangleF(x + (cardW + gap) * 2, top, cardW, cardH);
-        const float innerX = 22f;
-        var innerW = cardW - innerX * 2;
-        const float btnH = 38f;
-        var btnY = top + cardH - 24f - btnH;
-        var btn2W = (innerW - 10f) / 2f;
-        var new2 = new RectangleF(c2.X + innerX, btnY, btn2W, btnH);
-        var open2 = new RectangleF(c2.X + innerX + btn2W + 10f, btnY, btn2W, btnH);
-        var newPdf = new RectangleF(cP.X + innerX, btnY, btn2W, btnH);
-        var openPdf = new RectangleF(cP.X + innerX + btn2W + 10f, btnY, btn2W, btnH);
-        var open3 = new RectangleF(c3.X + innerX, btnY, innerW, btnH);
-        return new Layout(cP, c2, c3, new2, open2, newPdf, openPdf, open3);
+        const float gap = 12f;
+        const float btnH = 46f;
+        var btnW = (contentW - gap * 2) / 3f;
+        const float btnY = 186f;
+        var newPdf = new RectangleF(x, btnY, btnW, btnH);
+        var new2D = new RectangleF(x + btnW + gap, btnY, btnW, btnH);
+        var open = new RectangleF(x + (btnW + gap) * 2, btnY, btnW, btnH);
+        return new Layout(newPdf, new2D, open);
     }
 
     private Layout LayoutNow()
     {
         var s = ChromeStyle.Scale(this);
-        return BuildLayout(ClientSize.Width / s, ClientSize.Height / s);
+        return BuildLayout(ClientSize.Width / s);
     }
 
     private int HitIndex(PointF p)
     {
         var layout = LayoutNow();
         if (layout.NewPdf.Contains(p)) return 0;
-        if (layout.OpenPdf.Contains(p)) return 1;
-        if (layout.New2D.Contains(p)) return 2;
-        if (layout.Open2D.Contains(p)) return 3;
-        if (layout.Open3D.Contains(p)) return 4;
+        if (layout.New2D.Contains(p)) return 1;
+        if (layout.Open.Contains(p)) return 2;
         return -1;
     }
 
@@ -139,8 +122,9 @@ internal sealed class StartupChooserForm : Form
         var h = ClientSize.Height / s;
         var theme = ThemeManager.Active;
         using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, h);
-        var layout = BuildLayout(w, h);
-        var contentX = layout.CardPdf.X;
+        var layout = BuildLayout(w);
+        var contentX = layout.NewPdf.X;
+        var contentW = layout.Open.Right - contentX;
 
         var logo = new RectangleF(contentX, 28, 30, 30);
         if (!AppIcon.Draw(g, logo))
@@ -150,39 +134,21 @@ internal sealed class StartupChooserForm : Form
         }
         ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(20, bold: true), theme.Fg, new RectangleF(logo.X + 40, 28, 240, 30));
 
-        ChromeStyle.Text(g, "Choose a workspace", ChromeStyle.Ui(21, bold: true), theme.Fg,
-            new RectangleF(contentX, 82, w - contentX * 2, 30));
+        ChromeStyle.Text(g, "Get started", ChromeStyle.Ui(21, bold: true), theme.Fg,
+            new RectangleF(contentX, 80, contentW, 30));
+        ChromeStyle.Text(g, "Create a PDF or DWG drawing, or open an existing file.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+            new RectangleF(contentX, 114, contentW, 20));
+        ChromeStyle.Text(g, "Opened files switch to the matching workspace automatically.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+            new RectangleF(contentX, 136, contentW, 20));
+        ChromeStyle.Text(g, "Supported: PDF, DWG/DXF/CAD, STEP/STP, IGES, SLDPRT, X_T, STL, BK3D, JSON.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+            new RectangleF(contentX, 158, contentW, 20));
 
-        PaintCard(g, theme, layout.CardPdf, "file-text", "PDF Editor",
-            "Open, annotate, fill and organize PDF files on this device.");
-        PaintCard(g, theme, layout.Card2D, "ruler", "2D Drawing",
-            "Create a new drawing or open an existing 2D drawing.");
-        PaintCard(g, theme, layout.Card3D, "3d:part", "3D Viewer",
-            "Open a 3D part or model file.");
-
-        PaintButton(g, theme, layout.NewPdf, "New", "file-plus", true, 0);
-        PaintButton(g, theme, layout.OpenPdf, "Open File", "folder-open", false, 1);
-        PaintButton(g, theme, layout.New2D, "New", "file-plus", true, 2);
-        PaintButton(g, theme, layout.Open2D, "Open File", "folder-open", false, 3);
-        PaintButton(g, theme, layout.Open3D, "Open File", "folder-open", true, 4);
+        PaintButton(g, theme, layout.NewPdf, "New PDF", "file-plus", true, 0);
+        PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", true, 1);
+        PaintButton(g, theme, layout.Open, "Open", "folder-open", false, 2);
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
-            new RectangleF(contentX, h - 30, w - contentX * 2, 16), StringAlignment.Far);
-    }
-
-    private static void PaintCard(Graphics g, UiTheme theme, RectangleF card, string icon, string title, string desc)
-    {
-        ChromeStyle.Box(g, card, 10, theme.BgPanel, theme.Border);
-        var iconBox = new RectangleF(card.X + 22, card.Y + 20, 46, 46);
-        ChromeStyle.Fill(g, iconBox, 10, theme.AccentSoft);
-        ChromeStyle.Icon(g, icon, new RectangleF(iconBox.X + 11, iconBox.Y + 11, 24, 24), theme.AccentText);
-        var innerW = card.Width - 44;
-        ChromeStyle.Text(g, title, ChromeStyle.Ui(18, bold: true), theme.Fg,
-            new RectangleF(card.X + 22, card.Y + 76, innerW, 28));
-        ChromeStyle.Text(g, desc, ChromeStyle.Ui(12.5f), theme.FgMuted,
-            new RectangleF(card.X + 22, card.Y + 110, innerW, 40), StringAlignment.Near, wrap: true, ellipsis: false);
-        using var pen = new Pen(theme.Border);
-        g.DrawLine(pen, card.X + 22, card.Y + 170, card.Right - 22, card.Y + 170);
+            new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
     }
 
     private void PaintButton(Graphics g, UiTheme theme, RectangleF box, string label, string icon, bool primary, int idx)
@@ -302,7 +268,7 @@ internal sealed class StartupChooserForm : Form
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        _focus = ((_focus + dir) % 5 + 5) % 5;
+        _focus = ((_focus + dir) % 3 + 3) % 3;
         Invalidate();
     }
 
@@ -314,33 +280,28 @@ internal sealed class StartupChooserForm : Form
             Finish(new StartupChoice(StartupKind.NewPdf));
             return;
         }
-        if (idx == 2)
+        if (idx == 1)
         {
             Finish(new StartupChoice(StartupKind.New2D));
             return;
         }
+        if (idx != 2) return;
         _hover = -1;
         Cursor = Cursors.Default;
-        if (idx == 1)
+        var path = PickFile("Open File", OpenFilter);
+        if (path == null)
         {
-            var path = PickFile("Open PDF", PdfFilter);
-            if (path != null) Finish(new StartupChoice(StartupKind.OpenPdf, path));
-            else Invalidate();
+            Invalidate();
             return;
         }
-        if (idx == 3)
+        if (Program.ClassifyPath(path) is { } kind)
         {
-            var path = PickFile("Open drawing", DrawingFilter);
-            if (path != null) Finish(new StartupChoice(StartupKind.Open2D, path));
-            else Invalidate();
+            Finish(new StartupChoice(kind, path));
             return;
         }
-        if (idx == 4)
-        {
-            var path = PickFile("Open 3D file", ModelFilter);
-            if (path != null) Finish(new StartupChoice(StartupKind.Open3D, path));
-            else Invalidate();
-        }
+        Invalidate();
+        MessageBox.Show(this, Loc.T("This file type is not supported by BkCad."), "BkCad",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private string? PickFile(string title, string filter)

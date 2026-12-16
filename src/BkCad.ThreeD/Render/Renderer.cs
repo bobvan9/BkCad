@@ -544,13 +544,23 @@ public sealed partial class Renderer
 
     /// <summary>Width of a topological edge and of the section outline, in CSS pixels.</summary>
     private const double EdgeWidth = 1.5;
+
     /// <summary>
-    /// How far the edge overlay is pulled towards the viewer, in normalised depth. The
-    /// mesh of a face sits up to its chord tolerance in front of the analytic surface, so
-    /// an edge between two nearly tangent faces needs more than a pixel of depth to stay
-    /// visible along its whole length.
+    /// Flat face push-back in depth units. Only there to keep an exact mesh's edges (pull 0) off
+    /// the face plane despite float rounding, so it is kept just above the depth resolution: every
+    /// unit of it is margin a hidden edge loses, and at a grazing view the edge quad's outer half
+    /// already gains millimetres from the face's depth slope across its width.
     /// </summary>
-    private const double EdgeBias = 3e-4;
+    internal const double FacePolyOffset = 2e-6;
+
+    /// <summary>
+    /// Fallback pull towards the viewer for a segment without a per-edge amount, in world units: the
+    /// chord tolerance the mesh was tessellated with. A face's mesh sits up to that far behind the
+    /// analytic surface, so an edge between two nearly tangent faces needs that much depth to stay
+    /// visible along its whole length. Being a world distance, the pull does not grow with the clip
+    /// range, so hidden edges behind thin faces stay hidden however far the view is zoomed out.
+    /// </summary>
+    private static double EdgePull(MeshData? mesh) => mesh?.ChordTolerance ?? 0;
 
     private void DrawSoftware()
     {
@@ -593,7 +603,7 @@ public sealed partial class Renderer
             {
                 if (!_facesOnGpu)
                 {
-                    EnablePolyOffset(1, 2e-5);
+                    EnablePolyOffset(FacePolyOffset);
                     DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
                     DisablePolyOffset();
                 }
@@ -622,7 +632,7 @@ public sealed partial class Renderer
                     _depthFunc = DepthGreater;
                     _depthMask = false;
                     DrawSegs(t, body.EdgePositions, null, null, new[] { hiddenCol[0], hiddenCol[1], hiddenCol[2], 1.0 },
-                        1, clip, false, false, true, 0, 4, false);
+                        1, clip, false, false, true, 0, 0, 4, false);
                     _depthMask = true;
                     _depthFunc = DepthLequal;
                 }
@@ -630,13 +640,13 @@ public sealed partial class Renderer
                 var ec = flat || wire ? wireCol : edgeCol;
                 if (wire) _depthTest = false;
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                    EdgeWidth, clip, showBody, false, true, EdgeBias, 0, false);
+                    EdgeWidth, clip, showBody, false, true, 0, EdgePull(body), 0, false, body.EdgePull);
                 // Where the section plane cuts the body, like an edge (line styles show no cap colour).
                 var cut = SectionOutline(showBody ? _modelMesh : _previewMesh);
                 if (cut != null)
                 {
                     DrawSegs(t, cut, null, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                        EdgeWidth, null, false, false, true, EdgeBias, 0, false);
+                        EdgeWidth, null, false, false, true, 0, EdgePull(body), 0, false);
                 }
                 if (wire) _depthTest = true;
             }
@@ -644,7 +654,7 @@ public sealed partial class Renderer
             {
                 // Shaded mode still shows hovered/selected edges.
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
-                    EdgeWidth, clip, true, true, true, EdgeBias, 0, true);
+                    EdgeWidth, clip, true, true, true, 0, EdgePull(body), 0, true, body.EdgePull);
             }
             if (!showBody && _modelMesh != null)
             {
@@ -654,7 +664,7 @@ public sealed partial class Renderer
 
         if (_solids.Count > 0)
         {
-            EnablePolyOffset(1, 2e-5);
+            EnablePolyOffset(FacePolyOffset);
             foreach (var solid in _solids.Values) DrawSolid(t, solid, vp, view, clip);
             DisablePolyOffset();
         }
@@ -672,7 +682,7 @@ public sealed partial class Renderer
             if (_previewMesh.EdgePositions.Length >= 6)
             {
                 DrawSegs(t, _previewMesh.EdgePositions, null, null, new[] { c[0] * 0.6, c[1] * 0.6, c[2] * 0.6, 0.9 },
-                    1, null, false, false, true, 2e-5, 0, false);
+                    1, null, false, false, true, 2e-5, 0, 0, false);
             }
         }
         foreach (var b in Ordered(_tris, "test")) DrawTriBatch(t, b, vp);
@@ -739,7 +749,7 @@ public sealed partial class Renderer
         if (edges)
         {
             DrawSegs(t, m.EdgePositions, m.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
-                EdgeWidth, clip, true, true, true, EdgeBias, 0, true);
+                EdgeWidth, clip, true, true, true, 0, EdgePull(m), 0, true, m.EdgePull);
         }
         if (wire) _depthTest = true;
     }
@@ -816,7 +826,7 @@ public sealed partial class Renderer
         _stencilTest = true;
         _stencilRef = 1;
         _stencilMask = 1;
-        EnablePolyOffset(1, 2e-5);
+        EnablePolyOffset(FacePolyOffset);
         RasterTri(t, corners[0], corners[1], corners[2], Frag);
         RasterTri(t, corners[1], corners[3], corners[2], Frag);
         DisablePolyOffset();
@@ -1106,7 +1116,7 @@ public sealed partial class Renderer
         return new Col4 { R = Srgb.ToLinear(colors[o]), G = Srgb.ToLinear(colors[o + 1]), B = Srgb.ToLinear(colors[o + 2]), A = colors[o + 3] / 255.0 };
     }
 
-    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double dash, bool onlyStates)
+    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null)
     {
         var edgeState = _edgeStateData;
         var sel = Srgb.ToLinear(Theme.Selection);
@@ -1116,7 +1126,24 @@ public sealed partial class Renderer
         var halfW = _width / 2.0;
         var halfH = _height / 2.0;
         var vp = _cam.ViewProj();
+        var eye = _cam.Eye;
+        var back = _cam.Back;
+        var ortho = _cam.Ortho;
         var count = positions.Length / 6;
+
+        // The world-space pull towards the viewer: along the view axis for an ortho camera, which
+        // leaves the projection alone, or along the end's own view ray for a perspective one, which
+        // does. Either way the line only moves in depth, never sideways across the face it sits on.
+        Vec3 TowardViewer(Vec3 p, double pull)
+        {
+            if (pull == 0) return p;
+            if (ortho) return new Vec3(p.X + back.X * pull, p.Y + back.Y * pull, p.Z + back.Z * pull);
+            var dx = eye.X - p.X; var dy = eye.Y - p.Y; var dz = eye.Z - p.Z;
+            var l = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (l <= 1e-12) return p;
+            var k = pull / l;
+            return new Vec3(p.X + dx * k, p.Y + dy * k, p.Z + dz * k);
+        }
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
         {
@@ -1154,8 +1181,14 @@ public sealed partial class Renderer
             var o = i * 6;
             var A = new Vec3(positions[o], positions[o + 1], positions[o + 2]);
             var B = new Vec3(positions[o + 3], positions[o + 4], positions[o + 5]);
-            var ca = Mul(vp, A);
-            var cb = Mul(vp, B);
+            var segPull = pull;
+            if (pulls is { Length: > 0 } && ids != null && i * 2 < ids.Length)
+            {
+                var pid = (int)(ids[i * 2] + 0.5);
+                if ((uint)pid < (uint)pulls.Length) segPull = pulls[pid];
+            }
+            var ca = Mul(vp, TowardViewer(A, segPull));
+            var cb = Mul(vp, TowardViewer(B, segPull));
             if (ca.W <= 1e-9 || cb.W <= 1e-9) continue;
             if (_bandActive)
             {
@@ -1169,7 +1202,7 @@ public sealed partial class Renderer
             var l = Math.Sqrt(dx * dx + dy * dy);
             double dirx = l > 1e-6 ? dx / l : 1, diry = l > 1e-6 ? dy / l : 0;
             var nrmx = -diry; var nrmy = dirx;
-            _segId = ids != null && i < ids.Length ? (int)(ids[i] + 0.5) : 0;
+            _segId = ids != null && i * 2 < ids.Length ? (int)(ids[i * 2] + 0.5) : 0;
             _segIndex = i;
             // Quad corners: (x along the segment 0..1, y across -1..1).
             for (var k = 0; k < 4; k++)
@@ -1206,7 +1239,7 @@ public sealed partial class Renderer
     private void DrawLineBatch(Target t, LineBatch b, Mat4 vp, double[]? clip)
     {
         DrawSegs(t, b.Positions, b.Ids, b.Colors, new[] { 0.0, 0.0, 0.0, 1.0 }, b.Width,
-            b.Clip == false ? null : clip, false, true, true, b.Bias ?? 4e-5, b.Dash ?? 0, false);
+            b.Clip == false ? null : clip, false, true, true, b.Bias ?? 4e-5, 0, b.Dash ?? 0, false);
     }
 
     private void DrawPointBatch(Target t, PointBatch b, Mat4 vp, double[]? clip)
@@ -1389,7 +1422,12 @@ public sealed partial class Renderer
     private int _stencilRef;
     private int _stencilMask = 0xff;
     private bool _markCaps;
-    private double _polyFactor, _polyUnits;
+    // A flat push-back for faces, in depth units: separates coplanar passes and lets the edge
+    // overlay, which pulls itself towards the viewer by the edge's pull distance (the mesh's chord
+    // tolerance for curved geometry), win on the face it outlines. Deliberately without a slope
+    // term: at a grazing view the depth slope reaches millimetres per pixel, and scaling it pushed
+    // a cover face back past the hidden edges behind it.
+    private double _polyUnits;
     private const int DepthLequal = 0, DepthAlways = 1, DepthGreater = 2;
 
     private void ResetGlState()
@@ -1401,19 +1439,16 @@ public sealed partial class Renderer
         _colorMask = true;
         _stencilTest = false;
         _markCaps = false;
-        _polyFactor = 0;
         _polyUnits = 0;
     }
 
-    private void EnablePolyOffset(double factor, double units)
+    private void EnablePolyOffset(double units)
     {
-        _polyFactor = factor;
         _polyUnits = units;
     }
 
     private void DisablePolyOffset()
     {
-        _polyFactor = 0;
         _polyUnits = 0;
     }
 
@@ -1494,16 +1529,7 @@ public sealed partial class Renderer
             if (y1 >= _bandY1) y1 = _bandY1 - 1;
         }
         if (x0 > x1 || y0 > y1) return;
-        var polyOn = _polyFactor != 0 || _polyUnits != 0;
-        double dzdx = 0, dzdy = 0;
-        if (polyOn)
-        {
-            dzdx = (a.Z * (b.Y - c.Y) + b.Z * (c.Y - a.Y) + c.Z * (a.Y - b.Y)) / area;
-            dzdy = (a.Z * (c.X - b.X) + b.Z * (a.X - c.X) + c.Z * (b.X - a.X)) / area;
-            if (double.IsNaN(dzdx)) dzdx = 0;
-            if (double.IsNaN(dzdy)) dzdy = 0;
-        }
-        var offset = polyOn ? Math.Abs(dzdx) * _polyFactor + Math.Abs(dzdy) * _polyFactor + _polyUnits : 0;
+        var offset = _polyUnits;
         var depthTest = _depthTest;
         var depthFunc = _depthFunc;
         var depthMask = _depthMask;
@@ -1807,7 +1833,7 @@ public sealed partial class Renderer
             return true;
         }
 
-        if (!wire) EnablePolyOffset(1, 2e-5);
+        if (!wire) EnablePolyOffset(FacePolyOffset);
         _markCaps = caps;
         // The tree's answer, or the whole body: either way the triangles are visited in index order,
         // so RasterTri receives the sequence it has always received.

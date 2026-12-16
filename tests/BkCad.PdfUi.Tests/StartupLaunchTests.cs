@@ -36,9 +36,20 @@ public sealed class StartupLaunchTests
         Assert.Equal(path, choice.Path);
     }
 
+    [Fact]
+    public void ResolvesPartJsonAs3D()
+    {
+        var path = Path.Combine(@"C:\Design Files", "model.json");
+        var choice = Program.ResolveStartup([path]);
+        Assert.NotNull(choice);
+        Assert.Equal(StartupKind.Open3D, choice.Kind);
+        Assert.Equal(path, choice.Path);
+    }
+
     [Theory]
-    [InlineData("model.json")]
     [InlineData("image.png")]
+    [InlineData("image.bmp")]
+    [InlineData("sheet.xlsx")]
     [InlineData("notes.txt")]
     public void UnsupportedExtensionsFallBackToTheLauncher(string name)
     {

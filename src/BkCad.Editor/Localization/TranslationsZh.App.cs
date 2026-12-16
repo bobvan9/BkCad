@@ -90,13 +90,18 @@ public static partial class TranslationsZh
         m["Index colors"] = "索引颜色";
         m["No change"] = "无更改";
         m["No drawing open"] = "未打开图形";
-        m["Choose a workspace"] = "选择工作模式";
-        m["2D Drawing"] = "2D 绘图";
-        m["3D Viewer"] = "3D 查看";
-        m["Create a new drawing or open an existing 2D drawing."] = "新建图形或打开已有的二维图纸。";
-        m["Open a 3D part or model file."] = "打开三维零件或模型文件。";
+        m["Get started"] = "开始使用";
+        m["Create a PDF or DWG drawing, or open an existing file."] = "新建 PDF 或 DWG 图形，或打开已有文件。";
+        m["Opened files switch to the matching workspace automatically."] = "打开的各类文件会自动进入对应工作区。";
+        m["Supported: PDF, DWG/DXF/CAD, STEP/STP, IGES, SLDPRT, X_T, STL, BK3D, JSON."] =
+            "支持：PDF、DWG/DXF/CAD、STEP/STP、IGES、SLDPRT、X_T、STL、BK3D、JSON";
+        m["New PDF"] = "新建 PDF";
+        m["New DWG"] = "新建 DWG";
         m["Open File"] = "打开文件";
         m["Open 3D file"] = "打开 3D 文件";
+        m["This file type is not supported by BkCad."] = "不支持打开该类型的文件。";
+        m["Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json|PDF documents (*.pdf)|*.pdf|Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] =
+            "支持的文件 (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json|PDF 文档 (*.pdf)|*.pdf|图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D 零件与模型 (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
 
         // PDF workspace.
         m["Switch to PDF"] = "切换到 PDF";
