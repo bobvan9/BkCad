@@ -8,7 +8,7 @@ CAD 内核（模型、几何、渲染、编辑引擎、文件格式）与平台�
 
 ## 下载
 
-Windows x64 便携版见 [Releases](https://github.com/bobvan9/BkCad/releases)：下载 `BkCad-<版本>-win-x64.zip`，解压后运行 `BkCad.App.exe` 即可（自包含 .NET 运行时，无需安装）。
+Windows x64 安装包见 [Releases](https://github.com/bobvan9/BkCad/releases)：下载 `BkCad-<版本>-win-x64-setup.msi` 后双击运行安装（自带 .NET 运行时）。安装包按当前用户安装到 `%LocalAppData%\Programs\BkCad`，不需要管理员权限，会在“开始”菜单和桌面创建 BkCad 快捷方式；卸载可在 Windows“设置 → 应用”中完成。
 
 PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）。
 
@@ -26,6 +26,7 @@ PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）�
 | `src/BkCad.ThreeD` | 3D 引擎：基于 OpenCascade（经 NetOcc）的仅导入模型构建器、测量、剖切与质量属性、STEP/IGES/STL 导出、STEP/IGES/SolidWorks 导入 |
 | `tests/BkCad.Tests` | 对应上游 vitest 套件的 xUnit 测试 |
 | `tests/BkCad.ThreeD.Tests` | 3D 建模引擎的 xUnit 测试 |
+| `installer` | WiX 安装包项目：生成按用户安装的 MSI 安装程序 |
 
 ## 构建与测试
 
@@ -38,6 +39,16 @@ dotnet run --project src/BkCad.App
 ```
 
 测试通过无界面测试装置驱动编辑器：在命令行输入命令并应答提示，因此无需界面即可验证完整的命令/几何行为。测试套件与上游 vitest 文件一一对应：每个 C# 测试文件都注明了它来自哪个参考文件。
+
+构建 Windows 安装包（WiX 工具集经 NuGet 自动还原，需要 .NET 10 SDK）：
+
+```sh
+dotnet publish src/BkCad.App/BkCad.App.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o artifacts/publish/win-x64
+find artifacts/publish/win-x64 -name '*.pdb' -delete
+dotnet build installer/BkCad.Installer.wixproj -c Release
+```
+
+生成的 `BkCad-<版本>-win-x64-setup.msi` 位于 `installer/bin/Release/` 下。
 
 ## 来源与署名
 

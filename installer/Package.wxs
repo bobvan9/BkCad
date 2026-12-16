@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="BkCad"
+           Manufacturer="BkCad contributors"
+           Version="$(var.BkCadVersion)"
+           UpgradeCode="D02FB6B8-D84F-46C7-854C-0C12D0B84506"
+           Scope="perUser"
+           Language="2052"
+           Codepage="936"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="BkCad $(var.BkCadVersion) 安装程序" Codepage="936" />
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 BkCad，请先在“应用和功能”中卸载后再安装。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+
+    <Icon Id="BkCad.ico" SourceFile="..\src\BkCad.App\Resources\bkcad.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BkCad.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/BkCad" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/BkCad" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="BkCad" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="BkCad">
+        <Component Id="StartMenuShortcut" Guid="*">
+          <Shortcut Id="StartMenuLink" Name="BkCad" Description="BkCad CAD 工作区"
+                    Target="[INSTALLFOLDER]BkCad.App.exe" WorkingDirectory="INSTALLFOLDER" Icon="BkCad.ico" />
+          <RegistryValue Root="HKCU" Key="Software\BkCad" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*">
+        <Shortcut Id="DesktopLink" Name="BkCad" Description="BkCad CAD 工作区"
+                  Target="[INSTALLFOLDER]BkCad.App.exe" WorkingDirectory="INSTALLFOLDER" Icon="BkCad.ico" />
+        <RegistryValue Root="HKCU" Key="Software\BkCad" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="BkCad" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles">
+      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

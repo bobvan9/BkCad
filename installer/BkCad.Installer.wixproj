@@ -1,0 +1,15 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+  <PropertyGroup>
+    <BkCadVersion>1.0.0.1</BkCadVersion>
+    <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
+    <OutputName>BkCad-$(BkCadVersion)-win-x64-setup</OutputName>
+    <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir)</DefineConstants>
+    <Cultures>zh-CN</Cultures>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <SuppressIces>ICE38;ICE60;ICE64;ICE91</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+    <BindVariable Include="WixUILicenseRtf=$(MSBuildThisFileDirectory)license.rtf" />
+  </ItemGroup>
+</Project>
