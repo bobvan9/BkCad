@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.4":
+                return Loc.IsZh ? Zh_1_0_0_4 : En_1_0_0_4;
             case "1.0.0.3":
                 return Loc.IsZh ? Zh_1_0_0_3 : En_1_0_0_3;
             case "1.0.0.2":
@@ -19,6 +21,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_4 =
+        "• 安装程序改为按计算机安装（需要管理员权限），默认安装到 Program Files，安装时可以选择安装目录（例如 D:\\BkCad）。\n" +
+        "• 快捷方式与文件关联写入本机，对这台计算机上的所有用户生效。\n" +
+        "• 包含 1.0.0.3 的文件关联、启动路径识别和 3D GPU 加速等更新。";
+
+    private const string En_1_0_0_4 =
+        "• The installer is now a per-machine installation (administrator required), defaults to Program Files, and lets you choose the install folder (for example D:\\BkCad).\n" +
+        "• Shortcuts and file associations are registered machine-wide for every user on the PC.\n" +
+        "• Includes the 1.0.0.3 file associations, startup path handling and 3D GPU acceleration.";
 
     private const string Zh_1_0_0_3 =
         "• 安装包注册 PDF、DWG/DXF/CAD、STEP/STP、IGS/IGES、SolidWorks 零件、X_T、STL 和 BK3D 文件关联；双击文件或通过命令行传入路径可直接进入对应工作区。\n" +

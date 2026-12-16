@@ -6,7 +6,7 @@
            Manufacturer="BkCad contributors"
            Version="$(var.BkCadVersion)"
            UpgradeCode="D02FB6B8-D84F-46C7-854C-0C12D0B84506"
-           Scope="perUser"
+           Scope="perMachine"
            Language="2052"
            Codepage="936"
            InstallerVersion="500">
@@ -20,17 +20,15 @@
     <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/BkCad" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/BkCad" />
 
-    <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="ProgramsDir" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="BkCad" />
-      </Directory>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BkCad" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ProgramMenuDir" Name="BkCad">
         <Component Id="StartMenuShortcut" Guid="*">
           <Shortcut Id="StartMenuLink" Name="BkCad" Description="BkCad CAD 工作区"
                     Target="[INSTALLFOLDER]BkCad.App.exe" WorkingDirectory="INSTALLFOLDER" Icon="BkCad.ico" />
-          <RegistryValue Root="HKCU" Key="Software\BkCad" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\BkCad" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
@@ -38,101 +36,101 @@
       <Component Id="DesktopShortcut" Guid="*">
         <Shortcut Id="DesktopLink" Name="BkCad" Description="BkCad CAD 工作区"
                   Target="[INSTALLFOLDER]BkCad.App.exe" WorkingDirectory="INSTALLFOLDER" Icon="BkCad.ico" />
-        <RegistryValue Root="HKCU" Key="Software\BkCad" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\BkCad" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
     <Component Id="FileAssociations" Guid="*">
-      <RegistryValue Root="HKCU" Key="Software\BkCad" Name="FileAssociations" Type="integer" Value="1" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad" Name="FileAssociations" Type="integer" Value="1" KeyPath="yes" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.pdf" Type="string" Value="BkCad.PDF" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.pdf\OpenWithProgids" Name="BkCad.PDF" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.PDF" Type="string" Value="BkCad PDF 文档" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.PDF\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.PDF\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.pdf" Type="string" Value="BkCad.PDF" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="BkCad.PDF" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.PDF" Type="string" Value="BkCad PDF 文档" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.PDF\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.PDF\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.dwg" Type="string" Value="BkCad.DWG" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.dwg\OpenWithProgids" Name="BkCad.DWG" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DWG" Type="string" Value="BkCad DWG 图形" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DWG\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DWG\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.dwg" Type="string" Value="BkCad.DWG" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.dwg\OpenWithProgids" Name="BkCad.DWG" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DWG" Type="string" Value="BkCad DWG 图形" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DWG\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DWG\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.dxf" Type="string" Value="BkCad.DXF" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.dxf\OpenWithProgids" Name="BkCad.DXF" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DXF" Type="string" Value="BkCad DXF 图形" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DXF\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.DXF\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.dxf" Type="string" Value="BkCad.DXF" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.dxf\OpenWithProgids" Name="BkCad.DXF" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DXF" Type="string" Value="BkCad DXF 图形" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DXF\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.DXF\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.cad" Type="string" Value="BkCad.CAD" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.cad\OpenWithProgids" Name="BkCad.CAD" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.CAD" Type="string" Value="BkCad 图形" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.CAD\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.CAD\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.cad" Type="string" Value="BkCad.CAD" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.cad\OpenWithProgids" Name="BkCad.CAD" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.CAD" Type="string" Value="BkCad 图形" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.CAD\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.CAD\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.step" Type="string" Value="BkCad.STEP" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.step\OpenWithProgids" Name="BkCad.STEP" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STEP" Type="string" Value="BkCad STEP 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STEP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STEP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.step" Type="string" Value="BkCad.STEP" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.step\OpenWithProgids" Name="BkCad.STEP" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STEP" Type="string" Value="BkCad STEP 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STEP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STEP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.stp" Type="string" Value="BkCad.STP" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.stp\OpenWithProgids" Name="BkCad.STP" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STP" Type="string" Value="BkCad STEP 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stp" Type="string" Value="BkCad.STP" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stp\OpenWithProgids" Name="BkCad.STP" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP" Type="string" Value="BkCad STEP 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.igs" Type="string" Value="BkCad.IGS" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.igs\OpenWithProgids" Name="BkCad.IGS" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGS" Type="string" Value="BkCad IGES 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGS\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGS\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.igs" Type="string" Value="BkCad.IGS" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.igs\OpenWithProgids" Name="BkCad.IGS" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS" Type="string" Value="BkCad IGES 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.iges" Type="string" Value="BkCad.IGES" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.iges\OpenWithProgids" Name="BkCad.IGES" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGES" Type="string" Value="BkCad IGES 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGES\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.IGES\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.iges" Type="string" Value="BkCad.IGES" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.iges\OpenWithProgids" Name="BkCad.IGES" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES" Type="string" Value="BkCad IGES 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.sldprt" Type="string" Value="BkCad.SLDPRT" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.sldprt\OpenWithProgids" Name="BkCad.SLDPRT" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.SLDPRT" Type="string" Value="BkCad SolidWorks 零件" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.SLDPRT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.SLDPRT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sldprt" Type="string" Value="BkCad.SLDPRT" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sldprt\OpenWithProgids" Name="BkCad.SLDPRT" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.SLDPRT" Type="string" Value="BkCad SolidWorks 零件" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.SLDPRT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.SLDPRT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.x_t" Type="string" Value="BkCad.XT" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.x_t\OpenWithProgids" Name="BkCad.XT" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.XT" Type="string" Value="BkCad Parasolid 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.XT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.XT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.x_t" Type="string" Value="BkCad.XT" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.x_t\OpenWithProgids" Name="BkCad.XT" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.XT" Type="string" Value="BkCad Parasolid 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.XT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.XT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.stl" Type="string" Value="BkCad.STL" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.stl\OpenWithProgids" Name="BkCad.STL" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STL" Type="string" Value="BkCad STL 模型" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STL\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.STL\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stl" Type="string" Value="BkCad.STL" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stl\OpenWithProgids" Name="BkCad.STL" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STL" Type="string" Value="BkCad STL 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STL\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STL\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\Classes\.bk3d" Type="string" Value="BkCad.BK3D" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\.bk3d\OpenWithProgids" Name="BkCad.BK3D" Type="string" Value="" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.BK3D" Type="string" Value="BkCad 3D 零件" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.BK3D\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\Classes\BkCad.BK3D\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.bk3d" Type="string" Value="BkCad.BK3D" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.bk3d\OpenWithProgids" Name="BkCad.BK3D" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.BK3D" Type="string" Value="BkCad 3D 零件" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.BK3D\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.BK3D\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="BkCad" Type="string" Value="Software\BkCad\Capabilities" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities" Name="ApplicationName" Type="string" Value="BkCad" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities" Name="ApplicationDescription" Type="string" Value="BkCad CAD 工作区" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities" Name="ApplicationIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".pdf" Type="string" Value="BkCad.PDF" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".dwg" Type="string" Value="BkCad.DWG" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".dxf" Type="string" Value="BkCad.DXF" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".cad" Type="string" Value="BkCad.CAD" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".step" Type="string" Value="BkCad.STEP" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stp" Type="string" Value="BkCad.STP" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".igs" Type="string" Value="BkCad.IGS" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".iges" Type="string" Value="BkCad.IGES" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".sldprt" Type="string" Value="BkCad.SLDPRT" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".x_t" Type="string" Value="BkCad.XT" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stl" Type="string" Value="BkCad.STL" />
-      <RegistryValue Root="HKCU" Key="Software\BkCad\Capabilities\FileAssociations" Name=".bk3d" Type="string" Value="BkCad.BK3D" />
+      <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="BkCad" Type="string" Value="Software\BkCad\Capabilities" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities" Name="ApplicationName" Type="string" Value="BkCad" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities" Name="ApplicationDescription" Type="string" Value="BkCad CAD 工作区" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities" Name="ApplicationIcon" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".pdf" Type="string" Value="BkCad.PDF" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".dwg" Type="string" Value="BkCad.DWG" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".dxf" Type="string" Value="BkCad.DXF" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".cad" Type="string" Value="BkCad.CAD" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".step" Type="string" Value="BkCad.STEP" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stp" Type="string" Value="BkCad.STP" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".igs" Type="string" Value="BkCad.IGS" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".iges" Type="string" Value="BkCad.IGES" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".sldprt" Type="string" Value="BkCad.SLDPRT" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".x_t" Type="string" Value="BkCad.XT" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stl" Type="string" Value="BkCad.STL" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".bk3d" Type="string" Value="BkCad.BK3D" />
     </Component>
 
     <Feature Id="Main" Title="BkCad" Level="1">
@@ -142,7 +140,7 @@
       <ComponentRef Id="FileAssociations" />
     </Feature>
 
-    <ui:WixUI Id="WixUI_Minimal" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UIRef Id="WixUI_ErrorProgressText" />
   </Package>
 

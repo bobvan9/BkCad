@@ -48,10 +48,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Resources\bkcad.ico</ApplicationIcon>
-    <Version>1.0.0.3</Version>
-    <AssemblyVersion>1.0.0.3</AssemblyVersion>
-    <FileVersion>1.0.0.3</FileVersion>
-    <InformationalVersion>1.0.0.3</InformationalVersion>
+    <Version>1.0.0.4</Version>
+    <AssemblyVersion>1.0.0.4</AssemblyVersion>
+    <FileVersion>1.0.0.4</FileVersion>
+    <InformationalVersion>1.0.0.4</InformationalVersion>
     <Product>BkCad</Product>
     <AssemblyTitle>BkCad</AssemblyTitle>
     <Company>BkCad contributors</Company>
