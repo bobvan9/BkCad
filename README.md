@@ -1,31 +1,35 @@
 # BkCad
 
-BkCad is a C#/.NET rebuild of the browser-based CAD editor from
-[Puter "everything" `src/cad`](https://github.com/HeyPuter/everything/tree/main/src/cad),
-rewritten module by module with behavioral fidelity to the original: same
-commands, same prompts, same geometry, same edge cases.
+BkCad 是用 C#/.NET 重写的桌面 CAD 工作区，移植自基于浏览器的
+[Puter "everything" `src/cad`](https://github.com/HeyPuter/everything/tree/main/src/cad)：
+逐模块重写，尽量与原版保持一致——同样的命令、同样的提示、同样的几何结果、同样的边界情况。
 
-The CAD core (model, geometry, rendering, editor engine, file formats) is
-platform-agnostic; the desktop shell is WinForms with SkiaSharp rendering.
+CAD 内核（模型、几何、渲染、编辑引擎、文件格式）与平台无关；桌面外壳使用 WinForms，画布用 SkiaSharp 渲染。
 
-## Layout
+## 下载
 
-| Project | Contents |
+Windows x64 便携版见 [Releases](https://github.com/bobvan9/BkCad/releases)：下载 `BkCad-<版本>-win-x64.zip`，解压后运行 `BkCad.App.exe` 即可（自包含 .NET 运行时，无需安装）。
+
+PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）。
+
+## 项目结构
+
+| 项目 | 内容 |
 | --- | --- |
-| `src/BkCad.Core` | Drawing model: entities, tables (layers, linetypes, text/dim styles, blocks), units, colors, hatch patterns, undo/redo transactions |
-| `src/BkCad.Geometry` | Pure geometry: intersections, trim/fillet/offset/join/break, tessellation, text layout, spatial index, object snaps |
-| `src/BkCad.Rendering` | Camera, painter / display items (SkiaSharp-agnostic seam used by tests) |
-| `src/BkCad.Editor` | Editor engine: command registry and the full command set, grips, picking, snaps, selection windows, input stack, previews |
-| `src/BkCad.Io` | File I/O: DXF import/export, native drawing JSON, ACadSharp (DWG) interop hooks |
-| `src/BkCad.App` | WinForms desktop shell: launch chooser, PDF workspace (WebView2), 2D drafting canvas and 3D workspace (`src/BkCad.App/ThreeD`) |
-| `src/BkCad.PdfApp` | PDF editor web app (React + pdf.js) served to the WebView2 workspace; built output in `dist` |
-| `src/BkCad.ThreeD` | 3D engine: import-only model builder on OpenCascade via NetOcc, measure, section and mass properties, STEP/IGES/STL export and STEP/IGES/SolidWorks import |
-| `tests/BkCad.Tests` | xUnit suite mirroring the upstream vitest suite |
-| `tests/BkCad.ThreeD.Tests` | xUnit suite for the 3D modeling engine |
+| `src/BkCad.Core` | 图形模型：实体、表（图层、线型、文字/标注样式、图块）、单位、颜色、填充图案、撤销/重做事务 |
+| `src/BkCad.Geometry` | 纯几何：求交、修剪/圆角/偏移/合并/打断、细分、文字排版、空间索引、对象捕捉 |
+| `src/BkCad.Rendering` | 相机、画笔 / 显示项（与 SkiaSharp 无关的接缝层，供测试使用） |
+| `src/BkCad.Editor` | 编辑引擎：命令注册表与完整命令集、夹点、拾取、捕捉、选择窗口、输入栈、预览 |
+| `src/BkCad.Io` | 文件读写：DXF 导入/导出、原生图形 JSON、AutoCAD R12 DWG 读取、经 ACadSharp 的 DWG 接口 |
+| `src/BkCad.App` | WinForms 桌面外壳：启动选择器、PDF 工作区（WebView2）、2D 绘图画布与 3D 工作区（`src/BkCad.App/ThreeD`） |
+| `src/BkCad.PdfApp` | PDF 编辑器 Web 应用（原生 JavaScript + PDF.js + pdf-lib），构建产物位于 `dist`，由 WebView2 工作区加载 |
+| `src/BkCad.ThreeD` | 3D 引擎：基于 OpenCascade（经 NetOcc）的仅导入模型构建器、测量、剖切与质量属性、STEP/IGES/STL 导出、STEP/IGES/SolidWorks 导入 |
+| `tests/BkCad.Tests` | 对应上游 vitest 套件的 xUnit 测试 |
+| `tests/BkCad.ThreeD.Tests` | 3D 建模引擎的 xUnit 测试 |
 
-## Build and test
+## 构建与测试
 
-Requires the .NET 10 SDK (Windows for the `BkCad.App` shell).
+需要 .NET 10 SDK（`BkCad.App` 外壳仅支持 Windows）。
 
 ```sh
 dotnet build BkCad.slnx
@@ -33,107 +37,34 @@ dotnet test tests/BkCad.Tests/BkCad.Tests.csproj
 dotnet run --project src/BkCad.App
 ```
 
-The tests drive the editor headlessly through a harness that types at the
-command line and answers prompts, so the full command/geometry behavior is
-verified without UI. The suite is a 1:1 port of the upstream vitest files:
-each C# test file names the reference file it came from.
+测试通过无界面测试装置驱动编辑器：在命令行输入命令并应答提示，因此无需界面即可验证完整的命令/几何行为。测试套件与上游 vitest 文件一一对应：每个 C# 测试文件都注明了它来自哪个参考文件。
 
-## Provenance and attribution
+## 来源与署名
 
-Upstream sources are vendored under `reference/everything` (git-ignored; that
-tree keeps its own history). Every file ported from it starts with
+上游源码以本地副本形式放在 `reference/everything` 下（已加入 git 忽略；该目录保留自己的历史）。每个移植自上游的文件都以如下注释开头：
 
 ```csharp
 // Ported from reference/everything/src/cad/... (AGPL-3.0-only).
 ```
 
-The upstream project is licensed AGPL-3.0-only; BkCad is a derivative work
-and is released under the same license (see `LICENSE`).
+上游项目采用 AGPL-3.0-only 许可证；BkCad 是其衍生作品，同样以该许可证发布（见 `LICENSE`）。
 
-Upstream tests that exercise the browser shell itself (DOM dialogs, WebGL
-batch layout, localStorage/IndexedDB persistence, sign-in, ribbon, exports)
-are not ported headlessly; those areas are covered by the WinForms `App`
-layer as its features land.
+上游中直接测试浏览器外壳的用例（DOM 对话框、WebGL 批处理布局、localStorage/IndexedDB 持久化、登录、功能区、导出）没有做无界面移植；这些部分在 WinForms `App` 层实现时另行覆盖。
 
-## Status
+## 当前状态（1.0.0.1）
 
-- Core, geometry, rendering seam, and editor engine: ported, with the full
-  headless test suite (634 tests) passing; the 3D engine suite adds 141 tests.
-- Format support: native JSON (`.bkcad`), DXF read/write, AutoCAD R12 DWG
-  read; DWG via ACadSharp.
-- Plot/export: plot math (paper sizes, fit/standard scale, margins, centering,
-  monochrome, lineweights, dash patterns, background) with SVG, PDF 1.4 and
-  PNG writers, plus DWG/DXF export. The Plot dialog has the live preview,
-  extents/display/window area pick and persisted settings; the Export dialog
-  picks format-specific options.
-- App shell: canvas + command line + context menu; Properties palette
-  (field editing per object type, current/view properties), the Layer
-  manager (new/rename/delete/current, visibility, freeze, lock, plot, color,
-  linetype, lineweight, transparency, description) and the Blocks palette
-  (thumbnails, search, insert, rename/delete unused blocks, the Insert block
-  chooser) docked on the right.
-  Application dialogs: Drawing units, Drafting settings, Settings, Text
-  styles, Dimension styles, Linetypes, Quick select, Purge unused, Help,
-  Keyboard shortcuts, Export and Plot, each applying its changes in one
-  transaction.
-- Persistence and recovery: settings, theme, dock state, the plot settings
-  and the open drawings with their views are kept between runs under
-  `%AppData%\BkCad` (`BKCad_DATA` overrides the folder). Every drawing gets
-  a recovery copy 1.5 s after it changes; one window owns the session at a
-  time, and the next start reopens the drawings (modified ones stay marked
-  unsaved, damaged copies are reported). Closing the last window with no
-  working recovery asks first.
-- Clipboard and drop: COPYCLIP/CUTCLIP/COPYBASE also put the objects and the
-  definitions they depend on on the system clipboard as `web-cad-clipboard:`
-  JSON (the reference's format, so objects also move between BkCad and the
-  browser app), and PASTECLIP reads the system clipboard first, falling back
-  to the in-app copy. Ctrl+C/X/V/A stay with the text box while typing in the
-  command line, and at a prompt Ctrl+V pastes text there instead of objects.
-  Files dragged in from Explorer open like the Open dialog opens them: only
-  `.dwg`/`.dxf`/`.cad` are taken, a file that is already open comes forward,
-  and an untouched empty drawing is replaced.
-- 3D modeling app: a selective port of the upstream parametric app. The
-  headless 3D engine (import-only model builder on OpenCascade via NetOcc,
-  measure, section, mass properties, STEP/IGES/STL export and
-  STEP/IGES/SolidWorks import) lives in `src/BkCad.ThreeD` with its own xUnit
-  suite (`tests/BkCad.ThreeD.Tests`). STEP assemblies import with their part
-  structure and placement offsets, and rebuilds (rotate, align, edit) run on
-  a background builder so the viewport stays responsive. Feature modeling and
-  its kernel, the sketch editor and its solver, the design tree, assembly
-  editing, CAM, FEA, drawing views, surfaces, weldments, assistant, share and
-  sheet metal were dropped and are not part of the port. The WinForms 3D
-  workspace (`src/BkCad.App/ThreeD`, reached by the title bar's 2D | 3D
-  switch) covers the title bar with menus and command search, the
-  CommandManager ribbon, viewport view toolbar and toasts, the
-  PropertyManager host, the Measure and Section View tool panels,
-  STEP/IGES/STL export and STEP/IGES/SolidWorks import, and the Material,
-  Properties, Options, Mass properties, Appearance, Shortcuts and About
-  dialogs, all localized in Simplified Chinese.
-- Workspaces and launcher: BkCad starts with a chooser (PDF, 2D, 3D, Open)
-  and one window switches between three workspaces from the title bar: the
-  PDF editor (the web app in `src/BkCad.PdfApp`: vanilla JS, PDF.js and
-  pdf-lib, built into `dist`, hosted in a WebView2 panel from an in-process
-  virtual host, with Open and Save routed through the desktop shell), the 2D
-  drafting app, and the 3D workspace.
-- Version and updates: the app icon and version 1.0.0.1 metadata are
-  embedded in `BkCad.App.exe`. On startup the updater checks GitHub Releases
-  at most once a day, stays silent on network errors, and offers
-  download/later/skip for a newer release (a skipped version is not offered
-  again). The first launch after a version change shows what's new; the
-  previous and skipped versions live in `%AppData%\BkCad\update.json`.
-  "Check for updates..." and "About BkCad" are in the 2D app menu and the 3D
-  Help menu.
+- 内核、几何、渲染接缝和编辑引擎：已移植，完整无界面测试套件（634 项）全部通过；3D 引擎测试另有 141 项。
+- 格式支持：原生 JSON（`.bkcad`）、DXF 读写、AutoCAD R12 DWG 读取；DWG 经 ACadSharp 处理。
+- 打印/输出：打印计算（纸张尺寸、布满/标准比例、边距、居中、单色、线宽、虚线样式、背景）以及 SVG、PDF 1.4 和 PNG 输出，外加 DWG/DXF 导出。打印对话框带实时预览、范围/显示/窗口区域拾取和持久化设置；导出对话框按格式选择选项。
+- 应用外壳：画布 + 命令行 + 右键菜单；右侧停靠属性面板（按对象类型编辑字段、当前/视图属性）、图层管理器（新建/重命名/删除/置为当前、开/关、冻结、锁定、打印、颜色、线型、线宽、透明度、说明）和图块面板（缩略图、搜索、插入、重命名/删除未使用图块、插入图块选择器）。
+  应用对话框：图形单位、草图设置、设置、文字样式、标注样式、线型、快速选择、清理未使用项、帮助、键盘快捷键、导出和打印；每个对话框的修改都在一个事务内生效。
+- 持久化与恢复：设置、主题、停靠状态、打印设置以及打开的图形及其视图保存在 `%AppData%\BkCad`（可用 `BKCad_DATA` 覆盖目录）。图形变更 1.5 秒后生成恢复副本；同一时间只有一个窗口持有会话，下次启动时重新打开这些图形（有未保存修改的保持未保存标记，损坏的恢复副本会给出提示）。关闭最后一个窗口且没有可用恢复副本时会先询问。
+- 剪贴板与拖放：COPYCLIP/CUTCLIP/COPYBASE 同时将对象及其依赖的定义以 `web-cad-clipboard:` JSON 格式写入系统剪贴板（沿用原版格式，因此对象可在 BkCad 与浏览器版之间互通），PASTECLIP 优先读取系统剪贴板，读不到时退回应用内副本。在命令行输入时 Ctrl+C/X/V/A 保留给文本框；在命令提示符下 Ctrl+V 粘贴文字而不是对象。从资源管理器拖入的文件按“打开”对话框的方式打开：只接收 `.dwg`/`.dxf`/`.cad`，已打开的文件会切到前台，未改动过的空图形会被替换。
+- 3D 工作区：对上游参数化应用的选择性移植。3D 引擎位于 `src/BkCad.ThreeD`，有独立的 xUnit 测试（`tests/BkCad.ThreeD.Tests`）。STEP 装配体导入保留零件结构与位置偏移，重建（旋转、对齐、编辑）在后台构建器上执行，视口保持响应。特征建模及其内核、草图编辑器与求解器、设计树、装配编辑、CAM、FEA、工程图视图、曲面、焊件、助手、分享和钣金未纳入移植。WinForms 3D 工作区（`src/BkCad.App/ThreeD`，通过标题栏的 PDF | 2D | 3D 切换进入）包含标题栏菜单与命令搜索、CommandManager 功能区、视口视图工具栏与提示条、PropertyManager 宿主、测量与剖视图面板、一键测量、居中到原点、一键对齐、绕 Z 轴旋转、STEP/IGES/STL 导出与 STEP/IGES/SolidWorks 导入，以及材料、属性、选项、质量属性、外观、快捷键和关于对话框，界面全部为简体中文。
+- 工作区与启动器：BkCad 启动时先显示选择器（PDF、2D、3D、打开），在同一个窗口内通过标题栏在三个工作区之间切换：PDF 编辑器（`src/BkCad.PdfApp` 中的 Web 应用，构建到 `dist`，由进程内虚拟主机提供给 WebView2 面板，打开与保存通过桌面外壳完成）、2D 绘图应用和 3D 工作区。
+- 版本与更新：应用图标和 1.0.0.1 版本信息已嵌入 `BkCad.App.exe`。启动时更新器每天最多检查一次 GitHub Releases，网络出错时保持静默；发现新版本时提供“前往下载 / 稍后 / 跳过此版本”（跳过的版本不再提示）。版本变化后的首次启动显示更新内容；上次运行版本与跳过的版本保存在 `%AppData%\BkCad\update.json`。“检查更新...”和“关于 BkCad”位于 2D 应用菜单与 3D 帮助菜单中。
+- 本地化：整个界面提供简体中文——功能区、菜单、命令行提示与消息、面板、对话框和帮助文本。首次运行时跟随 Windows 界面语言（可用 `BKCad_DATA/lang.txt` 覆盖），可在 设置 → 语言 中切换。代码和测试仍以英文为主：显示文本在绘制/创建时经 `BkCad.Editor.Loc` 翻译（`Loc.T` 精确查找，`Loc.F` 用于拼接字符串），词典位于 `src/BkCad.Editor/Localization/`（`TranslationsZh*.cs`）；新增一条只需一行 `m["English"] = "中文";`。
 
-- Localization: the whole UI is available in Simplified Chinese — ribbon,
-  menus, command-line prompts and messages, palettes, dialogs, and the help
-  text. The language follows the Windows UI culture on first run
-  (`BKCad_DATA/lang.txt` overrides it) and is switched in Settings →
-  Language. English stays the code and test language: display text is
-  translated at paint/creation time through `BkCad.Editor.Loc` (`Loc.T`
-  exact lookup, `Loc.F` for composed strings), with the dictionary in
-  `src/BkCad.Editor/Localization/` (`TranslationsZh*.cs`); a new entry is
-  one `m["English"] = "中文";` line.
+## 许可证
 
-## License
-
-GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See `LICENSE`.
+GNU Affero General Public License v3.0（`AGPL-3.0-only`），见 `LICENSE`。
