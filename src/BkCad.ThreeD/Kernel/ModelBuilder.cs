@@ -109,6 +109,12 @@ public sealed partial class ModelBuilder
 
     public BuildState Current => current;
 
+    /// <summary>Makes the geometry of another builder's latest build this builder's current state.</summary>
+    public void AdoptState(BuildState source)
+    {
+        current = new BuildState { Body = source.Body, Faces = source.Faces, Edges = source.Edges };
+    }
+
     /// <summary>Imported shapes currently held by this builder (for the import-cache tests).</summary>
     internal int ImportCacheSize => importCache.Count;
 
@@ -119,6 +125,7 @@ public sealed partial class ModelBuilder
         meshCache = null;
         importCache.Clear();
         importVersions.Clear();
+        ResetAssemblyCache();
     }
 
     /// <summary>
@@ -275,6 +282,8 @@ public sealed partial class ModelBuilder
             shape = f.Format == "brep" ? Occ.ReadBrep(text) : ReadStepCached(text);
             importCache[f.Blob] = shape;
         }
+        if (f.Rotation != null || f.Offset != null)
+            shape = Occ.Transform(shape, f.Rotation ?? Quat.Identity, f.Offset ?? Vec3.Zero);
         var named = NameTool(f.Id, shape, (_d, k, _s) => $"i{k}");
         ApplyTool(f.Id, st, shape, named);
     }
@@ -478,7 +487,7 @@ public sealed partial class ModelBuilder
         {
             var d = f.Desc;
             var info = new FaceInfo { Name = f.Name, Type = d.Type, Center = d.Center, Area = d.Area, Feature = f.Feature };
-            if (d.Type == "plane") { info.Normal = d.D; info.Frame = Occ.PlanarFaceFrame(d); }
+            if (d.Type == "plane" || d.Planar) { info.Normal = d.D; info.Frame = Occ.PlanarFaceFrame(d); }
             if (d.Type == "cylinder" || d.Type == "sphere") { info.Axis = new AxisInfo { P = d.P, D = d.D }; info.Radius = d.R; }
             faces.Add(info);
         }
@@ -678,24 +687,28 @@ public sealed partial class ModelBuilder
     /// </summary>
     private static readonly Dictionary<string, Sh> StepCache = new();
     private static readonly LinkedList<string> StepOrder = new();
+    private static readonly object StepCacheLock = new();
 
     public static Sh ReadStepCached(string text)
     {
-        var key = HashString(text) + ":" + text.Length;
-        if (StepCache.TryGetValue(key, out var shape)) StepOrder.Remove(key);
-        else
+        lock (StepCacheLock)
         {
-            shape = Occ.ReadStep(text);
-            StepCache[key] = shape;
+            var key = HashString(text) + ":" + text.Length;
+            if (StepCache.TryGetValue(key, out var shape)) StepOrder.Remove(key);
+            else
+            {
+                shape = Occ.ReadStep(text);
+                StepCache[key] = shape;
+            }
+            StepOrder.AddLast(key);
+            while (StepCache.Count > 3)
+            {
+                var oldest = StepOrder.First!.Value;
+                StepOrder.RemoveFirst();
+                StepCache.Remove(oldest);
+            }
+            return shape;
         }
-        StepOrder.AddLast(key);
-        while (StepCache.Count > 3)
-        {
-            var oldest = StepOrder.First!.Value;
-            StepOrder.RemoveFirst();
-            StepCache.Remove(oldest);
-        }
-        return shape;
     }
 
     /// <summary>Null when the STEP text reads into geometry, else a readable error.</summary>

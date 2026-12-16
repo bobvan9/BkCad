@@ -35,6 +35,10 @@ public static class Materials
         new() { Name = "Glass", Density = 2500, E = 70000, Nu = 0.22, Yield = 40, Uts = 40 },
     };
 
+    /// <summary>The material assigned to an imported body when the part has none: Aluminum 6061.</summary>
+    public static MaterialRef DefaultImportMaterial() =>
+        MATERIALS.First(m => m.Name == "Aluminum 6061").Clone();
+
     /// <summary>Notes shown with a preset's analysis properties.</summary>
     public static readonly IReadOnlyDictionary<string, string> MATERIAL_NOTES = new Dictionary<string, string>
     {

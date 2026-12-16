@@ -95,6 +95,8 @@ internal static class ThreeDIcons
         ["origin"] = P("M5 19V5M5 19h14") + P("M3 7l2-2 2 2M17 17l2 2-2 2") + DOT(5, 19),
         ["material"] = P("M4 8l8-4 8 4-8 4z", "a") + P("M4 8v8l8 4 8-4V8M12 12v8") + P("M6 13.5l4 2M6 16.5l4 2M14 15.5l4-2M14 18.5l4-2", "thin"),
         ["part"] = P(CubeTop, "a") + P(CubeLeft, "s") + P(CubeRight),
+        ["assembly"] = P("M7.5 1l4 2-4 2-4-2z", "s") + P("M3.5 3l4 2v5.5l-4-2z") + P("M11.5 3l-4 2v5.5l4-2z") +
+                       P("M15.5 8l4.5 2.25-4.5 2.25-4.5-2.25z", "a") + P("M11 10.25l4.5 2.25v6l-4.5-2.25z", "s") + P("M20 10.25l-4.5 2.25v6l4.5-2.25z"),
         ["sketchFeature"] = P("M3 17l5-4h13l-5 4z", "s") + P("M7 15l4-6 4 4 3-5", "thin"),
         ["rollback"] = P("M3 12h18", "thick") + P("M8 8l-4 4 4 4"),
         ["rebuild"] = P("M12 8l4 2v4l-4 2-4-2v-4z", "a") + P("M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3") + P("M18 3v4h-4M6 21v-4h4"),
@@ -105,6 +107,8 @@ internal static class ThreeDIcons
         ["zoomArea"] = C(10, 10, 6) + P("M14.5 14.5L20 20") + DASH("M7 7h6v6H7z", "1.5 1.5"),
         ["previousView"] = P("M9 7L4 12l5 5") + P("M4 12h10a6 6 0 0 1 0 12", "thin") + RECT(14, 4, 6, 5, 1),
         ["normalTo"] = P("M3 17l5-8h13l-5 8z", "a") + P("M12 13V3M9.5 5.5L12 3l2.5 2.5"),
+        ["centerOrigin"] = C(12, 12, 7) + P("M12 2v4M12 18v4M2 12h4M18 12h4") + DOT(12, 12),
+        ["alignToXy"] = P("M3 17l5-5h13l-5 5z", "a") + P("M12 11V3M9.5 5.5L12 3l2.5 2.5"),
         ["sectionView"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) + P("M2 12l10-5 10 5-10 5z", "a"),
         ["viewFront"] = P(CubeTop) + P(CubeLeft, "a") + P(CubeRight),
         ["viewBack"] = P(CubeTop) + DASH(CubeLeft) + P(CubeRight) + P(CubeLeft, "a2"),
@@ -124,6 +128,8 @@ internal static class ThreeDIcons
         // Measure tools.
         ["measure"] = P("M3 15l12-12 6 6-12 12z") + P("M7 11l2 2M10 8l2 2M13 5l2 2", "thin"),
         ["massProperties"] = P("M6 8h12l2 12H4z", "a") + C(12, 5, 2) + P("M10 15h4", "thin"),
+        ["quickMeasure"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) +
+                           P("M3 21h18") + P("M3 21l2-1.5M3 21l2 1.5M21 21l-2-1.5M21 21l-2 1.5", "thin"),
         ["smartDimension"] = P("M4 6v12M20 6v12") + P("M4 12h16") + P("M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5") + P("M9.5 5.5h5", "thin"),
 
         // The 3 x 3 dot grid of the Apps launcher.

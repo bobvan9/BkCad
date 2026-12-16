@@ -116,6 +116,26 @@ public static class Document
         {
             var fo = fn!.AsObject();
             if (JsonUtil.Str(fo["name"]) is not { Length: > 0 }) fo["name"] = JsonUtil.Str(fo["id"])!;
+            if (JsonUtil.Str(fo["type"]) != "import") continue;
+            if (fo.ContainsKey("offset"))
+            {
+                var off = JsonUtil.NumArray(fo["offset"], 3);
+                if (off is null || off.Any(v => !double.IsFinite(v))) fo.Remove("offset");
+                else if (off[0] == 0 && off[1] == 0 && off[2] == 0) fo.Remove("offset");
+            }
+            if (fo.ContainsKey("rotation"))
+            {
+                var rot = JsonUtil.NumArray(fo["rotation"], 4);
+                if (rot is null || rot.Any(v => !double.IsFinite(v)) || rot.All(v => Math.Abs(v) < 1e-12))
+                    fo.Remove("rotation");
+                else
+                {
+                    var q = Vec.QNormalize(new Quat(rot[0], rot[1], rot[2], rot[3]));
+                    if (q.W < 0) q = new Quat(-q.X, -q.Y, -q.Z, -q.W);
+                    if (PartTransform.IsIdentity(q)) fo.Remove("rotation");
+                    else fo["rotation"] = new JsonArray(q.X, q.Y, q.Z, q.W);
+                }
+            }
         }
         var rawNextId = JsonUtil.Number(obj["nextId"]);
         obj.Remove("nextId");

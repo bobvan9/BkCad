@@ -53,7 +53,10 @@ internal sealed partial class ThreeDWorkspace : Control
     private string _statusText = "Ready";
     private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 5000 };
     private string _rebuildText = "";
+    private string _rebuildLast = "";
     private string _rebuildTitle = "";
+    private int _rebuildRequest;
+    private bool _rebuildBusy;
     private RectangleF _unitsRect, _rebuildRect;
 
     public ThreeDWorkspace(MainForm host)
@@ -89,6 +92,7 @@ internal sealed partial class ThreeDWorkspace : Control
         Controls.Add(_start);
 
         WirePanelHooks();
+        WireAssemblyHooks();
         _session.Store.On(OnStoreChange);
         _statusTimer.Tick += (_, _) =>
         {
@@ -218,6 +222,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _commands.Changed += OnCommandsChanged;
         _viewport.AccessibleName = Loc.T("3D view");
         _start.AccessibleName = Loc.T("Start");
+        if (_tree != null) _tree.AccessibleName = Loc.T("Assembly Nodes");
         ApplyTextBoxColors();
         var n = _session.Selection.Items.Count;
         _statusText = _panel != null ? _panel.Title
@@ -228,6 +233,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (_panel != null) RefreshPanel();
         _pm?.Relayout();
         _start.Invalidate();
+        _tree?.Invalidate();
         _viewport.Invalidate();
         SyncChrome();
         Invalidate();
@@ -240,6 +246,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.ApplyTheme();
         ApplyTextBoxColors();
         _start?.Invalidate();
+        _tree?.Invalidate();
         Invalidate();
     }
 
@@ -277,6 +284,9 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         ExitModes();
         var doc = Document.NewDocument(name ?? "Part1", ParseUnits(_settings.DefaultUnits));
+        ResetAssemblyState(null);
+        _returnAssembly = null;
+        if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
         _location = null;
         _loading = true;
         try
@@ -295,13 +305,16 @@ internal sealed partial class ThreeDWorkspace : Control
         cam.SetState(cam.FitState(Vec3.Zero, 60));
         _viewport.SetView("trimetric", false, false);
         _start?.HideCard();
+        LayoutTree();
         SyncChrome();
         Invalidate();
     }
 
-    private void LoadPartDocument(PartDocument doc, PartLocation? loc)
+    private void LoadPartDocument(PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null)
     {
         ExitModes();
+        ResetAssemblyState(assembly);
+        _returnAssembly = null;
         _location = loc;
         _loading = true;
         try
@@ -312,6 +325,8 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             _loading = false;
         }
+        _session.Assembly = assembly;
+        _session.AssemblyVisible = assembly == null ? null : VisibleLeaf;
         _session.Selection.Clear();
         _session.FitPending = true;
         var cam = _viewport.Camera;
@@ -319,6 +334,9 @@ internal sealed partial class ThreeDWorkspace : Control
         cam.SetState(cam.State() with { Rot = Camera.Views[ViewNames.Trimetric] });
         RebuildNow();
         _start?.HideCard();
+        if (assembly != null) SetRibbonTab("assembly");
+        else if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
+        LayoutTree();
         SyncChrome();
         Invalidate();
     }
@@ -342,6 +360,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void RefreshAll()
     {
+        _viewport.ClearModel();
         ShowPmHost();
         SyncChrome();
         _commands.NotifyChanged();
@@ -358,18 +377,98 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void RebuildNow()
     {
-        BuildResult res;
-        try
+        _rebuildRequest++;
+        if (_rebuildBusy)
         {
-            res = _session.Rebuild();
-        }
-        catch (Exception e)
-        {
-            Debug.WriteLine(e);
+            ShowRebuilding();
             return;
         }
+        if (!IsHandleCreated)
+        {
+            BuildResult res;
+            try
+            {
+                res = _session.Rebuild();
+            }
+            catch (Exception e)
+            {
+                Debug.WriteLine(e);
+                return;
+            }
+            AfterRebuild(res);
+            return;
+        }
+        _rebuildBusy = true;
+        ShowRebuilding();
+        // Starting on the next message lets several requests made in one UI
+        // action (close a panel, then change the document) share one build.
+        BeginInvoke(new Action(StartRebuildLoop));
+    }
+
+    private void StartRebuildLoop()
+    {
+        if (IsDisposed)
+        {
+            _rebuildBusy = false;
+            return;
+        }
+        _ = RebuildLoopAsync();
+    }
+
+    // One build runs at a time on the worker builder; a request that arrives while
+    // it is running only bumps the sequence, so its result is discarded and the
+    // newest document state is built next.
+    private async Task RebuildLoopAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                if (IsDisposed) return;
+                var seq = _rebuildRequest;
+                var input = _session.CaptureBuild();
+                ShowRebuilding();
+                BuildResult? res = null;
+                Exception? error = null;
+                try
+                {
+                    res = await Task.Run(() => _session.RunBuild(input));
+                }
+                catch (Exception e)
+                {
+                    error = e;
+                }
+                if (IsDisposed) return;
+                if (seq != _rebuildRequest) continue;
+                if (res == null)
+                {
+                    Debug.WriteLine(error);
+                    _rebuildText = _rebuildLast;
+                    Invalidate();
+                    break;
+                }
+                _session.ApplyBuild(res);
+                AfterRebuild(res);
+                if (seq == _rebuildRequest) break;
+            }
+        }
+        finally
+        {
+            _rebuildBusy = false;
+        }
+    }
+
+    private void ShowRebuilding()
+    {
+        _rebuildText = Loc.T("Rebuilding...");
+        Invalidate();
+    }
+
+    private void AfterRebuild(BuildResult res)
+    {
         var ms = (long)Math.Floor(res.Ms + 0.5);
         _rebuildText = ms + " ms";
+        _rebuildLast = _rebuildText;
         _rebuildTitle = Loc.F("Rebuild took {0} ms ({0} ms including transfer)", ms);
         _viewport.SyncModel();
         _panel?.OnBuild(res);
@@ -435,6 +534,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.SetBounds(vx, cmPx, vw, vh);
         _start.SetBounds(vx, cmPx, vw, vh);
         LayoutPm();
+        LayoutTree();
     }
 
     // ---- painting ----
@@ -462,7 +562,18 @@ internal sealed partial class ThreeDWorkspace : Control
         using (var panel = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(panel, 0, 0, _leftW, paneH);
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, _leftW - 0.5f, 0, _leftW - 0.5f, paneH);
-        if (_panel == null) PaintPm(g, innerW, paneH);
+        if (_panel == null)
+        {
+            if (_ribbonTab == "assembly")
+            {
+                if (_assembly == null && _returnAssembly == null)
+                    PaintPaneHint(g, innerW, "Open a STEP assembly to see its components here.");
+            }
+            else
+            {
+                PaintPm(g, innerW, paneH);
+            }
+        }
         if (_splitDrag || _hoverTag == "splitter")
         {
             using var hi = new SolidBrush(ThreeDTheme.Color("--accent-border"));
@@ -472,9 +583,11 @@ internal sealed partial class ThreeDWorkspace : Control
         PaintStatus(g, w, h, bodyH);
     }
 
-    private void PaintPm(Graphics g, float innerW, float bodyH)
+    private void PaintPm(Graphics g, float innerW, float bodyH) =>
+        PaintPaneHint(g, innerW, "Start a command to see its properties here.");
+
+    private void PaintPaneHint(Graphics g, float innerW, string text)
     {
-        const string text = "Start a command to see its properties here.";
         var th = (float)Math.Ceiling(WrapHeight(g, text, ChromeStyle.Ui(12), innerW - 24 - 22));
         var r = new RectangleF(12, 12, innerW - 24, th + 18);
         ChromeStyle.Box(g, r, 5, ThreeDTheme.Color("--accent-weak"), ThreeDTheme.Color("--accent-border"));
@@ -646,6 +759,7 @@ internal sealed partial class ThreeDWorkspace : Control
     private void ShowPmHost()
     {
         LayoutPm();
+        LayoutTree();
         if (_panel != null) _pm.ShowPanel(_panel);
         Invalidate();
     }
@@ -907,30 +1021,6 @@ internal sealed partial class ThreeDWorkspace : Control
 
     // ---- file operations (fileops.ts) ----
 
-    /// <summary>Asks to save unsaved changes before `action`; false keeps the current part as it is.</summary>
-    private async Task<bool> ConfirmDiscardAsync(string action)
-    {
-        if (!_session.Dirty) return true;
-        var docVersion = _documentVersion;
-        var v = ThreeDDialog.Show(_host, Loc.T("Save changes?"),
-            Loc.F("\"{0}\" has unsaved changes. Save them before you {1}?", _session.DocName, Loc.T(action)),
-            new ThreeDDialogButton { Label = Loc.T("Cancel"), Value = "cancel", Left = true },
-            new ThreeDDialogButton { Label = Loc.T("Don't save"), Value = "discard" },
-            new ThreeDDialogButton { Label = Loc.T("Save"), Value = "save", Primary = true });
-        if (docVersion != _documentVersion) return false;
-        if (v == "save")
-        {
-            if (!await SaveAsync() || docVersion != _documentVersion) return false;
-            if (_session.Dirty)
-            {
-                AddToast("warning", null, Loc.T("More changes were made while saving. They are still open and unsaved."));
-                return false;
-            }
-            return true;
-        }
-        return v == "discard" && docVersion == _documentVersion;
-    }
-
     private PartDocument? ParsePart(string text)
     {
         try
@@ -1065,10 +1155,15 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (step != null && !openSignal.IsCancellationRequested) await OpenStepAsync(step, name, openSignal);
                 return;
             }
-            if (await OpenPartTextAsync(text, null, Path.GetFileNameWithoutExtension(name), openSignal))
+            var partFile = Files.IsPartFile(name);
+            var loc = partFile ? PartLocation.File(Path.GetFullPath(path)) : null;
+            if (OpenPartText(text, loc, Path.GetFileNameWithoutExtension(name), openSignal))
             {
-                _session.Store.Dirty = true;
-                SyncChrome();
+                if (!partFile)
+                {
+                    _session.Store.Dirty = true;
+                    SyncChrome();
+                }
             }
         }
         catch (Exception e)
@@ -1115,14 +1210,23 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             if (reading != null) RemoveToast(reading);
         }
-        if (!signal.IsCancellationRequested) await OpenPartTextAsync(read.Text, loc, name, signal);
+        if (!signal.IsCancellationRequested) OpenPartText(read.Text, loc, name, signal);
     }
 
-    private async Task<bool> OpenPartTextAsync(string text, PartLocation? loc, string? name, CancellationToken signal = default)
+    private void ClosePart()
+    {
+        if (_start.Visible) return;
+        NewDocument("Part1");
+        _statusTimer.Stop();
+        _statusText = DefaultStatus();
+        _start.ShowCard();
+        Invalidate();
+    }
+
+    private bool OpenPartText(string text, PartLocation? loc, string? name, CancellationToken signal = default)
     {
         var doc = ParsePart(text);
-        if (doc == null) return false;
-        if (signal.IsCancellationRequested || !await ConfirmDiscardAsync("open another part") || signal.IsCancellationRequested) return false;
+        if (doc == null || signal.IsCancellationRequested) return false;
         OpenDoc(doc, loc, name);
         return true;
     }
@@ -1130,8 +1234,22 @@ internal sealed partial class ThreeDWorkspace : Control
     private void OpenDoc(PartDocument doc, PartLocation? loc, string? name)
     {
         if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
-        LoadPartDocument(doc, loc);
+        LoadPartDocument(doc, loc, SavedAssembly(doc));
         if (loc != null) Files.RememberRecent(loc, doc.Name);
+    }
+
+    private static AssemblyModel? SavedAssembly(PartDocument doc)
+    {
+        var imp = doc.Features.OfType<ImportFeature>().FirstOrDefault(f => f.Format == "step");
+        if (imp?.Blob == null || !doc.Blobs.TryGetValue(imp.Blob, out var step) || !AssemblyModel.MayContainAssembly(step)) return null;
+        try
+        {
+            return AssemblyModel.Read(step);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal)
@@ -1150,9 +1268,19 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         string? err;
+        AssemblyModel? assembly = null;
         try
         {
-            err = await Task.Run(() => ModelBuilder.CheckStep(step));
+            err = await Task.Run(() =>
+            {
+                var check = ModelBuilder.CheckStep(step);
+                if (check == null && AssemblyModel.MayContainAssembly(step))
+                {
+                    try { assembly = AssemblyModel.Read(step); }
+                    catch (Exception) { assembly = null; }
+                }
+                return check;
+            });
         }
         catch (Exception e)
         {
@@ -1166,9 +1294,9 @@ internal sealed partial class ThreeDWorkspace : Control
                 err);
             return;
         }
-        if (!await ConfirmDiscardAsync("open another part") || signal.IsCancellationRequested) return;
         var baseName = Files.SafeName(Path.GetFileNameWithoutExtension(fileName));
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
+        doc.Material = Materials.DefaultImportMaterial();
         var blobId = NewBlobId(doc);
         doc.Blobs[blobId] = step;
         doc.Features.Add(new ImportFeature
@@ -1179,13 +1307,15 @@ internal sealed partial class ThreeDWorkspace : Control
             Blob = blobId,
             FileName = fileName,
         });
-        LoadPartDocument(doc, null);
+        LoadPartDocument(doc, null, assembly);
         _session.Store.Dirty = true;
         SyncChrome();
         AddToast("success", null,
             solidWorks
                 ? Loc.F("Opened {0}. SolidWorks feature history is not included: the part is one solid body to build on.", fileName)
-                : Loc.F("Opened {0} as a new part.", fileName),
+                : assembly != null
+                    ? Loc.F("Opened {0} as an assembly.", fileName)
+                    : Loc.F("Opened {0} as a new part.", fileName),
             null, solidWorks ? 7000 : null);
     }
 
@@ -1301,24 +1431,63 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
+    private bool AskSavePath(string title, string? currentPath, string suggestedName, out string path)
+    {
+        path = "";
+        using var dlg = new SaveFileDialog
+        {
+            Title = Loc.T(title),
+            Filter = Loc.T("3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"),
+            DefaultExt = "bk3d",
+            AddExtension = true,
+            OverwritePrompt = true,
+            RestoreDirectory = true,
+        };
+        if (!string.IsNullOrEmpty(currentPath))
+        {
+            var dir = Path.GetDirectoryName(currentPath);
+            if (!string.IsNullOrEmpty(dir)) dlg.InitialDirectory = dir;
+            dlg.FileName = Path.GetFileName(currentPath);
+        }
+        else
+        {
+            dlg.FileName = Files.SafeName(suggestedName) + Files.EXT;
+        }
+        if (dlg.ShowDialog(_host) != DialogResult.OK) return false;
+        path = Path.GetFullPath(dlg.FileName);
+        return true;
+    }
+
     private async Task<bool> SaveCoreAsync(int docVersion)
     {
         if (docVersion != _documentVersion) return false;
         var loc = _location;
-        var isNew = loc == null;
-        if (loc == null) loc = await Files.NewLocation(_session.DocName);
-        if (docVersion != _documentVersion) return false;
+        var needsPath = loc == null || !loc.IsFile;
+        if (needsPath)
+        {
+            if (!AskSavePath("Save", null, _session.Store.Doc.Name, out var path)) return false;
+            if (docVersion != _documentVersion) return false;
+            loc = PartLocation.File(path);
+        }
+        return await WritePartAsync(loc!, docVersion, renameToFile: needsPath);
+    }
+
+    private async Task<bool> WritePartAsync(PartLocation loc, int docVersion, bool renameToFile)
+    {
         var doc = _session.Store.Doc;
-        var text = Document.SerializeDocument(doc);
         var revision = _revision;
+        var stem = Files.SafeName(Path.GetFileNameWithoutExtension(loc.Path!));
+        var rename = renameToFile && stem.Length > 0 && doc.Name != stem;
+        var text = rename ? SerializeNamed(doc, stem) : Document.SerializeDocument(doc);
         try
         {
-            var saved = await Files.SavePart(loc, doc.Name, text);
+            var saved = await Files.SavePart(loc, rename ? stem : doc.Name, text);
             if (docVersion != _documentVersion) return true;
             _location = saved.Location;
             var unchanged = revision == _revision;
+            if (rename) _session.Store.Change(Loc.T("Rename part"), d => d.Name = stem);
             MarkSaved(unchanged ? _revision : revision);
-            AddToast("success", null, Loc.T("Saved to this computer"), null, 2500);
+            AddToast("success", null, Loc.F("Saved to {0}", saved.Location.Path!), null, 2500);
             return true;
         }
         catch (Exception e)
@@ -1345,30 +1514,10 @@ internal sealed partial class ThreeDWorkspace : Control
     internal async Task SaveAsAsync()
     {
         var docVersion = _documentVersion;
-        var name = ThreeDDialog.Prompt(_host, Loc.T("Save As"), Loc.T("Part name"), _session.Store.Doc.Name,
-            v => string.IsNullOrWhiteSpace(v) ? Loc.T("Enter a name") : null);
-        if (name == null || docVersion != _documentVersion) return;
-        var clean = Files.SafeName(name);
-        try
-        {
-            var loc = await Files.NewLocation(clean);
-            if (docVersion != _documentVersion) return;
-            var revision = _revision;
-            var saved = await Files.SavePart(loc, clean, SerializeNamed(_session.Store.Doc, clean));
-            if (docVersion != _documentVersion) return;
-            var unchanged = revision == _revision;
-            if (_session.Store.Doc.Name != clean)
-                _session.Store.Change(Loc.T("Rename part"), d => d.Name = clean);
-            _location = saved.Location;
-            MarkSaved(unchanged ? _revision : revision);
-            AddToast("success", null, Loc.T("Saved to this computer"), null, 2500);
-        }
-        catch (Exception e)
-        {
-            AddToast("error", "Could not save", e.Message,
-                new List<(string Label, Action Run, bool Primary)> { (Loc.T("Download a copy"), () => { _ = ExportAsAsync("part"); }, false) },
-                15000);
-        }
+        var current = _location?.IsFile == true ? _location.Path : null;
+        if (!AskSavePath("Save As", current, _session.Store.Doc.Name, out var path)) return;
+        if (docVersion != _documentVersion) return;
+        await WritePartAsync(PartLocation.File(path), docVersion, renameToFile: true);
     }
 
     internal Task RenameAsync(string? given = null)

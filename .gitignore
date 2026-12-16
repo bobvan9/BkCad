@@ -13,5 +13,8 @@ TestResults/
 # see README "Provenance". Kept locally, not committed.
 reference/
 
+# PDF editor web app dependencies (npm install); the built dist/ is bundled into BkCad.App.
+src/BkCad.PdfApp/node_modules/
+
 # Scratch
 shot*.png

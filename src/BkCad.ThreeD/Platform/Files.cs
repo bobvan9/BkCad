@@ -63,12 +63,15 @@ public interface IWebLocks
     Task<List<string>> QueryHeld();
 }
 
-/// <summary>A part file's location: its id in the local parts folder.</summary>
+/// <summary>A part file's location: an id in local storage or a file the user chose on this computer.</summary>
 public sealed class PartLocation
 {
     public string Id { get; set; } = "";
+    public string? Path { get; set; }
+    public bool IsFile => !string.IsNullOrEmpty(Path);
 
     public static PartLocation Local(string id) => new() { Id = id };
+    public static PartLocation File(string path) => new() { Path = path };
 }
 
 public sealed class FileEntry
@@ -241,7 +244,9 @@ public static class Files
         var arr = new JsonArray();
         foreach (var r in list)
         {
-            var loc = new JsonObject { ["type"] = "local", ["id"] = r.Location.Id };
+            var loc = r.Location.IsFile
+                ? new JsonObject { ["type"] = "file", ["path"] = r.Location.Path }
+                : new JsonObject { ["type"] = "local", ["id"] = r.Location.Id };
             arr.Add(new JsonObject { ["location"] = loc, ["name"] = r.Name, ["opened"] = r.Opened });
         }
         return arr.ToJsonString();
@@ -395,7 +400,8 @@ public static class Files
     /// <summary>Writes a part's JSON text. Returns where it was written.</summary>
     public static async Task<SaveResult> SavePart(PartLocation location, string name, string text)
     {
-        await LocalWrite(location.Id, name, text);
+        if (location.IsFile) await File.WriteAllTextAsync(location.Path!, text, new UTF8Encoding(false));
+        else await LocalWrite(location.Id, name, text);
         RememberRecent(location, name);
         AnnounceSaved(location);
         return new SaveResult(location);
@@ -438,6 +444,7 @@ public static class Files
     private static PartLocation? MessageLocation(PartLocation? loc)
     {
         if (loc == null) return null;
+        if (loc.IsFile) return PartLocation.File(loc.Path!);
         if (loc.Id.Length > 0) return PartLocation.Local(loc.Id);
         return null;
     }
@@ -461,15 +468,32 @@ public static class Files
     /// <summary>Calls <paramref name="fn"/> when another instance saves a part.</summary>
     public static void OnSavedElsewhere(Action<PartLocation> fn) => savedElsewhereListeners.Add(fn);
 
-    public static Task<string> LoadText(PartLocation location) => LocalRead(location.Id);
+    public static Task<string> LoadText(PartLocation location) =>
+        location.IsFile ? File.ReadAllTextAsync(location.Path!, Encoding.UTF8) : LocalRead(location.Id);
 
-    /// <summary>A part's text read from local storage.</summary>
+    /// <summary>A part's text read from local storage or from the file the user chose.</summary>
     public static async Task<LoadResult> LoadPart(PartLocation location) =>
-        new(await LocalRead(location.Id));
+        new(await LoadText(location));
 
     public static async Task DeletePart(PartLocation location)
     {
-        await LocalDelete(location.Id);
+        if (location.IsFile)
+        {
+            try
+            {
+                File.Delete(location.Path!);
+            }
+            catch (FileNotFoundException)
+            {
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
+        }
+        else
+        {
+            await LocalDelete(location.Id);
+        }
         ForgetRecent(location);
         PartsChanged();
         foreach (var fn in deletedListeners.ToList()) fn(location);
@@ -488,11 +512,32 @@ public static class Files
 
     private static double Or0(double v) => double.IsNaN(v) ? 0 : v;
 
-    /// <summary>Parts the user can open from local storage.</summary>
+    /// <summary>Parts the user can open from local storage or from recently chosen files.</summary>
     public static async Task<List<FileEntry>> ListParts()
     {
         var outp = new List<FileEntry>();
         foreach (var p in await LocalParts()) outp.Add(new FileEntry { Name = p.Name, Location = PartLocation.Local(p.Id), Modified = p.Modified, Size = p.Size });
+        foreach (var r in RecentParts())
+        {
+            if (!r.Location.IsFile) continue;
+            if (outp.Any(e => SameLocation(e.Location, r.Location))) continue;
+            try
+            {
+                var info = new FileInfo(r.Location.Path!);
+                if (!info.Exists) continue;
+                outp.Add(new FileEntry
+                {
+                    Name = r.Name,
+                    Location = r.Location,
+                    Modified = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                    Size = info.Length,
+                });
+            }
+            catch
+            {
+                /* a path that cannot be read is left out of the list */
+            }
+        }
         return outp.OrderByDescending(e => Or0(e.Modified)).ToList();
     }
 
@@ -542,8 +587,13 @@ public static class Files
     /// <summary>The listing entry of a part kept in local storage.</summary>
     public static FileIndexRow? ReadIndexEntry(string id) => ReadIndex().FirstOrDefault(p => p.Id == id);
 
-    public static bool SameLocation(PartLocation? a, PartLocation? b) =>
-        a != null && b != null && a.Id == b.Id;
+    public static bool SameLocation(PartLocation? a, PartLocation? b)
+    {
+        if (a == null || b == null) return false;
+        if (a.IsFile || b.IsFile)
+            return a.IsFile && b.IsFile && string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+        return a.Id == b.Id;
+    }
 
     public static List<RecentPart> RecentParts()
     {
@@ -571,7 +621,9 @@ public static class Files
 
     private static PartLocation? MessageLocationFromJson(JsonObject loc)
     {
-        if (JsonUtil.Str(loc["type"]) == "local" && JsonUtil.Str(loc["id"]) is string id && id.Length > 0) return PartLocation.Local(id);
+        var type = JsonUtil.Str(loc["type"]);
+        if (type == "local" && JsonUtil.Str(loc["id"]) is string id && id.Length > 0) return PartLocation.Local(id);
+        if (type == "file" && JsonUtil.Str(loc["path"]) is string path && path.Length > 0) return PartLocation.File(path);
         return null;
     }
 
@@ -597,6 +649,11 @@ public static class Files
     public static string LocationLabel(PartLocation? loc)
     {
         if (loc == null) return "Not saved";
+        if (loc.IsFile)
+        {
+            var dir = System.IO.Path.GetDirectoryName(loc.Path!);
+            return string.IsNullOrEmpty(dir) ? loc.Path! : dir;
+        }
         return "This computer";
     }
 

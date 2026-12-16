@@ -1,0 +1,216 @@
+using System.Text;
+using BkCad.ThreeD.Kernel;
+using BkCad.ThreeD.Model;
+using OCC.Core.BRepPrimAPI;
+using OCC.Core.gp;
+using Sh = OCC.Core.TopoDS.TopoDS_Shape;
+
+namespace BkCad.ThreeD.Tests;
+
+public class AssemblyTests
+{
+    private static Sh Box(double x, double y, double z, double size = 10) =>
+        new BRepPrimAPI_MakeBox(new gp_Pnt(x, y, z), size, size, size).Shape();
+
+    private static AssemblyNode Leaf(string id, string name, Sh world) => new()
+    {
+        Id = id, Name = name, IsAssembly = false, WorldShape = world, LocalShape = world, HasGeometry = true,
+    };
+
+    private static AssemblyNode Group(string id, string name, params AssemblyNode[] children)
+    {
+        var node = new AssemblyNode { Id = id, Name = name, IsAssembly = true };
+        node.Children.AddRange(children);
+        return node;
+    }
+
+    private static AssemblyModel Sample()
+    {
+        var root = Group("0", "Root",
+            Leaf("0/1", "A", Box(0, 0, 0)),
+            Group("0/2", "Sub",
+                Leaf("0/2/1", "B", Box(100, 0, 0)),
+                Leaf("0/2/2", "C", Box(40, 0, 0))));
+        return new AssemblyModel(root);
+    }
+
+    [Fact]
+    public void CombinesVisibleComponentsIntoOneBody()
+    {
+        var assembly = Sample();
+        Assert.Equal(3, assembly.Leaves.Count);
+        var b = new ModelBuilder();
+        var res = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Single(res.Status);
+        Assert.True(res.Status[0].Ok);
+        Assert.Equal("f1", res.Status[0].Id);
+        Assert.NotNull(res.Bbox);
+        Assert.Equal(0, res.Bbox!.Min.X, 6);
+        Assert.Equal(110, res.Bbox.Max.X, 6);
+        Assert.Equal(18, res.Faces.Count);
+        Assert.Equal(36, res.Edges.Count);
+        Assert.NotNull(res.Mesh);
+        Assert.True(res.Mesh!.Positions.Length > 0);
+        Assert.True(res.Mesh.VertexFace.All(f => f >= 0 && f < res.Faces.Count));
+        Assert.True(res.Mesh.EdgeIds.All(id => id >= 0 && id < res.Edges.Count));
+        H.CloseTo(3000, b.MassProperties()!.Volume, 6);
+    }
+
+    [Fact]
+    public void HidingComponentsRebuildsFromVisibleLeavesOnly()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        var all = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(110, all.Bbox!.Max.X, 6);
+
+        var withoutB = b.BuildAssembly(assembly, leaf => leaf.Id != "0/2/1", 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(0, withoutB.Bbox!.Min.X, 6);
+        Assert.Equal(50, withoutB.Bbox.Max.X, 6);
+        Assert.Equal(12, withoutB.Faces.Count);
+        Assert.Equal(24, withoutB.Edges.Count);
+        Assert.True(withoutB.Mesh!.VertexFace.All(f => f >= 0 && f < withoutB.Faces.Count));
+        H.CloseTo(2000, b.MassProperties()!.Volume, 6);
+
+        var allAgain = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(110, allAgain.Bbox!.Max.X, 6);
+        Assert.Equal(18, allAgain.Faces.Count);
+        H.CloseTo(3000, b.MassProperties()!.Volume, 6);
+
+        var none = b.BuildAssembly(assembly, _ => false, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Null(none.Mesh);
+        Assert.Null(none.Bbox);
+        Assert.Empty(none.Faces);
+        Assert.Empty(none.Edges);
+        Assert.Single(none.Status);
+    }
+
+    [Fact]
+    public void AppliesRotationAndOffsetToEveryComponent()
+    {
+        var assembly = new AssemblyModel(Group("0", "Root", Leaf("0/1", "A", Box(0, 0, 0))));
+        var q = new Quat(0, 0, Math.Sin(Math.PI / 4), Math.Cos(Math.PI / 4));
+        var res = new ModelBuilder().BuildAssembly(assembly, _ => true, 0, q, new Vec3(5, 0, 0), "");
+        Assert.Equal(-5, res.Bbox!.Min.X, 5);
+        Assert.Equal(5, res.Bbox.Max.X, 5);
+        Assert.Equal(0, res.Bbox.Min.Y, 5);
+        Assert.Equal(10, res.Bbox.Max.Y, 5);
+        Assert.Equal(0, res.Bbox.Min.Z, 5);
+        Assert.Equal(10, res.Bbox.Max.Z, 5);
+        Assert.Empty(res.Status);
+    }
+
+    [Fact]
+    public void TransformOrQualityChangeRebuildsTheLeafCache()
+    {
+        var assembly = new AssemblyModel(Group("0", "Root", Leaf("0/1", "A", Box(0, 0, 0))));
+        var b = new ModelBuilder();
+        var first = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(0, first.Bbox!.Min.X, 6);
+
+        var shifted = b.BuildAssembly(assembly, _ => true, 0.5, Quat.Identity, new Vec3(20, 0, 0), "f1");
+        Assert.Equal(20, shifted.Bbox!.Min.X, 6);
+        Assert.Equal(30, shifted.Bbox.Max.X, 6);
+        H.CloseTo(1000, b.MassProperties()!.Volume, 6);
+
+        b.Reset();
+        var afterReset = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(0, afterReset.Bbox!.Min.X, 6);
+    }
+
+    private static string StepFixture(string name) =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "step", name));
+
+    [Fact]
+    public void ReadsTheProductStructureOfAStepAssembly()
+    {
+        var step = StepFixture("assembly-two-pins.stp");
+        Assert.True(AssemblyModel.MayContainAssembly(step));
+        var model = AssemblyModel.Read(step);
+        Assert.NotNull(model);
+        Assert.True(model!.IsAssembly);
+        Assert.Equal("TopAssembly", model.RootName);
+        Assert.Equal(2, model.Root.Children.Count);
+
+        var plate = model.Root.Children.Single(n => !n.IsAssembly);
+        Assert.Equal("Plate", plate.Name);
+        var block = model.Root.Children.Single(n => n.IsAssembly);
+        Assert.Equal("PinBlock", block.Name);
+        Assert.Equal(2, block.Children.Count);
+        Assert.All(block.Children, n => Assert.False(n.IsAssembly));
+        Assert.All(block.Children, n => Assert.Equal("Pin", n.Name));
+        Assert.Equal(model.Root, plate.Parent);
+        Assert.All(block.Children, n => Assert.Same(block, n.Parent));
+        Assert.Equal(3, model.Leaves.Count);
+
+        var plateBox = Occ.Bbox(plate.WorldShape!)!.Value;
+        H.CloseTo(0, plateBox.Min.X, 6);
+        H.CloseTo(20, plateBox.Max.X, 6);
+        H.CloseTo(0, plateBox.Min.Y, 6);
+        H.CloseTo(10, plateBox.Max.Y, 6);
+        H.CloseTo(5, plateBox.Max.Z, 6);
+
+        var pins = block.Children.OrderBy(n => Occ.Bbox(n.WorldShape!)!.Value.Min.X).ToList();
+        var low = Occ.Bbox(pins[0].WorldShape!)!.Value;
+        H.CloseTo(10, low.Min.X, 6);
+        H.CloseTo(14, low.Max.X, 6);
+        H.CloseTo(30, low.Min.Y, 6);
+        H.CloseTo(34, low.Max.Y, 6);
+        H.CloseTo(8, low.Max.Z, 6);
+        var high = Occ.Bbox(pins[1].WorldShape!)!.Value;
+        H.CloseTo(40, high.Min.X, 6);
+        H.CloseTo(44, high.Max.X, 6);
+        H.CloseTo(30, high.Min.Y, 6);
+        H.CloseTo(34, high.Max.Y, 6);
+
+        var local = Occ.Bbox(pins[0].LocalShape!)!.Value;
+        H.CloseTo(0, local.Min.X, 6);
+        H.CloseTo(4, local.Max.X, 6);
+        H.CloseTo(0, local.Min.Y, 6);
+        H.CloseTo(0, local.Min.Z, 6);
+    }
+
+    [Fact]
+    public void BuildsAndFiltersAParsedStepAssembly()
+    {
+        var model = AssemblyModel.Read(StepFixture("assembly-two-pins.stp"))!;
+        var b = new ModelBuilder();
+        var all = b.BuildAssembly(model, _ => true, 0, Quat.Identity, Vec3.Zero, "imp");
+        Assert.Equal(18, all.Faces.Count);
+        Assert.Equal(36, all.Edges.Count);
+        var box = all.Bbox!;
+        H.CloseTo(0, box.Min.X, 6);
+        H.CloseTo(44, box.Max.X, 6);
+        H.CloseTo(0, box.Min.Y, 6);
+        H.CloseTo(34, box.Max.Y, 6);
+        H.CloseTo(0, box.Min.Z, 6);
+        H.CloseTo(8, box.Max.Z, 6);
+        H.CloseTo(1256, b.MassProperties()!.Volume, 6);
+        Assert.True(all.Mesh!.VertexFace.All(f => f >= 0 && f < all.Faces.Count));
+
+        var hideLast = model.Leaves.OrderBy(l => Occ.Bbox(l.WorldShape!)!.Value.Min.X).Last();
+        var partial = b.BuildAssembly(model, leaf => leaf != hideLast, 0, Quat.Identity, Vec3.Zero, "imp");
+        Assert.Equal(12, partial.Faces.Count);
+        H.CloseTo(20, partial.Bbox!.Max.X, 6);
+        H.CloseTo(34, partial.Bbox.Max.Y, 6);
+        H.CloseTo(1128, b.MassProperties()!.Volume, 6);
+
+        var rotated = b.BuildAssembly(model, _ => true, 0, new Quat(1, 0, 0, 0), new Vec3(0, 0, 50), "imp");
+        H.CloseTo(42, rotated.Bbox!.Min.Z, 6);
+        H.CloseTo(50, rotated.Bbox.Max.Z, 6);
+        H.CloseTo(-34, rotated.Bbox.Min.Y, 6);
+        H.CloseTo(0, rotated.Bbox.Max.Y, 6);
+        H.CloseTo(0, rotated.Bbox.Min.X, 6);
+        H.CloseTo(44, rotated.Bbox.Max.X, 6);
+        H.CloseTo(1256, b.MassProperties()!.Volume, 6);
+    }
+
+    [Fact]
+    public void SinglePartStepIsNotAnAssembly()
+    {
+        var step = Encoding.UTF8.GetString(Occ.WriteStepShape(Box(0, 0, 0), "SingleBox"));
+        Assert.False(AssemblyModel.MayContainAssembly(step));
+        Assert.Null(AssemblyModel.Read(step));
+        Assert.Null(AssemblyModel.Read(""));
+    }
+}

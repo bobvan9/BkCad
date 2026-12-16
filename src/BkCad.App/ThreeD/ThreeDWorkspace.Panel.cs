@@ -33,6 +33,8 @@ internal sealed partial class ThreeDWorkspace
 
     internal MeasureResult Measure(MeasureTarget a, MeasureTarget b) => _session.Measure(a, b);
 
+    internal MassProperties? GetMassProperties() => _session.MassProperties();
+
     internal void RefreshPanel()
     {
         if (_panel != null) ShowPmHost();
@@ -176,6 +178,7 @@ internal sealed partial class ThreeDWorkspace
         _session.Store.Change(Loc.F("Add {0}", f.Name), doc =>
         {
             doc.Features.Add(f);
+            if (doc.Material == null) doc.Material = Materials.DefaultImportMaterial();
         });
     }
 

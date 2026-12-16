@@ -47,5 +47,46 @@ public class DxfFileTests
         }
     }
 
+    [Theory]
+    [InlineData(".dxf")]
+    [InlineData(".DXF")]
+    [InlineData(".dwg")]
+    [InlineData(".DWG")]
+    public void ImportsDrawingsRegardlessOfExtensionCase(string ext)
+    {
+        var d = Sample.SampleDrawing();
+        var dir = Path.Combine(Path.GetTempPath(), $"bk-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "Sample" + ext);
+            Dxf.ExportFile(d, path);
+            Assert.True(new FileInfo(path).Length > 0);
+
+            var r = Dxf.ImportFile(path);
+            Assert.Equal(Count(d.Entities, e => e is LineEntity), Count(r.Entities, e => e is LineEntity));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ReportsUnsupportedOldDwgVersion()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"bk-r12-{Guid.NewGuid():N}.dwg");
+        try
+        {
+            File.WriteAllBytes(path, System.Text.Encoding.ASCII.GetBytes("AC1006"));
+            var ex = Assert.ThrowsAny<NotSupportedException>(() => Dxf.ImportFile(path));
+            Assert.Contains("AC1006", ex.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static int Count(IEnumerable<Entity> entities, Func<Entity, bool> match) => entities.Count(match);
 }

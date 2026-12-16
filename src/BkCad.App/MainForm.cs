@@ -11,6 +11,7 @@ using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.App.Panels;
+using BkCad.App.Pdf;
 using BkCad.App.ThreeD;
 using BkCad.Core;
 using BkCad.Editor;
@@ -77,6 +78,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private bool _cmdlineDown;
     private bool _threeDMode;
     private ThreeDWorkspace _threeD = null!;
+    private bool _pdfMode;
+    private PdfWorkspace _pdf = null!;
+    private string _pdfTitle = "Untitled.pdf";
+    private bool _pdfDirty;
     private readonly StartupChoice? _startup;
 
     private readonly PropertiesModel _propsModel;
@@ -124,6 +129,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         ThemeManager.Set(_themePref);
 
         Text = "BkCad";
+        Icon = AppIcon.Small;
         MinimumSize = new Size(900, 600);
         Size = new Size(1400, 900);
         StartPosition = FormStartPosition.CenterScreen;
@@ -174,6 +180,9 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Controls.Add(_title);
         _threeD = new ThreeDWorkspace(this) { Visible = false };
         Controls.Add(_threeD);
+        _pdf = new PdfWorkspace { Visible = false };
+        _pdf.TitleChanged += SetPdfTitle;
+        Controls.Add(_pdf);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -225,6 +234,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _cmdLine.Log("Ready. Type a command, or pick a tool from the ribbon. Press F1 for help.", "muted");
             ApplyStartup();
         };
+        Shown += (_, _) => _ = UpdateService.OnStartupAsync(this);
 
         EnableFileDrop(this);
 
@@ -266,6 +276,15 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             SetThreeDMode(true);
             _ = _threeD.OpenStartupFileAsync(modelPath);
         }
+        else if (_startup.Kind == StartupKind.NewPdf)
+        {
+            SetPdfMode(true);
+        }
+        else if (_startup.Kind == StartupKind.OpenPdf && _startup.Path is { Length: > 0 } pdfPath)
+        {
+            SetPdfMode(true);
+            _pdf.OpenPath(pdfPath);
+        }
     }
 
     /// <summary>Keeps recovery records from an earlier run listed when the chooser starts fresh.</summary>
@@ -293,6 +312,17 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     // are written synchronously here, so nothing can still be pending after.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_pdf.Dirty)
+        {
+            var r = MessageBox.Show(this,
+                Loc.T("The PDF has unsaved changes. Close anyway?"),
+                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
         FlushAutosave();
         if (_docs.Any(d => d.Drawing.Modified) && (!_ownsSession || _recoveryFailed))
         {
@@ -638,6 +668,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     internal void UpdateTitle()
     {
+        if (_pdfMode)
+        {
+            _title.SetTitle(_pdfTitle, _pdfDirty);
+            Text = (_pdfDirty ? "* " : "") + _pdfTitle + " - PDF";
+            return;
+        }
         if (_threeDMode)
         {
             _threeD.SyncChrome();
@@ -649,6 +685,15 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
     }
 
+    private void SetPdfTitle(string name, bool modified)
+    {
+        _pdfTitle = name;
+        _pdfDirty = modified;
+        if (!_pdfMode) return;
+        UpdateTitle();
+        _title.Invalidate();
+    }
+
     internal void SetThreeDTitle(string name, bool modified)
     {
         _title.SetTitle(name, modified);
@@ -658,9 +703,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     public bool ThreeDMode => _threeDMode;
     ThreeDWorkspace ITitleHost.ThreeD => _threeD;
+    public bool PdfMode => _pdfMode;
 
     public void SetThreeDMode(bool threeD)
     {
+        if (threeD) _pdfMode = false;
         if (_threeDMode == threeD) return;
         _threeDMode = threeD;
         ArrangeChrome();
@@ -668,6 +715,26 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         {
             _threeD.Activate();
             _threeD.FocusViewport();
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshThreeD();
+    }
+
+    public void SetPdfMode(bool pdf)
+    {
+        if (_pdfMode == pdf) return;
+        _pdfMode = pdf;
+        if (pdf) _threeDMode = false;
+        ArrangeChrome();
+        if (pdf)
+        {
+            _pdf.Activate();
+            UpdateTitle();
         }
         else
         {
@@ -793,7 +860,13 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         }
         catch (Exception ex)
         {
-            _cmdLine.Log(Loc.F("Could not open the file. {0}", ex.Message), "error");
+            const string unsupportedVersion = "File version not supported: ";
+            var message = ex is NotSupportedException &&
+                          ex.Message.StartsWith(unsupportedVersion, StringComparison.Ordinal)
+                ? Loc.F("Unsupported DWG version ({0}). Save the file as DXF or as a DWG from R14 (AC1014) or newer, then open it again.",
+                    ex.Message[unsupportedVersion.Length..])
+                : ex.Message;
+            _cmdLine.Log(Loc.F("Could not open the file. {0}", message), "error");
         }
     }
 
@@ -1210,6 +1283,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _nav.Invalidate();
         _dock.Invalidate();
         _threeD?.Invalidate();
+        _pdf?.Invalidate();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1230,6 +1304,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _nav.Invalidate();
         _dock.Invalidate();
         _threeD?.OnAppThemeChanged();
+        _pdf?.ApplyTheme(_themePref);
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1268,6 +1343,23 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         var w = ClientSize.Width;
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
+
+        if (_pdfMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _threeD.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _pdf.Visible = true;
+            _pdf.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _pdf.BringToFront();
+            return;
+        }
+        _pdf.Visible = false;
 
         if (_threeDMode)
         {
@@ -1595,6 +1687,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_pdfMode) return base.ProcessCmdKey(ref msg, keyData);
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
@@ -1765,7 +1858,24 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             OpenSample();
             return;
         }
+        if (name == "CHECK_UPDATES")
+        {
+            _ = UpdateService.CheckNowAsync(this);
+            return;
+        }
+        if (name == "ABOUT")
+        {
+            ShowAboutApp();
+            return;
+        }
         RunNamedCommand(name);
+    }
+
+    private void ShowAboutApp()
+    {
+        using var dlg = new AboutAppDialog();
+        dlg.ShowDialog(this);
+        if (dlg.ResultValue == "update") _ = UpdateService.CheckNowAsync(this);
     }
 
     internal Task RunAppCommand(string method, object? args)

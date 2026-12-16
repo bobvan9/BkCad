@@ -57,6 +57,8 @@ public sealed class SurfDesc
     public double R { get; set; }
     public Vec3 Center { get; set; }
     public double Area { get; set; }
+    /// <summary>True for any geometrically flat face, including planar BSpline faces.</summary>
+    public bool Planar { get; set; }
 }
 
 public sealed class EdgeDesc
@@ -290,7 +292,59 @@ public static partial class Occ
             var sp = ad.Sphere();
             return new SurfDesc { Type = "sphere", P = Xyz(sp.Location()), D = new Vec3(0, 0, 1), R = sp.Radius(), Center = center, Area = area };
         }
-        return new SurfDesc { Type = SurfaceTypeName(kind), P = center, D = FaceNormalAtCenter(face, ad), R = 0, Center = center, Area = area };
+        var free = new SurfDesc { Type = SurfaceTypeName(kind), P = center, D = FaceNormalAtCenter(face, ad), R = 0, Center = center, Area = area };
+        if (kind != GeomAbs_SurfaceType.GeomAbs_Cone && kind != GeomAbs_SurfaceType.GeomAbs_Torus
+            && TryPlanarFace(w, face, area, out var normal))
+        {
+            free.Planar = true;
+            free.D = normal;
+        }
+        return free;
+    }
+
+    private static readonly double[] PlaneSamples = { 0.15, 0.5, 0.85 };
+
+    /// <summary>Whether a face is flat to tolerance; returns its outward normal and a point on the plane.</summary>
+    private static bool TryPlanarFace(Sh w, TopoDS_Face face, double area, out Vec3 normal)
+    {
+        normal = new Vec3(0, 0, 1);
+        UVBounds(w, out var u0, out var u1, out var v0, out var v1);
+        if (!(u1 > u0 && v1 > v0) || !double.IsFinite(u0) || !double.IsFinite(u1)
+            || !double.IsFinite(v0) || !double.IsFinite(v1)) return false;
+        var gf = new BRepGProp_Face(face, false);
+        var pt = new gp_Pnt();
+        var vec = new gp_Vec();
+        var p0 = new Vec3();
+        var n0 = new Vec3();
+        var have = false;
+        var maxDist = 0.0;
+        foreach (var fu in PlaneSamples)
+        {
+            foreach (var fv in PlaneSamples)
+            {
+                var u = u0 + (u1 - u0) * fu;
+                var v = v0 + (v1 - v0) * fv;
+                try { gf.Normal(u, v, ref pt, ref vec); }
+                catch { return false; }
+                var nv = Xyz(vec);
+                var len = Vec.Len(nv);
+                if (!(len > 1e-12)) return false;
+                nv = Vec.Scale(nv, 1 / len);
+                var pv = Xyz(pt);
+                if (!have)
+                {
+                    n0 = nv;
+                    p0 = pv;
+                    have = true;
+                    continue;
+                }
+                if (Math.Abs(Vec.Dot(n0, nv)) < 1 - 1e-6) return false;
+                maxDist = Math.Max(maxDist, Math.Abs(Vec.Dot(Vec.Sub(pv, p0), n0)));
+            }
+        }
+        if (!have || maxDist > Math.Max(1e-5, Math.Sqrt(Math.Max(area, 0)) * 1e-4)) return false;
+        normal = n0;
+        return true;
     }
 
     public static bool SameSurface(SurfDesc a, SurfDesc b, double tol)
@@ -483,6 +537,25 @@ public static partial class Occ
         BRepBndLib.AddOptimal(shape, ref box, false, false);
         if (box.IsVoid()) return null;
         return (Xyz(box.CornerMin()), Xyz(box.CornerMax()));
+    }
+
+    /// <summary>A translated copy of the shape.</summary>
+    public static Sh Translate(Sh shape, Vec3 offset)
+    {
+        if (shape.IsNull() || (offset.X == 0 && offset.Y == 0 && offset.Z == 0)) return shape;
+        var trsf = new gp_Trsf();
+        trsf.SetTranslation(new gp_Vec(offset.X, offset.Y, offset.Z));
+        return new BRepBuilderAPI_Transform(shape, trsf, true).Shape();
+    }
+
+    /// <summary>A rotated and translated copy of the shape: R * p + offset.</summary>
+    public static Sh Transform(Sh shape, Quat rotation, Vec3 offset)
+    {
+        if (shape.IsNull()) return shape;
+        if (PartTransform.IsIdentity(rotation) && offset.X == 0 && offset.Y == 0 && offset.Z == 0) return shape;
+        var trsf = new gp_Trsf();
+        trsf.SetTransformation(new gp_Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W), new gp_Vec(offset.X, offset.Y, offset.Z));
+        return new BRepBuilderAPI_Transform(shape, trsf, true).Shape();
     }
 
     // ---------- meshing ----------

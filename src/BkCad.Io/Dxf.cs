@@ -38,7 +38,15 @@ public static class Dxf
 
     public static Drawing ImportFile(string path)
     {
-        using var reader = CadReaderFactory.CreateReader(path);
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension == ".dwg" && Dwg12.TryImportFile(path, out var drawing))
+            return drawing!;
+        using var reader = extension switch
+        {
+            ".dwg" => new DwgReader(path, null),
+            ".dxf" => new DxfReader(path, null),
+            _ => CadReaderFactory.CreateReader(path),
+        };
         var doc = reader.Read();
         if (doc == null) throw new InvalidDataException("The file could not be read.");
         return Import(doc);
@@ -166,6 +174,20 @@ public static class Dxf
                     poly.Pts.Add(v.Bulge);
                 }
                 ent = poly;
+                break;
+            case Polyline2D pl2:
+                var poly2 = new PolylineEntity
+                {
+                    Closed = pl2.IsClosed,
+                    Width = pl2.StartWidth != 0 ? pl2.StartWidth : pl2.EndWidth,
+                };
+                foreach (var v in pl2.Vertices)
+                {
+                    poly2.Pts.Add(v.Location.X);
+                    poly2.Pts.Add(v.Location.Y);
+                    poly2.Pts.Add(v.Bulge);
+                }
+                ent = poly2;
                 break;
             case Spline sp:
                 var spline = new SplineEntity { Degree = sp.Degree, Closed = sp.IsClosed };

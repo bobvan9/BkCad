@@ -240,9 +240,12 @@ internal sealed partial class ThreeDWorkspace
         }
 
         // ---- file ----
-        Cmd("open", "Open...", () => { _ = OpenAsync(); }, "open", "Ctrl+O", "Open a saved part.");
+        Cmd("open", "Open", () => { _ = OpenAsync(); }, "open", "Ctrl+O", "Open a saved part.");
         Cmd("openDevice", "Open from Device...", () => { _ = OpenFromDeviceAsync(); }, "upload", null,
             "Open a part file, or a STEP, IGES or SolidWorks file, from this device.");
+        Cmd("closePart", "Close Part", ClosePart, "close", null,
+            "Close the current part and return to the start screen.", "close file part",
+            enabled: () => !_start.Visible);
         Cmd("save", "Save", () => { _ = SaveAsync(); }, "save", "Ctrl+S", "Save the part.");
         Cmd("saveAs", "Save As...", () => { _ = SaveAsAsync(); }, "save", "Ctrl+Shift+S");
         Cmd("downloadPart", "Download Part File", () => { _ = ExportAsAsync("part"); }, "download", null,
@@ -277,6 +280,15 @@ internal sealed partial class ThreeDWorkspace
         Cmd("rebuild", "Rebuild", () => RebuildNow(), "rebuild", "Ctrl+B", "Rebuild the model.");
         Cmd("forceRebuild", "Force Rebuild", () => RebuildNow(), "rebuild", "Control+Q",
             "Rebuild the model from scratch.");
+        Cmd("centerOrigin", "Center at Origin", CenterAtOrigin, "centerOrigin", null,
+            "Move the part so the center of its bounding box is at the world origin.",
+            "center origin move translate middle", enabled: () => _session.Bbox != null);
+        Cmd("alignToXy", "Align to XY Plane", () => OpenPanel(new AlignPanel(this)), "alignToXy", null,
+            "Select a planar face and rotate the part so that the face is parallel to the XY plane.",
+            "align rotate xy plane face parallel orientation", enabled: () => _session.Bbox != null);
+        Cmd("rotateZ", "Rotate About Z Axis", () => OpenPanel(new RotateZPanel(this)), "rotate", null,
+            "Rotate the whole part about the Z axis by an angle you enter.",
+            "rotate z axis angle turn spin orientation", enabled: () => _session.Bbox != null);
         Cmd("repeat", "Repeat Last Command", () =>
         {
             if (_commands.LastRun is { } last) _commands.Run(last);
@@ -290,6 +302,10 @@ internal sealed partial class ThreeDWorkspace
         Cmd("measure", "Measure", () => OpenPanel(new MeasurePanel(this)), "measure", null,
             "Measure distances, lengths, angles and areas.", "distance length angle area",
             enabled: () => _session.Bbox != null && In3d());
+        Cmd("quickMeasure", "Quick Measure", () => OpenPanel(new QuickMeasurePanel(this)), "quickMeasure", null,
+            "Measure the part's length, width, height, volume and weight in one click.",
+            "measure dimensions size bounding box volume weight mass",
+            enabled: () => _session.Bbox != null);
         Cmd("massProperties", "Mass Properties", () => { _ = MassPropertiesAsync(); }, "massProperties", null,
             "Volume, mass, centre of mass and inertia.", "volume weight inertia center of mass", enabled: () => _session.Bbox != null);
         Cmd("sectionView", "Section View", () =>
@@ -344,6 +360,29 @@ internal sealed partial class ThreeDWorkspace
         Cmd("theme:system", "System Theme", () => SetThemeChoice("system"), "system", isChecked: () => Theme.GetThemeChoice() == "system");
         Cmd("theme:light", "Light Theme", () => SetThemeChoice("light"), "light", isChecked: () => Theme.GetThemeChoice() == "light");
         Cmd("theme:dark", "Dark Theme", () => SetThemeChoice("dark"), "dark", isChecked: () => Theme.GetThemeChoice() == "dark");
+        // ---- assembly ----
+        Cmd("assemblyOpenPart", "Open Part", () =>
+        {
+            if (SelectedAssemblyNode() is { } node) _ = OpenComponentAsync(node);
+        }, "part", null, "Open the selected component as its own part.", "component assembly open part separate",
+            enabled: () => _assembly != null && SelectedAssemblyNode() is { IsLeaf: true, HasGeometry: true });
+        Cmd("assemblyToggleVisible", "Show/Hide Component", () =>
+        {
+            if (SelectedAssemblyNode() is { } node) _tree?.ToggleVisible(node);
+        }, "eye", null, "Show or hide the selected component in the view.", "component assembly visibility show hide",
+            enabled: () => _assembly != null && SelectedAssemblyNode() != null);
+        Cmd("assemblyShowAll", "Show All Components", () => _tree?.ShowAll(), "assembly", null,
+            "Show every component of the assembly again.", "component assembly visibility show all",
+            enabled: () => _assembly != null && _hiddenLeaves.Count > 0);
+        Cmd("assemblyExpandAll", "Expand All", () => _tree?.ExpandAll(), "chevronDown", null,
+            "Expand every subassembly in the tree.", "assembly tree expand all",
+            enabled: () => _assembly != null && _tree?.HasCollapsed == true);
+        Cmd("assemblyCollapseAll", "Collapse All", () => _tree?.CollapseAll(), "chevronRight", null,
+            "Collapse every subassembly in the tree.", "assembly tree collapse all",
+            enabled: () => _assembly != null && _tree?.HasExpanded == true);
+        Cmd("assemblyBack", "Back to Assembly", ReturnToAssembly, "chevronLeft", null,
+            "Return from the separate part to the assembly.", "assembly back return component",
+            enabled: () => _returnAssembly != null);
         // ---- help ----
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
@@ -352,6 +391,27 @@ internal sealed partial class ThreeDWorkspace
     }
 
     // ---- shared plane helpers ----
+
+    private void CenterAtOrigin()
+    {
+        if (_session.Bbox is not { } b) return;
+        var delta = new Vec3(
+            -(b.Min.X + b.Max.X) / 2,
+            -(b.Min.Y + b.Max.Y) / 2,
+            -(b.Min.Z + b.Max.Z) / 2);
+        if (Math.Abs(delta.X) < 1e-9 && Math.Abs(delta.Y) < 1e-9 && Math.Abs(delta.Z) < 1e-9)
+        {
+            SetStatus(Loc.T("The part is already centered on the origin."), true);
+            return;
+        }
+        _session.Store.Change(Loc.T("Center at Origin"), doc =>
+        {
+            foreach (var f in doc.Features.OfType<ImportFeature>())
+                f.Offset = (f.Offset ?? Vec3.Zero) + delta;
+        });
+        _viewport.ZoomToFit();
+        SetStatus(Loc.T("Moved the part center to the origin."), true);
+    }
 
     /// <summary>Plane reference for the current selection (plane or planar face).</summary>
     internal PlaneRef? SelectedPlaneRef()
@@ -362,7 +422,7 @@ internal sealed partial class ThreeDWorkspace
         if (it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < _session.Faces.Count)
         {
             var f = _session.Faces[it.Index];
-            if (f.Type == "plane") return SelItem.FacePlaneRef(f);
+            if (f.Normal != null) return SelItem.FacePlaneRef(f);
         }
         return null;
     }

@@ -235,6 +235,28 @@ public class RendererTests
     }
 
     [Fact]
+    public void LargeEdgeMeshDrawsWithoutStackOverflow()
+    {
+        var r = FrontRenderer();
+        var m = Quad();
+        const int edgeCount = 5000;
+        var edges = new float[edgeCount * 6];
+        var ids = new float[edgeCount];
+        for (var i = 0; i < edgeCount; i++)
+        {
+            var y = -1 + 2.0 * i / (edgeCount - 1);
+            edges[i * 6] = -1; edges[i * 6 + 1] = (float)y; edges[i * 6 + 2] = 0;
+            edges[i * 6 + 3] = 1; edges[i * 6 + 4] = (float)y; edges[i * 6 + 5] = 0;
+        }
+        m.EdgePositions = edges;
+        m.EdgeIds = ids;
+        r.SetModel(m, 1, 1);
+        r.DisplayStyle = DisplayStyles.HiddenVisible;
+        r.Draw();
+        Assert.NotNull(r.Pick(100, 100));
+    }
+
+    [Fact]
     public void SectionHorizontalEdgeOfCutIsDrawn()
     {
         // A larger quad cut by the plane z = 0 is not cut at all; a vertical quad crossed by x = 0 is.
@@ -247,5 +269,66 @@ public class RendererTests
         var left = Pixel(r, 70, 80);
         Assert.True(left.R > 0.3, $"left half should stay visible, got {left}");
         Assert.Equal((1.0, 1.0, 1.0), right);
+    }
+
+    [Fact]
+    public void ParallelBandsMatchSequentialPixels()
+    {
+        if (!Renderer.ParallelDefault) return;
+        var r = new Renderer(TestTheme());
+        r.Camera.SetState(new CameraState(new Vec3(0, 0, 0), 14, Camera.Views[ViewNames.Trimetric], true));
+        r.Resize(520, 300, 1);
+        r.SetModel(Quad(), 2, 1);
+        r.SetStates(new byte[] { Renderer.STATE_SELECTED, Renderer.STATE_HOVER }, new byte[] { Renderer.STATE_HOVER });
+        r.SetLines("grid", new LineBatch
+        {
+            Positions = new float[] { -2, -3, 0.5f, 2, 4, -0.5f, -3, 2, 0, 3, -2, 0 },
+            Colors = new byte[] { 255, 80, 0, 255, 0, 120, 255, 160 },
+            Width = 2,
+        });
+        r.SetPoints("pts", new PointBatch
+        {
+            Positions = new float[] { -1, -1, 0.2f, 1, 1, 0.2f, 0, 0, 0.3f },
+            Colors = new byte[] { 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255 },
+            SizeStyle = new float[] { 12, 1, 10, 2, 8, 0 },
+        });
+        r.SetSolid("solid", new SolidBatch
+        {
+            Positions = new float[] { 2, -1, 0, 4, -1, 0, 4, 1, 0, 2, 1, 0 },
+            Normals = new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 },
+            Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+            Colors = Enumerable.Repeat(new byte[] { 0, 0, 255, 255 }, 4).SelectMany(c => c).ToArray(),
+        });
+        r.SetTris("tri", new TriBatch
+        {
+            Positions = new float[] { -3, 1, 0, -2, 3, 0, -1, 1, 0 },
+            Colors = new byte[] { 255, 200, 0, 200, 0, 200, 255, 120, 200, 255, 0, 255 },
+        });
+        void CheckParity()
+        {
+            r.AllowParallel = false;
+            r.Draw();
+            var seq = r.Pixels.ToArray();
+            r.AllowParallel = true;
+            r.Draw();
+            var par = r.Pixels.ToArray();
+            Assert.Equal(seq.Length, par.Length);
+            for (var i = 0; i < seq.Length; i++)
+                if (seq[i] != par[i])
+                    Assert.Fail($"style={r.DisplayStyle} section={r.Section != null}: pixel {i} differs {seq[i]:X8} vs {par[i]:X8}");
+        }
+        var styles = new[] { DisplayStyles.ShadedEdges, DisplayStyles.Shaded, DisplayStyles.HiddenRemoved, DisplayStyles.HiddenVisible, DisplayStyles.Wireframe };
+        for (var pass = 0; pass < styles.Length * 2; pass++)
+        {
+            r.DisplayStyle = styles[pass % styles.Length];
+            r.Section = pass >= styles.Length ? new SectionPlane(new Vec3(1, 1, 0), 0.2) : null;
+            CheckParity();
+        }
+        r.DisplayStyle = DisplayStyles.HiddenRemoved;
+        r.Section = null;
+        r.SetPreview(Quad(), "body");
+        CheckParity();
+        r.SetPreview(Quad(), "tool");
+        CheckParity();
     }
 }

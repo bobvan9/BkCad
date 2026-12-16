@@ -40,6 +40,8 @@ public static partial class TranslationsZh
         m["Saved {0}"] = "已保存 {0}";
         m["Exported {0}"] = "已输出 {0}";
         m["Could not open the file. {0}"] = "无法打开文件。{0}";
+        m["Unsupported DWG version ({0}). Save the file as DXF or as a DWG from R14 (AC1014) or newer, then open it again."] =
+            "不支持该 DWG 版本（{0}）。请用原绘图软件将文件另存为 DXF 或 R14 (AC1014) 及以上版本的 DWG，再重新打开。";
         m["Could not save the file. {0}"] = "无法保存文件。{0}";
         m["Could not export the file. {0}"] = "无法输出文件。{0}";
         m["Could not export the drawing. {0}"] = "无法输出图形。{0}";
@@ -93,6 +95,37 @@ public static partial class TranslationsZh
         m["Open a 3D part or model file."] = "打开三维零件或模型文件。";
         m["Open File"] = "打开文件";
         m["Open 3D file"] = "打开 3D 文件";
+
+        // PDF workspace.
+        m["Switch to PDF"] = "切换到 PDF";
+        m["PDF Editor"] = "PDF 编辑";
+        m["Open PDF"] = "打开 PDF";
+        m["Save file"] = "保存文件";
+        m["Open, annotate, fill and organize PDF files on this device."] = "在本机打开、批注、填写并整理 PDF 文件。";
+        m["PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*"] =
+            "PDF 文档 (*.pdf)|*.pdf|图片 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|所有文件 (*.*)|*.*";
+        m["Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*"] =
+            "图片 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|所有文件 (*.*)|*.*";
+        m["PDF (*.pdf)|*.pdf|All files (*.*)|*.*"] = "PDF 文档 (*.pdf)|*.pdf|所有文件 (*.*)|*.*";
+        m["All files (*.*)|*.*"] = "所有文件 (*.*)|*.*";
+        m["The PDF component is missing. Reinstall BkCad to restore it."] =
+            "PDF 组件缺失，请重新安装 BkCad 以恢复。";
+        m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use PDF files."] =
+            "未安装 Microsoft Edge WebView2 运行时。请从 https://aka.ms/webview2 安装后使用 PDF 功能。";
+        m["The PDF workspace could not start. {0}"] = "PDF 工作区无法启动。{0}";
+        m["The PDF has unsaved changes. Close anyway?"] = "PDF 有未保存的更改。仍要关闭吗？";
+        m["Untitled.pdf"] = "未命名.pdf";
+        m["Unknown request."] = "未知请求。";
+        m["The file has no folder."] = "该文件没有所在文件夹。";
+        m["The save is no longer active."] = "保存操作已失效。";
+        m["The file name is not valid."] = "文件名无效。";
+        m["A file named {0} already exists in that folder."] = "该文件夹中已存在名为 {0} 的文件。";
+        m["The notices file is missing."] = "第三方声明文件缺失。";
+        m["Could not find the file {0}."] = "找不到文件 {0}。";
+        m["The folder could not be found."] = "找不到指定的文件夹。";
+        m["Access to the file was denied."] = "没有访问该文件的权限。";
+        m["The file could not be read or written. It may be in use by another program."] =
+            "文件读写失败，该文件可能正被其他程序占用。";
         m["Lineweight display"] = "线宽显示";
         m["Sample drawing"] = "示例图形";
         m["Sample plate"] = "示例图纸";
@@ -100,6 +133,29 @@ public static partial class TranslationsZh
         m["Height in drawing units"] = "高度 (图形单位)";
         m["Edit text"] = "编辑文字";
         m["Recovery storage is not available"] = "恢复存储不可用";
+
+        // Version, About and update prompts.
+        m["Version {0}"] = "版本 {0}";
+        m["Check for updates..."] = "检查更新...";
+        m["About BkCad"] = "关于 BkCad";
+        m["BkCad is an open-source CAD workspace for 2D drafting, 3D part viewing and PDF editing."] =
+            "BkCad 是一款开源 CAD 工作区，集 2D 绘图、3D 零件查看与 PDF 编辑于一体。";
+        m["Software Update"] = "软件更新";
+        m["What's New"] = "更新内容";
+        m["BkCad {0} is available"] = "发现新版本 {0}";
+        m["You have version {0}"] = "当前版本：{0}";
+        m["Visit the release page for details."] = "请前往发布页面查看详细信息。";
+        m["Skip This Version"] = "跳过此版本";
+        m["Later"] = "稍后";
+        m["Download"] = "前往下载";
+        m["Updated to BkCad {0}"] = "已更新到 BkCad {0}";
+        m["Previous version: {0}"] = "之前版本：{0}";
+        m["Thanks for updating."] = "感谢更新。";
+        m["This update includes improvements and fixes."] = "本次更新包含多项改进与修复。";
+        m["BkCad is up to date"] = "已是最新版本";
+        m["Could not check for updates"] = "检查更新失败";
+        m["Check your network connection and try again."] = "请检查网络连接后重试。";
+        m["The request timed out."] = "请求超时。";
 
         // Special property values (shown like AutoCAD's 随层/随块).
         m["ByLayer"] = "随层";

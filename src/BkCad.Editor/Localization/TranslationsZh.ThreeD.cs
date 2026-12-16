@@ -9,6 +9,8 @@ public static partial class TranslationsZh
     private static void AddThreeD(Dictionary<string, string> m)
     {
         // Command labels.
+        m["Close Part"] = "关闭";
+        m["Close the current part and return to the start screen."] = "关闭当前零件并返回起始页。";
         m["Open from Device..."] = "从设备打开...";
         m["Save As..."] = "另存为...";
         m["Download Part File"] = "下载零件文件";
@@ -20,6 +22,21 @@ public static partial class TranslationsZh
         m["Part Properties..."] = "零件属性...";
         m["Rebuild"] = "重建";
         m["Force Rebuild"] = "强制重建";
+        m["Center at Origin"] = "居中到原点";
+        m["Move the part so the center of its bounding box is at the world origin."] = "移动零件，使其包围盒中心位于世界坐标系原点。";
+        m["The part is already centered on the origin."] = "零件中心已在原点。";
+        m["Moved the part center to the origin."] = "已将零件中心移到原点。";
+        m["Align to XY Plane"] = "一键对齐";
+        m["Select a planar face and rotate the part so that the face is parallel to the XY plane."] = "选择零件的某个平面，使该平面自动与 XY 平面平行。";
+        m["Pick a planar face. The part rotates so the face is parallel to the XY plane."] = "选择零件的某个平面，零件将自动旋转使该平面与 XY 平面平行。";
+        m["Select a planar face to align to the XY plane"] = "选择要与 XY 平面平行的零件平面";
+        m["Aligned the selected face to the XY plane."] = "已将所选平面与 XY 平面平行。";
+        m["The selected face is already parallel to the XY plane."] = "所选平面已与 XY 平面平行。";
+        m["Rotate About Z Axis"] = "绕Z轴旋转";
+        m["Rotate the whole part about the Z axis by an angle you enter."] = "输入角度，使整个零件绕 Z 轴旋转。";
+        m["Enter the angle in degrees. The part rotates about the Z axis through its center; positive angles are counterclockwise when viewed from +Z."] = "输入角度（度）。零件将绕通过其中心的 Z 轴旋转；从 +Z 方向看，正角度为逆时针方向。";
+        m["The angle leaves the part unchanged."] = "该角度不会改变零件方向。";
+        m["Rotated the part about the Z axis."] = "已将零件绕 Z 轴旋转。";
         m["Repeat Last Command"] = "重复上一命令";
         m["Edit Material..."] = "编辑材料...";
         m["Appearance..."] = "外观...";
@@ -66,6 +83,13 @@ public static partial class TranslationsZh
         m["Rebuild the model from scratch."] = "从头重建模型。";
         m["Measure distances, lengths, angles and areas."] = "测量距离、长度、角度和面积。";
         m["Volume, mass, centre of mass and inertia."] = "体积、质量、质心和惯性。";
+        m["Quick Measure"] = "一键测量";
+        m["Measure the part's length, width, height, volume and weight in one click."] = "一键测量零件的长宽高、体积和重量。";
+        m["Length (X)"] = "长度 (X)";
+        m["Width (Y)"] = "宽度 (Y)";
+        m["Height (Z)"] = "高度 (Z)";
+        m["Weight"] = "重量";
+        m["Select a material to calculate the weight."] = "选择材质后计算重量。";
         m["Show the part cut by a plane."] = "显示被平面剖切的零件。";
         m["Look straight at the selected plane or planar face."] = "正对所选基准面或平面面。";
 
@@ -101,6 +125,7 @@ public static partial class TranslationsZh
         m["{0} items selected"] = "已选择 {0} 项";
         m["Rebuild error in {0}: {1}"] = "重建 {0} 出错：{1}";
         m["Rebuild took {0} ms ({0} ms including transfer)"] = "重建耗时 {0} 毫秒（含传输共 {0} 毫秒）";
+        m["Rebuilding..."] = "正在重建...";
         m["a feature"] = "特征";
         m["the part"] = "零件";
 
@@ -140,11 +165,6 @@ public static partial class TranslationsZh
         m["Edit material"] = "编辑材料";
         m["Part properties"] = "零件属性";
         m["Appearance"] = "外观";
-        m["Save changes?"] = "保存更改？";
-        m["\"{0}\" has unsaved changes. Save them before you {1}?"] = "“{0}”有未保存的更改。是否先保存再{1}？";
-        m["open another part"] = "打开其他零件";
-        m["Don't save"] = "不保存";
-        m["More changes were made while saving. They are still open and unsaved."] = "保存期间又有更多更改，这些更改仍未保存。";
         m["Could not open the part"] = "无法打开零件";
         m["Loading your parts..."] = "正在加载零件...";
         m["Could not delete the part"] = "无法删除零件";
@@ -172,6 +192,7 @@ public static partial class TranslationsZh
         m["This SolidWorks file is too large to open (200 MB limit)."] = "此 SolidWorks 文件过大，无法打开（上限 200 MB）。";
         m["This file is too large to open as a part (200 MB limit)."] = "此文件过大，无法作为零件打开（上限 200 MB）。";
         m["Saved to this computer"] = "已保存到此电脑";
+        m["Saved to {0}"] = "已保存到 {0}";
         m["Download a copy"] = "下载副本";
         m["Could not save"] = "无法保存";
         m["Save As"] = "另存为";
@@ -304,6 +325,7 @@ public static partial class TranslationsZh
         m["Violet"] = "紫罗兰色";
         m["3D is an open-source 3D CAD application for importing, viewing, measuring and exporting parts, on the OpenCascade geometry kernel."] = "3D 是一款开源的三维 CAD 应用，基于 OpenCascade 几何内核，用于输入、查看、测量和输出零件。";
         m["This is an early alpha. Please do not rely on it for production designs yet, and keep copies of important parts."] = "这是一个早期 Alpha 版本。请勿将其用于生产设计，并请保留重要零件的副本。";
+        m["BkCad is free software under the GNU AGPL-3.0 license. Keep copies of important parts."] = "BkCad 是遵循 GNU AGPL-3.0 许可证的自由软件。请保留重要文件的副本。";
         m["Third-party notices"] = "第三方声明";
         m["Mouse and touch"] = "鼠标与触控";
         m["Commands"] = "命令";
@@ -378,5 +400,43 @@ public static partial class TranslationsZh
         m["The STEP file contains no geometry"] = "STEP 文件中没有几何体";
         m["The BREP file could not be read"] = "无法读取 BREP 文件";
         m["The BREP file contains no geometry"] = "BREP 文件中没有几何体";
+
+        // Assembly documents and the assembly node tree.
+        m["Assembly Nodes"] = "装配节点";
+        m["Opened {0} as an assembly."] = "已将 {0} 作为装配体打开。";
+        m["Opened {0} as a separate part."] = "已将 {0} 作为独立零件打开。";
+        m["Opening part {0}..."] = "正在打开零件 {0}...";
+        m["Viewing part {0} on its own."] = "正在单独查看零件 {0}。";
+        m["Back to Assembly"] = "返回装配体";
+        m["Return to the assembly."] = "返回装配体。";
+        m["Assembly: {0}"] = "装配体：{0}";
+        m["Open Part"] = "打开零件";
+        m["Show or hide this component"] = "在视图中显示或隐藏此组件";
+        m["Show or hide the whole assembly"] = "在视图中显示或隐藏整个装配体";
+        m["Double-click to open this part on its own."] = "双击可单独打开此零件。";
+        m["Double-click to expand or collapse."] = "双击可展开或折叠。";
+        m["Show"] = "显示";
+        m["Hide"] = "隐藏";
+        m["Expand"] = "展开";
+        m["Collapse"] = "折叠";
+
+        // The assembly workspace.
+        m["Assembly"] = "装配";
+        m["Open the selected component as its own part."] = "将选中的组件作为独立零件打开。";
+        m["Show/Hide Component"] = "显示/隐藏组件";
+        m["Show or hide the selected component in the view."] = "在视图中显示或隐藏选中的组件。";
+        m["Show All Components"] = "全部显示";
+        m["Show every component of the assembly again."] = "重新显示装配体中的所有组件。";
+        m["Expand All"] = "展开全部";
+        m["Expand every subassembly in the tree."] = "展开树中的全部子装配。";
+        m["Collapse All"] = "折叠全部";
+        m["Collapse every subassembly in the tree."] = "折叠树中的全部子装配。";
+        m["Return from the separate part to the assembly."] = "从独立零件返回装配体。";
+        m["Open a STEP assembly to see its components here."] = "打开 STEP 装配体后可查看装配节点。";
+        m["{0} part"] = "{0} 个零件";
+        m["{0} parts"] = "{0} 个零件";
+        m["{0} subassembly"] = "{0} 个子装配";
+        m["{0} subassemblies"] = "{0} 个子装配";
+        m["{0} hidden"] = "已隐藏 {0}";
     }
 }

@@ -11,9 +11,9 @@ public static class Ids
     public static string UniqueId(string prefix, ISet<string> used)
     {
         string id;
+        Span<byte> b = stackalloc byte[16];
         do
         {
-            Span<byte> b = stackalloc byte[16];
             RandomNumberGenerator.Fill(b);
             var a = BinaryPrimitives.ReadUInt32BigEndian(b[..4]);
             var c = BinaryPrimitives.ReadUInt32BigEndian(b[4..8]);

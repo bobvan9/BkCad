@@ -173,6 +173,15 @@ internal sealed class ThreeDViewport : Control
 
     // ---- model and overlay synchronisation ----
 
+    /// <summary>Drops the displayed model without touching the pending fit (the document is rebuilding).</summary>
+    public void ClearModel()
+    {
+        renderer.SetModel(null, 0, 0);
+        renderer.Camera.SceneRadius = 100;
+        RefreshStates();
+        renderer.RequestRender();
+    }
+
     public void SyncModel()
     {
         renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count);
@@ -507,7 +516,7 @@ internal sealed class ThreeDViewport : Control
         // A face that may not be picked still hides the planes behind it.
         var hitDist = hit?.Point is Vec3 hp ? Vec.Dot(Vec.Sub(hp, ray.O), ray.D) : double.PositiveInfinity;
         if (hit != null && hit.Kind == "face" && f.PlanarOnly
-            && (hit.Index < 0 || hit.Index >= session.Faces.Count || session.Faces[hit.Index].Type != "plane")) hit = null;
+            && (hit.Index < 0 || hit.Index >= session.Faces.Count || session.Faces[hit.Index].Normal == null)) hit = null;
         // Origin and axes first: tiny targets.
         if (f.Plane && ShowOrigin)
         {

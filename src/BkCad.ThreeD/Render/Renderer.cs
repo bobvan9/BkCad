@@ -95,7 +95,7 @@ public sealed class RenderTheme
     public double[] Cap { get; set; } = { 0.851, 0.486, 0.416 };
 }
 
-public sealed class Renderer
+public sealed partial class Renderer
 {
     public const byte STATE_NONE = 0;
     public const byte STATE_HOVER = 1;
@@ -104,7 +104,7 @@ public sealed class Renderer
 
     // ---- public state ----
 
-    public Camera Camera { get; } = new();
+    public Camera Camera { get; private set; } = new();
     public string DisplayStyle { get; set; } = DisplayStyles.ShadedEdges;
     public double[]? ModelColor;
     public SectionPlane? Section;
@@ -149,11 +149,13 @@ public sealed class Renderer
     private byte[] _faceStateData = Array.Empty<byte>();
     private byte[] _edgeStateData = Array.Empty<byte>();
     private byte[] _faceColorData = Array.Empty<byte>();
-    private readonly Dictionary<string, LineBatch> _lines = new();
-    private readonly Dictionary<string, PointBatch> _points = new();
-    private readonly Dictionary<string, TriBatch> _tris = new();
-    private readonly Dictionary<string, SolidBatch> _solids = new();
-    private readonly Dictionary<string, Box?> _boxes = new();
+    // Read-only during a frame. Band workers are pointed at the owner's dictionaries.
+    private Dictionary<string, LineBatch> _lines = new();
+    private Dictionary<string, PointBatch> _points = new();
+    private Dictionary<string, TriBatch> _tris = new();
+    private Dictionary<string, SolidBatch> _solids = new();
+    private Dictionary<string, Box?> _boxes = new();
+    private bool _isWorker;
 
     private struct Box
     {
@@ -168,6 +170,10 @@ public sealed class Renderer
     private byte[] _stencil = new byte[1];
     private bool _framePending;
     private readonly double[] _camSig = new double[12];
+    // Band [Y0, Y1) of the frame this renderer draws; set on workers and on the
+    // owner for the duration of its band.
+    private bool _bandActive;
+    private int _bandY0, _bandY1;
 
     public Renderer(RenderTheme theme)
     {
@@ -427,11 +433,42 @@ public sealed class Renderer
             _depth = new float[_width * _height];
             _stencil = new byte[_width * _height];
         }
+        if (_isWorker)
+        {
+            DrawSoftware();
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _drawing, 1, 0) != 0)
+        {
+            // Re-entered while a frame is in flight (a host message pumped during it).
+            Dirty = true;
+            RequestRender();
+            return;
+        }
+        try
+        {
+            if (!TryDrawParallel()) DrawSoftware();
+        }
+        finally
+        {
+            Volatile.Write(ref _drawing, 0);
+        }
+    }
+
+    private void DrawSoftware()
+    {
         var t = MainTarget();
         var bg = Theme.Background;
-        Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1));
-        Array.Fill(_depth, 1f);
-        Array.Fill(_stencil, (byte)0);
+        var clearFrom = 0;
+        var clearLen = _width * _height;
+        if (_bandActive)
+        {
+            clearFrom = _bandY0 * _width;
+            clearLen = Math.Max(0, _bandY1 - _bandY0) * _width;
+        }
+        Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1), clearFrom, clearLen);
+        Array.Fill(_depth, 1f, clearFrom, clearLen);
+        Array.Fill(_stencil, (byte)0, clearFrom, clearLen);
         ResetGlState();
 
         var vp = Camera.ViewProj();
@@ -694,6 +731,12 @@ public sealed class Renderer
             var x1 = Math.Min(t.W - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) + 0.5) - ox);
             var y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5) - oy);
             var y1 = Math.Min(t.H - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) + 0.5) - oy);
+            if (_bandActive)
+            {
+                y0 = Math.Max(y0, _bandY0 - oy);
+                y1 = Math.Min(y1, _bandY1 - 1 - oy);
+                if (y0 > y1) continue;
+            }
             var w0 = World(P, I[i]);
             var w1 = World(P, I[i + 1]);
             var w2 = World(P, I[i + 2]);
@@ -900,6 +943,7 @@ public sealed class Renderer
             var c0 = Mul(vp, w0);
             var c1 = Mul(vp, w1);
             var c2 = Mul(vp, w2);
+            if (BandMissTri(c0, c1, c2)) continue;
             _aV0 = w0; _aV1 = w1; _aV2 = w2;
             _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
             _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
@@ -970,6 +1014,7 @@ public sealed class Renderer
             var c0 = Mul(vp, w0);
             var c1 = Mul(vp, w1);
             var c2 = Mul(vp, w2);
+            if (BandMissTri(c0, c1, c2)) continue;
             _aV0 = w0; _aV1 = w1; _aV2 = w2;
             _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
             _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
@@ -1032,6 +1077,7 @@ public sealed class Renderer
         }
 
         if (onlyStates) _blend = true;
+        Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
         for (var i = 0; i < count; i++)
         {
             var o = i * 6;
@@ -1040,6 +1086,12 @@ public sealed class Renderer
             var ca = Mul(vp, A);
             var cb = Mul(vp, B);
             if (ca.W <= 1e-9 || cb.W <= 1e-9) continue;
+            if (_bandActive)
+            {
+                var ya = ScreenY(ca);
+                var yb = ScreenY(cb);
+                if (Math.Max(ya, yb) + wDev + 2 < _bandY0 || Math.Min(ya, yb) - wDev - 2 > _bandY1) continue;
+            }
             var sax = ca.X / ca.W * halfW; var say = ca.Y / ca.W * halfH;
             var sbx = cb.X / cb.W * halfW; var sby = cb.Y / cb.W * halfH;
             var dx = sbx - sax; var dy = sby - say;
@@ -1049,7 +1101,6 @@ public sealed class Renderer
             _segId = ids != null && i < ids.Length ? (int)(ids[i] + 0.5) : 0;
             _segIndex = i;
             // Quad corners: (x along the segment 0..1, y across -1..1).
-            Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
             for (var k = 0; k < 4; k++)
             {
                 double xAlong = k >= 2 ? 1 : 0;
@@ -1120,12 +1171,19 @@ public sealed class Renderer
             return StorePixel(t, x, y, _k0.R, _k0.G, _k0.B, _k0.A);
         }
 
+        Span<ClipPoint> corners = stackalloc ClipPoint[4];
+        Span<Vec3> uvs = stackalloc Vec3[4];
         for (var i = 0; i < count; i++)
         {
             var p = new Vec3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
             var cp = Mul(vp, p);
             if (cp.W <= 1e-9) continue;
             var size = mode == 2 ? 11 * Dpr : sizeStyle[i * 2] * Dpr;
+            if (_bandActive)
+            {
+                var ys = ScreenY(cp);
+                if (ys + size + 2 < _bandY0 || ys - size - 2 > _bandY1) continue;
+            }
             _ptIndex = i;
             _ptStyle = mode == 2 ? 0 : (int)(sizeStyle[i * 2 + 1] + 0.5);
             if (mode != 2)
@@ -1135,8 +1193,6 @@ public sealed class Renderer
                     ? new Col4 { R = colors[o] / 255.0, G = colors[o + 1] / 255.0, B = colors[o + 2] / 255.0, A = colors[o + 3] / 255.0 }
                     : new Col4 { A = 1 };
             }
-            Span<ClipPoint> corners = stackalloc ClipPoint[4];
-            Span<Vec3> uvs = stackalloc Vec3[4];
             for (var k = 0; k < 4; k++)
             {
                 double ux = (k & 1) == 0 ? -1 : 1;
@@ -1179,6 +1235,7 @@ public sealed class Renderer
             var c0 = Mul(vp, new Vec3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
             var c1 = Mul(vp, new Vec3(P[(i + 1) * 3], P[(i + 1) * 3 + 1], P[(i + 1) * 3 + 2]));
             var c2 = Mul(vp, new Vec3(P[(i + 2) * 3], P[(i + 2) * 3 + 1], P[(i + 2) * 3 + 2]));
+            if (BandMissTri(c0, c1, c2)) continue;
             _k0 = Col(C, (uint)i); _k1 = Col(C, (uint)(i + 1)); _k2 = Col(C, (uint)(i + 2));
             RasterTri(t, c0, c1, c2, Frag);
         }
@@ -1366,6 +1423,11 @@ public sealed class Renderer
         var x1 = Math.Min(t.W - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) + 0.5) - ox);
         var y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 0.5) - oy);
         var y1 = Math.Min(t.H - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) + 0.5) - oy);
+        if (_bandActive && oy == 0)
+        {
+            if (y0 < _bandY0) y0 = _bandY0;
+            if (y1 >= _bandY1) y1 = _bandY1 - 1;
+        }
         if (x0 > x1 || y0 > y1) return;
         var polyOn = _polyFactor != 0 || _polyUnits != 0;
         double dzdx = 0, dzdy = 0;
@@ -1724,6 +1786,7 @@ public sealed class Renderer
         }
 
         if (wire) _depthTest = false;
+        Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
         for (var i = 0; i < count; i++)
         {
             var o = i * 6;
@@ -1739,7 +1802,6 @@ public sealed class Renderer
             double dirx = l > 1e-6 ? dx / l : 1, diry = l > 1e-6 ? dy / l : 0;
             var nrmx = -diry; var nrmy = dirx;
             _segId = i * 2 < edgeIds.Length ? (int)(edgeIds[i * 2] + 0.5) : 0;
-            Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
             for (var k = 0; k < 4; k++)
             {
                 double xAlong = k >= 2 ? 1 : 0;
@@ -1781,13 +1843,13 @@ public sealed class Renderer
 
         if (wire) _depthTest = false;
         var size = 11 * Dpr;
+        Span<ClipPoint> corners = stackalloc ClipPoint[4];
         for (var i = 0; i < count; i++)
         {
             var p = new Vec3(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
             var cp = Mul(vp, p);
             if (cp.W <= 1e-9) continue;
             _ptIndex = i;
-            Span<ClipPoint> corners = stackalloc ClipPoint[4];
             for (var k = 0; k < 4; k++)
             {
                 double ux = (k & 1) == 0 ? -1 : 1;
@@ -1881,6 +1943,8 @@ public sealed class Renderer
 
     public void Dispose()
     {
+        _pool?.Dispose();
+        _pool = null;
         _lines.Clear();
         _points.Clear();
         _tris.Clear();

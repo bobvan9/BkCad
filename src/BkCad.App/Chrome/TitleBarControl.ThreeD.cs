@@ -176,8 +176,11 @@ internal sealed partial class TitleBarControl
         }
 
         // .tb-brand: icon and name (the name hides at ≤1240px).
-        ChromeStyle.Fill(g, new RectangleF(x, 9, 22, 22), 5, accent);
-        ChromeStyle.Icon(g, "logo", new RectangleF(x + 3, 12, 16, 16), Color.White);
+        if (!AppIcon.Draw(g, new RectangleF(x, 9, 22, 22)))
+        {
+            ChromeStyle.Fill(g, new RectangleF(x, 9, 22, 22), 5, accent);
+            ChromeStyle.Icon(g, "logo", new RectangleF(x + 3, 12, 16, 16), Color.White);
+        }
         x += 22f;
         if (w > 1240)
         {
@@ -216,12 +219,14 @@ internal sealed partial class TitleBarControl
         }
 
         // .quick
-        float QuickButton(float bx, string id)
+        float QuickButton(float bx, string id, string? runs = null)
         {
             var c = cmds.Get(id);
             if (c == null) return bx;
+            var runId = runs ?? id;
+            var runCmd = runs == null ? c : cmds.Get(runId) ?? c;
             var r = new RectangleF(bx, 6, 28, 28);
-            var enabled = cmds.IsEnabled(id);
+            var enabled = cmds.IsEnabled(runId);
             var pressed = enabled && c.Checked != null && cmds.IsChecked(id);
             var hot = _hot == "qc:" + id && enabled;
             if (pressed)
@@ -236,13 +241,12 @@ internal sealed partial class TitleBarControl
             var col = pressed ? accent : hot ? fg : fg2;
             if (!enabled) col = ChromeStyle.Mixed(fg2, chrome, 0.62f);
             ChromeStyle.Icon(g, c.Icon ?? ThreeDWorkspace.ThreeDIcon("settings"), new RectangleF(bx + 5, 11, 18, 18), col);
-            var cid = id;
-            var tip = new TipSpec(c.Label, c.Description,
-                c.Shortcut == null ? null : ThreeDCommandRegistry.FormatShortcut(c.Shortcut));
+            var tip = new TipSpec(c.Label, runCmd.Description,
+                runCmd.Shortcut == null ? null : ThreeDCommandRegistry.FormatShortcut(runCmd.Shortcut));
             _regions.Add(new Region
             {
-                Rect = r, Tag = "qc:" + cid, Tip = enabled ? tip : null,
-                Click = () => { if (cmds.IsEnabled(cid)) cmds.Run(cid); },
+                Rect = r, Tag = "qc:" + id, Tip = enabled ? tip : null,
+                Click = () => { if (cmds.IsEnabled(runId)) cmds.Run(runId); },
             });
             return bx + 28f + 1f;
         }
@@ -252,7 +256,8 @@ internal sealed partial class TitleBarControl
             g.DrawLine(pen, bx + 4.5f, 10, bx + 4.5f, 30);
             return bx + 4f + 1f + 4f + 1f;
         }
-        x = QuickButton(x, "open");
+        x = QuickButton(x, "open", "openDevice");
+        x = QuickButton(x, "closePart");
         x = QuickButton(x, "save");
         x = QuickSep(x);
         x = QuickButton(x, "undo");

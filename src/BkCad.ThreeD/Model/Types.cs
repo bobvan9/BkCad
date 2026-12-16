@@ -76,6 +76,10 @@ public sealed class ImportFeature : Feature
     /// <summary>Key into PartDocument.blobs holding the file text.</summary>
     public string Blob { get; set; } = "";
     public string FileName { get; set; } = "";
+    /// <summary>Translation applied to the imported body, in millimetres.</summary>
+    public Vec3? Offset { get; set; }
+    /// <summary>Rotation about the world origin applied before <see cref="Offset"/>.</summary>
+    public Quat? Rotation { get; set; }
     public override FeatureType Type => FeatureType.import;
 }
 

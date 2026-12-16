@@ -11,6 +11,15 @@
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp.Views.WindowsForms" Version="4.159.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The PDF editor web app (src/BkCad.PdfApp), served to the WebView2 workspace from pdf-app\. -->
+    <Content Include="..\BkCad.PdfApp\dist\**\*"
+             Link="pdf-app\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +30,11 @@
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\bkcad.ico" LogicalName="BkCad.App.Resources.bkcad.ico" />
+    <EmbeddedResource Include="Resources\bkcad.png" LogicalName="BkCad.App.Resources.bkcad.png" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -29,6 +43,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Resources\bkcad.ico</ApplicationIcon>
+    <Version>1.0.0.1</Version>
+    <AssemblyVersion>1.0.0.1</AssemblyVersion>
+    <FileVersion>1.0.0.1</FileVersion>
+    <InformationalVersion>1.0.0.1</InformationalVersion>
+    <Product>BkCad</Product>
+    <AssemblyTitle>BkCad</AssemblyTitle>
+    <Company>BkCad contributors</Company>
+    <Copyright>Copyright © 2026 BkCad contributors</Copyright>
   </PropertyGroup>
 
 </Project>

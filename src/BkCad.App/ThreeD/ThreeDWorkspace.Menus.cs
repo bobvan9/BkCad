@@ -41,7 +41,7 @@ internal sealed partial class ThreeDWorkspace
         {
             ("File", () =>
             {
-                var items = new List<MenuItem> { M("open"), M("openDevice") };
+                var items = new List<MenuItem> { M("open"), M("openDevice"), M("closePart") };
                 items.AddRange(new[]
                 {
                     new MenuItem { Label = "Recent", Icon = MenuIcon.FromName(ThreeDIcon("files")), Submenu = RecentMenuItems() },
@@ -58,7 +58,7 @@ internal sealed partial class ThreeDWorkspace
                 {
                     M("undo", it => it.Label = store.CanUndo ? Loc.F("Undo {0}", store.UndoLabel) : Loc.T("Undo")),
                     M("redo", it => it.Label = store.CanRedo ? Loc.F("Redo {0}", store.RedoLabel) : Loc.T("Redo")),
-                    Sep(), M("rebuild"), M("forceRebuild"), Sep(),
+                    Sep(), M("rebuild"), M("forceRebuild"), M("centerOrigin"), M("alignToXy"), M("rotateZ"), Sep(),
                     M("appearance"), M("material"),
                 };
             }),
@@ -85,13 +85,14 @@ internal sealed partial class ThreeDWorkspace
             }),
             ("Tools", () => new List<MenuItem>
             {
-                Sub("Evaluate", "measure", () => new List<MenuItem> { M("measure"), M("massProperties"), M("sectionView") }),
+                Sub("Evaluate", "measure", () => new List<MenuItem> { M("quickMeasure"), M("alignToXy"), M("rotateZ"), M("measure"), M("massProperties"), M("sectionView") }),
                 Sep(), M("material"), M("options"),
             }),
             ("Help", () => new List<MenuItem>
             {
                 M("shortcuts"),
                 new() { Label = "Getting Started", Icon = MenuIcon.FromName(ThreeDIcon("help")), Action = ShowGettingStarted },
+                new() { Label = "Check for updates...", Icon = MenuIcon.FromName(ThreeDIcon("download")), Action = () => _host.RunAppCommand("CHECK_UPDATES") },
                 Sep(), M("about"),
             }),
         };

@@ -153,19 +153,6 @@ internal sealed partial class ThreeDWorkspace
 
     private void OpenNotices()
     {
-        try
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "licenses", "THIRD_PARTY_NOTICES.txt");
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-                return;
-            }
-            ShowInfoToast("The third-party notices are missing from this build.");
-        }
-        catch (Exception e)
-        {
-            Debug.WriteLine(e);
-        }
+        if (!AppInfo.OpenNotices()) ShowInfoToast("The third-party notices are missing from this build.");
     }
 }

@@ -1,0 +1,152 @@
+/**
+ * The bridge to the BkCad desktop host (WebView2). In the desktop window, PDFs are opened and
+ * saved through the host's own dialogs and the local file system; bytes cross the bridge in
+ * chunks so a large file never travels in one message. A plain browser tab has no host, and
+ * callers fall back to the browser's file picker and downloads.
+ */
+import { t } from './i18n.js';
+const CHUNK = 512 * 1024;
+const webview = () => globalThis.chrome?.webview;
+export const hostAvailable = () => !!webview();
+
+let listening = false;
+let nextId = 1;
+const pending = new Map();
+const openHandlers = new Set();
+
+function listen() {
+  if (listening || !webview()) return;
+  listening = true;
+  webview().addEventListener('message', (event) => {
+    const message = event.data;
+    if (!message || typeof message !== 'object') return;
+    if (message.id != null) {
+      const waiting = pending.get(message.id);
+      if (!waiting) return;
+      pending.delete(message.id);
+      if (message.ok) waiting.resolve(message.result);
+      else waiting.reject(new Error(message.error || t('The desktop request failed.')));
+    } else if (message.type === 'open-path' && message.path) {
+      for (const handler of openHandlers) handler(message.path);
+    }
+  });
+}
+
+function request(type, payload = {}) {
+  if (!hostAvailable()) return Promise.reject(new Error(t('The desktop host is not available.')));
+  listen();
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    webview().postMessage({ id, type, ...payload });
+  });
+}
+
+function notify(type, payload = {}) {
+  if (!hostAvailable()) return;
+  listen();
+  webview().postMessage({ type, ...payload });
+}
+
+/** A path the host opened or launched the app with; the handler opens it. */
+export function onOpenPath(handler) {
+  listen();
+  openHandlers.add(handler);
+}
+
+/** Tell the host the app is up: it then sends a file it launched with, if any. */
+let readySent = false;
+export function hostReady() {
+  if (readySent) return;
+  readySent = true;
+  notify('ready');
+}
+
+/** Name the open document in the host window's title bar. */
+export function hostTitle(name, dirty) {
+  notify('title', { name, dirty });
+}
+
+/** Ask the host for files to open; resolves `[{ path, name, size }]`, empty when cancelled. */
+export async function hostOpenDialog({ multi = true } = {}) {
+  return (await request('open-dialog', { multi })) || [];
+}
+
+function base64ToBytes(text) {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/** Read a local file the host can see, a chunk at a time. */
+export async function hostReadFile(path, { maxBytes = Infinity, signal } = {}) {
+  signal?.throwIfAborted();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    signal?.throwIfAborted();
+    const text = await request('read-chunk', { path, offset: size, length: CHUNK });
+    if (!text) break;
+    const bytes = base64ToBytes(text);
+    if (!bytes.length) break;
+    size += bytes.length;
+    if (size > maxBytes)
+      throw new Error(t(`Choose a PDF smaller than ${maxBytes / (1024 * 1024)} MB.`));
+    parts.push(bytes);
+  }
+  signal?.throwIfAborted();
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/**
+ * Write `bytes` through the host: over `path` itself when one is given and `saveAs` is false,
+ * otherwise through the host's save dialog suggesting `name`. Resolves `{ path, name }`, or
+ * null when the dialog was cancelled.
+ */
+export async function hostSaveFile(
+  name,
+  bytes,
+  { path = null, saveAs = false } = {},
+) {
+  const started = await request('save-begin', {
+    name,
+    path: saveAs ? null : path,
+    ask: !!saveAs || !path,
+  });
+  if (!started) return null;
+  const { token } = started;
+  try {
+    for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+      const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + CHUNK));
+      await request('save-chunk', { token, data: bytesToBase64(chunk) });
+    }
+    return await request('save-end', { token });
+  } catch (error) {
+    request('save-abort', { token }).catch(() => {});
+    throw error;
+  }
+}
+
+/** Rename the open local file beside itself; resolves `{ path, name }`. */
+export function hostRenameFile(path, name) {
+  return request('rename-file', { path, name });
+}
+
+/** Open the third-party notices shipped with the PDF app in the desktop host's viewer. */
+export function hostOpenNotices() {
+  return request('open-notices');
+}

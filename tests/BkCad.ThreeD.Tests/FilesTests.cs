@@ -2,6 +2,7 @@
 // Part storage: listing, local deletion, damaged index rows, safe file names and
 // the recovery copies left by closing tabs.
 
+using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.ThreeD.Platform;
 
@@ -158,6 +159,81 @@ public class FilesTests : IDisposable
             Files.RecentParts().Select(r => (r.Name, r.Location.Id, r.Opened)).ToArray());
         Files.RememberRecent(PartLocation.Local("new"), "New");
         Assert.Equal(new[] { "New", "Also kept" }, Files.RecentParts().Select(p => p.Name).ToArray());
+    }
+
+    // ---- part files the user chose on this computer ----
+
+    [Fact]
+    public async Task SavesAndLoadsAPartFileAtTheChosenPath()
+    {
+        var ls = UseStorage();
+        var dir = Path.Combine(Path.GetTempPath(), "bk3d-files-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "Bracket.bk3d");
+            const string text = """{"format":"3d","version":1,"name":"Bracket"}""";
+            var saved = await Files.SavePart(PartLocation.File(path), "Bracket", text);
+            Assert.Equal(path, saved.Location.Path);
+            var bytes = File.ReadAllBytes(path);
+            Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
+            Assert.Equal(text, Encoding.UTF8.GetString(bytes));
+            Assert.Equal(text, (await Files.LoadPart(PartLocation.File(path))).Text);
+            var recent = Assert.Single(Files.RecentParts());
+            Assert.True(recent.Location.IsFile);
+            Assert.Equal(path, recent.Location.Path);
+            Assert.Equal("Bracket", recent.Name);
+            Assert.Equal(dir, Files.LocationLabel(recent.Location));
+            Assert.True(Files.SameLocation(PartLocation.File(path), PartLocation.File(path.ToUpperInvariant())));
+            Assert.False(Files.SameLocation(PartLocation.File(path), PartLocation.Local("part-1")));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task ListsAndDeletesPartsAtChosenPaths()
+    {
+        var ls = UseStorage();
+        var dir = Path.Combine(Path.GetTempPath(), "bk3d-files-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "Plate.bk3d");
+            await Files.SavePart(PartLocation.File(path), "Plate", "{}");
+            var entry = Assert.Single(await Files.ListParts());
+            Assert.Equal("Plate", entry.Name);
+            Assert.True(entry.Location.IsFile);
+            Assert.Equal(path, entry.Location.Path);
+            Assert.True(entry.Modified > 0);
+            Assert.Equal(2d, entry.Size);
+            Assert.Equal("Plate", Assert.Single(Files.RecentParts()).Name);
+            await Files.DeletePart(PartLocation.File(path));
+            Assert.False(File.Exists(path));
+            Assert.Empty(await Files.ListParts());
+            Assert.Empty(Files.RecentParts());
+            Files.RememberRecent(PartLocation.File(Path.Combine(dir, "gone.bk3d")), "Gone");
+            Assert.Empty(await Files.ListParts());
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void KeepsRecentFilesAtChosenPathsAndDropsEmptyOnes()
+    {
+        var ls = UseStorage();
+        ls.SetItem("parametric:recent",
+            """[{"name":"Empty","location":{"type":"file","path":""},"opened":1},{"name":"On disk","location":{"type":"file","path":"C:\\Work\\Gear.bk3d"},"opened":2}]""");
+        var recent = Assert.Single(Files.RecentParts());
+        Assert.Equal("On disk", recent.Name);
+        Assert.True(recent.Location.IsFile);
+        Assert.Equal(@"C:\Work\Gear.bk3d", recent.Location.Path);
+        Assert.Equal(@"C:\Work", Files.LocationLabel(recent.Location));
     }
 
     // ---- part file names ----

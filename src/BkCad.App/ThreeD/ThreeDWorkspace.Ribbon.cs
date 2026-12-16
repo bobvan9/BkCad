@@ -42,8 +42,7 @@ internal sealed partial class ThreeDWorkspace
             Id = "evaluate", Label = "Evaluate",
             Groups = new[]
             {
-                new[] { Big("measure"), Big("massProperties"), Big("sectionView") },
-                new[] { Big("material") },
+                new[] { Big("measure"), Big("centerOrigin"), Big("alignToXy"), Big("rotateZ"), Big("material"), Big("quickMeasure"), Big("massProperties"), Big("appearance"), Big("sectionView") },
             },
         },
         new()
@@ -51,9 +50,19 @@ internal sealed partial class ThreeDWorkspace
             Id = "view", Label = "View",
             Groups = new[]
             {
-                new[] { Big("zoomFit"), Big("normalTo") },
+                new[] { Big("zoomFit"), Big("normalTo"), Big("centerOrigin"), Big("alignToXy"), Big("rotateZ"), Big("quickMeasure") },
                 new[] { Stack("viewFront", "viewTop", "viewRight"), Stack("viewBack", "viewBottom", "viewLeft"), Big("viewIsometric") },
                 new[] { Stack("style:shadedEdges", "style:shaded", "style:wireframe"), Stack("style:hiddenRemoved", "style:hiddenVisible", "perspective") },
+            },
+        },
+        new()
+        {
+            Id = "assembly", Label = "Assembly",
+            Groups = new[]
+            {
+                new[] { Big("assemblyOpenPart"), Big("assemblyToggleVisible"), Big("assemblyShowAll") },
+                new[] { Big("assemblyExpandAll"), Big("assemblyCollapseAll") },
+                new[] { Big("assemblyBack") },
             },
         },
     };

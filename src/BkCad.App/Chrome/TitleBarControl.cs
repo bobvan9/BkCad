@@ -1,9 +1,8 @@
 // Title bar: the application menu, quick access tools, the centered drawing
-// name with its Edited pill, search, theme, help and the 2D | 3D switch.
+// name with its Edited pill, search, theme, help and the PDF | 2D | 3D switch.
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
 // (AGPL-3.0-only).
 
-using System.Diagnostics;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 
@@ -20,6 +19,8 @@ internal interface ITitleHost
     bool ThreeDMode { get; }
     void SetThreeDMode(bool threeD);
     ThreeDWorkspace ThreeD { get; }
+    bool PdfMode { get; }
+    void SetPdfMode(bool pdf);
 }
 
 internal sealed partial class TitleBarControl : Control
@@ -70,6 +71,11 @@ internal sealed partial class TitleBarControl : Control
         var s = ChromeStyle.BeginScale(e.Graphics, this);
         var theme = ThemeManager.Active;
         var w = Width / s;
+        if (_host.PdfMode)
+        {
+            PaintPdf(e.Graphics, w);
+            return;
+        }
         if (_host.ThreeDMode && _host.ThreeD.Ready)
         {
             PaintThreeD(e.Graphics, w);
@@ -82,8 +88,11 @@ internal sealed partial class TitleBarControl : Control
         // Application menu button.
         var app = new RectangleF(4, 4, 44, 32);
         if (_hot == "app") ChromeStyle.Fill(e.Graphics, app, 6, theme.BgHover);
-        ChromeStyle.Fill(e.Graphics, new RectangleF(8, 7, 26, 26), 4, theme.AccentStrong);
-        ChromeStyle.Icon(e.Graphics, "logo", new RectangleF(12, 11, 18, 18), Color.White);
+        if (!AppIcon.Draw(e.Graphics, new RectangleF(8, 7, 26, 26)))
+        {
+            ChromeStyle.Fill(e.Graphics, new RectangleF(8, 7, 26, 26), 4, theme.AccentStrong);
+            ChromeStyle.Icon(e.Graphics, "logo", new RectangleF(12, 11, 18, 18), Color.White);
+        }
         ChromeStyle.Icon(e.Graphics, "chevron-down", new RectangleF(35, 14, 12, 12), theme.FgMuted);
         _regions.Add(new Region { Rect = app, Tag = "app", Tip = new TipSpec("Application menu"), Click = ShowAppMenu });
 
@@ -95,6 +104,7 @@ internal sealed partial class TitleBarControl : Control
             var x = 54f;
             x = Qat(e.Graphics, theme, x, "NEW", "file-plus", "New drawing", "Ctrl+N");
             x = Qat(e.Graphics, theme, x, "OPEN", "folder-open", "Open", "Ctrl+O");
+            x = Qat(e.Graphics, theme, x, "CLOSE", "x", "Close drawing", "");
             x = Qat(e.Graphics, theme, x, "SAVE", "save", "Save", "Ctrl+S");
             x = QatSep(e.Graphics, theme, x);
             x = Qat(e.Graphics, theme, x, "UNDO", "undo", "Undo", "Ctrl+Z");
@@ -171,10 +181,64 @@ internal sealed partial class TitleBarControl : Control
         }
     }
 
+    private void PaintPdf(Graphics g, float w)
+    {
+        var theme = ThemeManager.Active;
+        using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, H);
+        using (var pen = new Pen(theme.Border)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
+        _regions.Clear();
+
+        // Left brand: the PDF workspace badge and name.
+        var brand = new RectangleF(12, 8, 34, 24);
+        ChromeStyle.Fill(g, brand, 5, theme.AccentStrong);
+        ChromeStyle.Text(g, "PDF", ChromeStyle.Ui(10, bold: true), Color.White, brand, StringAlignment.Center);
+        var brandText = new RectangleF(brand.Right + 8, 0, 90, H);
+        ChromeStyle.Text(g, Loc.T("PDF Editor"), ChromeStyle.Ui(13, bold: true), theme.Fg, brandText);
+
+        // Right side: theme, then the PDF | 2D | 3D switch at the far right.
+        var right = w - 6;
+        var switchW = ModeSwitchWidth(g);
+        ModeSwitch(g, theme, right - switchW);
+        right -= switchW + 6;
+        var themeIcon = _host.ThemePreference switch
+        {
+            ThemeMode.Light => "sun",
+            ThemeMode.Dark => "moon",
+            _ => "monitor",
+        };
+        var themeRect = new RectangleF(right - 30, 5, 30, 30);
+        if (_hot == "theme") ChromeStyle.Fill(g, themeRect, 4, theme.BgHover);
+        ChromeStyle.Icon(g, themeIcon, new RectangleF(themeRect.X + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = themeRect, Tag = "theme",
+            Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
+            Click = ShowThemeMenu,
+        });
+
+        // Centered document name with its Edited pill.
+        var nameFont = ChromeStyle.Ui(12, bold: true);
+        var nameW = ChromeStyle.Measure(g, _title, nameFont).Width;
+        var pillW = _edited ? 11 + ChromeStyle.Measure(g, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
+        var total = nameW + pillW;
+        var minX = brandText.Right + 8;
+        var maxRight = themeRect.X - 8;
+        var cx = Math.Max(minX, (w - total) / 2);
+        if (cx + total > maxRight) cx = Math.Max(minX, maxRight - total);
+        ChromeStyle.Text(g, _title, nameFont, theme.Fg, new RectangleF(cx, 0, nameW + 1, H));
+        if (_edited)
+        {
+            var pr = new RectangleF(cx + nameW + 8, (H - 19) / 2, pillW - 8, 19);
+            ChromeStyle.Stroke(g, pr, 9.5f, theme.Border);
+            ChromeStyle.Text(g, "Edited", ChromeStyle.Ui(11), theme.FgMuted, pr, StringAlignment.Center);
+        }
+    }
+
     private static float ModeSwitchWidth(Graphics g)
     {
         var font = ChromeStyle.Ui(11, bold: true);
-        return ChromeStyle.Measure(g, "2D", font).Width + ChromeStyle.Measure(g, "3D", font).Width + 40;
+        return ChromeStyle.Measure(g, "PDF", font).Width + ChromeStyle.Measure(g, "2D", font).Width +
+               ChromeStyle.Measure(g, "3D", font).Width + 58;
     }
 
     private static float ModeSwitchWidth()
@@ -187,9 +251,10 @@ internal sealed partial class TitleBarControl : Control
     private float ModeSwitch(Graphics g, UiTheme theme, float x)
     {
         var font = ChromeStyle.Ui(11, bold: true);
+        var pdfW = ChromeStyle.Measure(g, "PDF", font).Width + 18;
         var twoDW = ChromeStyle.Measure(g, "2D", font).Width + 18;
         var threeDW = ChromeStyle.Measure(g, "3D", font).Width + 18;
-        var box = new RectangleF(x, 6, twoDW + threeDW + 4, 28);
+        var box = new RectangleF(x, 6, pdfW + twoDW + threeDW + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
         void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
@@ -201,9 +266,12 @@ internal sealed partial class TitleBarControl : Control
             _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
         }
 
-        Seg("2D", x + 2, twoDW, !_host.ThreeDMode, "mode:2d", "Switch to 2D",
-            () => _host.SetThreeDMode(false));
-        Seg("3D", x + 2 + twoDW, threeDW, _host.ThreeDMode, "mode:3d", "Switch to 3D",
+        var pdfMode = _host.PdfMode;
+        var threeD = _host.ThreeDMode;
+        Seg("PDF", x + 2, pdfW, pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true));
+        Seg("2D", x + 2 + pdfW, twoDW, !pdfMode && !threeD, "mode:2d", "Switch to 2D",
+            () => { if (pdfMode) _host.SetPdfMode(false); else _host.SetThreeDMode(false); });
+        Seg("3D", x + 2 + pdfW + twoDW, threeDW, threeD, "mode:3d", "Switch to 3D",
             () => _host.SetThreeDMode(true));
         return box.Right;
     }
@@ -249,10 +317,12 @@ internal sealed partial class TitleBarControl : Control
             new() { Separator = true },
             new() { Label = "Keyboard shortcuts", Icon = MenuIcon.FromName("keyboard"), Action = () => _host.RunAppCommand("SHORTCUTS") },
             new() { Label = "Help", Icon = MenuIcon.FromName("help"), Shortcut = "F1", Action = () => _host.RunAppCommand("HELP") },
+            new() { Label = "Check for updates...", Icon = MenuIcon.FromName("refresh"), Action = () => _host.RunAppCommand("CHECK_UPDATES") },
+            new() { Label = "About BkCad", Icon = MenuIcon.FromName("info"), Action = () => _host.RunAppCommand("ABOUT") },
             new()
             {
                 Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"),
-                Action = () => Process.Start(new ProcessStartInfo("https://github.com/bobvan9/BkCad") { UseShellExecute = true }),
+                Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl),
             },
             new() { Separator = true },
             new() { Label = "Close drawing", Icon = MenuIcon.FromName("x"), Action = () => _host.RunAppCommand("CLOSE") },
@@ -278,7 +348,7 @@ internal sealed partial class TitleBarControl : Control
         var x = reg != null ? (int)(reg.Rect.Right * s) : Width - 40;
         var p = PointToScreen(new Point(x, (int)(36 * s)));
         MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0), alignRight: true,
-            theme: _host.ThreeDMode && _host.ThreeD.Ready ? ThreeDTheme.Ui() : null);
+            theme: _host.ThreeDMode && !_host.PdfMode && _host.ThreeD.Ready ? ThreeDTheme.Ui() : null);
     }
 
     // Input -----------------------------------------------------------------

@@ -258,6 +258,233 @@ internal sealed class MeasurePanel : PropertyPanel
     public override void Dispose() => ShowLeader(null, null);
 }
 
+internal sealed class QuickMeasurePanel : PropertyPanel
+{
+    private const string NoneText = "Not applicable: the part has no closed solid";
+    private const string WeightHint = "Select a material to calculate the weight.";
+
+    private readonly ThreeDWorkspace app;
+    private PmTableNode? _out;
+
+    public QuickMeasurePanel(ThreeDWorkspace app)
+    {
+        this.app = app;
+        Icon = "quickMeasure";
+        Confirm = false;
+    }
+
+    public override string Title => "Quick Measure";
+
+    public override List<PmNode> Render()
+    {
+        _out = new PmTableNode();
+        MeasureNow();
+        return new List<PmNode> { new PmBodySectionNode(_out) };
+    }
+
+    public override void OnBuild(BuildResult res) => MeasureNow();
+
+    private void MeasureNow()
+    {
+        var doc = app.Store.Doc;
+        var u = Units.UNIT_SYSTEMS[doc.Units];
+        var dec = Math.Max(2, doc.Decimals);
+        string Fmt(double v) => ThreeDWorkspace.FormatGroup(new[] { v }, dec)[0];
+        var rows = new List<(string Key, string Value)>();
+        var b = app.BBox;
+        if (b == null)
+        {
+            ShowBox(null);
+            rows.Add(("There is no solid body yet.", ""));
+            _out?.SetRows(rows);
+            return;
+        }
+        ShowBox(b);
+        rows.Add(("Length (X)", Fmt((b.Max.X - b.Min.X) / u.Scale) + " " + u.Length));
+        rows.Add(("Width (Y)", Fmt((b.Max.Y - b.Min.Y) / u.Scale) + " " + u.Length));
+        rows.Add(("Height (Z)", Fmt((b.Max.Z - b.Min.Z) / u.Scale) + " " + u.Length));
+
+        MassProperties? mp = null;
+        string? error = null;
+        try { mp = app.GetMassProperties(); }
+        catch (Exception ex) { error = ThreeDText.Error(ex.Message); }
+        var solid = mp?.Solid == true;
+        var none = NoneText;
+        if (error != null) rows.Add(("Volume", error));
+        else rows.Add(("Volume", solid ? Fmt(mp!.Volume / 1000) + " cm³" : none));
+
+        var mat = doc.Material;
+        rows.Add(("Material", mat != null
+            ? ThreeDText.MaterialName(mat.Name) + " (" + Js.Num(mat.Density) + " kg/m³)"
+            : "Not specified"));
+        if (mat == null) rows.Add(("Weight", WeightHint));
+        else if (error != null) rows.Add(("Weight", error));
+        else if (!solid) rows.Add(("Weight", none));
+        else
+        {
+            var grams = mp!.Volume / 1000 * mat.Density / 1000;
+            rows.Add(("Weight", grams >= 1000 ? Fmt(grams / 1000) + " kg" : Fmt(grams) + " g"));
+        }
+        _out?.SetRows(rows);
+    }
+
+    private void ShowBox(BBox? b)
+    {
+        var r = app.Renderer;
+        if (b == null)
+        {
+            r.SetLines("quickMeasure", null);
+            return;
+        }
+        var x0 = (float)b.Min.X;
+        var y0 = (float)b.Min.Y;
+        var z0 = (float)b.Min.Z;
+        var x1 = (float)b.Max.X;
+        var y1 = (float)b.Max.Y;
+        var z1 = (float)b.Max.Z;
+        var pos = new float[12 * 6];
+        var i = 0;
+        void Seg(float ax, float ay, float az, float bx, float by, float bz)
+        {
+            pos[i++] = ax; pos[i++] = ay; pos[i++] = az;
+            pos[i++] = bx; pos[i++] = by; pos[i++] = bz;
+        }
+        Seg(x0, y0, z0, x1, y0, z0);
+        Seg(x0, y1, z0, x1, y1, z0);
+        Seg(x0, y0, z1, x1, y0, z1);
+        Seg(x0, y1, z1, x1, y1, z1);
+        Seg(x0, y0, z0, x0, y1, z0);
+        Seg(x1, y0, z0, x1, y1, z0);
+        Seg(x0, y0, z1, x0, y1, z1);
+        Seg(x1, y0, z1, x1, y1, z1);
+        Seg(x0, y0, z0, x0, y0, z1);
+        Seg(x1, y0, z0, x1, y0, z1);
+        Seg(x0, y1, z0, x0, y1, z1);
+        Seg(x1, y1, z0, x1, y1, z1);
+        var colors = new byte[12 * 4];
+        for (var c = 0; c < 12; c++)
+        {
+            colors[c * 4] = 240;
+            colors[c * 4 + 1] = 130;
+            colors[c * 4 + 2] = 30;
+            colors[c * 4 + 3] = 255;
+        }
+        r.SetLines("quickMeasure", new LineBatch
+        {
+            Positions = pos,
+            Colors = colors,
+            Width = 2,
+            Depth = "always",
+            Order = 18,
+        });
+    }
+
+    public override bool Ok() => true;
+
+    public override void Dispose() => ShowBox(null);
+}
+
+internal sealed class AlignPanel : PropertyPanel
+{
+    private readonly ThreeDWorkspace app;
+
+    public AlignPanel(ThreeDWorkspace app)
+    {
+        this.app = app;
+        Icon = "alignToXy";
+        Confirm = false;
+    }
+
+    public override string Title => "Align to XY Plane";
+
+    public override List<PmNode> Render()
+    {
+        var box = new SelectionBox(this, "Face", new PickFilter { PlanarOnly = true }, Convert, OnSelected,
+            single: true, placeholder: "Select a planar face to align to the XY plane", icon: "alignToXy");
+        return new List<PmNode>
+        {
+            PanelKit.Sec("Selections", new PmNode?[] { box.Node }),
+            new PmParaNode("Pick a planar face. The part rotates so the face is parallel to the XY plane."),
+        };
+    }
+
+    private SelBoxItem? Convert(SelItem it)
+    {
+        if (it.Kind != SelKinds.Face || it.Index < 0 || it.Index >= app.Faces.Count) return null;
+        var face = app.Faces[it.Index];
+        if (face.Normal == null) return null;
+        return new SelBoxItem
+        {
+            Item = it,
+            Data = it,
+            Label = Loc.F("Face <{0}> ({1})", it.Index + 1, Loc.T("plane")),
+        };
+    }
+
+    private void OnSelected(List<SelBoxItem> items)
+    {
+        if (items.Count == 0 || items[^1].Data is not SelItem item) return;
+        if (item.Kind != SelKinds.Face || item.Index < 0 || item.Index >= app.Faces.Count) return;
+        var face = app.Faces[item.Index];
+        if (face.Normal is not Vec3 normal || app.BBox is not BBox b) return;
+        var pivot = new Vec3((b.Min.X + b.Max.X) / 2, (b.Min.Y + b.Max.Y) / 2, (b.Min.Z + b.Max.Z) / 2);
+        var rotation = PartTransform.AlignNormalToXy(normal);
+        var already = PartTransform.IsIdentity(rotation);
+        app.ClosePanel(false);
+        if (already)
+        {
+            app.SetStatus(Loc.T("The selected face is already parallel to the XY plane."), true);
+            return;
+        }
+        app.Store.Change(Loc.T("Align to XY Plane"), doc => PartTransform.RotatePart(doc, rotation, pivot));
+        app.SetStatus(Loc.T("Aligned the selected face to the XY plane."), true);
+    }
+
+    public override bool Ok() => true;
+}
+
+internal sealed class RotateZPanel : PropertyPanel
+{
+    private readonly ThreeDWorkspace app;
+    private double _angle = 90;
+
+    public RotateZPanel(ThreeDWorkspace app)
+    {
+        this.app = app;
+        Icon = "rotate";
+    }
+
+    public override string Title => "Rotate About Z Axis";
+
+    public override List<PmNode> Render()
+    {
+        var ctx = app.UnitCtx();
+        return new List<PmNode>
+        {
+            PanelKit.Sec("Rotation", new PmNode?[]
+            {
+                new PmNumberNode("Angle", null, _angle, "angle", ctx, null, null, v => { _angle = v; }),
+                new PmParaNode("Enter the angle in degrees. The part rotates about the Z axis through its center; positive angles are counterclockwise when viewed from +Z."),
+            }),
+        };
+    }
+
+    public override bool Ok()
+    {
+        var rotation = PartTransform.RotationAboutZ(_angle);
+        if (PartTransform.IsIdentity(rotation))
+        {
+            SetMessage("warn", Loc.T("The angle leaves the part unchanged."));
+            return false;
+        }
+        if (app.BBox is not { } b) return true;
+        var pivot = new Vec3((b.Min.X + b.Max.X) / 2, (b.Min.Y + b.Max.Y) / 2, (b.Min.Z + b.Max.Z) / 2);
+        app.Store.Change(Loc.T("Rotate About Z Axis"), doc => PartTransform.RotatePart(doc, rotation, pivot));
+        app.ShowInfoToast(Loc.T("Rotated the part about the Z axis."));
+        return true;
+    }
+}
+
 internal sealed class SectionPanel : PropertyPanel
 {
     private sealed record CustomPlane(Vec3 Normal, double Offset, string Label);
