@@ -1,0 +1,226 @@
+// The GPU end of the render seam: which frames the D3D11 mesh pass draws, and how the renderer
+// decides whether to use it.
+//
+// The decision is empirical, because "has a GPU" does not predict which backend is faster here. The
+// first few eligible idle frames are drawn by the software rasteriser and timed, then a few more by
+// the GPU and timed, and the winner is latched for the renderer's lifetime; the GPU has to be
+// clearly faster to take over. Both backends agree per pixel (GpuShadingTests), so the choice is
+// about speed alone, and a machine that cannot start D3D11 simply never leaves the rasteriser.
+//
+// What the GPU takes over is the model's face batches. Everything else stays on the CPU rasteriser
+// and depth-tests against the depth this pass reads back: the edge overlay, section caps, lines,
+// points, the translucent preview, the pick pass. That is why the eligible set is narrow: a section
+// plane needs the cap pass, the line styles need the flat fill, and a feature preview needs the
+// model drawn as tint only, none of which the mesh pass implements yet. The overlay then runs on one
+// thread, since the band pool would be rasterising faces the frame already has.
+
+using System.Numerics;
+using BkCad.ThreeD.Kernel;
+
+namespace BkCad.ThreeD.Render;
+
+public enum BackendMode
+{
+    /// <summary>Time both backends on the first eligible idle frames and keep the faster one.</summary>
+    Auto,
+    /// <summary>The software rasteriser, always.</summary>
+    Cpu,
+    /// <summary>D3D11 for the face batches, without timing either side.</summary>
+    Gpu,
+}
+
+public sealed partial class Renderer
+{
+    /// <summary>Below this raster area a frame is cheap enough that a device and a readback are the
+    /// slower option; it also keeps thumbnails and the small render tests off the GPU.</summary>
+    private const int GpuMinPixels = 250_000;
+    /// <summary>The triangle count under which rasterising the faces is not worth the handoff.</summary>
+    private const int GpuMinTris = 8_000;
+    private const int TrialFrames = 3;
+    /// <summary>How much faster the GPU must measure, so noise cannot flip the latch.</summary>
+    private const double GpuWinMargin = 0.9;
+
+    private static readonly string GpuEnv = Environment.GetEnvironmentVariable("BKCAD_GPU") ?? "";
+
+    /// <summary>Which backend may draw the faces. `BKCAD_GPU` = 0 forces the rasteriser, 1 the GPU,
+    /// and `warp` the GPU on the operating system's software rasteriser, which is how an A/B is run
+    /// on a machine whose adapter is unavailable.</summary>
+    public BackendMode Backend { get; set; } = GpuEnv switch
+    {
+        "0" => BackendMode.Cpu,
+        "1" or "warp" => BackendMode.Gpu,
+        _ => BackendMode.Auto,
+    };
+
+    /// <summary>Which backend drew the faces of the last frame, for a host's status readout.</summary>
+    public string ActiveBackend => _facesOnGpu ? "gpu" : "cpu";
+
+    /// <summary>Set by the tests, which need a deterministic rasteriser rather than the fastest one.</summary>
+    internal GpuTier? GpuTierOverride;
+
+    /// <summary>The trial's verdict: null while it is still sampling.</summary>
+    internal bool? GpuFaster => _gpuFaster;
+
+    private GpuDevice? _gpu;
+    private GpuMeshPass? _gpuPass;
+    private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
+    private bool _facesOnGpu;
+    private bool? _gpuFaster;
+    private int _gpuThread = -1;
+    private int _trialStage;
+    private int _trialFrames;
+    private double _cpuTrialMs, _gpuTrialMs;
+    private MeshData? _faceCountMesh;
+    private int _faceCount;
+
+    /// <summary>Draws this frame's faces into the CPU's pixel and depth arrays and reports whether it did.</summary>
+    private bool TryGpuFaces()
+    {
+        _facesOnGpu = false;
+        if (!WantsGpu()) return false;
+        var mesh = _modelMesh!;
+        if (!EnsureGpu()) return false;
+
+        // Renderer.Pack stores the background as Encode(ToLinear(theme)), and an UNORM target keeps
+        // whatever it is handed, so the clear gets that same final byte rather than the theme's.
+        var bg = Srgb.ToLinear(Theme.Background);
+        _gpu!.Resize(_width, _height);
+        _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
+        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(Camera, null));
+        _gpu.Readback(_pixels);
+        _gpu.ReadbackDepth(_depth);
+        _facesOnGpu = true;
+        return true;
+    }
+
+    private bool WantsGpu()
+    {
+        if (Backend == BackendMode.Cpu) return false;
+        if (Backend == BackendMode.Gpu) return GpuEligible();
+        if (_gpuFaster is not null) return _gpuFaster.Value && GpuEligible();
+        // Undecided: an interactive frame is downscaled, so it cannot say anything about idle ones.
+        return !_interactive && _trialStage == 1 && GpuEligible();
+    }
+
+    private bool GpuEligible()
+    {
+        if (Lost || _isWorker || _bandActive) return false;
+        if (HasPreviewBody || Section != null) return false;
+        if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
+        var m = _modelMesh;
+        if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return false;
+        // The cost floor is a heuristic about whether the handoff is worth it, so it does not apply
+        // when the host has asked for the GPU outright.
+        if (Backend == BackendMode.Auto &&
+            (m.Indices.Length / 3 < GpuMinTris || (long)_width * _height < GpuMinPixels)) return false;
+        // An immediate context belongs to the thread that renders with it.
+        var thread = Environment.CurrentManagedThreadId;
+        if (_gpuThread < 0) _gpuThread = thread;
+        return _gpuThread == thread;
+    }
+
+    private bool EnsureGpu()
+    {
+        if (_gpu is not null) return _gpuPass is not null;
+        try
+        {
+            var want = GpuTierOverride ?? (GpuEnv == "warp" ? GpuTier.Warp : GpuTier.Hardware);
+            var gpu = GpuDevice.TryCreate(_width, _height, want);
+            if (gpu is null)
+            {
+                _gpuFaster ??= false;
+                return false;
+            }
+            _gpu = gpu;
+            _gpuPass = new GpuMeshPass(gpu);
+            return true;
+        }
+        catch
+        {
+            // A driver that throws here throws every frame; the rasteriser finishes this one.
+            ReleaseGpu();
+            _gpuFaster ??= false;
+            return false;
+        }
+    }
+
+    /// <summary>The face records DrawMesh resolves per triangle: base colour, then the selection or
+    /// hover tint, with a cleared base alpha standing for the face it skips entirely.</summary>
+    private GpuFace[] BuildGpuFaces(MeshData mesh)
+    {
+        var count = FaceCount(mesh);
+        if (_gpuFaces.Length < count) _gpuFaces = new GpuFace[Math.Max(count, 16)];
+        var model = Srgb.ToLinear(ModelColor ?? Theme.Model);
+        var sel = Srgb.ToLinear(Theme.Selection);
+        var hover = Srgb.ToLinear(Theme.Hover);
+        for (var f = 0; f < count; f++)
+        {
+            var r = model[0]; var g = model[1]; var b = model[2];
+            var key = f * 4;
+            if (key + 3 < _faceColorData.Length && _faceColorData[key + 3] > 0)
+            {
+                r = Srgb.ToLinear(_faceColorData[key]);
+                g = Srgb.ToLinear(_faceColorData[key + 1]);
+                b = Srgb.ToLinear(_faceColorData[key + 2]);
+            }
+            var st = f < _faceStateData.Length ? _faceStateData[f] : (byte)0;
+            _gpuFaces[f] = new GpuFace
+            {
+                Base = new Vector4((float)r, (float)g, (float)b, (st & STATE_HIDDEN) != 0 ? 0f : 1f),
+                Tint = (st & STATE_SELECTED) != 0
+                    ? new Vector4((float)sel[0], (float)sel[1], (float)sel[2], 0.62f)
+                    : (st & STATE_HOVER) != 0
+                        ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
+                        : Vector4.Zero,
+            };
+        }
+        return _gpuFaces;
+    }
+
+    private int FaceCount(MeshData mesh)
+    {
+        if (ReferenceEquals(_faceCountMesh, mesh)) return _faceCount;
+        var c = 1;
+        foreach (var vf in mesh.VertexFace) if (vf + 1 > c) c = (int)(vf + 1);
+        _faceCountMesh = mesh;
+        _faceCount = c;
+        return c;
+    }
+
+    // ---- the trial ----
+
+    /// <summary>Feeds one finished frame's duration to the backend comparison, if it belongs to it.</summary>
+    private void TrialFrame(double ms)
+    {
+        if (Backend != BackendMode.Auto || _gpuFaster is not null || _interactive) return;
+        if (_trialStage == 0)
+        {
+            // The first frame of each stage pays for JIT and for the lazy device work, which would
+            // otherwise bias the verdict toward whichever side happened to run second.
+            if (++_trialFrames == 1) return;
+            _cpuTrialMs += ms;
+            if (_trialFrames > TrialFrames)
+            {
+                _trialStage = 1;
+                _trialFrames = 0;
+                // Outside the timed span, so neither side pays for the device or the shader compile.
+                EnsureGpu();
+            }
+        }
+        else
+        {
+            if (++_trialFrames == 1) return;
+            _gpuTrialMs += ms;
+            if (_trialFrames > TrialFrames)
+                _gpuFaster = _gpuTrialMs <= _cpuTrialMs * GpuWinMargin;
+        }
+    }
+
+    private void ReleaseGpu()
+    {
+        _gpuPass?.Dispose();
+        _gpu?.Dispose();
+        _gpuPass = null;
+        _gpu = null;
+    }
+}

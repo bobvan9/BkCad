@@ -131,6 +131,10 @@ public sealed partial class Renderer
     /// <summary>The BGRA frame buffer (0xAARRGGBB per pixel, Width × Height).</summary>
     public ReadOnlySpan<uint> Pixels => _outPixels;
 
+    /// <summary>The rasteriser's normalised 0..1 depth at the raster resolution, which is what the
+    /// GPU pass has to reproduce before the CPU overlay is drawn on top of it.</summary>
+    internal float[] DepthBuffer => _depth;
+
     public int ModelFaceCount
     {
         get
@@ -459,8 +463,12 @@ public sealed partial class Renderer
             RequestRender();
             return;
         }
+        // The backend trial times whole frames, so both sides pay for the overlay equally.
+        var timed = Backend == BackendMode.Auto && _gpuFaster is null && GpuEligible();
+        var started = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
         try
         {
+            TryGpuFaces();
             if (!TryDrawParallel()) DrawSoftware();
             Downsample();
             Fxaa();
@@ -468,6 +476,9 @@ public sealed partial class Renderer
         finally
         {
             Volatile.Write(ref _drawing, 0);
+            if (timed)
+                TrialFrame((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+                    / System.Diagnostics.Stopwatch.Frequency);
         }
     }
 
@@ -498,8 +509,12 @@ public sealed partial class Renderer
             clearFrom = _bandY0 * _width;
             clearLen = Math.Max(0, _bandY1 - _bandY0) * _width;
         }
-        Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1), clearFrom, clearLen);
-        Array.Fill(_depth, 1f, clearFrom, clearLen);
+        // The GPU pass already filled the colour and depth arrays, including the background.
+        if (!_facesOnGpu)
+        {
+            Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1), clearFrom, clearLen);
+            Array.Fill(_depth, 1f, clearFrom, clearLen);
+        }
         Array.Fill(_stencil, (byte)0, clearFrom, clearLen);
         ResetGlState();
 
@@ -514,7 +529,7 @@ public sealed partial class Renderer
         if (body != null)
         {
             var flat = style == DisplayStyles.HiddenRemoved || style == DisplayStyles.HiddenVisible;
-            if (style != DisplayStyles.Wireframe)
+            if (style != DisplayStyles.Wireframe && !_facesOnGpu)
             {
                 EnablePolyOffset(1, 2e-5);
                 DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
@@ -522,7 +537,7 @@ public sealed partial class Renderer
                 // Line styles fill the cut face like the faces, in the background colour.
                 if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
             }
-            else if (showBody && FaceStateAny())
+            else if (style == DisplayStyles.Wireframe && showBody && FaceStateAny())
             {
                 // Wireframe draws no faces: tint just the selected and hovered ones.
                 _depthTest = false;
@@ -1927,6 +1942,8 @@ public sealed partial class Renderer
 
     public void Dispose()
     {
+        ReleaseGpu();
+        _faceCountMesh = null;
         _pool?.Dispose();
         _pool = null;
         _lines.Clear();

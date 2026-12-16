@@ -1,0 +1,219 @@
+// The hardware end of the render seam: a D3D11 device, an offscreen target and a BGRA
+// readback into the buffer the host already paints. Vortice types stop at this file, so the
+// renderer contract stays "fill a Span<uint> with 0xAABBGGRR" for both backends.
+//
+// An immediate context belongs to one thread, so an instance is owned by whoever renders;
+// the CPU rasteriser remains the default path and this class only serves an opted-in backend.
+
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+
+namespace BkCad.ThreeD.Render;
+
+internal enum GpuTier
+{
+    /// <summary>The operating system's software rasteriser: no adapter required, used over RDP.</summary>
+    Warp = 0,
+    Hardware = 1,
+}
+
+internal sealed unsafe class GpuDevice : IDisposable
+{
+    private readonly ID3D11Device device;
+    private readonly ID3D11DeviceContext ctx;
+    private ID3D11Texture2D? target;
+    private ID3D11Texture2D? staging;
+    private ID3D11Texture2D? depthTex;
+    private ID3D11Texture2D? stagingDepth;
+    private ID3D11RenderTargetView? view;
+    private ID3D11DepthStencilView? dsv;
+
+    private GpuDevice(ID3D11Device device, ID3D11DeviceContext ctx, GpuTier tier)
+    {
+        this.device = device;
+        this.ctx = ctx;
+        Tier = tier;
+    }
+
+    public GpuTier Tier { get; }
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+
+    internal ID3D11Device Device => device;
+    internal ID3D11DeviceContext Context => ctx;
+    internal ID3D11RenderTargetView RenderTarget => view ?? throw new InvalidOperationException("The target was released.");
+    internal ID3D11DepthStencilView Depth => dsv ?? throw new InvalidOperationException("The target was released.");
+
+    /// <summary>Hardware adapter first, then WARP; null when D3D11 cannot be started at all.
+    /// Pass a tier to pin one, which is how the tests get a deterministic software rasteriser.</summary>
+    public static GpuDevice? TryCreate(int width, int height, GpuTier? want = null)
+    {
+        var ladder = want switch
+        {
+            GpuTier.Hardware => new[] { (DriverType.Hardware, GpuTier.Hardware) },
+            GpuTier.Warp => new[] { (DriverType.Warp, GpuTier.Warp) },
+            _ => new[] { (DriverType.Hardware, GpuTier.Hardware), (DriverType.Warp, GpuTier.Warp) },
+        };
+        foreach (var (driver, tier) in ladder)
+        {
+            var hr = D3D11.D3D11CreateDevice(IntPtr.Zero, driver, DeviceCreationFlags.BgraSupport, null!,
+                out ID3D11Device? device, out _, out ID3D11DeviceContext? ctx);
+            if (!hr.Success || device is null || ctx is null) continue;
+            var gpu = new GpuDevice(device, ctx, tier);
+            gpu.Resize(width, height);
+            return gpu;
+        }
+        return null;
+    }
+
+    /// <summary>Reallocates the offscreen target; a no-op when the size is unchanged.</summary>
+    public void Resize(int width, int height)
+    {
+        if (width < 1) width = 1;
+        if (height < 1) height = 1;
+        if (target is not null && width == Width && height == Height) return;
+
+        view?.Dispose();
+        dsv?.Dispose();
+        target?.Dispose();
+        staging?.Dispose();
+        stagingDepth?.Dispose();
+        depthTex?.Dispose();
+        view = null;
+        dsv = null;
+        target = null;
+        staging = null;
+        stagingDepth = null;
+        depthTex = null;
+        Width = width;
+        Height = height;
+
+        var desc = new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget,
+            CPUAccessFlags = CpuAccessFlags.None,
+        };
+        target = device.CreateTexture2D(desc);
+        view = device.CreateRenderTargetView(target);
+
+        desc.Usage = ResourceUsage.Staging;
+        desc.BindFlags = BindFlags.None;
+        desc.CPUAccessFlags = CpuAccessFlags.Read;
+        staging = device.CreateTexture2D(desc);
+
+        // Float depth matches the rasteriser's float buffer, so the two backends resolve
+        // coincident faces the same way (both keep the later draw on an exact tie). It is allocated
+        // as R32_TYPELESS with a D32_FLOAT view so that a plain R32_FLOAT staging copy is a format
+        // match: a depth resource cannot be mapped, and the CPU edge overlay needs these values.
+        var dd = new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.R32_Typeless,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.DepthStencil,
+            CPUAccessFlags = CpuAccessFlags.None,
+        };
+        depthTex = device.CreateTexture2D(dd);
+        dsv = device.CreateDepthStencilView(depthTex, new DepthStencilViewDescription
+        {
+            ViewDimension = DepthStencilViewDimension.Texture2D,
+            Format = Format.D32_Float,
+            Flags = DepthStencilViewFlags.None,
+        });
+
+        dd.Usage = ResourceUsage.Staging;
+        dd.Format = Format.R32_Float;
+        dd.BindFlags = BindFlags.None;
+        dd.CPUAccessFlags = CpuAccessFlags.Read;
+        stagingDepth = device.CreateTexture2D(dd);
+    }
+
+    /// <summary>
+    /// Fills the target with a colour and clears depth to the far value the software rasteriser
+    /// starts a frame at. Binds the pair, so a pass that wants the depth buffer only has to set
+    /// its depth-stencil state after this. The colour is sRGB 0..1, not linear: an UNORM target
+    /// stores what it is handed, and the byte <c>Renderer.Pack</c> keeps is the encoded one.
+    /// </summary>
+    public void Clear(double r, double g, double b, double a = 1)
+    {
+        if (view is null) return;
+        ctx.OMSetRenderTargets(view, dsv);
+        ctx.ClearRenderTargetView(view, new Color4((float)r, (float)g, (float)b, (float)a));
+        if (dsv is not null) ctx.ClearDepthStencilView(dsv, DepthStencilClearFlags.Depth, 1f, 0);
+    }
+
+    /// <summary>Copies the target back into BGRA pixels, honouring the mapped row pitch.</summary>
+    public void Readback(Span<uint> pixels)
+    {
+        if (target is null || staging is null) throw new InvalidOperationException("The target was released.");
+        if (pixels.Length < Width * Height) throw new ArgumentException($"Need {Width * Height} pixels.", nameof(pixels));
+
+        ctx.CopyResource(staging, target);
+        var box = ctx.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            var basePtr = (byte*)box.DataPointer;
+            var pitch = (int)box.RowPitch;
+            for (var y = 0; y < Height; y++)
+                new ReadOnlySpan<uint>(basePtr + y * pitch, Width).CopyTo(pixels.Slice(y * Width, Width));
+        }
+        finally
+        {
+            ctx.Unmap(staging, 0);
+        }
+    }
+
+    /// <summary>
+    /// Copies the depth buffer back as the normalised 0..1 values the software rasteriser keeps in
+    /// its own depth array, which is what lets the CPU edge overlay depth-test against faces the GPU
+    /// rasterised. A depth resource cannot be mapped, so this goes through a castable staging copy.
+    /// </summary>
+    public void ReadbackDepth(Span<float> depth)
+    {
+        if (depthTex is null || stagingDepth is null) throw new InvalidOperationException("The target was released.");
+        if (depth.Length < Width * Height) throw new ArgumentException($"Need {Width * Height} floats.", nameof(depth));
+
+        ctx.CopyResource(stagingDepth, depthTex);
+        var box = ctx.Map(stagingDepth, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            var basePtr = (float*)box.DataPointer;
+            var pitch = (int)(box.RowPitch / 4);
+            for (var y = 0; y < Height; y++)
+                new ReadOnlySpan<float>(basePtr + y * pitch, Width).CopyTo(depth.Slice(y * Width, Width));
+        }
+        finally
+        {
+            ctx.Unmap(stagingDepth, 0);
+        }
+    }
+
+    public void Dispose()
+    {
+        view?.Dispose();
+        dsv?.Dispose();
+        staging?.Dispose();
+        depthTex?.Dispose();
+        target?.Dispose();
+        ctx.Dispose();
+        device.Dispose();
+        view = null;
+        dsv = null;
+        staging = null;
+        depthTex = null;
+        target = null;
+    }
+}

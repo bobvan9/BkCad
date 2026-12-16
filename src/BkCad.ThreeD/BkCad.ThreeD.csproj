@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="NetOcc" Version="8.0.1.1" />
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.9.0" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
   </ItemGroup>
 
   <ItemGroup>

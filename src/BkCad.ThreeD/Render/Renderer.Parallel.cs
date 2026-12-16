@@ -46,6 +46,8 @@ public sealed partial class Renderer
 
     private bool TryDrawParallel()
     {
+        // The GPU already rasterised the faces, so only the overlay is left and it is not banded.
+        if (_facesOnGpu) return false;
         if (!AllowParallel || !ParallelEnabled || BandCount < 2) return false;
         if (_height < 16 || _width * _height < ParallelMinPixels) return false;
         _pool ??= new BandPool(this, BandCount - 1);

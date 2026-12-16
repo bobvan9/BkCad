@@ -9,31 +9,32 @@ public sealed partial class Renderer
 {
     // View-space directions of the two lights, both fixed to the camera the way a
     // viewport's studio lighting follows the viewer: a key light above and to the
-    // left, a weak fill from below and to the right.
-    private static readonly double[] L1 = Norm3(0.35, 0.55, 1.0);
-    private static readonly double[] L2 = Norm3(-0.6, -0.25, 0.55);
+    // left, a weak fill from below and to the right. Internal because the D3D11 pass
+    // feeds the same numbers to its shader rather than keeping a second copy.
+    internal static readonly double[] L1 = Norm3(0.35, 0.55, 1.0);
+    internal static readonly double[] L2 = Norm3(-0.6, -0.25, 0.55);
 
     // Diffuse: a floor, a sky-to-ground gradient and the two lights. The floor is
     // low enough that a face turned away from both lights goes clearly dark, which
     // is what gives a smooth body its form.
-    private const double AmbientK = 0.20;
-    private const double HemiK = 0.12;
-    private const double KeyK = 0.62;
-    private const double FillK = 0.10;
+    internal const double AmbientK = 0.20;
+    internal const double HemiK = 0.12;
+    internal const double KeyK = 0.62;
+    internal const double FillK = 0.10;
     /// <summary>How much the diffuse term falls off towards the silhouette.</summary>
-    private const double ContourK = 0.12;
+    internal const double ContourK = 0.12;
 
     // Specular: a broad sheen that carries the gloss across the form and a tight
     // glint for the hot spot. The white lobes are gated by a Schlick-style angle
     // term, so a face seen straight on stays in its own colour and only the light
     // that comes back at an angle is added; the tinted lobe follows the base colour
     // so a saturated material keeps its saturation.
-    private const double Fresnel0 = 0.06;
-    private const double SheenK = 0.35;
-    private const double GlintK = 3.2;
-    private const double TintSheenK = 0.22;
+    internal const double Fresnel0 = 0.06;
+    internal const double SheenK = 0.35;
+    internal const double GlintK = 3.2;
+    internal const double TintSheenK = 0.22;
     /// <summary>The faint reflection of the viewport's surroundings at the silhouette.</summary>
-    private const double RimK = 0.030;
+    internal const double RimK = 0.030;
 
     private static double[] Norm3(double x, double y, double z)
     {
