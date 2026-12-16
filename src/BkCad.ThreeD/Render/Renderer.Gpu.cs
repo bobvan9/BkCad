@@ -83,10 +83,11 @@ public sealed partial class Renderer
     private MeshData? _faceCountMesh;
     private int _faceCount;
 
-    /// <summary>Draws this frame's faces and edge overlay into the CPU's pixel and depth arrays and
-    /// reports whether it did. The overlay is optional: a frame with no edges, or no edge states to
-    /// show, leaves <see cref="_edgesOnGpu"/> false and the rasteriser's own edge block runs, which
-    /// draws nothing in exactly the same circumstances.</summary>
+    /// <summary>Draws this frame's faces and edge overlay into the device's raster target and reports
+    /// whether it did. The overlay is optional: a frame with no edges, or no edge states to show, leaves
+    /// <see cref="_edgesOnGpu"/> false and the rasteriser's own edge block runs, which draws nothing in
+    /// exactly the same circumstances. Nothing here comes back to the CPU: that is the composited
+    /// frame's whole point, and Renderer.ReadbackGpuFaces is what the overlay passes wait for.</summary>
     private bool TryGpuFaces()
     {
         _facesOnGpu = false;
@@ -101,12 +102,18 @@ public sealed partial class Renderer
         var clip = ClipVec();
         _gpu!.Resize(_width, _height);
         _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
-        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(Camera, clip));
+        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip));
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
-        _gpu.Readback(_pixels);
-        _gpu.ReadbackDepth(_depth);
         _facesOnGpu = true;
         return true;
+    }
+
+    /// <summary>Brings the device's raster target back as the arrays the software passes read and
+    /// write: the colour they blend over and the depth they test against.</summary>
+    private void ReadbackGpuFaces()
+    {
+        _gpu!.Readback(_pixels);
+        _gpu.ReadbackDepth(_depth);
     }
 
     /// <summary>Draws the analytic edge overlay the shaded styles put over the faces, if this frame
@@ -119,7 +126,7 @@ public sealed partial class Renderer
         var onlyStates = DisplayStyle == DisplayStyles.Shaded;
         if (onlyStates && !EdgeStateAny()) return false;
         if (onlyStates == false && !ShowEdges) return false;
-        var k = GpuEdgeConst.From(Camera, _width, _height, EdgeWidth * RasterDpr, EdgeBias, clip);
+        var k = GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgeBias, clip);
         _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates), segs, k);
         // Where the section plane cuts the body, drawn like an edge and only for this style, which is
         // the block's own rule in DrawSoftware. Its points lie in the plane, so no discard applies.
@@ -129,7 +136,7 @@ public sealed partial class Renderer
         {
             var n = cut.Length / 6;
             _gpuEdges.Render(_gpu!, cut, FillEdgeCols(n, Linear(Theme.Edge, 1f)), n,
-                GpuEdgeConst.From(Camera, _width, _height, EdgeWidth * RasterDpr, EdgeBias, null));
+                GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgeBias, null));
         }
         return true;
     }
@@ -301,6 +308,7 @@ public sealed partial class Renderer
 
     private void ReleaseGpu()
     {
+        ReleaseGpuResolve();
         _gpuPass?.Dispose();
         _gpuEdges?.Dispose();
         _gpu?.Dispose();

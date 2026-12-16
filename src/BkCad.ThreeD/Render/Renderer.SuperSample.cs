@@ -24,7 +24,7 @@ public sealed partial class Renderer
             var v = Math.Clamp(value, 1, 2);
             if (v == _superSample) return;
             _superSample = v;
-            if (!_isWorker) ApplyRenderSize();
+            if (!_isWorker) ApplySize();
         }
     }
 
@@ -45,7 +45,10 @@ public sealed partial class Renderer
         var dst = _outPixels;
         var n = (uint)(ss * ss);
         var half = n / 2;
-        for (var y = 0; y < oh; y++)
+        // Rows are independent and this is the last serial pass of an idle frame: at 2x on a
+        // 1600x900 view it costs 8 ms of the 18 ms that frame takes. Same threshold as FXAA,
+        // because below it the pool costs more than the rows.
+        void Row(int y)
         {
             var row = y * ow;
             for (var x = 0; x < ow; x++)
@@ -65,5 +68,9 @@ public sealed partial class Renderer
                 dst[row + x] = 0xFF000000u | (((r + half) / n) << 16) | (((g + half) / n) << 8) | ((b + half) / n);
             }
         }
+        if ((long)ow * oh >= ParallelMinPixels && ss > 1)
+            System.Threading.Tasks.Parallel.For(0, oh, Row);
+        else
+            for (var y = 0; y < oh; y++) Row(y);
     }
 }

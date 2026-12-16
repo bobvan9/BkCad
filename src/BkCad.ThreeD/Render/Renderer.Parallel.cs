@@ -56,7 +56,9 @@ public sealed partial class Renderer
 
     private void CopyFrameState(Renderer src, int y0, int y1)
     {
-        Camera = src.Camera;
+        // The frame camera by reference, not the live one: every pass a band replays has to read the
+        // same promoted snapshot the owner's band does, or a parallel frame is not a serial one.
+        _cam = src._cam;
         Theme = src.Theme;
         DisplayStyle = src.DisplayStyle;
         ModelColor = src.ModelColor;
@@ -76,6 +78,8 @@ public sealed partial class Renderer
         _faceStateData = src._faceStateData;
         _edgeStateData = src._edgeStateData;
         _faceColorData = src._faceColorData;
+        _fxaaInteractive = src._fxaaInteractive;
+        _fxaaPixels = src._fxaaPixels;
         _lines = src._lines;
         _points = src._points;
         _tris = src._tris;

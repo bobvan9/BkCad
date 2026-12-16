@@ -20,7 +20,7 @@ public class GpuBackendTests
 
     /// <summary>The shaded cube from the shading tests, with the twelve topological edges added so
     /// the CPU overlay has something to draw over the faces.</summary>
-    private static MeshData CubeWithEdges()
+    internal static MeshData CubeWithEdges()
     {
         var mesh = GpuShadingTests.Cube();
         var seg = new List<float>();
@@ -147,6 +147,9 @@ public class GpuBackendTests
         var cpu = NewRenderer(BackendMode.Cpu, view, ortho, dist, CubeWithEdges(), 6);
         var gpu = NewRenderer(BackendMode.Gpu, view, ortho, dist, CubeWithEdges(), 6, tier: Tier(tier));
         cpu.ShowEdges = false; gpu.ShowEdges = false;
+        // The contract under test is the readback, and a frame the device can finish on its own does
+        // not ask for one: the composited tail is GpuResolveTests' business instead.
+        gpu.GpuReadbackForced = true;
         cpu.Draw(); gpu.Draw();
         var a = cpu.DepthBuffer;
         var b = gpu.DepthBuffer;
@@ -338,6 +341,10 @@ public class GpuBackendTests
         var refOff = NewRenderer(BackendMode.Cpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6);
         off.ShowEdges = false;
         refOff.ShowEdges = false;
+        // Both sides of this comparison read the device's depth back, which a composited frame keeps
+        // to itself.
+        on.GpuReadbackForced = true;
+        off.GpuReadbackForced = true;
         var lit = Frame(on);
         off.Draw();
         var refLit = Frame(refOn);

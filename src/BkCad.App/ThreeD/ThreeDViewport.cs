@@ -66,6 +66,11 @@ internal sealed class ThreeDViewport : Control
     private double originPx;
     private VPEvent? pendingEv;
     private double[] selectionColor = { 0.184, 0.486, 0.965 };
+    // Set from the paint path, read by the pump's camera callback when it redraws the marker at a new
+    // zoom, which is the only reason it is not a local of DrawOrigin.
+    private volatile bool originSel;
+    private readonly Action repaint;
+    private readonly Action cameraWork;
 
     public bool ShowPlanes;
     public bool ShowOrigin = true;
@@ -109,10 +114,15 @@ internal sealed class ThreeDViewport : Control
         renderer.Now = NowMs;
         renderer.Camera.Now = NowMs;
         renderer.OnCamera = OnCameraMoved;
-        renderer.OnFrame = () => { if (IsHandleCreated) Invalidate(); };
-        renderer.RenderRequested = () => { if (!loop.Enabled && IsHandleCreated) loop.Enabled = true; };
+        renderer.OnFrame = FrameDone;
+        renderer.RenderRequested = () => { if (!renderer.PumpActive && IsHandleCreated) ArmLoop(); };
+        repaint = Invalidate;
+        cameraWork = HostCameraWork;
         renderer.SuperSample = 2;
         renderer.FxaaInteractive = true;
+        // Frames cost 2 to 13 ms and this control's input is what they used to delay: the engine draws
+        // on its own thread and this paints the published buffer. BKCAD_THREAD=0 puts them back here.
+        renderer.StartPump();
 
         loop.Tick += (_, _) => Tick();
         settle.Tick += (_, _) =>
@@ -142,6 +152,28 @@ internal sealed class ThreeDViewport : Control
 
     private double NowMs() => clock.Elapsed.TotalMilliseconds;
 
+    /// <summary>Runs on this control's thread, from either the paint path or the render pump. Posting
+    /// rather than invoking keeps the pump from waiting on the UI thread it is about to wake anyway,
+    /// and the catch is the window being torn down while a frame was in flight.</summary>
+    private void Post(Action a)
+    {
+        try
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired) BeginInvoke(a);
+            else a();
+        }
+        catch (Exception e) { if (e is not ObjectDisposedException and not InvalidOperationException) throw; }
+    }
+
+    /// <summary>The pump finished a frame: repaint from the buffer it published.</summary>
+    private void FrameDone() => Post(repaint);
+
+    private void ArmLoop()
+    {
+        if (!loop.Enabled) loop.Enabled = true;
+    }
+
     private void BeginInteraction()
     {
         renderer.SetInteractive(true);
@@ -159,8 +191,11 @@ internal sealed class ThreeDViewport : Control
     private void Tick()
     {
         if (!IsHandleCreated || IsDisposed) { loop.Enabled = false; return; }
+        // The pump ticks the camera and draws; this timer only owns the interactive downscale while an
+        // animation runs, and asks for the frames.
         if (renderer.Camera.Animating) BeginInteraction();
-        renderer.Frame(NowMs());
+        if (renderer.PumpActive) renderer.RequestRender();
+        else renderer.Frame(NowMs());
         if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None) loop.Enabled = false;
     }
 
@@ -270,6 +305,7 @@ internal sealed class ThreeDViewport : Control
     private void DrawReferenceGeometry(bool hoverOnly)
     {
         DrawPlanes();
+        originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
         renderer.RequestRender();
     }
@@ -311,7 +347,7 @@ internal sealed class ThreeDViewport : Control
             var pos = new float[] { 0, 0, 0, (float)L, 0, 0, 0, 0, 0, 0, (float)L, 0, 0, 0, 0, 0, 0, (float)L };
             var cols = new byte[] { 211, 58, 44, 255, 44, 155, 69, 255, 47, 99, 214, 255 };
             renderer.SetLines("origin", new LineBatch { Positions = pos, Colors = cols, Width = 1.6, Depth = "always", Order = 5 });
-            var sel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
+            var sel = originSel;
             var c = sel
                 ? new byte[] { (byte)Math.Round(selectionColor[0] * 255), (byte)Math.Round(selectionColor[1] * 255), (byte)Math.Round(selectionColor[2] * 255), 255 }
                 : new byte[] { 200, 50, 40, 255 };
@@ -846,11 +882,20 @@ internal sealed class ThreeDViewport : Control
         e.SuppressKeyPress = true;
     }
 
+    // With a pump this runs on the render thread, before the frame the new camera belongs to is drawn:
+    // the origin marker has to be resized in that same frame or it visibly lags the zoom. It therefore
+    // reads only the camera and originSel, never the selection set the UI thread is mutating. What the
+    // workspace listens for (adaptive meshing) and the view's own timers stay on the UI thread.
     private void OnCameraMoved()
     {
-        CameraMoved?.Invoke();
         var px = renderer.Camera.PixelSize;
         if (Math.Abs(px - originPx) > 1e-12) DrawOrigin();
+        Post(cameraWork);
+    }
+
+    private void HostCameraWork()
+    {
+        CameraMoved?.Invoke();
         if (pointerIn)
         {
             rehover.Stop();
@@ -893,14 +938,18 @@ internal sealed class ThreeDViewport : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var w = renderer.Width;
-        var h = renderer.Height;
+        // The pump's buffer, not the live one: the raster arrays belong to the render thread while it
+        // is drawing, and this has to return before the next input message.
+        var pumped = renderer.PumpActive;
+        if (!pumped && renderer.Dirty) renderer.Frame(NowMs());
+        var w = pumped ? renderer.PublishedWidth : renderer.Width;
+        var h = pumped ? renderer.PublishedHeight : renderer.Height;
         if (w < 1 || h < 1)
         {
             e.Graphics.Clear(BackColor);
+            renderer.RequestRender();
             return;
         }
-        if (renderer.Dirty) renderer.Frame(NowMs());
         if (buffer == null || bufW != w || bufH != h)
         {
             buffer?.Dispose();
@@ -911,12 +960,8 @@ internal sealed class ThreeDViewport : Control
         var data = buffer.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         unsafe
         {
-            fixed (uint* src = renderer.Pixels)
-            {
-                var row = w * 4;
-                for (var y = 0; y < h; y++)
-                    Buffer.MemoryCopy(src + (long)y * w, (byte*)data.Scan0 + (long)y * data.Stride, row, row);
-            }
+            var dst = new Span<uint>((uint*)data.Scan0, (bufH - 1) * (data.Stride / 4) + bufW);
+            if (!renderer.CopyPublished(dst, data.Stride / 4)) renderer.RequestRender();
         }
         buffer.UnlockBits(data);
         if (w == ClientSize.Width && h == ClientSize.Height)

@@ -2,6 +2,10 @@
 // readback into the buffer the host already paints. Vortice types stop at this file, so the
 // renderer contract stays "fill a Span<uint> with 0xAABBGGRR" for both backends.
 //
+// The target is shader-readable because the finished raster is meant to be resolvable here rather
+// than in the renderer's own arrays: at supersample 2 the readback of that target costs more than
+// everything else in the frame, and the filtered-down image costs a fifth of it.
+//
 // An immediate context belongs to one thread, so an instance is owned by whoever renders;
 // the CPU rasteriser remains the default path and this class only serves an opted-in backend.
 
@@ -31,22 +35,51 @@ internal sealed unsafe class GpuDevice : IDisposable
     private ID3D11Texture2D? stagingDepth;
     private ID3D11RenderTargetView? view;
     private ID3D11DepthStencilView? dsv;
+    private ID3D11ShaderResourceView? targetSrv;
+    private ID3D11Texture2D? resolveTex;
+    private ID3D11RenderTargetView? resolveView;
+    private ID3D11Texture2D? resolveStaging;
+    private readonly ID3D11SamplerState point;
+    private readonly ID3D11SamplerState linear;
 
     private GpuDevice(ID3D11Device device, ID3D11DeviceContext ctx, GpuTier tier)
     {
         this.device = device;
         this.ctx = ctx;
         Tier = tier;
+        // The resolve picks single texels; the FXAA pass' bilinear taps are the one place where the
+        // hardware's filtering is wanted, and clamped addressing is what the rasteriser's own
+        // border handling does.
+        point = device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipPoint,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+        });
+        linear = device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipLinear,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+        });
     }
 
     public GpuTier Tier { get; }
     public int Width { get; private set; }
     public int Height { get; private set; }
+    public int ResolveWidth { get; private set; }
+    public int ResolveHeight { get; private set; }
 
     internal ID3D11Device Device => device;
     internal ID3D11DeviceContext Context => ctx;
     internal ID3D11RenderTargetView RenderTarget => view ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11DepthStencilView Depth => dsv ?? throw new InvalidOperationException("The target was released.");
+    internal ID3D11ShaderResourceView SourceSrv => targetSrv ?? throw new InvalidOperationException("The target was released.");
+    internal ID3D11RenderTargetView ResolveView => resolveView ?? throw new InvalidOperationException("The resolve target was released.");
+    internal ID3D11SamplerState Point => point;
+    internal ID3D11SamplerState Linear => linear;
 
     /// <summary>Hardware adapter first, then WARP; null when D3D11 cannot be started at all.
     /// Pass a tier to pin one, which is how the tests get a deterministic software rasteriser.</summary>
@@ -83,12 +116,14 @@ internal sealed unsafe class GpuDevice : IDisposable
         staging?.Dispose();
         stagingDepth?.Dispose();
         depthTex?.Dispose();
+        targetSrv?.Dispose();
         view = null;
         dsv = null;
         target = null;
         staging = null;
         stagingDepth = null;
         depthTex = null;
+        targetSrv = null;
         Width = width;
         Height = height;
 
@@ -101,11 +136,15 @@ internal sealed unsafe class GpuDevice : IDisposable
             Format = Format.B8G8R8A8_UNorm,
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.RenderTarget,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
             CPUAccessFlags = CpuAccessFlags.None,
         };
         target = device.CreateTexture2D(desc);
         view = device.CreateRenderTargetView(target);
+        // A B8G8R8A8 view hands the shader (r,g,b,a) in that order, the same reading the renderer's
+        // 0xAARRGGBB words get unpacked into, so a pass that copies a pixel copies its colour. The
+        // view takes the resource's format by default; naming it here is rejected outright.
+        targetSrv = device.CreateShaderResourceView(target, null!);
 
         desc.Usage = ResourceUsage.Staging;
         desc.BindFlags = BindFlags.None;
@@ -203,6 +242,70 @@ internal sealed unsafe class GpuDevice : IDisposable
         }
     }
 
+    /// <summary>
+    /// Allocates the output-size target the resolve pass writes into, plus the staging copy its readback
+    /// goes through. A no-op when the size is unchanged, which is every frame but the first after a
+    /// resize or the start of a gesture.
+    /// </summary>
+    public void ResizeResolve(int width, int height)
+    {
+        if (width < 1) width = 1;
+        if (height < 1) height = 1;
+        if (resolveTex is not null && width == ResolveWidth && height == ResolveHeight) return;
+
+        resolveView?.Dispose();
+        resolveTex?.Dispose();
+        resolveStaging?.Dispose();
+        resolveView = null;
+        resolveTex = null;
+        resolveStaging = null;
+        var desc = new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.None,
+        };
+        resolveTex = device.CreateTexture2D(desc);
+        resolveView = device.CreateRenderTargetView(resolveTex);
+        desc.Usage = ResourceUsage.Staging;
+        desc.BindFlags = BindFlags.None;
+        desc.CPUAccessFlags = CpuAccessFlags.Read;
+        resolveStaging = device.CreateTexture2D(desc);
+        ResolveWidth = width;
+        ResolveHeight = height;
+    }
+
+    /// <summary>Copies the resolved frame back into BGRA pixels: a quarter of the bytes a readback of a
+    /// supersampled raster target moves, and the only one a composited frame needs. The buffer is the
+    /// renderer's output array, which the pump then hands to its host by reference.</summary>
+    public void ReadbackResolve(Span<uint> pixels)
+    {
+        if (resolveTex is null || resolveStaging is null)
+            throw new InvalidOperationException("The resolve target was released.");
+        if (pixels.Length < ResolveWidth * ResolveHeight)
+            throw new ArgumentException($"Need {ResolveWidth * ResolveHeight} pixels.", nameof(pixels));
+        ctx.CopyResource(resolveStaging, resolveTex);
+        var box = ctx.Map(resolveStaging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            var basePtr = (byte*)box.DataPointer;
+            var pitch = (int)box.RowPitch;
+            for (var y = 0; y < ResolveHeight; y++)
+                new ReadOnlySpan<uint>(basePtr + y * pitch, ResolveWidth)
+                    .CopyTo(pixels.Slice(y * ResolveWidth, ResolveWidth));
+        }
+        finally
+        {
+            ctx.Unmap(resolveStaging, 0);
+        }
+    }
+
     /// <summary>A dynamic buffer of 16-byte records that a shader reads as a structured buffer.</summary>
     internal ID3D11Buffer Structured(int records) =>
         device.CreateBuffer((uint)(records * 16), BindFlags.ShaderResource, ResourceUsage.Dynamic,
@@ -230,6 +333,12 @@ internal sealed unsafe class GpuDevice : IDisposable
         staging?.Dispose();
         depthTex?.Dispose();
         target?.Dispose();
+        targetSrv?.Dispose();
+        resolveView?.Dispose();
+        resolveTex?.Dispose();
+        resolveStaging?.Dispose();
+        point.Dispose();
+        linear.Dispose();
         ctx.Dispose();
         device.Dispose();
         view = null;
@@ -237,5 +346,9 @@ internal sealed unsafe class GpuDevice : IDisposable
         staging = null;
         depthTex = null;
         target = null;
+        targetSrv = null;
+        resolveView = null;
+        resolveTex = null;
+        resolveStaging = null;
     }
 }

@@ -126,7 +126,8 @@ public sealed partial class Renderer
 
     public int Width => _outW;
     public int Height => _outH;
-    public bool Dirty { get; private set; } = true;
+    public bool Dirty { get => _dirty; private set => _dirty = value; }
+    private volatile bool _dirty = true;
 
     /// <summary>The BGRA frame buffer (0xAARRGGBB per pixel, Width × Height).</summary>
     public ReadOnlySpan<uint> Pixels => _outPixels;
@@ -190,6 +191,10 @@ public sealed partial class Renderer
 
     // ---- resources ----
 
+    // Every setter below takes the gate: the pump may be inside a frame that is reading the batch
+    // dictionaries and the (mesh, states, colors) tuple these swap, and a frame must never see a
+    // half-updated one. Re-entrant, because a host calls them from OnCamera while a frame is running.
+
     private void SetBox(string key, float[]? positions)
     {
         // The origin marker is pixel-sized: far from the model it would only cost depth precision.
@@ -248,67 +253,91 @@ public sealed partial class Renderer
 
     public void SetModel(MeshData? m, int faceCount, int edgeCount)
     {
-        _modelMesh = m != null && m.Indices.Length > 0 ? m : null;
-        SetBox("model", _modelMesh?.Positions);
-        _faceStateData = new byte[Math.Max(0, faceCount)];
-        _edgeStateData = new byte[Math.Max(0, edgeCount)];
-        _faceColorData = new byte[Math.Max(0, faceCount) * 4];
-        RequestRender();
+        lock (_gate)
+        {
+            _modelMesh = m != null && m.Indices.Length > 0 ? m : null;
+            SetBox("model", _modelMesh?.Positions);
+            _faceStateData = new byte[Math.Max(0, faceCount)];
+            _edgeStateData = new byte[Math.Max(0, edgeCount)];
+            _faceColorData = new byte[Math.Max(0, faceCount) * 4];
+            RequestRender();
+        }
     }
 
     public void SetPreview(MeshData? m, string kind = "tool", bool isCut = false)
     {
-        _previewMesh = m != null && m.Indices.Length > 0 ? m : null;
-        SetBox("preview", _previewMesh?.Positions);
-        _previewKind = kind;
-        PreviewCut = isCut;
-        RequestRender();
+        lock (_gate)
+        {
+            _previewMesh = m != null && m.Indices.Length > 0 ? m : null;
+            SetBox("preview", _previewMesh?.Positions);
+            _previewKind = kind;
+            PreviewCut = isCut;
+            RequestRender();
+        }
     }
 
     public void SetStates(byte[] face, byte[] edge)
     {
-        _faceStateData = face;
-        _edgeStateData = edge;
-        RequestRender();
+        lock (_gate)
+        {
+            _faceStateData = face;
+            _edgeStateData = edge;
+            RequestRender();
+        }
     }
 
     public void SetFaceColors(byte[] rgba)
     {
-        _faceColorData = rgba;
-        RequestRender();
+        lock (_gate)
+        {
+            _faceColorData = rgba;
+            RequestRender();
+        }
     }
 
     public void SetLines(string key, LineBatch? batch)
     {
-        SetBox($"lines:{key}", batch?.Positions);
-        if (batch == null || batch.Positions.Length == 0) _lines.Remove(key);
-        else _lines[key] = batch;
-        RequestRender();
+        lock (_gate)
+        {
+            SetBox($"lines:{key}", batch?.Positions);
+            if (batch == null || batch.Positions.Length == 0) _lines.Remove(key);
+            else _lines[key] = batch;
+            RequestRender();
+        }
     }
 
     public void SetPoints(string key, PointBatch? batch)
     {
-        SetBox($"points:{key}", batch?.Positions);
-        if (batch == null || batch.Positions.Length == 0) _points.Remove(key);
-        else _points[key] = batch;
-        RequestRender();
+        lock (_gate)
+        {
+            SetBox($"points:{key}", batch?.Positions);
+            if (batch == null || batch.Positions.Length == 0) _points.Remove(key);
+            else _points[key] = batch;
+            RequestRender();
+        }
     }
 
     public void SetTris(string key, TriBatch? batch)
     {
-        SetBox($"tris:{key}", batch?.Positions);
-        if (batch == null || batch.Positions.Length == 0) _tris.Remove(key);
-        else _tris[key] = batch;
-        RequestRender();
+        lock (_gate)
+        {
+            SetBox($"tris:{key}", batch?.Positions);
+            if (batch == null || batch.Positions.Length == 0) _tris.Remove(key);
+            else _tris[key] = batch;
+            RequestRender();
+        }
     }
 
     /// <summary>Shows (or with null removes) an opaque shaded mesh, drawn with the model.</summary>
     public void SetSolid(string key, SolidBatch? batch)
     {
-        SetBox($"solid:{key}", batch?.Positions);
-        if (batch == null || batch.Indices.Length == 0) _solids.Remove(key);
-        else _solids[key] = batch;
-        RequestRender();
+        lock (_gate)
+        {
+            SetBox($"solid:{key}", batch?.Positions);
+            if (batch == null || batch.Indices.Length == 0) _solids.Remove(key);
+            else _solids[key] = batch;
+            RequestRender();
+        }
     }
 
     // ---- frame ----
@@ -326,7 +355,7 @@ public sealed partial class Renderer
         _cssW = cssW;
         _cssH = cssH;
         _baseDpr = Math.Min(dpr, 2);
-        ApplyRenderSize();
+        ApplySize();
     }
 
     // While the user orbits or zooms, the software rasterizer renders fewer pixels
@@ -343,7 +372,7 @@ public sealed partial class Renderer
         }
         _renderScale = scale;
         // Idle frames supersample; interactive ones are already downscaled.
-        ApplyRenderSize();
+        ApplySize();
     }
 
     private void ApplyRenderSize()
@@ -367,8 +396,10 @@ public sealed partial class Renderer
             _pixels = new uint[w * h];
             _depth = new float[w * h];
             _stencil = new byte[w * h];
-            // At 1× the output buffer is the raster buffer itself.
-            _outPixels = ss == 1 ? _pixels : new uint[ow * oh];
+            // At 1× the output buffer is the raster buffer itself, except under a pump: a pumped frame
+            // is drawn straight into the slot it publishes from, and until that happens the buffer a
+            // host may be blitting must not be the one the next frame rasterises into.
+            _outPixels = ss == 1 && _pump is null ? _pixels : new uint[ow * oh];
         }
         Camera.Width = _cssW;
         Camera.Height = _cssH;
@@ -378,14 +409,21 @@ public sealed partial class Renderer
             return;
         }
         // Resizing clears the view: draw now so it does not flash on every frame of a splitter drag.
-        _framePending = false;
+        // With a pump the frame is not this thread's to draw, so it is asked for and waited for.
         Dirty = true;
+        if (_pump is not null)
+        {
+            _awaitPublish = true;
+            return;
+        }
+        _framePending = false;
         Frame(Now());
     }
 
     public void RequestRender()
     {
         Dirty = true;
+        WakePump();
         if (_framePending) return;
         _framePending = true;
         RenderRequested();
@@ -393,6 +431,11 @@ public sealed partial class Renderer
 
     /// <summary>Advances animations and redraws when the view is dirty or moving.</summary>
     public void Frame(double now)
+    {
+        lock (_gate) FrameCore(now);
+    }
+
+    private void FrameCore(double now)
     {
         _framePending = false;
         var animating = Camera.Tick(now);
@@ -442,14 +485,21 @@ public sealed partial class Renderer
 
     public void Draw()
     {
+        lock (_gate) DrawCore();
+    }
+
+    private void DrawCore()
+    {
         if (Lost) return;
+        PromoteFrame();
         if (_pixels.Length != _width * _height)
         {
             _pixels = new uint[_width * _height];
             _depth = new float[_width * _height];
             _stencil = new byte[_width * _height];
         }
-        if (_outPixels.Length != _outW * _outH)
+        if (_pump is not null) BeginSlot();
+        else if (_outPixels.Length != _outW * _outH)
             _outPixels = _ss == 1 ? _pixels : new uint[_outW * _outH];
         if (_isWorker)
         {
@@ -469,9 +519,16 @@ public sealed partial class Renderer
         try
         {
             TryGpuFaces();
-            if (!TryDrawParallel()) DrawSoftware();
-            Downsample();
-            Fxaa();
+            // Either the device finished the frame in its own target, or the rasteriser composites the
+            // overlays the GPU pass cannot and then filters and smooths the arrays it read back.
+            if (!TryGpuComposite())
+            {
+                GpuComposited = false;
+                if (_facesOnGpu) ReadbackGpuFaces();
+                if (!TryDrawParallel()) DrawSoftware();
+                Downsample();
+                Fxaa();
+            }
         }
         finally
         {
@@ -480,6 +537,9 @@ public sealed partial class Renderer
                 TrialFrame((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
                     / System.Diagnostics.Stopwatch.Frequency);
         }
+        // A pumped host paints the published buffer, not these arrays, which it may not read while
+        // the next frame is being written into them.
+        if (_pump is not null) Publish();
     }
 
     /// <summary>Width of a topological edge and of the section outline, in CSS pixels.</summary>
@@ -518,8 +578,8 @@ public sealed partial class Renderer
         Array.Fill(_stencil, (byte)0, clearFrom, clearLen);
         ResetGlState();
 
-        var vp = Camera.ViewProj();
-        var view = Camera.View();
+        var vp = _cam.ViewProj();
+        var view = _cam.View();
         var clip = ClipVec();
         var style = DisplayStyle;
         var showBody = !HasPreviewBody;
@@ -835,7 +895,7 @@ public sealed partial class Renderer
         var hover = Srgb.ToLinear(Theme.Hover);
         var faceState = _faceStateData;
         var faceColor = _faceColorData;
-        var ortho = Camera.Ortho;
+        var ortho = _cam.Ortho;
         var P = m.Positions;
         var N = m.Normals;
         var F = m.VertexFace;
@@ -978,7 +1038,7 @@ public sealed partial class Renderer
 
     private void DrawSolid(Target t, SolidBatch solid, Mat4 vp, Mat4 view, double[]? clip)
     {
-        var ortho = Camera.Ortho;
+        var ortho = _cam.Ortho;
         var P = solid.Positions;
         var N = solid.Normals;
         var C = solid.Colors;
@@ -1055,7 +1115,7 @@ public sealed partial class Renderer
         var dashDev = dash * RasterDpr;
         var halfW = _width / 2.0;
         var halfH = _height / 2.0;
-        var vp = Camera.ViewProj();
+        var vp = _cam.ViewProj();
         var count = positions.Length / 6;
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
@@ -1159,8 +1219,8 @@ public sealed partial class Renderer
         var halfW = _width / 2.0;
         var halfH = _height / 2.0;
         var count = positions.Length / 3;
-        var ortho = Camera.Ortho;
-        var view = Camera.View();
+        var ortho = _cam.Ortho;
+        var view = _cam.View();
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
         {
@@ -1614,8 +1674,8 @@ public sealed partial class Renderer
 
         // State of renderPick: depth LEQUAL, no blending, colour writes on.
         ResetGlState();
-        var vp = Camera.ViewProj();
-        var view = Camera.View();
+        var vp = _cam.ViewProj();
+        var view = _cam.View();
         var clip = ClipVec();
         var wire = DisplayStyle == DisplayStyles.Wireframe;
         // The region's triangles, looked up instead of walked: on a large body this is the
@@ -1677,7 +1737,7 @@ public sealed partial class Renderer
     /// projection cannot be inverted, in which case the caller walks the body as it always has.</summary>
     private int TryPickPlanes(Target t)
     {
-        var inv = Vec.Invert4(Camera.ViewProj());
+        var inv = Vec.Invert4(_cam.ViewProj());
         if (inv is null) return 0;
         var nx0 = Math.Max(0, t.Ox - 1) / (double)_width * 2 - 1;
         var nx1 = Math.Min(_width, t.Ox + t.W + 1) / (double)_width * 2 - 1;
@@ -1694,9 +1754,9 @@ public sealed partial class Renderer
         var mid = Vec.TransformPoint(inv, new Vec3((nx0 + nx1) / 2, (ny0 + ny1) / 2, -1));
         if (!double.IsFinite(mid.X) || !double.IsFinite(mid.Y) || !double.IsFinite(mid.Z)) return 0;
 
-        var ortho = Camera.Ortho;
-        var sweep = new Vec3(-Camera.Back.X, -Camera.Back.Y, -Camera.Back.Z);
-        var eye = Camera.Eye;
+        var ortho = _cam.Ortho;
+        var sweep = new Vec3(-_cam.Back.X, -_cam.Back.Y, -_cam.Back.Z);
+        var eye = _cam.Eye;
         Span<int> edge = stackalloc[] { 0, 2, 1, 3, 0, 1, 2, 3 };
         var n = 0;
         for (var i = 0; i < 4; i++)
@@ -1779,9 +1839,9 @@ public sealed partial class Renderer
     {
         var P = m.Positions;
         var I = m.Indices;
-        var eye = Camera.Eye;
-        var back = Camera.Back;
-        var ortho = Camera.Ortho;
+        var eye = _cam.Eye;
+        var back = _cam.Back;
+        var ortho = _cam.Ortho;
         var viewDir = new Vec3(-back.X, -back.Y, -back.Z);
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
@@ -1968,15 +2028,22 @@ public sealed partial class Renderer
     /// Picks at CSS pixel (x, y). want filters entity kinds; vertices and
     /// edges win over faces within radius pixels.
     /// </summary>
-    public PickHit? Pick(double x, double y, PickWant? want = null, double radius = 6) =>
-        PickCore(x, y, want ?? PickWant.All, radius);
+    /// <remarks>Gated against the pump: a pick writes the same raster state the frame's passes read,
+    /// so it cannot run alongside one, and it answers for the camera and batches of that instant.</remarks>
+    public PickHit? Pick(double x, double y, PickWant? want = null, double radius = 6)
+    {
+        lock (_gate) return PickCore(x, y, want ?? PickWant.All, radius);
+    }
 
     /// <summary>Same as Pick in the browser edition's asynchronous variant (hover pre-selection).</summary>
-    public Task<PickHit?> PickAsync(double x, double y, PickWant? want = null, double radius = 6) =>
-        Task.FromResult(PickCore(x, y, want ?? PickWant.All, radius));
+    public Task<PickHit?> PickAsync(double x, double y, PickWant? want = null, double radius = 6)
+    {
+        lock (_gate) return Task.FromResult(PickCore(x, y, want ?? PickWant.All, radius));
+    }
 
     private PickHit? PickCore(double x, double y, PickWant want, double radius)
     {
+        PromoteFrame();
         var t = RenderPick(x, y, want, radius);
         if (t == null || _region == null) return null;
         var r = _region;
@@ -2012,7 +2079,7 @@ public sealed partial class Renderer
             }
         }
         if (!found) return null;
-        var cam = Camera;
+        var cam = _cam;
         var pickKind = bestKind == 1 ? "face" : bestKind == 2 ? "edge" : "vertex";
         Vec3? point = null;
         // Any depth is valid with a depth target: an orthographic view zoomed in
@@ -2039,16 +2106,22 @@ public sealed partial class Renderer
 
     public void Dispose()
     {
-        ReleaseGpu();
-        _faceCountMesh = null;
-        _pool?.Dispose();
-        _pool = null;
-        _lines.Clear();
-        _points.Clear();
-        _tris.Clear();
-        _solids.Clear();
-        _modelMesh = null;
-        _previewMesh = null;
-        _cut = null;
+        // The pump releases the device on its own thread as it leaves; joining it first is what
+        // makes the rest of this safe to do here.
+        StopPump();
+        lock (_gate)
+        {
+            ReleaseGpu();
+            _faceCountMesh = null;
+            _pool?.Dispose();
+            _pool = null;
+            _lines.Clear();
+            _points.Clear();
+            _tris.Clear();
+            _solids.Clear();
+            _modelMesh = null;
+            _previewMesh = null;
+            _cut = null;
+        }
     }
 }
