@@ -23,7 +23,7 @@ PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）�
 | `src/BkCad.Io` | 文件读写：DXF 导入/导出、原生图形 JSON、AutoCAD R12 DWG 读取、经 ACadSharp 的 DWG 接口 |
 | `src/BkCad.App` | WinForms 桌面外壳：启动选择器、PDF 工作区（WebView2）、2D 绘图画布与 3D 工作区（`src/BkCad.App/ThreeD`） |
 | `src/BkCad.PdfApp` | PDF 编辑器 Web 应用（原生 JavaScript + PDF.js + pdf-lib），构建产物位于 `dist`，由 WebView2 工作区加载 |
-| `src/BkCad.ThreeD` | 3D 引擎：基于 OpenCascade（经 NetOcc）的仅导入模型构建器、测量、剖切与质量属性、STEP/IGES/STL 导出、STEP/IGES/SolidWorks 导入 |
+| `src/BkCad.ThreeD` | 3D 引擎：基于 OpenCascade（经 NetOcc）的仅导入模型构建器、测量、剖切与质量属性、STEP/IGES/STL 导出、STEP/IGES/STL/SolidWorks 导入 |
 | `tests/BkCad.Tests` | 对应上游 vitest 套件的 xUnit 测试 |
 | `tests/BkCad.ThreeD.Tests` | 3D 建模引擎的 xUnit 测试 |
 | `tests/BkCad.PdfUi.Tests` | PDF 工作区（WebView2 + 真实界面）冒烟测试 |
@@ -74,7 +74,7 @@ dotnet build installer/BkCad.Installer.wixproj -c Release
 
 上游中直接测试浏览器外壳的用例（DOM 对话框、WebGL 批处理布局、localStorage/IndexedDB 持久化、登录、功能区、导出）没有做无界面移植；这些部分在 WinForms `App` 层实现时另行覆盖。
 
-## 当前状态（1.0.0.1）
+## 当前状态（1.0.0.2）
 
 - 内核、几何、渲染接缝和编辑引擎：已移植，完整无界面测试套件（658 项）全部通过；3D 引擎测试另有 176 项。
 - 格式支持：原生 JSON（`.bkcad`）、DXF 读写、AutoCAD R12 DWG 读取；DWG 经 ACadSharp 处理。
@@ -85,7 +85,7 @@ dotnet build installer/BkCad.Installer.wixproj -c Release
 - 剪贴板与拖放：COPYCLIP/CUTCLIP/COPYBASE 同时将对象及其依赖的定义以 `web-cad-clipboard:` JSON 格式写入系统剪贴板（沿用原版格式，因此对象可在 BkCad 与浏览器版之间互通），PASTECLIP 优先读取系统剪贴板，读不到时退回应用内副本。在命令行输入时 Ctrl+C/X/V/A 保留给文本框；在命令提示符下 Ctrl+V 粘贴文字而不是对象。从资源管理器拖入的文件按“打开”对话框的方式打开：只接收 `.dwg`/`.dxf`/`.cad`，已打开的文件会切到前台，未改动过的空图形会被替换。
 - 3D 工作区：对上游参数化应用的选择性移植。3D 引擎位于 `src/BkCad.ThreeD`，有独立的 xUnit 测试（`tests/BkCad.ThreeD.Tests`）。STEP 装配体导入保留零件结构与位置偏移，重建（旋转、对齐、编辑）在后台构建器上执行，视口保持响应。特征建模及其内核、草图编辑器与求解器、设计树、装配编辑、CAM、FEA、工程图视图、曲面、焊件、助手、分享和钣金未纳入移植。WinForms 3D 工作区（`src/BkCad.App/ThreeD`，通过标题栏的 PDF | 2D | 3D 切换进入）包含标题栏菜单与命令搜索、CommandManager 功能区、视口视图工具栏与提示条、PropertyManager 宿主、测量与剖视图面板、一键测量、居中到原点、一键对齐、绕 Z 轴旋转、STEP/IGES/STL 导出与 STEP/IGES/SolidWorks 导入，以及材料、属性、选项、质量属性、外观、快捷键和关于对话框，界面全部为简体中文。
 - 工作区与启动器：BkCad 启动时先显示选择器（PDF、2D、3D、打开），在同一个窗口内通过标题栏在三个工作区之间切换：PDF 编辑器（`src/BkCad.PdfApp` 中的 Web 应用，构建到 `dist`，由进程内虚拟主机提供给 WebView2 面板，打开与保存通过桌面外壳完成）、2D 绘图应用和 3D 工作区。
-- 版本与更新：应用图标和 1.0.0.1 版本信息已嵌入 `BkCad.App.exe`。启动时更新器每天最多检查一次 GitHub Releases，网络出错时保持静默；发现新版本时提供“前往下载 / 稍后 / 跳过此版本”（跳过的版本不再提示）。版本变化后的首次启动显示更新内容；上次运行版本与跳过的版本保存在 `%AppData%\BkCad\update.json`。“检查更新...”和“关于 BkCad”位于 2D 应用菜单与 3D 帮助菜单中。
+- 版本与更新：应用图标和 1.0.0.2 版本信息已嵌入 `BkCad.App.exe`。启动时更新器每天最多检查一次 GitHub Releases，网络出错时保持静默；发现新版本时提供“前往下载 / 稍后 / 跳过此版本”（跳过的版本不再提示）。版本变化后的首次启动显示更新内容；上次运行版本与跳过的版本保存在 `%AppData%\BkCad\update.json`。“检查更新...”和“关于 BkCad”位于 2D 应用菜单与 3D 帮助菜单中。
 - 本地化：整个界面提供简体中文——功能区、菜单、命令行提示与消息、面板、对话框和帮助文本。首次运行时跟随 Windows 界面语言（可用 `BKCad_DATA/lang.txt` 覆盖），可在 设置 → 语言 中切换。代码和测试仍以英文为主：显示文本在绘制/创建时经 `BkCad.Editor.Loc` 翻译（`Loc.T` 精确查找，`Loc.F` 用于拼接字符串），词典位于 `src/BkCad.Editor/Localization/`（`TranslationsZh*.cs`）；新增一条只需一行 `m["English"] = "中文";`。
 
 ## 许可证

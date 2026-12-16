@@ -9,12 +9,28 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.2":
+                return Loc.IsZh ? Zh_1_0_0_2 : En_1_0_0_2;
             case "1.0.0.1":
                 return Loc.IsZh ? Zh_1_0_0_1 : En_1_0_0_1;
             default:
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_2 =
+        "• 支持 STL 导入（二进制与 ASCII），SolidWorks 零件文本流可读出特征名称。\n" +
+        "• 3D 部件文件改用压缩容器：文件约为原来的四分之一，打开快约四倍，旧部件文件照常打开。\n" +
+        "• 3D 显示画质提升：静态画面超采样、伽马校正光照、操作时抗锯齿，放大时自动细化网格。\n" +
+        "• 打开部件时先显示简化网格并提示重建进度，导入大装配体期间界面保持响应。\n" +
+        "• 2D 文字缺字改用系统字体绘制，不再显示为方框；打印对话框可直接送到系统打印机。";
+
+    private const string En_1_0_0_2 =
+        "• STL import (binary and ASCII), and feature names read from SolidWorks part text streams.\n" +
+        "• 3D part files use a compressed container: about a quarter of the size and roughly four times faster to open, with older part files still loading.\n" +
+        "• Better 3D display quality: supersampled still frames, gamma-correct lighting, antialiasing while interacting, and finer meshes when zoomed in.\n" +
+        "• Opening a part shows a simplified mesh first and reports the rebuild in progress, so the interface stays responsive through a large assembly.\n" +
+        "• 2D text draws missing glyphs from system fonts instead of boxes, and the plot dialog can send the page to a system printer.";
 
     private const string Zh_1_0_0_1 =
         "• 全新应用图标，窗口、启动界面与程序文件统一使用新图标。\n" +
