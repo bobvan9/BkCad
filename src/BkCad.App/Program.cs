@@ -1,5 +1,6 @@
-// Entry point: the launch chooser picks 2D drafting or the 3D viewer first, or
-// a headless screenshot (`BkCad.App --screenshot out.png`) for quick checks.
+// Entry point: the launch chooser picks 2D drafting or the 3D viewer first,
+// or a file association/command-line path opens directly in its workspace.
+// A headless screenshot is also available (`BkCad.App --screenshot out.png`).
 
 using BkCad.Core;
 using BkCad.Rendering;
@@ -18,9 +19,32 @@ static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
+        if (ResolveStartup(args) is { } startup)
+        {
+            Application.Run(new MainForm(startup));
+            return;
+        }
         using var chooser = new StartupChooserForm();
         if (chooser.ShowDialog() != DialogResult.OK || chooser.Choice is not { } choice) return;
         Application.Run(new MainForm(choice));
+    }
+
+    internal static StartupChoice? ResolveStartup(string[] args)
+    {
+        foreach (var raw in args)
+        {
+            var path = raw.Trim().Trim('"');
+            if (path.Length == 0 || path.StartsWith("--", StringComparison.Ordinal)) continue;
+            var kind = Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".pdf" => StartupKind.OpenPdf,
+                ".dwg" or ".dxf" or ".cad" => StartupKind.Open2D,
+                ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" => StartupKind.Open3D,
+                _ => (StartupKind?)null,
+            };
+            if (kind is { } k) return new StartupChoice(k, path);
+        }
+        return null;
     }
 
     private static int Screenshot(string path)

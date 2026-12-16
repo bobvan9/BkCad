@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.3":
+                return Loc.IsZh ? Zh_1_0_0_3 : En_1_0_0_3;
             case "1.0.0.2":
                 return Loc.IsZh ? Zh_1_0_0_2 : En_1_0_0_2;
             case "1.0.0.1":
@@ -17,6 +19,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_3 =
+        "• 安装包注册 PDF、DWG/DXF/CAD、STEP/STP、IGS/IGES、SolidWorks 零件、X_T、STL 和 BK3D 文件关联；双击文件或通过命令行传入路径可直接进入对应工作区。\n" +
+        "• Windows 已设置的默认应用不会被强制覆盖，可在“打开方式”中选择 BkCad 并设为始终使用。\n" +
+        "• 3D 视口新增 D3D11 GPU 加速：实测更快时自动启用，边线、剖切和悬停拾取一并优化，渲染耗时大幅降低。\n" +
+        "• 3D 帧改由独立渲染线程绘制并输出到界面，交互时保持流畅。";
+
+    private const string En_1_0_0_3 =
+        "• The installer registers file associations for PDF, DWG/DXF/CAD, STEP/STP, IGS/IGES, SolidWorks parts, X_T, STL and BK3D; double-clicking a file or passing a path on the command line opens it directly in the matching workspace.\n" +
+        "• Existing Windows default apps are not overridden; choose BkCad under Open with and set it as the default when needed.\n" +
+        "• The 3D viewport gains D3D11 GPU acceleration, enabled when it measures faster, with faster edge overlays, section planes and hover picking.\n" +
+        "• 3D frames are drawn on a dedicated render thread and presented to the window, keeping interaction responsive.";
 
     private const string Zh_1_0_0_2 =
         "• 支持 STL 导入（二进制与 ASCII），SolidWorks 零件文本流可读出特征名称。\n" +
