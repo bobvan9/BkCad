@@ -777,7 +777,7 @@ public class CommandsTests
     {
         await _t.Type("LINE", "0,0");
         var running = _t.Editor.RunAsync("CIRCLE");
-        await _t.Flush();
+        await _t.WaitActive("CIRCLE");
         Assert.Equal(0, _t.Renderer.Previews[^1]);
         Assert.Equal("CIRCLE", _t.Editor.Active!.Def.Name);
         _t.Editor.Cancel();
@@ -878,8 +878,7 @@ public class CommandsTests
         _ = _t.Editor.RunAsync("PAN");
         await _t.Flush();
         var circle = _t.Editor.RunAsync("CIRCLE");
-        await _t.Flush();
-        await _t.Flush();
+        await _t.WaitActive("CIRCLE");
         Assert.Equal("CIRCLE", _t.Editor.Active!.Def.Name);
         Assert.Equal(1, _t.Drawing.UndoCount);
         await _t.Type("0,0", "5");

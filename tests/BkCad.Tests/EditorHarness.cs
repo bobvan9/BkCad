@@ -59,6 +59,23 @@ public class EditorHarness
         throw new TimeoutException("The editor did not settle");
     }
 
+    /// <summary>
+    /// Wait until the named command holds the command slot, for a command started without
+    /// awaiting it. Flush cannot serve here: it returns while the previous command still waits
+    /// for input, and an unrequested takeover leaves the slot empty until the new command claims
+    /// it, so the assertions would read whichever half of the handoff happened to land first.
+    /// </summary>
+    public async Task WaitActive(string name)
+    {
+        var deadline = Environment.TickCount64 + 5000;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (string.Equals(Editor.Active?.Def.Name, name, StringComparison.OrdinalIgnoreCase)) return;
+            await Task.Delay(1);
+        }
+        throw new TimeoutException($"The editor never entered {name} (still {Editor.Active?.Def.Name ?? "idle"})");
+    }
+
     /// <summary>Answer the pending request at a world point (the reference pick()).</summary>
     public async Task Pick(double x, double y)
     {
