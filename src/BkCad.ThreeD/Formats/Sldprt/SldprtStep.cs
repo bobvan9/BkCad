@@ -239,7 +239,7 @@ public static class SldprtStep
         public string Body => string.Join("\n", lines);
     }
 
-    public static StepResult WriteStep(IReadOnlyList<StepPart> parts, string name)
+    public static StepResult WriteStep(IReadOnlyList<StepPart> parts, string name, string source = "a SolidWorks part")
     {
         var w = new StepWriter();
         var res = new StepResult();
@@ -293,7 +293,7 @@ public static class SldprtStep
         {
             "ISO-10303-21;",
             "HEADER;",
-            "FILE_DESCRIPTION(('Converted from a SolidWorks part'),'2;1');",
+            $"FILE_DESCRIPTION(('Converted from {source}'),'2;1');",
             $"FILE_NAME('{safe}','{DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)}',(''),(''),'3D','3D','');",
             "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
             "ENDSEC;",

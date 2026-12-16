@@ -4,6 +4,7 @@
 
 using System.Text;
 using System.Text.Json.Nodes;
+using BkCad.ThreeD.Model;
 using BkCad.ThreeD.Platform;
 
 namespace BkCad.ThreeD.Tests;
@@ -50,6 +51,57 @@ public class FilesTests : IDisposable
         private readonly Func<string, Task> remove;
         public FakeDir(Func<string, Task> remove) => this.remove = remove;
         public Task RemoveEntry(string name) => remove(name);
+    }
+
+    private sealed class MemDir : IOpfsDirectory
+    {
+        private readonly Dictionary<string, byte[]> files = new();
+
+        public Task<IOpfsFileHandle> GetFileHandle(string name, bool create = false)
+        {
+            if (!create && !files.ContainsKey(name)) return Task.FromException<IOpfsFileHandle>(new FileNotFoundException(name));
+            return Task.FromResult<IOpfsFileHandle>(new Handle(this, name));
+        }
+
+        public Task RemoveEntry(string name)
+        {
+            files.Remove(name);
+            return Task.CompletedTask;
+        }
+
+        public bool Holds(string name) => files.ContainsKey(name);
+
+        private sealed class Handle : IOpfsFileHandle
+        {
+            private readonly MemDir dir;
+            private readonly string name;
+            public Handle(MemDir dir, string name)
+            {
+                this.dir = dir;
+                this.name = name;
+            }
+            public Task<IOpfsFile> GetFile() => Task.FromResult<IOpfsFile>(new Entry(dir.files[name]));
+            public Task WriteText(string text)
+            {
+                dir.files[name] = Encoding.UTF8.GetBytes(text);
+                return Task.CompletedTask;
+            }
+            public Task WriteBytes(byte[] data)
+            {
+                dir.files[name] = data;
+                return Task.CompletedTask;
+            }
+        }
+
+        private sealed class Entry : IOpfsFile
+        {
+            private readonly byte[] data;
+            public Entry(byte[] data) => this.data = data;
+            public long Size => data.Length;
+            public double LastModified => 1700000000000;
+            public Task<string> Text() => Task.FromResult(Encoding.UTF8.GetString(data));
+            public Task<byte[]> Bytes() => Task.FromResult(data);
+        }
     }
 
     public void Dispose()
@@ -173,12 +225,13 @@ public class FilesTests : IDisposable
         {
             var path = Path.Combine(dir, "Bracket.bk3d");
             const string text = """{"format":"3d","version":1,"name":"Bracket"}""";
-            var saved = await Files.SavePart(PartLocation.File(path), "Bracket", text);
+            var payload = Encoding.UTF8.GetBytes(text);
+            var saved = await Files.SavePart(PartLocation.File(path), "Bracket", payload);
             Assert.Equal(path, saved.Location.Path);
             var bytes = File.ReadAllBytes(path);
             Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
             Assert.Equal(text, Encoding.UTF8.GetString(bytes));
-            Assert.Equal(text, (await Files.LoadPart(PartLocation.File(path))).Text);
+            Assert.Equal(payload, (await Files.LoadPart(PartLocation.File(path))).Data);
             var recent = Assert.Single(Files.RecentParts());
             Assert.True(recent.Location.IsFile);
             Assert.Equal(path, recent.Location.Path);
@@ -194,6 +247,26 @@ public class FilesTests : IDisposable
     }
 
     [Fact]
+    public async Task SavesAndListsAPartInTheLocalLibrary()
+    {
+        var ls = UseStorage();
+        var dir = new MemDir();
+        Files.GetOpfsDir = () => Task.FromResult<IOpfsDirectory?>(dir);
+        var doc = Document.NewDocument("Library bracket");
+        doc.Features.Add(new ImportFeature { Id = "i1", Name = "body", Format = "step", Blob = "b1", FileName = "x.step" });
+        doc.Blobs["b1"] = "ISO-10303-21;" + new string('S', 8000);
+        var data = Document.SerializePart(doc);
+        var loc = PartLocation.Local("part-7");
+        await Files.SavePart(loc, "Library bracket", data);
+        var back = Document.ParsePart((await Files.LoadPart(loc)).Data);
+        Assert.Equal(doc.Blobs["b1"], back.Blobs["b1"]);
+        Assert.True(dir.Holds("part-7.bk3d"));
+        var row = Assert.Single(await Files.ListParts());
+        Assert.Equal("Library bracket", row.Name);
+        Assert.Equal(data.Length, (long)row.Size);
+    }
+
+    [Fact]
     public async Task ListsAndDeletesPartsAtChosenPaths()
     {
         var ls = UseStorage();
@@ -202,7 +275,7 @@ public class FilesTests : IDisposable
         try
         {
             var path = Path.Combine(dir, "Plate.bk3d");
-            await Files.SavePart(PartLocation.File(path), "Plate", "{}");
+            await Files.SavePart(PartLocation.File(path), "Plate", Encoding.UTF8.GetBytes("{}"));
             var entry = Assert.Single(await Files.ListParts());
             Assert.Equal("Plate", entry.Name);
             Assert.True(entry.Location.IsFile);

@@ -100,7 +100,7 @@ internal sealed class MeasurePanel : PropertyPanel
             return;
         }
         var items = _box.Items
-            .Select(b => b.Data is SelItem it ? SelItem.RemapItem(it, app.Faces, app.Edges) : null)
+            .Select(b => b.Data is SelItem it ? SelItem.RemapItem(it, app.Faces, app.Edges, app.MeshOnly ? app.Mesh?.Vertices : null) : null)
             .Select(it => it != null ? Convert(it) : null)
             .Where(x => x != null)
             .Select(x => x!)

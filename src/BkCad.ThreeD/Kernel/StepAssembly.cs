@@ -74,21 +74,31 @@ public sealed class AssemblyModel
     public static bool MayContainAssembly(string stepText) =>
         stepText.Contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Null for a single-part STEP file or when the product structure cannot be read.</summary>
-    public static AssemblyModel? Read(string stepText)
+    /// <summary>
+    /// Null for a single-part STEP file or when the product structure cannot be read.
+    /// <paramref name="sourcePath"/> is the file <paramref name="stepText"/> was decoded
+    /// from; passing it avoids copying the whole file to a temporary one.
+    /// </summary>
+    public static AssemblyModel? Read(string stepText, string? sourcePath = null)
     {
         if (string.IsNullOrWhiteSpace(stepText)) return null;
-        var tmp = Path.Combine(Path.GetTempPath(), $"bkcad-xcaf-{Guid.NewGuid():N}.stp");
+        string? temp = null;
+        var path = sourcePath;
+        if (path == null)
+        {
+            temp = Path.Combine(Path.GetTempPath(), $"bkcad-xcaf-{Guid.NewGuid():N}.stp");
+            File.WriteAllText(temp, stepText, new UTF8Encoding(false));
+            path = temp;
+        }
         try
         {
-            File.WriteAllText(tmp, stepText, new UTF8Encoding(false));
             var app = XCAFApp_Application.GetApplication();
             var doc = new TDocStd_Document("MDTV-XCAF");
             app.InitDocument(doc);
             var reader = new STEPCAFControl_Reader();
             reader.SetNameMode(true);
             reader.SetColorMode(true);
-            if (reader.ReadFile(tmp) != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
+            if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
             if (!reader.Transfer(doc)) return null;
             var shapeTool = XCAFDoc_DocumentTool.ShapeTool(doc.Main());
             var free = new TDF_LabelSequence();
@@ -114,7 +124,10 @@ public sealed class AssemblyModel
         }
         finally
         {
-            try { File.Delete(tmp); } catch { /* best effort */ }
+            if (temp != null)
+            {
+                try { File.Delete(temp); } catch { /* best effort */ }
+            }
         }
     }
 

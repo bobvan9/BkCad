@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BkCad.Core\BkCad.Core.csproj" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 
   <PropertyGroup>

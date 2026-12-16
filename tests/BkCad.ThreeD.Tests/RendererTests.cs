@@ -58,7 +58,9 @@ public class RendererTests
         r.Draw();
         var mid = Pixel(r, 100, 80);
         Assert.True(mid.R > 0.3, $"expected a lit red face, got {mid}");
-        Assert.True(mid.G < 0.05 && mid.B < 0.05);
+        // The material's sheen lifts every channel a little; the face must still read
+        // as the model colour rather than as a grey or as the white background.
+        Assert.True(mid.R - mid.G > 0.5 && mid.R - mid.B > 0.5, $"expected red, not a washed out {mid}");
         var corner = Pixel(r, 2, 2);
         Assert.Equal((1.0, 1.0, 1.0), corner);
     }
@@ -84,12 +86,82 @@ public class RendererTests
         r.DisplayStyle = DisplayStyles.Shaded;
         r.Draw();
         var shaded = Pixel(r, 100, 100);
-        Assert.True(shaded.R > 0.3 && shaded.G < 0.05, $"shaded style should show the face, not edges, got {shaded}");
+        Assert.True(shaded.R > 0.3 && shaded.R - shaded.G > 0.5, $"shaded style should show the face, not edges, got {shaded}");
         r.DisplayStyle = DisplayStyles.ShadedEdges;
         r.Draw();
         var onEdge = Pixel(r, 100, 100);
         Assert.True(onEdge.R < 0.3 && onEdge.G < 0.3 && onEdge.B < 0.3, $"expected the edge colour over the face, got {onEdge}");
     }
+
+    [Fact]
+    public void ShowEdgesTurnsTheEdgeOverlayOff()
+    {
+        var r = FrontRenderer();
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.ShadedEdges;
+        r.Draw();
+        Assert.True(IsDark(Pixel(r, 100, 100)), "the shaded-with-edges style overlays the edges");
+        r.ShowEdges = false;
+        r.Draw();
+        var face = Pixel(r, 100, 100);
+        Assert.True(face.R > 0.3 && face.R - face.G > 0.5, $"with the overlay off the face shows, got {face}");
+    }
+
+    [Fact]
+    public void ShadingGivesAGlintWhereLightReflectsAtTheViewer()
+    {
+        var r = FrontRenderer();
+        r.SetModel(Strip(), 3, 0);
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.Draw();
+        var straight = Pixel(r, 26, 80);
+        var glint = Pixel(r, 100, 80);
+        var away = Pixel(r, 174, 80);
+        // The red model has no green in it, so whatever green a pixel carries is
+        // white specular light on top of the diffuse colour.
+        Assert.True(glint.G > straight.G + 0.2 && glint.B > straight.B + 0.2, $"a face that mirrors the key light should gleam: {straight} -> {glint}");
+        Assert.True(away.R < straight.R - 0.08, $"a face turned from the lights should go dark: {straight} -> {away}");
+    }
+
+    /// <summary>Three front-facing quads of one colour with different normals: straight on, mirroring the key light, turned away.</summary>
+    private static MeshData Strip()
+    {
+        var mirror = Norm(0.35, 0.55, 2.0);   // the half vector of the key light and a front view
+        var turned = Norm(-0.7, -0.3, 0.65);
+        var normals = new[] { new double[] { 0, 0, 1 }, mirror, turned };
+        var pos = new List<float>();
+        var nor = new List<float>();
+        var idx = new List<uint>();
+        var face = new List<float>();
+        for (var f = 0; f < 3; f++)
+        {
+            var x0 = -3 + 2 * f;
+            var v = (uint)(pos.Count / 3);
+            pos.AddRange(new float[] { x0, -1, 0, x0 + 2, -1, 0, x0 + 2, 1, 0, x0, 1, 0 });
+            for (var k = 0; k < 4; k++)
+                nor.AddRange(new[] { (float)normals[f][0], (float)normals[f][1], (float)normals[f][2] });
+            idx.AddRange(new uint[] { v, v + 1, v + 2, v, v + 2, v + 3 });
+            face.AddRange(new[] { (float)f, f, f, f });
+        }
+        return new MeshData
+        {
+            Positions = pos.ToArray(),
+            Normals = nor.ToArray(),
+            Indices = idx.ToArray(),
+            VertexFace = face.ToArray(),
+            EdgePositions = Array.Empty<float>(),
+            EdgeIds = Array.Empty<float>(),
+            Vertices = pos.ToArray(),
+        };
+    }
+
+    private static double[] Norm(double x, double y, double z)
+    {
+        var l = Math.Sqrt(x * x + y * y + z * z);
+        return new[] { x / l, y / l, z / l };
+    }
+
+    private static bool IsDark((double R, double G, double B) c) => c.R < 0.3 && c.G < 0.3 && c.B < 0.3;
 
     [Fact]
     public void HiddenFaceStateRemovesFace()
@@ -123,7 +195,7 @@ public class RendererTests
         r.SetFaceColors(new byte[] { 0, 0, 255, 255 });
         r.Draw();
         var mid = Pixel(r, 100, 80);
-        Assert.True(mid.B > 0.3 && mid.R < 0.05, $"expected the blue face colour, got {mid}");
+        Assert.True(mid.B > 0.3 && mid.B - mid.R > 0.5, $"expected the blue face colour, got {mid}");
     }
 
     [Fact]
@@ -200,7 +272,7 @@ public class RendererTests
         });
         r.Draw();
         var mid = Pixel(r, 100, 80);
-        Assert.True(mid.B > 0.2 && mid.R < 0.05, $"expected the solid's blue, got {mid}");
+        Assert.True(mid.B > 0.2 && mid.B - mid.R > 0.5, $"expected the solid's blue, got {mid}");
     }
 
     [Fact]
@@ -330,5 +402,161 @@ public class RendererTests
         CheckParity();
         r.SetPreview(Quad(), "tool");
         CheckParity();
+    }
+
+    /// <summary>
+    /// Pixels of a column that are neither the face's own colour nor the background:
+    /// the blend a supersampled silhouette produces. The face colour is read from the
+    /// middle of the column so the material's sheen does not count as blending.
+    /// </summary>
+    private static int MixedPixelsAlongColumn(Renderer r, int x)
+    {
+        var face = Green(r, x, r.Height / 2);
+        var mixed = 0;
+        for (var y = 0; y < r.Height; y++)
+        {
+            var g = Green(r, x, y);
+            if (Math.Abs(g - face) > 0.02 && g < 0.95) mixed++;
+        }
+        return mixed;
+    }
+
+    private static double Green(Renderer r, int x, int y) => ((r.Pixels[y * r.Width + x] >> 8) & 255) / 255.0;
+
+    [Fact]
+    public void SuperSampleSmoothsSilhouetteAtOutputSize()
+    {
+        var sharp = FrontRenderer();
+        sharp.SetModel(Quad(), 1, 1);
+        sharp.DisplayStyle = DisplayStyles.Shaded;
+        sharp.Draw();
+        Assert.Equal(200, sharp.Width);
+        Assert.Equal(200, sharp.Height);
+        Assert.Equal(200 * 200, sharp.Pixels.Length);
+        Assert.Equal(0, MixedPixelsAlongColumn(sharp, 100));
+
+        var smooth = FrontRenderer();
+        smooth.SuperSample = 2;
+        smooth.SetModel(Quad(), 1, 1);
+        smooth.DisplayStyle = DisplayStyles.Shaded;
+        smooth.Draw();
+        Assert.Equal(200, smooth.Width);
+        Assert.Equal(200, smooth.Height);
+        Assert.Equal(200 * 200, smooth.Pixels.Length);
+        Assert.True(MixedPixelsAlongColumn(smooth, 100) > 0, "supersampling should blend silhouette pixels");
+    }
+
+    [Fact]
+    public void InteractiveFramesSkipSupersampling()
+    {
+        var r = FrontRenderer();
+        r.SuperSample = 2;
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.SetInteractive(true);
+        r.Draw();
+        Assert.Equal(200, r.Width);
+        Assert.Equal(200 * 200, r.Pixels.Length);
+        Assert.Equal(0, MixedPixelsAlongColumn(r, 100));
+
+        r.SetInteractive(false);
+        r.Draw();
+        Assert.Equal(200, r.Width);
+        Assert.Equal(200 * 200, r.Pixels.Length);
+        Assert.True(MixedPixelsAlongColumn(r, 100) > 0, "idle frames supersample again");
+    }
+
+    [Fact]
+    public void SuperSampleParallelBandsMatchSequentialPixels()
+    {
+        if (!Renderer.ParallelDefault) return;
+        var r = new Renderer(TestTheme());
+        r.SuperSample = 2;
+        r.Camera.SetState(new CameraState(new Vec3(0, 0, 0), 14, Camera.Views[ViewNames.Trimetric], true));
+        r.Resize(400, 220, 1);
+        r.SetModel(Quad(), 2, 1);
+        r.SetStates(new byte[] { Renderer.STATE_SELECTED, Renderer.STATE_HOVER }, new byte[] { Renderer.STATE_HOVER });
+        r.SetLines("grid", new LineBatch
+        {
+            Positions = new float[] { -2, -3, 0.5f, 2, 4, -0.5f, -3, 2, 0, 3, -2, 0 },
+            Colors = new byte[] { 255, 80, 0, 255, 0, 120, 255, 160 },
+            Width = 2,
+        });
+        r.SetPoints("pts", new PointBatch
+        {
+            Positions = new float[] { -1, -1, 0.2f, 1, 1, 0.2f, 0, 0, 0.3f },
+            Colors = new byte[] { 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255 },
+            SizeStyle = new float[] { 12, 1, 10, 2, 8, 0 },
+        });
+        r.AllowParallel = false;
+        r.Draw();
+        var seq = r.Pixels.ToArray();
+        r.AllowParallel = true;
+        r.Draw();
+        var par = r.Pixels.ToArray();
+        Assert.Equal(400 * 220, seq.Length);
+        Assert.True(seq.AsSpan().SequenceEqual(par));
+    }
+
+    private static Renderer TrimetricRenderer()
+    {
+        var r = new Renderer(TestTheme());
+        r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Trimetric], true));
+        r.Resize(200, 200, 1);
+        return r;
+    }
+
+    private static int MixedPixels(Renderer r)
+    {
+        var mixed = 0;
+        foreach (var p in r.Pixels)
+        {
+            var g = ((p >> 8) & 255) / 255.0;
+            if (g > 0.05 && g < 0.95) mixed++;
+        }
+        return mixed;
+    }
+
+    [Fact]
+    public void FxaaSmoothsInteractiveFramesOnly()
+    {
+        var r = TrimetricRenderer();
+        r.FxaaInteractive = true;
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.Draw();
+        Assert.Equal(0, MixedPixels(r));
+
+        r.SuperSample = 2;
+        r.SetInteractive(true);
+        r.Draw();
+        Assert.Equal(200, r.Width);
+        Assert.Equal(200 * 200, r.Pixels.Length);
+        Assert.True(MixedPixels(r) > 0, "interactive frames are smoothed by FXAA");
+    }
+
+    [Fact]
+    public void FxaaInteractiveParallelBandsMatchSequentialPixels()
+    {
+        if (!Renderer.ParallelDefault) return;
+        Renderer Make()
+        {
+            var r = new Renderer(TestTheme());
+            r.FxaaInteractive = true;
+            r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Trimetric], true));
+            r.Resize(600, 400, 1);
+            r.SetModel(Quad(), 1, 1);
+            r.DisplayStyle = DisplayStyles.ShadedEdges;
+            r.SetInteractive(true);
+            return r;
+        }
+        var seq = Make();
+        seq.AllowParallel = false;
+        seq.Draw();
+        var par = Make();
+        par.AllowParallel = true;
+        par.Draw();
+        Assert.Equal(600 * 400, seq.Pixels.Length);
+        Assert.True(seq.Pixels.SequenceEqual(par.Pixels));
     }
 }

@@ -26,6 +26,7 @@ PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）�
 | `src/BkCad.ThreeD` | 3D 引擎：基于 OpenCascade（经 NetOcc）的仅导入模型构建器、测量、剖切与质量属性、STEP/IGES/STL 导出、STEP/IGES/SolidWorks 导入 |
 | `tests/BkCad.Tests` | 对应上游 vitest 套件的 xUnit 测试 |
 | `tests/BkCad.ThreeD.Tests` | 3D 建模引擎的 xUnit 测试 |
+| `tests/BkCad.PdfUi.Tests` | PDF 工作区（WebView2 + 真实界面）冒烟测试 |
 | `installer` | WiX 安装包项目：生成按用户安装的 MSI 安装程序 |
 
 ## 构建与测试
@@ -35,7 +36,18 @@ PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）�
 ```sh
 dotnet build BkCad.slnx
 dotnet test tests/BkCad.Tests/BkCad.Tests.csproj
+dotnet test tests/BkCad.PdfUi.Tests/BkCad.PdfUi.Tests.csproj
 dotnet run --project src/BkCad.App
+```
+
+`tests/BkCad.PdfUi.Tests` 是通过 WebView2 驱动真实界面的 PDF 工作区冒烟测试（打开 PDF、添加中文文本、保存、宿主桥接保存/读取/重命名及中文错误提示），需要 WebView2 运行时（Windows 11 已自带）；缺少运行时会自动跳过。
+
+PDF 工作区核心逻辑（文档编辑、拆分命名、批注、表单、对比报告中文化等）使用 Vitest 测试，需要 Node.js ≥ 22.12：
+
+```sh
+cd src/BkCad.PdfApp
+npm ci
+npm test
 ```
 
 测试通过无界面测试装置驱动编辑器：在命令行输入命令并应答提示，因此无需界面即可验证完整的命令/几何行为。测试套件与上游 vitest 文件一一对应：每个 C# 测试文件都注明了它来自哪个参考文件。
@@ -64,7 +76,7 @@ dotnet build installer/BkCad.Installer.wixproj -c Release
 
 ## 当前状态（1.0.0.1）
 
-- 内核、几何、渲染接缝和编辑引擎：已移植，完整无界面测试套件（634 项）全部通过；3D 引擎测试另有 141 项。
+- 内核、几何、渲染接缝和编辑引擎：已移植，完整无界面测试套件（634 项）全部通过；3D 引擎测试另有 176 项。
 - 格式支持：原生 JSON（`.bkcad`）、DXF 读写、AutoCAD R12 DWG 读取；DWG 经 ACadSharp 处理。
 - 打印/输出：打印计算（纸张尺寸、布满/标准比例、边距、居中、单色、线宽、虚线样式、背景）以及 SVG、PDF 1.4 和 PNG 输出，外加 DWG/DXF 导出。打印对话框带实时预览、范围/显示/窗口区域拾取和持久化设置；导出对话框按格式选择选项。
 - 应用外壳：画布 + 命令行 + 右键菜单；右侧停靠属性面板（按对象类型编辑字段、当前/视图属性）、图层管理器（新建/重命名/删除/置为当前、开/关、冻结、锁定、打印、颜色、线型、线宽、透明度、说明）和图块面板（缩略图、搜索、插入、重命名/删除未使用图块、插入图块选择器）。

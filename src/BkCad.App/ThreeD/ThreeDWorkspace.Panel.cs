@@ -24,6 +24,8 @@ internal sealed partial class ThreeDWorkspace
     internal List<FaceInfo> Faces => _session.Faces;
     internal List<EdgeInfo> Edges => _session.Edges;
     internal BBox? BBox => _session.Bbox;
+    internal MeshData? Mesh => _session.Mesh;
+    internal bool MeshOnly => _session.MeshOnly;
     internal Selection Sel => _session.Selection;
     internal Vec3? LastPickPoint => _viewport.LastPoint;
 

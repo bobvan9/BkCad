@@ -166,6 +166,7 @@ public static partial class TranslationsZh
         m["Pick window"] = "拾取窗口";
         m["Plot area"] = "打印区域";
         m["Portrait"] = "纵向";
+        m["Print..."] = "打印...";
         m["Save PDF"] = "保存 PDF";
         m["Save PNG"] = "保存 PNG";
         m["Scale {0}"] = "比例 {0}";

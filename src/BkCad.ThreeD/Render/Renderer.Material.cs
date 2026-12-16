@@ -1,0 +1,89 @@
+// The shaded styles' studio material: camera-fixed lighting, a two-lobe specular
+// and the grazing-angle terms that make a smooth body read as a solid.
+
+namespace BkCad.ThreeD.Render;
+
+using System.Runtime.CompilerServices;
+
+public sealed partial class Renderer
+{
+    // View-space directions of the two lights, both fixed to the camera the way a
+    // viewport's studio lighting follows the viewer: a key light above and to the
+    // left, a weak fill from below and to the right.
+    private static readonly double[] L1 = Norm3(0.35, 0.55, 1.0);
+    private static readonly double[] L2 = Norm3(-0.6, -0.25, 0.55);
+
+    // Diffuse: a floor, a sky-to-ground gradient and the two lights. The floor is
+    // low enough that a face turned away from both lights goes clearly dark, which
+    // is what gives a smooth body its form.
+    private const double AmbientK = 0.20;
+    private const double HemiK = 0.12;
+    private const double KeyK = 0.62;
+    private const double FillK = 0.10;
+    /// <summary>How much the diffuse term falls off towards the silhouette.</summary>
+    private const double ContourK = 0.12;
+
+    // Specular: a broad sheen that carries the gloss across the form and a tight
+    // glint for the hot spot. The white lobes are gated by a Schlick-style angle
+    // term, so a face seen straight on stays in its own colour and only the light
+    // that comes back at an angle is added; the tinted lobe follows the base colour
+    // so a saturated material keeps its saturation.
+    private const double Fresnel0 = 0.06;
+    private const double SheenK = 0.35;
+    private const double GlintK = 3.2;
+    private const double TintSheenK = 0.22;
+    /// <summary>The faint reflection of the viewport's surroundings at the silhouette.</summary>
+    private const double RimK = 0.030;
+
+    private static double[] Norm3(double x, double y, double z)
+    {
+        var l = Math.Sqrt(x * x + y * y + z * z);
+        return new[] { x / l, y / l, z / l };
+    }
+
+    /// <summary>Half vector of the key light and the view vector, or the constant one for an orthographic view.</summary>
+    private static void HalfVector(double vx, double vy, double vz, out double hx, out double hy, out double hz)
+    {
+        hx = L1[0] + vx; hy = L1[1] + vy; hz = L1[2] + vz;
+        var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
+        if (hl > 0) { var inv = 1 / hl; hx *= inv; hy *= inv; hz *= inv; }
+    }
+
+    /// <summary>
+    /// Linear-light colour of a surface. Normals, the view vector and the key
+    /// light's half vector are all in view space; the base colour is linear too.
+    /// Called for every covered pixel, so it is kept inlinable.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ShadeSurface(
+        double nx, double ny, double nz, double vx, double vy, double vz,
+        double hx, double hy, double hz,
+        double br, double bgc, double bb,
+        out double cr, out double cg, out double cb)
+    {
+        var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
+        var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
+        var ndv = Math.Max(nx * vx + ny * vy + nz * vz, 0);
+        var u = 1 - ndv;
+        var u2 = u * u;
+        var u3 = u2 * u;
+        var u5 = u2 * u3;
+        var shade = (AmbientK + HemiK * (0.5 + 0.5 * ny) + KeyK * d1 + FillK * d2) * (1 - ContourK * u3);
+
+        var nh = Math.Max(nx * hx + ny * hy + nz * hz, 0);
+        var s2 = nh * nh;
+        var s4 = s2 * s2;
+        var s8 = s4 * s4;
+        var s16 = s8 * s8;
+        var s32 = s16 * s16;
+        var s64 = s32 * s32;
+        var sheen = s16 * s8;              // (N·H)^24
+        var glint = s64 * s32 * s16 * s8;  // (N·H)^120
+        var spec = (Fresnel0 + (1 - Fresnel0) * u5) * (SheenK * sheen + GlintK * glint) + RimK * u2;
+        var gloss = shade + TintSheenK * sheen;
+
+        cr = br * gloss + spec;
+        cg = bgc * gloss + spec;
+        cb = bb * gloss + spec;
+    }
+}

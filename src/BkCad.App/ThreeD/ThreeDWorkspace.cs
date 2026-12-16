@@ -13,6 +13,7 @@ using BkCad.Editor;
 using BkCad.ThreeD;
 using BkCad.ThreeD.App;
 using BkCad.ThreeD.Formats.Sldprt;
+using BkCad.ThreeD.Formats.Stl;
 using BkCad.ThreeD.Kernel;
 using BkCad.ThreeD.Model;
 using BkCad.ThreeD.Platform;
@@ -57,6 +58,11 @@ internal sealed partial class ThreeDWorkspace : Control
     private string _rebuildTitle = "";
     private int _rebuildRequest;
     private bool _rebuildBusy;
+    private bool _fineMesh;
+    private bool _fineBlocked;
+    private bool _coarseFirst;
+    private readonly System.Windows.Forms.Timer _coarseWait = new() { Interval = 16 };
+    private double _meshQuality = double.NaN;
     private RectangleF _unitsRect, _rebuildRect;
 
     public ThreeDWorkspace(MainForm host)
@@ -78,6 +84,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.Clicked += (item, ev) => OnViewportClick(item, ev.Shift, ev.Ctrl);
         _viewport.ContextRequested += (item, screen, _) => OnViewportContextMenu(item, screen);
         _viewport.ContextChanged += OnSelectionChange;
+        _viewport.CameraMoved += CheckAdaptiveMesh;
         _viewport.GotFocus += (_, _) =>
         {
             if (_ribbonTabFocused)
@@ -99,6 +106,13 @@ internal sealed partial class ThreeDWorkspace : Control
             _statusTimer.Stop();
             _statusText = DefaultStatus();
             Invalidate();
+        };
+        // A timer, not BeginInvoke: posted callbacks run before the pending paint,
+        // and the whole point of the coarse pass is that it gets drawn first.
+        _coarseWait.Tick += (_, _) =>
+        {
+            _coarseWait.Stop();
+            RebuildNow();
         };
         _toastTimer.Tick += (_, _) => TickToasts();
         Resize += (_, _) => ArrangeChildren();
@@ -174,7 +188,11 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.RefreshStates();
         _viewport.Invalidate();
         _commands.NotifyChanged();
-        if (_settings.Quality != quality) RebuildNow();
+        if (_settings.Quality != quality)
+        {
+            ResetMeshDetail();
+            RebuildNow();
+        }
         _start.Invalidate();
         Invalidate();
     }
@@ -288,6 +306,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _returnAssembly = null;
         if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
         _location = null;
+        ResetMeshDetail();
         _loading = true;
         try
         {
@@ -316,6 +335,11 @@ internal sealed partial class ThreeDWorkspace : Control
         ResetAssemblyState(assembly);
         _returnAssembly = null;
         _location = loc;
+        ResetMeshDetail();
+        // Worth a second build only for an imported body, where tessellation is the
+        // cost; a feature tree spends its time in booleans, which no quality level
+        // can defer.
+        _coarseFirst = _settings.Quality > 0 && doc.Features.Any(f => f is ImportFeature);
         _loading = true;
         try
         {
@@ -385,17 +409,23 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         if (!IsHandleCreated)
         {
+            var input = _session.CaptureBuild(AdaptiveQuality());
             BuildResult res;
             try
             {
-                res = _session.Rebuild();
+                res = _session.RunBuild(input);
+                _session.ApplyBuild(res);
             }
             catch (Exception e)
             {
                 Debug.WriteLine(e);
+                BlockFineMesh();
+                _viewport.SetLoading(false);
                 return;
             }
+            _meshQuality = input.Quality;
             AfterRebuild(res);
+            _viewport.SetLoading(false);
             return;
         }
         _rebuildBusy = true;
@@ -426,7 +456,7 @@ internal sealed partial class ThreeDWorkspace : Control
             {
                 if (IsDisposed) return;
                 var seq = _rebuildRequest;
-                var input = _session.CaptureBuild();
+                var input = _session.CaptureBuild(AdaptiveQuality());
                 ShowRebuilding();
                 BuildResult? res = null;
                 Exception? error = null;
@@ -442,11 +472,13 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (seq != _rebuildRequest) continue;
                 if (res == null)
                 {
+                    BlockFineMesh();
                     Debug.WriteLine(error);
                     _rebuildText = _rebuildLast;
                     Invalidate();
                     break;
                 }
+                _meshQuality = input.Quality;
                 _session.ApplyBuild(res);
                 AfterRebuild(res);
                 if (seq == _rebuildRequest) break;
@@ -455,12 +487,14 @@ internal sealed partial class ThreeDWorkspace : Control
         finally
         {
             _rebuildBusy = false;
+            _viewport.SetLoading(false);
         }
     }
 
     private void ShowRebuilding()
     {
         _rebuildText = Loc.T("Rebuilding...");
+        _viewport.SetLoading(true);
         Invalidate();
     }
 
@@ -478,6 +512,52 @@ internal sealed partial class ThreeDWorkspace : Control
             SetStatus(Loc.F("Rebuild error in {0}: {1}", _session.Store.Feature(errors[0].Id)?.Name ?? Loc.T("a feature"), ThreeDText.Error(errors[0].Error ?? "")), true);
         _commands.NotifyChanged();
         Invalidate();
+        if (_coarseFirst)
+        {
+            // The coarse body is on screen now; build the level that was asked for.
+            _coarseFirst = false;
+            if (IsHandleCreated) _coarseWait.Start();
+            else RebuildNow();
+            return;
+        }
+        CheckAdaptiveMesh();
+    }
+
+    // An opened file is meshed at the coarsest level first, so a body is on screen
+    // while the level the user asked for is built behind it.
+    private double? AdaptiveQuality() => _coarseFirst ? 0 : _fineMesh ? ModelBuilder.MaxQuality : null;
+
+    private void ResetMeshDetail()
+    {
+        _fineMesh = false;
+        _fineBlocked = false;
+        _coarseFirst = false;
+        _coarseWait.Stop();
+        _meshQuality = double.NaN;
+    }
+
+    private void BlockFineMesh()
+    {
+        _coarseFirst = false;
+        _coarseWait.Stop();
+        if (!_fineMesh) return;
+        _fineMesh = false;
+        _fineBlocked = true;
+    }
+
+    // Once the view is closer than the displayed mesh's chord tolerance, a fine
+    // mesh is built in the background and swapped in when it arrives; the coarse
+    // mesh stays on screen meanwhile. The fine quality sticks until the document
+    // or the quality setting changes, so zooming in and out rebuilds once.
+    private void CheckAdaptiveMesh()
+    {
+        if (_session.MeshOnly) return;
+        if (_fineMesh || _fineBlocked || _session.Mesh is null || _session.Bbox is not { } bbox) return;
+        if (double.IsNaN(_meshQuality) || _viewport.Camera.Animating) return;
+        var diag = Vec.Dist(bbox.Min, bbox.Max);
+        if (!ModelBuilder.NeedsFinerMesh(_viewport.Camera.PixelSize, diag, _meshQuality)) return;
+        _fineMesh = true;
+        RebuildNow();
     }
 
     internal void SetStatus(string text, bool flash = false)
@@ -1021,11 +1101,11 @@ internal sealed partial class ThreeDWorkspace : Control
 
     // ---- file operations (fileops.ts) ----
 
-    private PartDocument? ParsePart(string text)
+    private PartDocument? ParsePart(byte[] data)
     {
         try
         {
-            return Document.ParseDocument(text);
+            return Document.ParsePart(data);
         }
         catch (Exception e)
         {
@@ -1088,11 +1168,25 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
+    /// <summary>
+    /// The file a STEP import may be read in place from, or null when it may not.
+    /// Text that decodes without a replacement character and without a byte-order
+    /// mark re-encodes to the file's own bytes, so the kernel sees the same file
+    /// either way; otherwise the temp copy is what the document's text describes.
+    /// </summary>
+    private static string? DirectSource(string path, byte[] bytes, string text)
+    {
+        if (bytes.Length > 2 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) return null;
+        if (text.IndexOf((char)0xFFFD) >= 0) return null;
+        return Path.GetFullPath(path);
+    }
+
     private static bool CanOpen(string name)
     {
         var low = name.ToLowerInvariant();
         return Files.IsPartFile(name) || low.EndsWith(".json", StringComparison.Ordinal)
-            || Files.IsStepFile(name) || Files.IsIgesFile(name) || Files.IsSolidWorksFile(name);
+            || Files.IsStepFile(name) || Files.IsIgesFile(name) || Files.IsSolidWorksFile(name)
+            || Files.IsParasolidFile(name) || Files.IsStlFile(name);
     }
 
     private async Task OpenFromDeviceAsync(CancellationToken? signal = null)
@@ -1101,7 +1195,7 @@ internal sealed partial class ThreeDWorkspace : Control
         using var dlg = new OpenFileDialog
         {
             Title = Loc.T("Open 3D file"),
-            Filter = Loc.T("Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"),
+            Filter = Loc.T("Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"),
         };
         if (dlg.ShowDialog(_host) != DialogResult.OK) return;
         await OpenDevicePathAsync(dlg.FileName, openSignal);
@@ -1119,7 +1213,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (!CanOpen(name))
         {
             AddToast("error", null,
-                Loc.F("{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt).", name, Files.EXT),
+                Loc.F("{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl).", name, Files.EXT),
                 null, 8000);
             return;
         }
@@ -1142,22 +1236,39 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!openSignal.IsCancellationRequested) await OpenSolidWorksAsync(data, name, openSignal);
                 return;
             }
-            var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            if (openSignal.IsCancellationRequested) return;
+            if (Files.IsParasolidFile(name))
+            {
+                var data = await File.ReadAllBytesAsync(path);
+                if (!openSignal.IsCancellationRequested) await OpenParasolidAsync(data, name, openSignal);
+                return;
+            }
+            if (Files.IsStlFile(name))
+            {
+                var data = await File.ReadAllBytesAsync(path);
+                if (!openSignal.IsCancellationRequested) await OpenStlAsync(data, name, openSignal);
+                return;
+            }
             if (Files.IsStepFile(name))
             {
-                await OpenStepAsync(text, name, openSignal);
+                var bytes = await File.ReadAllBytesAsync(path);
+                if (openSignal.IsCancellationRequested) return;
+                var stepText = Encoding.UTF8.GetString(bytes);
+                await OpenConvertedAsync(stepText, "step", name, openSignal, DirectSource(path, bytes, stepText));
                 return;
             }
             if (Files.IsIgesFile(name))
             {
+                var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
+                if (openSignal.IsCancellationRequested) return;
                 var step = await ConvertIgesAsync(text, name);
-                if (step != null && !openSignal.IsCancellationRequested) await OpenStepAsync(step, name, openSignal);
+                if (step != null && !openSignal.IsCancellationRequested) await OpenConvertedAsync(step, "step", name, openSignal);
                 return;
             }
             var partFile = Files.IsPartFile(name);
             var loc = partFile ? PartLocation.File(Path.GetFullPath(path)) : null;
-            if (OpenPartText(text, loc, Path.GetFileNameWithoutExtension(name), openSignal))
+            var raw = await File.ReadAllBytesAsync(path);
+            if (openSignal.IsCancellationRequested) return;
+            if (await OpenPartBytesAsync(raw, loc, Path.GetFileNameWithoutExtension(name), openSignal))
             {
                 if (!partFile)
                 {
@@ -1210,7 +1321,7 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             if (reading != null) RemoveToast(reading);
         }
-        if (!signal.IsCancellationRequested) OpenPartText(read.Text, loc, name, signal);
+        if (!signal.IsCancellationRequested) await OpenPartBytesAsync(read.Data, loc, name, signal);
     }
 
     private void ClosePart()
@@ -1223,18 +1334,23 @@ internal sealed partial class ThreeDWorkspace : Control
         Invalidate();
     }
 
-    private bool OpenPartText(string text, PartLocation? loc, string? name, CancellationToken signal = default)
+    // A saved part can hold an assembly STEP blob, and reading its product structure
+    // is a second full kernel read: it belongs on a worker thread, while the viewport
+    // keeps drawing the body that is still on screen.
+    private async Task<bool> OpenPartBytesAsync(byte[] data, PartLocation? loc, string? name, CancellationToken signal = default)
     {
-        var doc = ParsePart(text);
+        var doc = ParsePart(data);
         if (doc == null || signal.IsCancellationRequested) return false;
-        OpenDoc(doc, loc, name);
+        var assembly = await Task.Run(() => SavedAssembly(doc));
+        if (signal.IsCancellationRequested) return false;
+        OpenDoc(doc, loc, name, assembly);
         return true;
     }
 
-    private void OpenDoc(PartDocument doc, PartLocation? loc, string? name)
+    private void OpenDoc(PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly)
     {
         if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
-        LoadPartDocument(doc, loc, SavedAssembly(doc));
+        LoadPartDocument(doc, loc, assembly);
         if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
@@ -1255,14 +1371,30 @@ internal sealed partial class ThreeDWorkspace : Control
     private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal)
     {
         var step = await ConvertSolidWorksAsync(data, fileName);
-        if (step != null && !signal.IsCancellationRequested) await OpenStepAsync(step, fileName, signal);
+        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal);
     }
 
-    private async Task OpenStepAsync(string step, string fileName, CancellationToken signal)
+    private async Task OpenParasolidAsync(byte[] data, string fileName, CancellationToken signal)
     {
+        var step = await ConvertParasolidAsync(data, fileName);
+        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal);
+    }
+
+    private async Task OpenStlAsync(byte[] data, string fileName, CancellationToken signal)
+    {
+        var mesh = await ConvertStlAsync(data, fileName);
+        if (mesh != null && !signal.IsCancellationRequested) await OpenConvertedAsync(mesh, "stl", fileName, signal);
+    }
+
+    private async Task OpenConvertedAsync(string data, string format, string fileName, CancellationToken signal, string? sourcePath = null)
+    {
+        var isBrep = format == "brep";
+        var isMesh = format == "stl";
         var solidWorks = Files.IsSolidWorksFile(fileName);
+        var parasolid = Files.IsParasolidFile(fileName);
         var iges = Files.IsIgesFile(fileName);
-        if (string.IsNullOrWhiteSpace(step))
+        var stl = Files.IsStlFile(fileName);
+        if (string.IsNullOrWhiteSpace(data))
         {
             AddToast("error", "Could not open the file", Loc.F("{0} is empty.", fileName));
             return;
@@ -1273,10 +1405,10 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             err = await Task.Run(() =>
             {
-                var check = ModelBuilder.CheckStep(step);
-                if (check == null && AssemblyModel.MayContainAssembly(step))
+                var check = isBrep ? ModelBuilder.CheckBrep(data) : isMesh ? Stl.CheckMesh(data) : ModelBuilder.CheckStep(data, sourcePath);
+                if (check == null && !isBrep && !isMesh && AssemblyModel.MayContainAssembly(data))
                 {
-                    try { assembly = AssemblyModel.Read(step); }
+                    try { assembly = AssemblyModel.Read(data, sourcePath); }
                     catch (Exception) { assembly = null; }
                 }
                 return check;
@@ -1290,7 +1422,10 @@ internal sealed partial class ThreeDWorkspace : Control
         if (err != null)
         {
             AddToast("error",
-                solidWorks ? "Could not open the SolidWorks part" : iges ? "Could not open the IGES file" : "Could not open the STEP file",
+                solidWorks ? "Could not open the SolidWorks part"
+                : parasolid ? "Could not open the Parasolid file"
+                : iges ? "Could not open the IGES file"
+                : stl ? "Could not open the STL file" : "Could not open the STEP file",
                 err);
             return;
         }
@@ -1298,12 +1433,12 @@ internal sealed partial class ThreeDWorkspace : Control
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
         doc.Material = Materials.DefaultImportMaterial();
         var blobId = NewBlobId(doc);
-        doc.Blobs[blobId] = step;
+        doc.Blobs[blobId] = data;
         doc.Features.Add(new ImportFeature
         {
             Id = Document.AllocateId(doc),
             Name = Features.DefaultName(doc, FeatureType.import),
-            Format = "step",
+            Format = format,
             Blob = blobId,
             FileName = fileName,
         });
@@ -1313,10 +1448,14 @@ internal sealed partial class ThreeDWorkspace : Control
         AddToast("success", null,
             solidWorks
                 ? Loc.F("Opened {0}. SolidWorks feature history is not included: the part is one solid body to build on.", fileName)
-                : assembly != null
-                    ? Loc.F("Opened {0} as an assembly.", fileName)
-                    : Loc.F("Opened {0} as a new part.", fileName),
-            null, solidWorks ? 7000 : null);
+                : parasolid
+                    ? Loc.F("Opened {0}. Parasolid feature history is not included: the part is one solid body to build on.", fileName)
+                    : stl
+                        ? Loc.F("Opened {0}. STL carries a mesh only: it is opened as one body to view and measure.", fileName)
+                        : assembly != null
+                            ? Loc.F("Opened {0} as an assembly.", fileName)
+                            : Loc.F("Opened {0} as a new part.", fileName),
+            null, solidWorks || parasolid || stl ? 7000 : null);
     }
 
     private async Task<string?> ConvertSolidWorksAsync(byte[] data, string fileName)
@@ -1335,6 +1474,30 @@ internal sealed partial class ThreeDWorkspace : Control
         catch (Exception e)
         {
             AddToast("error", "Could not open the SolidWorks file", e.Message);
+            return null;
+        }
+        finally
+        {
+            RemoveToast(done);
+        }
+    }
+
+    private async Task<string?> ConvertParasolidAsync(byte[] data, string fileName)
+    {
+        if (TooLarge(data.Length, fileName)) return null;
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        try
+        {
+            var r = await Task.Run(() => Parasolid.XtToStep(data, fileName));
+            if (r.Skipped > 0)
+                AddToast("warning", null, r.Skipped == 1
+                    ? Loc.F("{0} face of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName)
+                    : Loc.F("{0} faces of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName), null, 9000);
+            return r.Step;
+        }
+        catch (Exception e)
+        {
+            AddToast("error", "Could not open the Parasolid file", e.Message);
             return null;
         }
         finally
@@ -1383,17 +1546,57 @@ internal sealed partial class ThreeDWorkspace : Control
         return notes.Count > 0 ? string.Join(" ", notes) : null;
     }
 
+    private async Task<string?> ConvertStlAsync(byte[] data, string fileName)
+    {
+        if (TooLarge(data.Length, fileName)) return null;
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        try
+        {
+            var r = await Task.Run(() => Stl.Import(data));
+            var warning = StlWarning(r, fileName);
+            if (warning != null) AddToast("warning", null, warning, null, 9000);
+            return r.Mesh;
+        }
+        catch (Exception e)
+        {
+            AddToast("error", "Could not open the STL file", e.Message);
+            return null;
+        }
+        finally
+        {
+            RemoveToast(done);
+        }
+    }
+
+    private static string? StlWarning(StlImport r, string fileName)
+    {
+        var notes = new List<string>();
+        if (r.Skipped > 0)
+            notes.Add(r.Skipped == 1
+                ? Loc.F("{0} degenerate facet of {1} was ignored.", r.Skipped, fileName)
+                : Loc.F("{0} degenerate facets of {1} were ignored.", r.Skipped, fileName));
+        if (r.Sheets > 0)
+            notes.Add(r.Solids > 0
+                ? Loc.F("Some of the mesh of {0} is not closed, so it is imported as surfaces.", fileName)
+                : Loc.F("The mesh of {0} is not closed, so it is imported as a surface.", fileName));
+        return notes.Count > 0 ? string.Join(" ", notes) : null;
+    }
+
     private bool TooLarge(double size, string fileName)
     {
         var step = Files.IsStepFile(fileName);
         var iges = Files.IsIgesFile(fileName);
         var sw = Files.IsSolidWorksFile(fileName);
+        var xt = Files.IsParasolidFile(fileName);
+        var stl = Files.IsStlFile(fileName);
         var limit = step || iges ? 60_000_000 : 200_000_000;
         if (size <= limit) return false;
         AddToast("error", null,
             Loc.T(step ? "This STEP file is too large to import (60 MB limit)."
             : iges ? "This IGES file is too large to import (60 MB limit)."
             : sw ? "This SolidWorks file is too large to open (200 MB limit)."
+            : xt ? "This Parasolid file is too large to open (200 MB limit)."
+            : stl ? "This STL file is too large to open (200 MB limit)."
             : "This file is too large to open as a part (200 MB limit)."));
         return true;
     }
@@ -1478,10 +1681,10 @@ internal sealed partial class ThreeDWorkspace : Control
         var revision = _revision;
         var stem = Files.SafeName(Path.GetFileNameWithoutExtension(loc.Path!));
         var rename = renameToFile && stem.Length > 0 && doc.Name != stem;
-        var text = rename ? SerializeNamed(doc, stem) : Document.SerializeDocument(doc);
+        var data = Document.SerializePart(doc, rename ? stem : null);
         try
         {
-            var saved = await Files.SavePart(loc, rename ? stem : doc.Name, text);
+            var saved = await Files.SavePart(loc, rename ? stem : doc.Name, data);
             if (docVersion != _documentVersion) return true;
             _location = saved.Location;
             var unchanged = revision == _revision;
@@ -1501,14 +1704,6 @@ internal sealed partial class ThreeDWorkspace : Control
             AddToast("error", "Could not save", e.Message, actions, 15000);
             return false;
         }
-    }
-
-    private static string SerializeNamed(PartDocument doc, string name)
-    {
-        var used = Document.WithUsedBlobs(doc);
-        var node = JsonSerializer.SerializeToNode(used, used.GetType(), ThreeDJson.Options)!.AsObject();
-        node["name"] = name;
-        return node.ToJsonString(ThreeDJson.Options);
     }
 
     internal async Task SaveAsAsync()
@@ -1546,7 +1741,7 @@ internal sealed partial class ThreeDWorkspace : Control
             if (partDlg.ShowDialog(_host) != DialogResult.OK) return Task.CompletedTask;
             try
             {
-                File.WriteAllText(partDlg.FileName, Document.SerializeDocument(_session.Store.Doc), new UTF8Encoding(false));
+                File.WriteAllBytes(partDlg.FileName, Document.SerializePart(_session.Store.Doc));
             }
             catch (Exception e)
             {
@@ -1589,24 +1784,25 @@ internal sealed partial class ThreeDWorkspace : Control
         return Task.CompletedTask;
     }
 
-    /// <summary>Imports a STEP, IGES or SolidWorks file as a solid feature in the current part.</summary>
+    /// <summary>Imports a STEP, IGES, SolidWorks, Parasolid or STL file as a body feature in the current part.</summary>
     private async Task ImportAsync()
     {
         var docVersion = _documentVersion;
         using var dlg = new OpenFileDialog
         {
-            Filter = Loc.T("Models|*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"),
+            Filter = Loc.T("Models|*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"),
         };
         if (dlg.ShowDialog(_host) != DialogResult.OK) return;
         var path = dlg.FileName;
         var name = Path.GetFileName(path);
         if (docVersion != _documentVersion) return;
         // Any file can be picked (All Files): only models are imported.
-        if (!Files.IsStepFile(name) && !Files.IsIgesFile(name) && !Files.IsSolidWorksFile(name))
+        if (!Files.IsStepFile(name) && !Files.IsIgesFile(name) && !Files.IsSolidWorksFile(name) &&
+            !Files.IsParasolidFile(name) && !Files.IsStlFile(name))
         {
             var part = Files.IsPartFile(name);
             AddToast("error", "Import failed",
-                Loc.F("{0} is not a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt).", name) +
+                Loc.F("{0} is not a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl).", name) +
                 (part ? Loc.T(" To work on a part file, open it with Open.") : ""), null, 8000);
             return;
         }
@@ -1627,7 +1823,23 @@ internal sealed partial class ThreeDWorkspace : Control
                 var data = await File.ReadAllBytesAsync(path);
                 if (docVersion != _documentVersion) return;
                 var step = await ConvertSolidWorksAsync(data, name);
-                if (step != null && docVersion == _documentVersion) await ImportStepTextAsync(step, name);
+                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
+                return;
+            }
+            if (Files.IsParasolidFile(name))
+            {
+                var data = await File.ReadAllBytesAsync(path);
+                if (docVersion != _documentVersion) return;
+                var step = await ConvertParasolidAsync(data, name);
+                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
+                return;
+            }
+            if (Files.IsStlFile(name))
+            {
+                var data = await File.ReadAllBytesAsync(path);
+                if (docVersion != _documentVersion) return;
+                var mesh = await ConvertStlAsync(data, name);
+                if (mesh != null && docVersion == _documentVersion) await ImportConvertedAsync(mesh, name, "stl");
                 return;
             }
             var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
@@ -1635,10 +1847,10 @@ internal sealed partial class ThreeDWorkspace : Control
             if (Files.IsIgesFile(name))
             {
                 var step = await ConvertIgesAsync(text, name);
-                if (step != null && docVersion == _documentVersion) await ImportStepTextAsync(step, name);
+                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
                 return;
             }
-            await ImportStepTextAsync(text, name);
+            await ImportConvertedAsync(text, name, "step");
         }
         catch (Exception e)
         {
@@ -1646,10 +1858,10 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private async Task ImportStepTextAsync(string text, string fileName)
+    private async Task ImportConvertedAsync(string text, string fileName, string format)
     {
         var docVersion = _documentVersion;
-        if (TooLarge(text.Length, "x.step")) return;
+        if (format != "brep" && format != "stl" && TooLarge(text.Length, "x.step")) return;
         if (string.IsNullOrWhiteSpace(text))
         {
             AddToast("error", "Import failed", Loc.F("{0} is empty.", fileName));
@@ -1658,7 +1870,7 @@ internal sealed partial class ThreeDWorkspace : Control
         string? err;
         try
         {
-            err = await Task.Run(() => ModelBuilder.CheckStep(text));
+            err = await Task.Run(() => format == "brep" ? ModelBuilder.CheckBrep(text) : format == "stl" ? Stl.CheckMesh(text) : ModelBuilder.CheckStep(text));
         }
         catch (Exception e)
         {
@@ -1678,7 +1890,7 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             Id = id,
             Name = Features.DefaultName(doc, FeatureType.import),
-            Format = "step",
+            Format = format,
             Blob = blobId,
             FileName = fileName,
         };

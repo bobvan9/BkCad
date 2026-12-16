@@ -75,7 +75,7 @@ public sealed class SelItem
     /// found again by name; a vertex stays only while an edge still ends there.
     /// Returns the same object when nothing changed and null when it vanished.
     /// </summary>
-    public static SelItem? RemapItem(SelItem it, List<FaceInfo> faces, List<EdgeInfo> edges)
+    public static SelItem? RemapItem(SelItem it, List<FaceInfo> faces, List<EdgeInfo> edges, float[]? vertices = null)
     {
         if (it.Kind == SelKinds.Vertex)
         {
@@ -83,6 +83,14 @@ public sealed class SelItem
             // (Picked vertices come from single-precision mesh data, hence the relative tolerance.)
             var p = it.P;
             var tol = 1e-5 * (1 + Math.Abs(p.X) + Math.Abs(p.Y) + Math.Abs(p.Z));
+            if (vertices != null)
+            {
+                for (var i = 0; i + 2 < vertices.Length; i += 3)
+                {
+                    if (Math.Abs(vertices[i] - p.X) + Math.Abs(vertices[i + 1] - p.Y) + Math.Abs(vertices[i + 2] - p.Z) < tol) return it;
+                }
+                return null;
+            }
             return edges.Any(e => Math.Abs(e.A.X - p.X) + Math.Abs(e.A.Y - p.Y) + Math.Abs(e.A.Z - p.Z) < tol
                 || Math.Abs(e.B.X - p.X) + Math.Abs(e.B.Y - p.Y) + Math.Abs(e.B.Z - p.Z) < tol) ? it : null;
         }
@@ -168,12 +176,12 @@ public sealed class Selection
     public List<SelItem> OfKind(string kind) => Items.Where(x => x.Kind == kind).ToList();
 
     /// <summary>After a rebuild: re-map faces/edges by name, dropping items (and vertices) that vanished.</summary>
-    public void Revalidate(List<FaceInfo> faces, List<EdgeInfo> edges)
+    public void Revalidate(List<FaceInfo> faces, List<EdgeInfo> edges, float[]? vertices = null)
     {
         var changed = false;
         SelItem? Remap(SelItem it)
         {
-            var r = SelItem.RemapItem(it, faces, edges);
+            var r = SelItem.RemapItem(it, faces, edges, vertices);
             if (!ReferenceEquals(r, it)) changed = true;
             return r;
         }

@@ -62,6 +62,9 @@ public sealed class ParentStyle
     public string Linetype = "ByLayer";
     public int Lineweight = Schema.LwByLayer;
     public double Ltscale = 1;
+    /// <summary>Color of a block reference with an explicit color: content whose own color is
+    /// not ByLayer is drawn in this color, so the reference's color can be changed without exploding.</summary>
+    public ColorValue? OverrideColor;
 }
 
 /// <summary>Effective style values for an entity (before conversion to a sink style).</summary>
@@ -74,6 +77,8 @@ internal sealed class EffStyle
     public required int Lineweight;
     public double Transparency;
     public double Ltscale;
+    /// <summary>Color came from an ancestor block reference's override, not from the entity.</summary>
+    public bool ColorOverridden;
 }
 
 public static class Emit
@@ -115,7 +120,16 @@ public static class Emit
         var layerName = ent.Layer ?? "0";
         if (parent != null && layerName == "0") layerName = parent.Layer;
         var layer = d.Layers.GetValueOrDefault(layerName) ?? d.Layers.GetValueOrDefault("0");
-        var color = ResolveColor(EntityColor(ent), layer, parent);
+        var own = EntityColor(ent);
+        var color = ResolveColor(own, layer, parent);
+        // A block reference with an explicit color re-tints the content of its
+        // block, except content that follows its layer (ByLayer).
+        var overridden = false;
+        if (parent?.OverrideColor is { } oc && !own.IsByLayer)
+        {
+            color = oc;
+            overridden = true;
+        }
         var lt = ent.Linetype ?? "ByLayer";
         if (lt == "ByLayer") lt = layer?.Linetype ?? "Continuous";
         else if (lt == "ByBlock") lt = parent?.Linetype ?? "Continuous";
@@ -132,6 +146,7 @@ public static class Emit
             Lineweight = lw,
             Transparency = transparency,
             Ltscale = ent.Ltscale * (parent?.Ltscale ?? 1),
+            ColorOverridden = overridden,
         };
     }
 
@@ -160,7 +175,7 @@ public static class Emit
     /// <summary>Same style with a different color value (for dimension parts).</summary>
     private static DisplayStyle WithColor(DisplayStyle style, int c, EmitContext ctx, EffStyle eff)
     {
-        if (c == Schema.ColorByBlock) return style;
+        if (c == Schema.ColorByBlock || eff.ColorOverridden) return style;
         var col = c == Schema.ColorByLayer ? LayerColor(eff.Layer) : new ColorValue(c, null);
         return style with { Rgb = ColorToRgb(col, ctx.Fg), Aci7 = col.IsForeground };
     }
@@ -570,6 +585,14 @@ public static class Emit
             sink.Line([dots[i], dots[i + 1], dots[i], dots[i + 1]], false, solid);
     }
 
+    /// <summary>
+    /// True when a block reference carries a color of its own (an index other than
+    /// ByLayer/ByBlock, or a true color) instead of inheriting one. That color is
+    /// painted on the block content whose own color is not ByLayer.
+    /// </summary>
+    public static bool OverridesContentColor(InsertEntity ins) =>
+        ins.TrueColor != null || (ins.Color != Schema.ColorByLayer && ins.Color != Schema.ColorByBlock);
+
     private static void EmitInsert(InsertEntity ent, IDisplaySink sink, EmitContext ctx, EffStyle eff, int topId, int depth)
     {
         if (depth >= MaxDepth) return;
@@ -596,6 +619,7 @@ public static class Emit
             Linetype = eff.Linetype,
             Lineweight = eff.Lineweight,
             Ltscale = eff.Ltscale,
+            OverrideColor = eff.ColorOverridden || OverridesContentColor(ent) ? eff.Color : null,
         };
         foreach (var e in block.Entities) EmitEntity(e, tsink, child, parent, topId, depth + 1);
     }

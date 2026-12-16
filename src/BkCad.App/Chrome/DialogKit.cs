@@ -53,7 +53,7 @@ internal static class Dlg
     public static ComboBox Combo(IEnumerable<ComboOption> options, object? selected, int widthCss = 0)
     {
         var t = ThemeManager.Active;
-        var cb = new ComboBox
+        var cb = new FlatComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,

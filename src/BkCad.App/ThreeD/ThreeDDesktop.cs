@@ -243,6 +243,7 @@ internal sealed class DesktopOpfsFile : IOpfsFile
     public double LastModified => new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
 
     public Task<string> Text() => File.ReadAllTextAsync(path, Encoding.UTF8);
+    public Task<byte[]> Bytes() => File.ReadAllBytesAsync(path);
 }
 
 internal sealed class DesktopOpfsFileHandle : IOpfsFileHandle
@@ -266,6 +267,15 @@ internal sealed class DesktopOpfsFileHandle : IOpfsFileHandle
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var tmp = path + ".tmp";
         await File.WriteAllTextAsync(tmp, text, new UTF8Encoding(false));
+        File.Move(tmp, path, true);
+    }
+
+    public async Task WriteBytes(byte[] data)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tmp = path + ".tmp";
+        await File.WriteAllBytesAsync(tmp, data);
         File.Move(tmp, path, true);
     }
 }

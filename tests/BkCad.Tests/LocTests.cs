@@ -6,6 +6,12 @@ using Xunit;
 
 namespace BkCad.Tests;
 
+// Loc is process-wide static state, so this collection must not run
+// alongside the suites that assert the canonical English text.
+[CollectionDefinition("Localization", DisableParallelization = true)]
+public class LocalizationCollection;
+
+[Collection("Localization")]
 public class LocTests
 {
     [Fact]

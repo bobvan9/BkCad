@@ -35,6 +35,7 @@ internal sealed class ThreeDSession
     public BBox? Bbox { get; private set; }
     public MeshData? Mesh { get; private set; }
     public double BuildMs { get; private set; }
+    public bool MeshOnly { get; private set; }
     public int BuildVersion { get; private set; }
 
     /// <summary>The next rebuild frames the view on the part (a document was just loaded).</summary>
@@ -57,6 +58,7 @@ internal sealed class ThreeDSession
     {
         Selection.Clear();
         Mesh = null;
+        MeshOnly = false;
         Faces = new();
         Edges = new();
         Bbox = null;
@@ -67,18 +69,10 @@ internal sealed class ThreeDSession
         Store.Load(doc);
     }
 
-    /// <summary>Rebuilds the model from the document's features.</summary>
-    public BuildResult Rebuild()
-    {
-        var res = RunBuild(CaptureBuild());
-        ApplyBuild(res);
-        return res;
-    }
-
     /// <summary>Reads everything a rebuild needs from the document, view state and assembly visibility.</summary>
-    public BuildInput CaptureBuild()
+    public BuildInput CaptureBuild(double? qualityOverride = null)
     {
-        var quality = Settings.Quality;
+        var quality = qualityOverride ?? Settings.Quality;
         if (Assembly is { } assembly)
         {
             var import = Store.Doc.Features.OfType<ImportFeature>().FirstOrDefault();
@@ -130,9 +124,10 @@ internal sealed class ThreeDSession
         Edges = res.Edges;
         Bbox = res.Bbox;
         Mesh = res.Mesh;
+        MeshOnly = res.MeshOnly;
         BuildMs = res.Ms;
         evaluation.AdoptState(builder.Current);
-        Selection.Revalidate(Faces, Edges);
+        Selection.Revalidate(Faces, Edges, MeshOnly ? Mesh?.Vertices : null);
         Built?.Invoke();
     }
 

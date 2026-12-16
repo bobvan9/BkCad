@@ -91,6 +91,8 @@ public sealed class BuildResult
     public BBox? Bbox { get; set; }
     /// <summary>Milliseconds spent building (excluding cached steps).</summary>
     public double Ms { get; set; }
+    /// <summary>The body is a fixed triangle mesh (an STL import), not a B-rep solid.</summary>
+    public bool MeshOnly { get; set; }
 }
 
 public sealed class PrincipalProps

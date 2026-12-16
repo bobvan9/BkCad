@@ -1590,7 +1590,15 @@ internal sealed class RibbonControl : Control
             _flyout?.Close();
     }
 
-    internal void CloseFlyout() => _flyout?.Close();
+    internal bool CloseFlyout()
+    {
+        var flyout = _flyout;
+        _flyout = null;
+        if (flyout == null || flyout.IsDisposed) return false;
+        var open = flyout.Visible;
+        flyout.Close();
+        return open;
+    }
 }
 
 internal sealed class RibbonFlyout : Form

@@ -65,7 +65,9 @@ public class HatchFillTests
             Close(Math.Sqrt(ring[i] * ring[i] + ring[i + 1] * ring[i + 1]), 5, 5e-10);
         Assert.True(Math.Abs(HatchFill.RingArea(ring)) > Math.PI * 25 - 0.1);
         Assert.True(HatchFill.RingArea(ring) > 0);
-        Assert.Equal([-5.0, -5, 5, 5], HatchFill.HatchBounds([loop]));
+        var bounds = HatchFill.HatchBounds([loop]);
+        Assert.NotNull(bounds);
+        Assert.Equal([-5.0, -5, 5, 5], bounds);
     }
 
     [Fact]

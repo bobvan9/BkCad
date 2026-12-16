@@ -38,7 +38,7 @@ public class LayerPanelTests
         lm.Render();
         // Escape in the reference rename box means no rename call at all.
         Assert.True(d.Layers.ContainsKey("Walls"));
-        Assert.Equal(lm.Render().Rows.Count, 3);
+        Assert.Equal(3, lm.Render().Rows.Count);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class LayerPanelTests
         var lm = Manager(d);
         lm.Query = "door";
         var state = lm.Render();
-        Assert.Equal(1, state.Rows.Count);
+        Assert.Single(state.Rows);
         Assert.Equal("1 of 3 layers shown. Current layer: 0.", state.Status);
         Assert.Equal(0, lm.Usage().GetValueOrDefault("0"));
     }

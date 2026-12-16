@@ -31,6 +31,7 @@ public interface IOpfsFile
     long Size { get; }
     double LastModified { get; }
     Task<string> Text();
+    Task<byte[]> Bytes();
 }
 
 /// <summary>An entry listed from a directory in browser storage (OPFS).</summary>
@@ -45,6 +46,7 @@ public interface IOpfsFileHandle
 {
     Task<IOpfsFile> GetFile();
     Task WriteText(string text);
+    Task WriteBytes(byte[] data);
 }
 
 /// <summary>A directory handle in browser storage (OPFS).</summary>
@@ -97,7 +99,7 @@ public sealed class RecentPart
     public double Opened { get; set; }
 }
 
-public sealed record LoadResult(string Text);
+public sealed record LoadResult(byte[] Data);
 public sealed record SaveResult(PartLocation Location);
 public sealed record OrphanRecovery(string File, string Text);
 public sealed record SaveChannelMessage(string Type, PartLocation? Location = null);
@@ -107,11 +109,13 @@ public static class Files
     public const string EXT = ".bk3d";
     public const string LEGACY_EXT = ".parametric";
     /// <summary>Files that open as an imported body rather than as a part document.</summary>
-    public static readonly string[] IMPORT_EXTS = { ".step", ".stp", ".igs", ".iges", ".sldprt" };
+    public static readonly string[] IMPORT_EXTS = { ".step", ".stp", ".igs", ".iges", ".sldprt", ".x_t", ".stl" };
     public static bool IsStepFile(string name) => name.EndsWith(".step", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".stp", StringComparison.OrdinalIgnoreCase);
     public static bool IsIgesFile(string name) => name.EndsWith(".igs", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".iges", StringComparison.OrdinalIgnoreCase);
     public static bool IsSolidWorksFile(string name) =>
         name.EndsWith(".sldprt", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sldasm", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".slddrw", StringComparison.OrdinalIgnoreCase);
+    public static bool IsParasolidFile(string name) => name.EndsWith(".x_t", StringComparison.OrdinalIgnoreCase);
+    public static bool IsStlFile(string name) => name.EndsWith(".stl", StringComparison.OrdinalIgnoreCase);
     /// <summary>A part file's name, whatever the case of its extension.</summary>
     public static bool IsPartFile(string name) =>
         name.EndsWith(EXT, StringComparison.OrdinalIgnoreCase) || name.EndsWith(LEGACY_EXT, StringComparison.OrdinalIgnoreCase);
@@ -302,13 +306,19 @@ public static class Files
         await fh.WriteText(text);
     }
 
-    private static async Task LocalWrite(string id, string name, string text)
+    private static async Task WriteFile(IOpfsDirectory dir, string name, byte[] data)
+    {
+        var fh = await dir.GetFileHandle(name, true);
+        await fh.WriteBytes(data);
+    }
+
+    private static async Task LocalWrite(string id, string name, byte[] data)
     {
         var dir = await OpfsDir();
         if (dir == null) throw new Exception(NO_LOCAL_STORAGE);
-        await WriteFile(dir, $"{id}{EXT}", text);
+        await WriteFile(dir, $"{id}{EXT}", data);
         var list = ReadIndex().Where(p => p.Id != id).ToList();
-        list.Insert(0, new FileIndexRow { Id = id, Name = name, Modified = NowMs(), Size = text.Length });
+        list.Insert(0, new FileIndexRow { Id = id, Name = name, Modified = NowMs(), Size = data.Length });
         WriteIndex(list);
         KeepStorage();
     }
@@ -326,19 +336,19 @@ public static class Files
         _ = PersistStorage().ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
     }
 
-    private static async Task<string> LocalRead(string id)
+    private static async Task<byte[]> LocalRead(string id)
     {
         var dir = await OpfsDir();
         if (dir == null) throw new Exception(NO_LOCAL_STORAGE);
         try
         {
             var fh = await dir.GetFileHandle($"{id}{EXT}", false);
-            return await (await fh.GetFile()).Text();
+            return await (await fh.GetFile()).Bytes();
         }
         catch (Exception e) when (IsMissing(e))
         {
             var fh = await dir.GetFileHandle($"{id}{LEGACY_EXT}", false);
-            return await (await fh.GetFile()).Text();
+            return Encoding.UTF8.GetBytes(await (await fh.GetFile()).Text());
         }
     }
 
@@ -391,17 +401,11 @@ public static class Files
         return PartLocation.Local(id);
     }
 
-    /// <summary>Writes a part's JSON text. Returns the (possibly updated) location.</summary>
-    public static async Task<PartLocation> SaveText(PartLocation location, string name, string text)
+    /// <summary>Writes a part file. Returns where it was written.</summary>
+    public static async Task<SaveResult> SavePart(PartLocation location, string name, byte[] data)
     {
-        return (await SavePart(location, name, text)).Location;
-    }
-
-    /// <summary>Writes a part's JSON text. Returns where it was written.</summary>
-    public static async Task<SaveResult> SavePart(PartLocation location, string name, string text)
-    {
-        if (location.IsFile) await File.WriteAllTextAsync(location.Path!, text, new UTF8Encoding(false));
-        else await LocalWrite(location.Id, name, text);
+        if (location.IsFile) await File.WriteAllBytesAsync(location.Path!, data);
+        else await LocalWrite(location.Id, name, data);
         RememberRecent(location, name);
         AnnounceSaved(location);
         return new SaveResult(location);
@@ -468,12 +472,12 @@ public static class Files
     /// <summary>Calls <paramref name="fn"/> when another instance saves a part.</summary>
     public static void OnSavedElsewhere(Action<PartLocation> fn) => savedElsewhereListeners.Add(fn);
 
-    public static Task<string> LoadText(PartLocation location) =>
-        location.IsFile ? File.ReadAllTextAsync(location.Path!, Encoding.UTF8) : LocalRead(location.Id);
+    public static Task<byte[]> LoadBytes(PartLocation location) =>
+        location.IsFile ? File.ReadAllBytesAsync(location.Path!) : LocalRead(location.Id);
 
-    /// <summary>A part's text read from local storage or from the file the user chose.</summary>
+    /// <summary>A part file read from local storage or from the file the user chose.</summary>
     public static async Task<LoadResult> LoadPart(PartLocation location) =>
-        new(await LoadText(location));
+        new(await LoadBytes(location));
 
     public static async Task DeletePart(PartLocation location)
     {
@@ -681,7 +685,7 @@ public static class Files
             }
         }
         // iPhone and iPad pickers grey out files of types they do not know
-        // (.bk3d, .sldprt): there, any file can be picked and is checked after.
+        // (.bk3d, .sldprt, .x_t): there, any file can be picked and is checked after.
         var ua = UserAgent ?? "";
         if (ua.Length > 0 && (Regex.IsMatch(ua, "iPhone|iPad|iPod") || (ua.Contains("Macintosh", StringComparison.Ordinal) && MaxTouchPoints > 1))) Add("application/octet-stream");
         return string.Join(",", types);

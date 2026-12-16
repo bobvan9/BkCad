@@ -2,7 +2,10 @@
 // The open part document: change transactions, undo/redo, and the feature list
 // for the geometry builder.
 
+using System.Buffers.Binary;
 using System.Globalization;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -215,6 +218,116 @@ public static class Document
         if (keys.All(k => used.Contains(k))) return doc;
         var blobs = keys.Where(used.Contains).ToDictionary(k => k, k => doc.Blobs[k]);
         return ShallowCopy(doc, blobs);
+    }
+
+    private const long MAX_INFLATED = 1_000_000_000;
+    private static readonly byte[] PART_MAGIC = "BKCADP1"u8.ToArray();
+
+    /// <summary>
+    /// The part as file bytes: the document's JSON, then each imported body as a raw
+    /// section, gzipped. The model version is unchanged, so the envelope carries its own
+    /// marker; payloads stay out of the JSON because escaping them costs more than the
+    /// write does and inflates a part to several times the size of its own imports.
+    /// </summary>
+    public static byte[] SerializePart(PartDocument doc, string? name = null)
+    {
+        var used = WithUsedBlobs(doc);
+        var node = JsonSerializer.SerializeToNode(used, used.GetType(), ThreeDJson.Options)!.AsObject();
+        if (!string.IsNullOrEmpty(name)) node["name"] = name;
+        var keys = used.Blobs.Keys.ToList();
+        var blobs = node["blobs"] as JsonObject ?? new JsonObject();
+        foreach (var k in keys) blobs[k] = "";
+        node["blobs"] = blobs;
+        var header = Encoding.UTF8.GetBytes(node.ToJsonString(ThreeDJson.Options));
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gz.Write(PART_MAGIC);
+            WriteLength(gz, header.Length);
+            gz.Write(header);
+            WriteLength(gz, keys.Count);
+            foreach (var k in keys)
+            {
+                var key = Encoding.UTF8.GetBytes(k);
+                var data = Encoding.UTF8.GetBytes(used.Blobs[k]);
+                WriteLength(gz, key.Length);
+                gz.Write(key);
+                WriteLength(gz, data.Length);
+                gz.Write(data);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Part file bytes, whether written by this version or the JSON text an older one wrote.
+    /// </summary>
+    public static PartDocument ParsePart(byte[] data)
+    {
+        var body = Inflate(data);
+        if (body.Length < PART_MAGIC.Length || !body.AsSpan(0, PART_MAGIC.Length).SequenceEqual(PART_MAGIC))
+            return ParseDocument(Encoding.UTF8.GetString(body));
+        var at = PART_MAGIC.Length;
+        var headerLen = ReadLength(body, ref at);
+        if (headerLen < 0 || headerLen > body.Length - at) throw Damage("header");
+        var doc = ParseDocument(Encoding.UTF8.GetString(body, at, headerLen));
+        at += headerLen;
+        var count = ReadLength(body, ref at);
+        // One section per imported body; a part file has no business holding more.
+        if (count < 0 || count > 4096) throw Damage("blob count");
+        for (var i = 0; i < count; i++)
+        {
+            var keyLen = ReadLength(body, ref at);
+            if (keyLen < 0 || keyLen > body.Length - at) throw Damage("blob name");
+            var key = Encoding.UTF8.GetString(body, at, keyLen);
+            at += keyLen;
+            var len = ReadLength(body, ref at);
+            if (len < 0 || len > body.Length - at) throw Damage("blob data");
+            doc.Blobs[key] = Encoding.UTF8.GetString(body, at, len);
+            at += len;
+        }
+        return doc;
+    }
+
+    private static DocumentException Damage(string what) => new($"The part file is damaged ({what}).");
+
+    private static void WriteLength(Stream s, int value)
+    {
+        Span<byte> b = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(b, value);
+        s.Write(b);
+    }
+
+    private static int ReadLength(byte[] body, ref int at)
+    {
+        if (at + 4 > body.Length) return -1;
+        var value = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(at, 4));
+        at += 4;
+        return value;
+    }
+
+    /// <summary>Container files are gzipped; an older part is the JSON text itself.</summary>
+    private static byte[] Inflate(byte[] data)
+    {
+        if (data.Length < 2 || data[0] != 0x1f || data[1] != 0x8b) return data;
+        try
+        {
+            using var gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);
+            using var ms = new MemoryStream();
+            var buf = new byte[1 << 16];
+            int n;
+            while ((n = gz.Read(buf, 0, buf.Length)) > 0)
+            {
+                if (ms.Length + n > MAX_INFLATED) throw new DocumentException("The part file is damaged (too large).");
+                ms.Write(buf, 0, n);
+            }
+            gz.Close();
+            return ms.ToArray();
+        }
+        catch (InvalidDataException)
+        {
+            throw new DocumentException("The part file is damaged (compressed data).");
+        }
     }
 
     private static PartDocument ShallowCopy(PartDocument doc, Dictionary<string, string> blobs)

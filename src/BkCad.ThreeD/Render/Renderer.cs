@@ -80,7 +80,7 @@ public sealed class TriBatch
     public double? Order { get; set; }
 }
 
-/// <summary>Viewport colours (linear 0..1 RGB), read from the theme tokens.</summary>
+/// <summary>Viewport colours (sRGB 0..1 RGB), read from the theme tokens.</summary>
 public sealed class RenderTheme
 {
     public double[] Background { get; set; } = { 0.906, 0.918, 0.933 };
@@ -113,6 +113,8 @@ public sealed partial class Renderer
     public bool PreviewCut;
     public bool HasPreviewBody => _previewMesh != null && _previewKind == "body";
     public double Dpr { get; private set; } = 1;
+    /// <summary>Raster pixels per CSS pixel: Dpr times the active supersampling factor.</summary>
+    private double RasterDpr => Dpr * _ss;
     /// <summary>Called after a frame was drawn (the host repaints its surface).</summary>
     public Action OnFrame { get; set; } = () => { };
     /// <summary>Called before drawing a frame in which the camera moved.</summary>
@@ -122,12 +124,12 @@ public sealed partial class Renderer
     public Func<double> Now { get; set; } = () => Environment.TickCount64;
     public bool Lost { get; private set; }
 
-    public int Width => _width;
-    public int Height => _height;
+    public int Width => _outW;
+    public int Height => _outH;
     public bool Dirty { get; private set; } = true;
 
     /// <summary>The BGRA frame buffer (0xAARRGGBB per pixel, Width × Height).</summary>
-    public ReadOnlySpan<uint> Pixels => _pixels;
+    public ReadOnlySpan<uint> Pixels => _outPixels;
 
     public int ModelFaceCount
     {
@@ -164,6 +166,7 @@ public sealed partial class Renderer
 
     // ---- frame buffers ----
 
+    // Raster target: one frame is drawn at this size (output size × active supersampling).
     private int _width = 1, _height = 1;
     private uint[] _pixels = new uint[1];
     private float[] _depth = new float[1];
@@ -334,8 +337,8 @@ public sealed partial class Renderer
             var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
             if (fullPixels > 700_000) scale = Math.Max(0.3, Math.Sqrt(700_000 / fullPixels));
         }
-        if (Math.Abs(scale - _renderScale) < 1e-9) return;
         _renderScale = scale;
+        // Idle frames supersample; interactive ones are already downscaled.
         ApplyRenderSize();
     }
 
@@ -343,16 +346,25 @@ public sealed partial class Renderer
     {
         var dpr = _baseDpr * _renderScale;
         Dpr = dpr;
-        var w = Math.Max(1, (int)Math.Round(_cssW * dpr));
-        var h = Math.Max(1, (int)Math.Round(_cssH * dpr));
-        var changed = _width != w || _height != h || _pixels.Length != w * h;
+        var ow = Math.Max(1, (int)Math.Round(_cssW * dpr));
+        var oh = Math.Max(1, (int)Math.Round(_cssH * dpr));
+        var ss = EffectiveSuperSample((long)ow * oh);
+        var w = ow * ss;
+        var h = oh * ss;
+        var changed = _outW != ow || _outH != oh || _ss != ss || _width != w || _height != h ||
+            _pixels.Length != w * h || _outPixels.Length != ow * oh;
         if (changed)
         {
+            _outW = ow;
+            _outH = oh;
+            _ss = ss;
             _width = w;
             _height = h;
             _pixels = new uint[w * h];
             _depth = new float[w * h];
             _stencil = new byte[w * h];
+            // At 1× the output buffer is the raster buffer itself.
+            _outPixels = ss == 1 ? _pixels : new uint[ow * oh];
         }
         Camera.Width = _cssW;
         Camera.Height = _cssH;
@@ -433,6 +445,8 @@ public sealed partial class Renderer
             _depth = new float[_width * _height];
             _stencil = new byte[_width * _height];
         }
+        if (_outPixels.Length != _outW * _outH)
+            _outPixels = _ss == 1 ? _pixels : new uint[_outW * _outH];
         if (_isWorker)
         {
             DrawSoftware();
@@ -448,6 +462,8 @@ public sealed partial class Renderer
         try
         {
             if (!TryDrawParallel()) DrawSoftware();
+            Downsample();
+            Fxaa();
         }
         finally
         {
@@ -455,10 +471,26 @@ public sealed partial class Renderer
         }
     }
 
+    /// <summary>Width of a topological edge and of the section outline, in CSS pixels.</summary>
+    private const double EdgeWidth = 1.5;
+    /// <summary>
+    /// How far the edge overlay is pulled towards the viewer, in normalised depth. The
+    /// mesh of a face sits up to its chord tolerance in front of the analytic surface, so
+    /// an edge between two nearly tangent faces needs more than a pixel of depth to stay
+    /// visible along its whole length.
+    /// </summary>
+    private const double EdgeBias = 3e-4;
+
     private void DrawSoftware()
     {
         var t = MainTarget();
-        var bg = Theme.Background;
+        // Shading and blending run in linear light; theme colours arrive in sRGB.
+        var bg = Srgb.ToLinear(Theme.Background);
+        var modelCol = Srgb.ToLinear(ModelColor ?? Theme.Model);
+        var capCol = Srgb.ToLinear(Theme.Cap);
+        var wireCol = Srgb.ToLinear(Theme.Wire);
+        var edgeCol = Srgb.ToLinear(Theme.Edge);
+        var hiddenCol = Srgb.ToLinear(Theme.HiddenEdge);
         var clearFrom = 0;
         var clearLen = _width * _height;
         if (_bandActive)
@@ -485,53 +517,53 @@ public sealed partial class Renderer
             if (style != DisplayStyles.Wireframe)
             {
                 EnablePolyOffset(1, 2e-5);
-                DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, ModelColor ?? Theme.Model);
+                DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
                 DisablePolyOffset();
                 // Line styles fill the cut face like the faces, in the background colour.
-                if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? Theme.Background : Theme.Cap);
+                if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
             }
             else if (showBody && FaceStateAny())
             {
                 // Wireframe draws no faces: tint just the selected and hovered ones.
                 _depthTest = false;
                 _blend = true;
-                DrawMesh(t, body, vp, view, clip, 2, 1, true, Theme.Model);
+                DrawMesh(t, body, vp, view, clip, 2, 1, true, modelCol);
                 _blend = false;
                 _depthTest = true;
             }
-            if (style != DisplayStyles.Shaded || !showBody)
+            // The edge overlay. Shaded shows no edges, and the shaded-with-edges
+            // style can switch it off; the line styles are drawn from the edges.
+            var edges = body.EdgePositions.Length >= 6 && (ShowEdges || style != DisplayStyles.ShadedEdges);
+            if ((style != DisplayStyles.Shaded || !showBody) && edges)
             {
-                if (style == DisplayStyles.HiddenVisible && body.EdgePositions.Length >= 6)
+                if (style == DisplayStyles.HiddenVisible)
                 {
                     _depthFunc = DepthGreater;
                     _depthMask = false;
-                    DrawSegs(t, body.EdgePositions, null, null, new[] { Theme.HiddenEdge[0], Theme.HiddenEdge[1], Theme.HiddenEdge[2], 1.0 },
+                    DrawSegs(t, body.EdgePositions, null, null, new[] { hiddenCol[0], hiddenCol[1], hiddenCol[2], 1.0 },
                         1, clip, false, false, true, 0, 4, false);
                     _depthMask = true;
                     _depthFunc = DepthLequal;
                 }
                 var wire = style == DisplayStyles.Wireframe;
-                var ec = flat || wire ? Theme.Wire : Theme.Edge;
+                var ec = flat || wire ? wireCol : edgeCol;
                 if (wire) _depthTest = false;
-                if (body.EdgePositions.Length >= 6)
-                {
-                    DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                        1.25, clip, showBody, false, true, 2e-5, 0, false);
-                }
+                DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
+                    EdgeWidth, clip, showBody, false, true, EdgeBias, 0, false);
                 // Where the section plane cuts the body, like an edge (line styles show no cap colour).
                 var cut = SectionOutline(showBody ? _modelMesh : _previewMesh);
                 if (cut != null)
                 {
                     DrawSegs(t, cut, null, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                        1.25, null, false, false, true, 2e-5, 0, false);
+                        EdgeWidth, null, false, false, true, EdgeBias, 0, false);
                 }
                 if (wire) _depthTest = true;
             }
-            else if (body.EdgePositions.Length >= 6 && EdgeStateAny())
+            else if (edges && EdgeStateAny())
             {
                 // Shaded mode still shows hovered/selected edges.
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
-                    1.25, clip, true, true, true, 2e-5, 0, true);
+                    EdgeWidth, clip, true, true, true, EdgeBias, 0, true);
             }
             if (!showBody && _modelMesh != null)
             {
@@ -554,8 +586,8 @@ public sealed partial class Renderer
         _depthMask = false;
         if (_previewMesh != null && _previewKind == "tool")
         {
-            var c = PreviewCut ? Theme.PreviewCut : Theme.Preview;
-            DrawMesh(t, _previewMesh, vp, view, null, 0, 0.5, false, Theme.Model);
+            var c = Srgb.ToLinear(PreviewCut ? Theme.PreviewCut : Theme.Preview);
+            DrawMesh(t, _previewMesh, vp, view, null, 0, 0.5, false, modelCol);
             if (_previewMesh.EdgePositions.Length >= 6)
             {
                 DrawSegs(t, _previewMesh.EdgePositions, null, null, new[] { c[0] * 0.6, c[1] * 0.6, c[2] * 0.6, 0.9 },
@@ -619,14 +651,14 @@ public sealed partial class Renderer
         {
             _blend = true;
             _depthMask = false;
-            DrawMesh(t, m, vp, view, clip, 2, 1, true, Theme.Model);
+            DrawMesh(t, m, vp, view, clip, 2, 1, true, Srgb.ToLinear(Theme.Model));
             _depthMask = true;
             _blend = false;
         }
         if (edges)
         {
             DrawSegs(t, m.EdgePositions, m.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
-                1.25, clip, true, true, true, 2e-5, 0, true);
+                EdgeWidth, clip, true, true, true, EdgeBias, 0, true);
         }
         if (wire) _depthTest = true;
     }
@@ -774,21 +806,12 @@ public sealed partial class Renderer
 
     // ---- shaders ----
 
-    private static readonly double[] L1 = Norm3(0.35, 0.55, 1.0);
-    private static readonly double[] L2 = Norm3(-0.6, -0.25, 0.55);
-
-    private static double[] Norm3(double x, double y, double z)
-    {
-        var l = Math.Sqrt(x * x + y * y + z * z);
-        return new[] { x / l, y / l, z / l };
-    }
-
     /// <summary>flat: 0 shaded, 1 background fill (line styles), 2 only selected/hovered faces, translucent (wireframe).</summary>
     private void DrawMesh(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, int flat, double alpha, bool useState, double[] color)
     {
-        var bg = Theme.Background;
-        var sel = Theme.Selection;
-        var hover = Theme.Hover;
+        var bg = Srgb.ToLinear(Theme.Background);
+        var sel = Srgb.ToLinear(Theme.Selection);
+        var hover = Srgb.ToLinear(Theme.Hover);
         var faceState = _faceStateData;
         var faceColor = _faceColorData;
         var ortho = Camera.Ortho;
@@ -798,9 +821,7 @@ public sealed partial class Renderer
         var I = m.Indices;
         // Orthographic views have a constant view and half vector.
         double ox0 = 0, oy0 = 0, oz0 = 1;
-        var ohx = L1[0] + ox0; var ohy = L1[1] + oy0; var ohz = L1[2] + oz0;
-        var ohl = Math.Sqrt(ohx * ohx + ohy * ohy + ohz * ohz);
-        if (ohl > 0) { ohx /= ohl; ohy /= ohl; ohz /= ohl; }
+        HalfVector(ox0, oy0, oz0, out var ohx, out var ohy, out var ohz);
         // Per-triangle resolved colour/state, set in the triangle loop.
         var flatFill = false;
         double fr = 0, fg = 0, fb = 0, fa = 1;
@@ -814,19 +835,7 @@ public sealed partial class Renderer
         {
             var nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
             if (nl > 0) { var inv = 1 / nl; nx *= inv; ny *= inv; nz *= inv; }
-            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
-            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
-            var ndv = Math.Max(nz, 0);
-            var r0 = 1 - ndv;
-            var rim = r0 * r0 * r0;
-            var sp0 = Math.Max(nx * ohx + ny * ohy + nz * ohz, 0);
-            var s2 = sp0 * sp0; var s4 = s2 * s2; var s8 = s4 * s4; var s16 = s8 * s8; var s32 = s16 * s16;
-            var sp = s32 * s16 * s8 * s4;
-            var hemi = 0.5 + 0.5 * ny;
-            var shade = 0.36 + 0.16 * hemi + 0.48 * d1 + 0.12 * d2;
-            cr = baseR * shade + 0.2 * sp + baseR * rim * 0.06;
-            cg = baseG * shade + 0.2 * sp + baseG * rim * 0.06;
-            cb = baseB * shade + 0.2 * sp + baseB * rim * 0.06;
+            ShadeSurface(nx, ny, nz, ox0, oy0, oz0, ohx, ohy, ohz, baseR, baseG, baseB, out cr, out cg, out cb);
             if (tintMix > 0)
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
@@ -869,23 +878,9 @@ public sealed partial class Renderer
                 var vl = Math.Sqrt(pvx * pvx + pvy * pvy + pvz * pvz);
                 if (vl > 0) { var inv = 1 / vl; vx = pvx * inv; vy = pvy * inv; vz = pvz * inv; }
                 else { vx = 0; vy = 0; vz = 0; }
-                hx = L1[0] + vx; hy = L1[1] + vy; hz = L1[2] + vz;
-                var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
-                if (hl > 0) { var inv = 1 / hl; hx *= inv; hy *= inv; hz *= inv; }
+                HalfVector(vx, vy, vz, out hx, out hy, out hz);
             }
-            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
-            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
-            var ndv = Math.Max(nx * vx + ny * vy + nz * vz, 0);
-            var r0 = 1 - ndv;
-            var rim = r0 * r0 * r0;
-            var sp0 = Math.Max(nx * hx + ny * hy + nz * hz, 0);
-            var s2 = sp0 * sp0; var s4 = s2 * s2; var s8 = s4 * s4; var s16 = s8 * s8; var s32 = s16 * s16;
-            var sp = s32 * s16 * s8 * s4;
-            var hemi = 0.5 + 0.5 * ny;
-            var shade = 0.36 + 0.16 * hemi + 0.48 * d1 + 0.12 * d2;
-            var cr = baseR * shade + 0.2 * sp + baseR * rim * 0.06;
-            var cg = baseG * shade + 0.2 * sp + baseG * rim * 0.06;
-            var cb = baseB * shade + 0.2 * sp + baseB * rim * 0.06;
+            ShadeSurface(nx, ny, nz, vx, vy, vz, hx, hy, hz, baseR, baseG, baseB, out var cr, out var cg, out var cb);
             if (tintMix > 0)
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
@@ -903,9 +898,9 @@ public sealed partial class Renderer
             {
                 if (fi * 4 + 3 < faceColor.Length && faceColor[fi * 4 + 3] > 0)
                 {
-                    baseR = faceColor[fi * 4] / 255.0;
-                    baseG = faceColor[fi * 4 + 1] / 255.0;
-                    baseB = faceColor[fi * 4 + 2] / 255.0;
+                    baseR = Srgb.ToLinear(faceColor[fi * 4]);
+                    baseG = Srgb.ToLinear(faceColor[fi * 4 + 1]);
+                    baseB = Srgb.ToLinear(faceColor[fi * 4 + 2]);
                 }
                 st = fi < faceState.Length ? faceState[fi] : 0;
                 if ((st & STATE_HIDDEN) != 0) continue;
@@ -991,17 +986,12 @@ public sealed partial class Renderer
                 if (vl > 0) { vx = pvx / vl; vy = pvy / vl; vz = pvz / vl; }
                 else { vx = 0; vy = 0; vz = 0; }
             }
-            var d1 = Math.Max(nx * L1[0] + ny * L1[1] + nz * L1[2], 0);
-            var d2 = Math.Max(nx * L2[0] + ny * L2[1] + nz * L2[2], 0);
-            var hx = L1[0] + vx; var hy = L1[1] + vy; var hz = L1[2] + vz;
-            var hl = Math.Sqrt(hx * hx + hy * hy + hz * hz);
-            if (hl > 0) { hx /= hl; hy /= hl; hz /= hl; }
-            var sp = Math.Pow(Math.Max(nx * hx + ny * hy + nz * hz, 0), 40);
-            var hemi = 0.5 + 0.5 * ny;
-            var shade = 0.34 + 0.16 * hemi + 0.5 * d1 + 0.12 * d2;
-            var br = (p0 * _k0.R + p1 * _k1.R + p2 * _k2.R) * shade + 0.16 * sp;
-            var bgc = (p0 * _k0.G + p1 * _k1.G + p2 * _k2.G) * shade + 0.16 * sp;
-            var bb = (p0 * _k0.B + p1 * _k1.B + p2 * _k2.B) * shade + 0.16 * sp;
+            HalfVector(vx, vy, vz, out var hx, out var hy, out var hz);
+            ShadeSurface(nx, ny, nz, vx, vy, vz, hx, hy, hz,
+                p0 * _k0.R + p1 * _k1.R + p2 * _k2.R,
+                p0 * _k0.G + p1 * _k1.G + p2 * _k2.G,
+                p0 * _k0.B + p1 * _k1.B + p2 * _k2.B,
+                out var br, out var bgc, out var bb);
             return StorePixel(t, x, y, br, bgc, bb, 1.0);
         }
 
@@ -1032,16 +1022,16 @@ public sealed partial class Renderer
     {
         var o = (int)i * 4;
         if (o + 3 >= colors.Length) return new Col4 { A = 1 };
-        return new Col4 { R = colors[o] / 255.0, G = colors[o + 1] / 255.0, B = colors[o + 2] / 255.0, A = colors[o + 3] / 255.0 };
+        return new Col4 { R = Srgb.ToLinear(colors[o]), G = Srgb.ToLinear(colors[o + 1]), B = Srgb.ToLinear(colors[o + 2]), A = colors[o + 3] / 255.0 };
     }
 
     private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double dash, bool onlyStates)
     {
         var edgeState = _edgeStateData;
-        var sel = Theme.Selection;
-        var hover = Theme.Hover;
-        var wDev = width * Dpr;
-        var dashDev = dash * Dpr;
+        var sel = Srgb.ToLinear(Theme.Selection);
+        var hover = Srgb.ToLinear(Theme.Hover);
+        var wDev = width * RasterDpr;
+        var dashDev = dash * RasterDpr;
         var halfW = _width / 2.0;
         var halfH = _height / 2.0;
         var vp = Camera.ViewProj();
@@ -1061,7 +1051,7 @@ public sealed partial class Renderer
                 if (useColor && colors != null && _segIndex * 4 + 3 < colors.Length)
                 {
                     var o = _segIndex * 4;
-                    r = colors[o] / 255.0; g = colors[o + 1] / 255.0; b = colors[o + 2] / 255.0; a = colors[o + 3] / 255.0;
+                    r = Srgb.ToLinear(colors[o]); g = Srgb.ToLinear(colors[o + 1]); b = Srgb.ToLinear(colors[o + 2]); a = colors[o + 3] / 255.0;
                 }
                 else { r = color[0]; g = color[1]; b = color[2]; a = color[3]; }
             }
@@ -1178,7 +1168,7 @@ public sealed partial class Renderer
             var p = new Vec3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
             var cp = Mul(vp, p);
             if (cp.W <= 1e-9) continue;
-            var size = mode == 2 ? 11 * Dpr : sizeStyle[i * 2] * Dpr;
+            var size = mode == 2 ? 11 * RasterDpr : sizeStyle[i * 2] * RasterDpr;
             if (_bandActive)
             {
                 var ys = ScreenY(cp);
@@ -1186,13 +1176,7 @@ public sealed partial class Renderer
             }
             _ptIndex = i;
             _ptStyle = mode == 2 ? 0 : (int)(sizeStyle[i * 2 + 1] + 0.5);
-            if (mode != 2)
-            {
-                var o = i * 4;
-                _k0 = o + 3 < colors.Length
-                    ? new Col4 { R = colors[o] / 255.0, G = colors[o + 1] / 255.0, B = colors[o + 2] / 255.0, A = colors[o + 3] / 255.0 }
-                    : new Col4 { A = 1 };
-            }
+            if (mode != 2) _k0 = Col(colors, (uint)i);
             for (var k = 0; k < 4; k++)
             {
                 double ux = (k & 1) == 0 ? -1 : 1;
@@ -1374,7 +1358,7 @@ public sealed partial class Renderer
     private static uint Pack(double r, double g, double b, double a)
     {
         static uint C(double v) => v <= 0 ? 0u : v >= 1 ? 255u : (uint)(v * 255 + 0.5);
-        return (C(a) << 24) | (C(r) << 16) | (C(g) << 8) | C(b);
+        return (C(a) << 24) | ((uint)Srgb.Encode(r) << 16) | ((uint)Srgb.Encode(g) << 8) | Srgb.Encode(b);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -1386,9 +1370,9 @@ public sealed partial class Renderer
             if (_blend)
             {
                 var dst = t.Color[idx];
-                var dr = ((dst >> 16) & 255) / 255.0;
-                var dg = ((dst >> 8) & 255) / 255.0;
-                var db = (dst & 255) / 255.0;
+                var dr = Srgb.ToLinear((byte)((dst >> 16) & 255));
+                var dg = Srgb.ToLinear((byte)((dst >> 8) & 255));
+                var db = Srgb.ToLinear((byte)(dst & 255));
                 r = r * a + dr * (1 - a);
                 g = g * a + dg * (1 - a);
                 b = b * a + db * (1 - a);
@@ -1525,15 +1509,15 @@ public sealed partial class Renderer
     {
         if (Lost) return null;
         Draw();
-        var scale = Math.Min(1, maxSide / Math.Max(_width, _height));
-        var ow = Math.Max(1, (int)Math.Round(_width * scale));
-        var oh = Math.Max(1, (int)Math.Round(_height * scale));
-        using var full = ToBitmap(_pixels, _width, _height);
+        var scale = Math.Min(1, maxSide / Math.Max(_outW, _outH));
+        var ow = Math.Max(1, (int)Math.Round(_outW * scale));
+        var oh = Math.Max(1, (int)Math.Round(_outH * scale));
+        using var full = ToBitmap(_outPixels, _outW, _outH);
         SKBitmap? scaled = null;
         try
         {
             SKBitmap bmp = full;
-            if (ow != _width || oh != _height)
+            if (ow != _outW || oh != _outH)
             {
                 scaled = new SKBitmap(new SKImageInfo(ow, oh, SKColorType.Bgra8888, SKAlphaType.Opaque));
                 using (var canvas = new SKCanvas(scaled))
@@ -1557,7 +1541,7 @@ public sealed partial class Renderer
     /// <summary>Copies the frame buffer into a BGRA bitmap of the renderer's size (for a host canvas).</summary>
     public void CopyPixelsTo(SKBitmap bitmap)
     {
-        var src = MemoryMarshal.AsBytes(_pixels.AsSpan());
+        var src = MemoryMarshal.AsBytes(_outPixels.AsSpan());
         var dst = bitmap.GetPixelSpan();
         if (dst.Length < src.Length) throw new InvalidOperationException("bitmap too small");
         src.CopyTo(dst);
@@ -1584,7 +1568,7 @@ public sealed partial class Renderer
     {
         var m = _modelMesh;
         if (m == null || Lost) return null;
-        var dpr = Dpr;
+        var dpr = RasterDpr;
         var r = (int)Math.Ceiling(radius * dpr);
         var size = r * 2 + 1;
         var px = (int)Math.Floor(x * dpr);
@@ -1768,7 +1752,7 @@ public sealed partial class Renderer
         var edgeState = _edgeStateData;
         var positions = m.EdgePositions;
         var edgeIds = m.EdgeIds;
-        var wDev = 7 * Dpr;
+        var wDev = 7 * RasterDpr;
         var bias = 2e-4;
         var halfW = _width / 2.0;
         var halfH = _height / 2.0;
@@ -1842,7 +1826,7 @@ public sealed partial class Renderer
         }
 
         if (wire) _depthTest = false;
-        var size = 11 * Dpr;
+        var size = 11 * RasterDpr;
         Span<ClipPoint> corners = stackalloc ClipPoint[4];
         for (var i = 0; i < count; i++)
         {

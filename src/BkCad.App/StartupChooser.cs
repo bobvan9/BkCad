@@ -27,7 +27,7 @@ internal sealed class StartupChooserForm : Form
         "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|DXF (*.dxf)|*.dxf|DWG (*.dwg)|*.dwg|BkCad drawing (*.cad)|*.cad|All files (*.*)|*.*";
 
     private const string ModelFilter =
-        "Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*";
+        "Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*";
 
     private const string PdfFilter =
         "PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*";

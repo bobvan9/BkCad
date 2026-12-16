@@ -111,6 +111,8 @@ internal sealed class ThreeDViewport : Control
         renderer.OnCamera = OnCameraMoved;
         renderer.OnFrame = () => { if (IsHandleCreated) Invalidate(); };
         renderer.RenderRequested = () => { if (!loop.Enabled && IsHandleCreated) loop.Enabled = true; };
+        renderer.SuperSample = 2;
+        renderer.FxaaInteractive = true;
 
         loop.Tick += (_, _) => Tick();
         settle.Tick += (_, _) =>
@@ -249,6 +251,20 @@ internal sealed class ThreeDViewport : Control
     }
 
     public void RefreshOverlays() => DrawReferenceGeometry(false);
+
+    /// <summary>
+    /// A rebuild takes seconds, and an idle frame at full supersampling costs the
+    /// UI thread a quarter of its time repainting the body that is about to be
+    /// replaced, on the same cores the kernel is meshing on.
+    /// </summary>
+    public void SetLoading(bool loading)
+    {
+        if (IsDisposed) return;
+        var ss = loading ? 1 : 2;
+        if (renderer.SuperSample == ss) return;
+        renderer.SuperSample = ss;
+        Invalidate();
+    }
 
     /// <summary>Planes and origin.</summary>
     private void DrawReferenceGeometry(bool hoverOnly)

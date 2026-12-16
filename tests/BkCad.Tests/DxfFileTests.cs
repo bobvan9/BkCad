@@ -3,6 +3,13 @@
 
 using BkCad.Core;
 using BkCad.Io;
+using CadDocument = ACadSharp.CadDocument;
+using CadLine = ACadSharp.Entities.Line;
+using CadSpline = ACadSharp.Entities.Spline;
+using CadText = ACadSharp.Entities.TextEntity;
+using Insert = ACadSharp.Entities.Insert;
+using BlockRecord = ACadSharp.Tables.BlockRecord;
+using XYZ = CSMath.XYZ;
 
 namespace BkCad.Tests;
 
@@ -81,6 +88,73 @@ public class DxfFileTests
             File.WriteAllBytes(path, System.Text.Encoding.ASCII.GetBytes("AC1006"));
             var ex = Assert.ThrowsAny<NotSupportedException>(() => Dxf.ImportFile(path));
             Assert.Contains("AC1006", ex.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ImportsFitPointOnlySplinesByInterpolation()
+    {
+        // Several exporters leave the control points empty and define the curve
+        // only by fit points; the importer has to interpolate them.
+        var doc = new CadDocument();
+        var sp = new CadSpline { Degree = 3 };
+        double[,] fits = { { 0, 0 }, { 10, 5 }, { 20, 0 }, { 30, 5 } };
+        for (var i = 0; i < fits.GetLength(0); i++)
+            sp.FitPoints.Add(new XYZ(fits[i, 0], fits[i, 1], 0));
+        sp.StartTangent = new XYZ(1, 0, 0);
+        sp.EndTangent = new XYZ(1, 0, 0);
+        doc.Entities.Add(sp);
+
+        var r = ImportThroughDxfFile(doc);
+        var got = Assert.Single(r.Entities.OfType<SplineEntity>());
+        Assert.Equal(8, got.Fit.Count);
+        Assert.True(got.Ctrl.Count >= 12, "fit points must become control points");
+        var pts = BkCad.Geometry.Spline.Sample(got, 0.01).Pts;
+        Assert.True(pts.Count / 2 > 4);
+        for (var i = 0; i < fits.GetLength(0); i++)
+        {
+            var fx = fits[i, 0];
+            var fy = fits[i, 1];
+            var best = double.MaxValue;
+            for (var k = 0; k + 1 < pts.Count; k += 2)
+                best = Math.Min(best, Math.Sqrt((pts[k] - fx) * (pts[k] - fx) + (pts[k + 1] - fy) * (pts[k + 1] - fy)));
+            Assert.True(best < 0.05, $"curve must pass near fit point {fx},{fy} (nearest {best})");
+        }
+    }
+
+    [Fact]
+    public void ImportsAnonymousBlocksButNotLayoutBlocks()
+    {
+        // ACAD_TABLE (and dynamic blocks) keep their geometry in anonymous
+        // blocks like *T0; layout blocks hold model/paper space itself.
+        var doc = new CadDocument();
+        var blkRec = new BlockRecord("*T0");
+        blkRec.Entities.Add(new CadLine(new XYZ(0, 0, 0), new XYZ(5, 0, 0)));
+        blkRec.Entities.Add(new CadText { InsertPoint = new XYZ(1, 1, 0), Height = 2.5, Value = "TITLE", Layer = doc.Layers["0"] });
+        doc.BlockRecords.Add(blkRec);
+        doc.Entities.Add(new Insert(blkRec) { InsertPoint = new XYZ(10, 20, 0), XScale = 1, YScale = 1, ZScale = 1 });
+
+        var r = ImportThroughDxfFile(doc);
+        Assert.True(r.Blocks.TryGetValue("*T0", out var block), "anonymous block missing");
+        Assert.Equal(2, block!.Entities.Count);
+        Assert.Equal("TITLE", Assert.Single(block.Entities.OfType<TextEntity>()).Value);
+        Assert.False(r.Blocks.ContainsKey("*Model_Space"));
+        Assert.False(r.Blocks.ContainsKey("*Paper_Space"));
+        var ins = Assert.Single(r.Entities.OfType<InsertEntity>());
+        Assert.Equal("*T0", ins.Name);
+    }
+
+    private static Drawing ImportThroughDxfFile(CadDocument doc)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"bk-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            using (var writer = new ACadSharp.IO.DxfWriter(path, doc)) writer.Write();
+            return Dxf.ImportFile(path);
         }
         finally
         {

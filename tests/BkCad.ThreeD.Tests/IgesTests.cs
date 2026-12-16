@@ -490,6 +490,22 @@ public class IgesTests
         }
     }
 
+    [Fact]
+    public void ADeeperMeshQualityRemeshesTheSamePartFiner()
+    {
+        var features = new List<Feature> { new ImportFeature { Id = "i", Name = "i", Format = "step", Blob = "b", FileName = "x.step" } };
+        var blobs = new Dictionary<string, string> { ["b"] = Iges.Import(Fixture("revolve-faces.igs"), "revolve-faces.igs").Step };
+        var b = new ModelBuilder();
+        var coarse = b.Build(new BuildRequest { Features = features, Blobs = blobs, Quality = 0 });
+        Assert.True(coarse.Status[0].Ok);
+        var fine = b.Build(new BuildRequest { Features = features, Blobs = blobs, Quality = ModelBuilder.MaxQuality });
+        Assert.True(fine.Status[0].Ok);
+        Assert.NotNull(coarse.Mesh);
+        Assert.NotNull(fine.Mesh);
+        Assert.True(fine.Mesh!.Indices.Length > coarse.Mesh!.Indices.Length,
+            $"quality {ModelBuilder.MaxQuality} should mesh finer: {coarse.Mesh.Indices.Length} -> {fine.Mesh.Indices.Length}");
+    }
+
 
     [Fact]
     public void ReadsAClosedShellInsideAnotherAsAHollowNotASecondSolid()

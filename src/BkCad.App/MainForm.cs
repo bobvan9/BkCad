@@ -7,6 +7,7 @@
 // ChromeStyle's DPI scale.
 
 using System.Drawing.Imaging;
+using System.Drawing.Printing;
 using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
@@ -1087,33 +1088,41 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
                 st.AreaMode = "window";
                 continue;
             }
-            SavePlot(doc, st, result);
+            if (result == "print") PrintPlot(doc, st);
+            else SavePlot(doc, st, result);
             return;
         }
+    }
+
+    private static PlotSettings JobSettings(Doc doc, PlotState st, double[] area) => new()
+    {
+        Paper = st.Paper,
+        Orientation = st.Orientation,
+        Area = area,
+        PaperScale = st.Fit ? null : (st.PaperMm, st.Units),
+        Units = doc.Drawing.Header.Units,
+        Margins = st.Margins,
+        Center = st.Center,
+        Monochrome = st.Monochrome,
+        Lineweights = st.Lineweights,
+        Title = doc.Name,
+    };
+
+    private static List<DisplayItem> RecordPlot(Doc doc, PlotSettings s, double[] area)
+    {
+        var plot = Plot.ComputePlot(s, area);
+        // 1.5 mm point markers on the page
+        return PlotRecord.RecordDrawing(doc.Drawing, doc.Ed.Index, 0.02 / plot.Scale, area, 1.5 / plot.Scale);
     }
 
     private void SavePlot(Doc doc, PlotState st, string action)
     {
         var area = PlotRecord.AreaFor(st.AreaMode, st.Window, () => _cam.Bounds(), doc.Ed.Index);
-        var s = new PlotSettings
-        {
-            Paper = st.Paper,
-            Orientation = st.Orientation,
-            Area = area,
-            PaperScale = st.Fit ? null : (st.PaperMm, st.Units),
-            Units = doc.Drawing.Header.Units,
-            Margins = st.Margins,
-            Center = st.Center,
-            Monochrome = st.Monochrome,
-            Lineweights = st.Lineweights,
-            Title = doc.Name,
-        };
+        var s = JobSettings(doc, st, area);
         Toast("Preparing plot...");
         try
         {
-            var plot = Plot.ComputePlot(s, area);
-            // 1.5 mm point markers on the page
-            var fine = PlotRecord.RecordDrawing(doc.Drawing, doc.Ed.Index, 0.02 / plot.Scale, area, 1.5 / plot.Scale);
+            var fine = RecordPlot(doc, s, area);
             byte[] bytes;
             var ext = action;
             if (action == "pdf")
@@ -1137,6 +1146,32 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             File.WriteAllBytes(dlg.FileName, bytes);
             _cmdLine.Log(Loc.F("Saved {0}", Path.GetFileName(dlg.FileName)), "muted");
             Toast("Plot saved");
+        }
+        catch (Exception ex)
+        {
+            _cmdLine.Log(Loc.F("Could not plot the drawing. {0}", ex.Message), "error");
+        }
+    }
+
+    private void PrintPlot(Doc doc, PlotState st)
+    {
+        var area = PlotRecord.AreaFor(st.AreaMode, st.Window, () => _cam.Bounds(), doc.Ed.Index);
+        var s = JobSettings(doc, st, area);
+        Toast("Preparing plot...");
+        try
+        {
+            var fine = RecordPlot(doc, s, area);
+            using var print = new PlotPrintDocument(fine, s) { DocumentName = doc.Name };
+            using var dlg = new PrintDialog
+            {
+                Document = print,
+                AllowSomePages = false,
+                AllowSelection = false,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            print.Print();
+            _cmdLine.Log(Loc.F("Sent to printer {0}", print.PrinterSettings.PrinterName), "muted");
+            Toast("Sent to printer");
         }
         catch (Exception ex)
         {
@@ -1432,9 +1467,9 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     private void CloseFlyoutOrCancel()
     {
-        _ribbon.CloseFlyout();
-        if (_editor.Busy) _editor.CancelAll();
-        else _canvas.Invalidate();
+        if (_ribbon.CloseFlyout()) return;
+        _editor.CancelAll();
+        _canvas.Invalidate();
     }
 
     // Painting ---------------------------------------------------------------
@@ -1704,7 +1739,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             if (_textEditor != null && _textEditor.Focused) return base.ProcessCmdKey(ref msg, keyData);
             if (_cmdLine.InputFocused)
             {
-                _canvas.Focus();
+                _cmdLine.Cancel();
                 return true;
             }
             CloseFlyoutOrCancel();

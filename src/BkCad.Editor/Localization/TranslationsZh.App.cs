@@ -64,6 +64,8 @@ public static partial class TranslationsZh
         m["Export complete"] = "输出完成";
         m["Preparing plot..."] = "正在准备打印...";
         m["Plot saved"] = "打印已保存";
+        m["Sent to printer"] = "已发送到打印机";
+        m["Sent to printer {0}"] = "已发送到打印机 {0}";
         m["No previous view."] = "没有上一视图。";
         m["Nothing to undo."] = "没有可放弃的操作。";
         m["Nothing to redo."] = "没有可重做的操作。";

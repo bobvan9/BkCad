@@ -120,7 +120,7 @@ internal sealed class PlotDialog : ShellDialog
 
     public string? Result { get; private set; }
 
-    private PlotDialog(EditorDoc doc, Func<double[]> cameraBounds, PlotState st) : base("Plot", 740)
+    private PlotDialog(EditorDoc doc, Func<double[]> cameraBounds, PlotState st) : base("Plot", 780)
     {
         _doc = doc;
         _cameraBounds = cameraBounds;
@@ -211,11 +211,14 @@ internal sealed class PlotDialog : ShellDialog
             Dock = DockStyle.Top,
             Margin = new Padding(0),
         };
-        row2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        row2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        // A field's label column is a fixed 168 px, so the margins cell takes its own
+        // width and the center check fills the rest; a 50/50 split leaves the input ~0 wide.
+        row2.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row2.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         row2.Controls.Add(Dlg.Field("Margins (mm)", _margins), 0, 0);
-        _center.Margin = new Padding(0, 30, 0, 3);
+        _center.Anchor = AnchorStyles.Left;
+        _center.Margin = new Padding(8, 3, 0, 3);
         row2.Controls.Add(_center, 1, 0);
         Row(row2);
         Row(_mono);
@@ -275,6 +278,12 @@ internal sealed class PlotDialog : ShellDialog
         };
 
         Action("Cancel", primary: false);
+        Action("Print...", primary: false, () =>
+        {
+            Read();
+            Result = "print";
+            return true;
+        });
         Action("Save PNG", primary: false, () =>
         {
             Read();

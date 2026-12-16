@@ -62,6 +62,7 @@ public sealed partial class Renderer
         ShowEdges = src.ShowEdges;
         PreviewCut = src.PreviewCut;
         Dpr = src.Dpr;
+        _ss = src._ss;
         _width = src._width;
         _height = src._height;
         _pixels = src._pixels;

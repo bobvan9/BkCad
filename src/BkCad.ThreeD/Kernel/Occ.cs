@@ -757,13 +757,38 @@ public static partial class Occ
         try
         {
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            var reader = new STEPControl_Reader();
-            var progress = new Message_ProgressRange();
-            if (reader.ReadFile(tmp) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("The STEP file could not be read");
-            reader.TransferRoots(progress);
-            var shape = reader.OneShape();
-            if (IsEmpty(shape)) throw new FeatureError("The STEP file contains no geometry");
-            return shape;
+            return ReadStepFile(tmp);
+        }
+        finally
+        {
+            TryDelete(tmp);
+        }
+    }
+
+    /// <summary>
+    /// Reads a STEP file in place. For a file the user just chose this avoids the
+    /// copy a text read needs, which is a full write and read of a large file.
+    /// </summary>
+    public static Sh ReadStepFile(string path)
+    {
+        var reader = new STEPControl_Reader();
+        var progress = new Message_ProgressRange();
+        if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("The STEP file could not be read");
+        reader.TransferRoots(progress);
+        var shape = reader.OneShape();
+        if (IsEmpty(shape)) throw new FeatureError("The STEP file contains no geometry");
+        return shape;
+    }
+
+    /// <summary>The shape as BREP text, for the lightweight stored import path.</summary>
+    public static string WriteBrep(Sh shape)
+    {
+        var tmp = TempPath("brep");
+        try
+        {
+            BRepTools.Write(shape, tmp);
+            if (!File.Exists(tmp)) throw new FeatureError("BREP export failed");
+            return File.ReadAllText(tmp, Encoding.UTF8);
         }
         finally
         {

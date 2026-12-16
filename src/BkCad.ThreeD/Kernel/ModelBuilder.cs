@@ -12,6 +12,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
+using BkCad.ThreeD.Formats.Stl;
 using BkCad.ThreeD.Model;
 using OCC.Core.BRepGProp;
 using OCC.Core.GProp;
@@ -41,6 +42,9 @@ public sealed class BuildState
     public Sh? Body { get; set; }
     public List<NamedFace> Faces { get; set; } = new();
     public List<NamedEdge>? Edges { get; set; }
+    /// <summary>Triangle mesh body of an STL import; it replaces the B-rep body.</summary>
+    public StlMesh? MeshBody { get; set; }
+    public string MeshFeatureId { get; set; } = "";
 }
 
 public sealed class Step
@@ -69,6 +73,7 @@ public sealed partial class ModelBuilder
     internal sealed class MeshKey
     {
         public Sh? Body;
+        public StlMesh? MeshBody;
         public List<NamedFace>? Faces;
         public double Quality;
     }
@@ -92,6 +97,7 @@ public sealed partial class ModelBuilder
     private readonly Dictionary<Sh, BBox?> boxes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Sh, double> volumes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, Sh> importCache = new();
+    private readonly Dictionary<string, StlMesh> meshImports = new();
     private readonly Dictionary<string, ImportVersionEntry> importVersions = new();
     private int importSerial;
 
@@ -105,6 +111,8 @@ public sealed partial class ModelBuilder
         Body = s.Body,
         Faces = s.Faces,
         Edges = s.Edges,
+        MeshBody = s.MeshBody,
+        MeshFeatureId = s.MeshFeatureId,
     };
 
     public BuildState Current => current;
@@ -112,7 +120,14 @@ public sealed partial class ModelBuilder
     /// <summary>Makes the geometry of another builder's latest build this builder's current state.</summary>
     public void AdoptState(BuildState source)
     {
-        current = new BuildState { Body = source.Body, Faces = source.Faces, Edges = source.Edges };
+        current = new BuildState
+        {
+            Body = source.Body,
+            Faces = source.Faces,
+            Edges = source.Edges,
+            MeshBody = source.MeshBody,
+            MeshFeatureId = source.MeshFeatureId,
+        };
     }
 
     /// <summary>Imported shapes currently held by this builder (for the import-cache tests).</summary>
@@ -124,6 +139,7 @@ public sealed partial class ModelBuilder
         meshKey = null;
         meshCache = null;
         importCache.Clear();
+        meshImports.Clear();
         importVersions.Clear();
         ResetAssemblyCache();
     }
@@ -228,6 +244,8 @@ public sealed partial class ModelBuilder
                 next.Body = state.Body;
                 next.Faces = state.Faces;
                 next.Edges = state.Edges;
+                next.MeshBody = state.MeshBody;
+                next.MeshFeatureId = state.MeshFeatureId;
             }
             steps.Add(new Step { Key = key, State = next, Status = st });
             state = next;
@@ -238,6 +256,7 @@ public sealed partial class ModelBuilder
         // Imported shapes of parts no longer open (their file data is gone from
         // the request) would otherwise be kept for the life of the builder.
         foreach (var blob in importCache.Keys.ToList()) if (!req.Blobs.ContainsKey(blob)) importCache.Remove(blob);
+        foreach (var blob in meshImports.Keys.ToList()) if (!req.Blobs.ContainsKey(blob)) meshImports.Remove(blob);
         if (importVersions.Count > 0)
         {
             var referenced = new HashSet<string>(req.Features.OfType<ImportFeature>().Select(f => f.Blob));
@@ -245,10 +264,11 @@ public sealed partial class ModelBuilder
         }
 
         var k = meshKey;
-        if (k is null || !ReferenceEquals(k.Body, state.Body) || !ReferenceEquals(k.Faces, state.Faces) || k.Quality != req.Quality || meshCache is null)
+        if (k is null || !ReferenceEquals(k.Body, state.Body) || !ReferenceEquals(k.MeshBody, state.MeshBody) || !ReferenceEquals(k.Faces, state.Faces)
+            || (state.MeshBody == null && k.Quality != req.Quality) || meshCache is null)
         {
             meshCache = MeshState(state, req.Quality);
-            meshKey = new MeshKey { Body = state.Body, Faces = state.Faces, Quality = req.Quality };
+            meshKey = new MeshKey { Body = state.Body, MeshBody = state.MeshBody, Faces = state.Faces, Quality = req.Quality };
         }
         return new BuildResult
         {
@@ -256,7 +276,8 @@ public sealed partial class ModelBuilder
             Faces = meshCache.Faces,
             Edges = meshCache.Edges,
             Status = status,
-            Bbox = state.Body != null ? BoxOf(state.Body) : null,
+            Bbox = state.Body != null ? BoxOf(state.Body) : state.MeshBody?.Bbox,
+            MeshOnly = state.MeshBody != null,
             Ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency,
         };
     }
@@ -276,10 +297,34 @@ public sealed partial class ModelBuilder
     private void ApplyImport(ImportFeature f, BuildState st, BuildRequest req)
     {
         ImportVersion(f.Blob, req.Blobs.TryGetValue(f.Blob, out var blobText) ? blobText : null);
+        if (f.Format == "stl")
+        {
+            if (st.Body != null || st.MeshBody != null) throw new FeatureError("A mesh body cannot be combined with another body.");
+            if (!meshImports.TryGetValue(f.Blob, out var mesh))
+            {
+                if (!req.Blobs.TryGetValue(f.Blob, out var text) || string.IsNullOrEmpty(text)) throw new FeatureError("The imported file data is missing");
+                mesh = StlMesh.Decode(text);
+                meshImports[f.Blob] = mesh;
+            }
+            if (f.Rotation != null || f.Offset != null)
+            {
+                var rot = f.Rotation ?? Quat.Identity;
+                var off = f.Offset ?? Vec3.Zero;
+                var verts = new Vec3[mesh.Vertices.Length];
+                for (var i = 0; i < verts.Length; i++) verts[i] = Vec.QRotate(rot, mesh.Vertices[i]) + off;
+                mesh = StlMesh.Prepare(verts, mesh.Triangles);
+            }
+            st.Body = null;
+            st.Faces = new List<NamedFace>();
+            st.Edges = new List<NamedEdge>();
+            st.MeshBody = mesh;
+            st.MeshFeatureId = f.Id;
+            return;
+        }
         if (!importCache.TryGetValue(f.Blob, out var shape))
         {
             if (!req.Blobs.TryGetValue(f.Blob, out var text) || string.IsNullOrEmpty(text)) throw new FeatureError("The imported file data is missing");
-            shape = f.Format == "brep" ? Occ.ReadBrep(text) : ReadStepCached(text);
+            shape = f.Format == "brep" ? ReadBrepCached(text) : ReadStepCached(text);
             importCache[f.Blob] = shape;
         }
         if (f.Rotation != null || f.Offset != null)
@@ -407,15 +452,32 @@ public sealed partial class ModelBuilder
 
     // ---- output ----
 
+    /// <summary>Finest image-quality level (tightest tessellation).</summary>
+    public const int MaxQuality = 2;
+
+    private static readonly double[] TolFactors = { 0.0012, 0.0004, 0.00012 };
+    private static readonly double[] Angles = { 0.35, 0.18, 0.08 };
+
+    /// <summary>Chord tolerance in world units on a part whose bounding box has this diagonal.</summary>
+    public static double MeshTolerance(double diagonal, double quality)
+    {
+        var q = Math.Max(0, Math.Min(MaxQuality, quality));
+        return Math.Max(diagonal * TolFactors[(int)q], 1e-4);
+    }
+
+    /// <summary>True when the view is close enough for the chord tolerance at this quality to show as facets.</summary>
+    public static bool NeedsFinerMesh(double pixelSize, double diagonal, double quality)
+    {
+        if (quality >= MaxQuality || !(pixelSize > 0) || !(diagonal > 0)) return false;
+        return pixelSize < MeshTolerance(diagonal, quality);
+    }
+
     private (double Tol, double Ang) MeshParams(Sh shape, double quality)
     {
         var b = BoxOf(shape);
         var diag = b != null ? Vec.Dist(b.Min, b.Max) : 1;
-        var q = Math.Max(0, Math.Min(2, quality));
-        var qi = (int)q;
-        double[] tolFactors = { 0.002, 0.0006, 0.0002 };
-        double[] angles = { 0.5, 0.25, 0.12 };
-        return (Math.Max(diag * tolFactors[qi], 1e-4), angles[qi]);
+        var q = (int)Math.Max(0, Math.Min(MaxQuality, quality));
+        return (MeshTolerance(diag, quality), Angles[q]);
     }
 
     private static int PickClaimed(List<int> cands, HashSet<int> claimed, int fallback)
@@ -427,6 +489,11 @@ public sealed partial class ModelBuilder
 
     private MeshCache MeshState(BuildState st, double quality)
     {
+        if (st.MeshBody != null)
+        {
+            var mesh = st.MeshBody.BuildRenderMesh(st.MeshFeatureId, out var meshFaces, out var meshEdges);
+            return new MeshCache { Mesh = mesh, Faces = meshFaces, Edges = meshEdges };
+        }
         if (st.Body is null) return new MeshCache { Mesh = null, Faces = new List<FaceInfo>(), Edges = new List<EdgeInfo>() };
         var (tol, ang) = MeshParams(st.Body, quality);
         var m = Occ.MeshShape(st.Body, tol, ang);
@@ -526,6 +593,7 @@ public sealed partial class ModelBuilder
 
     public MassProperties? MassProperties()
     {
+        if (current.MeshBody != null) return current.MeshBody.MassProperties();
         var body = current.Body;
         if (body is null) return null;
         var props = new GProp_GProps();
@@ -564,6 +632,7 @@ public sealed partial class ModelBuilder
 
     public MeasureResult Measure(MeasureTarget a, MeasureTarget b)
     {
+        if (current.MeshBody != null) return current.MeshBody.Measure(a, b);
         Sh ShapeOf(MeasureTarget t)
         {
             if (t.Kind == "vertex") return Occ.MakeVertex(t.P);
@@ -586,6 +655,7 @@ public sealed partial class ModelBuilder
     /// <summary>A STEP file of the current body; its product (what other CAD systems list the body as) is named `name`.</summary>
     public byte[] ExportStep(string? name = null)
     {
+        if (current.MeshBody != null) throw new FeatureError("Mesh parts cannot be exported as STEP or IGES.");
         var body = current.Body;
         if (body is null) throw new FeatureError("There is no geometry to export");
         return Occ.WriteStepShape(body, name);
@@ -594,6 +664,7 @@ public sealed partial class ModelBuilder
     /// <summary>An IGES file of the current body, named `name`.</summary>
     public byte[] ExportIges(string? name = null)
     {
+        if (current.MeshBody != null) throw new FeatureError("Mesh parts cannot be exported as STEP or IGES.");
         var body = current.Body;
         if (body is null) throw new FeatureError("There is no geometry to export");
         return Iges.Export(new List<IgesExportItem> { new() { Shape = body } }, name ?? "Part");
@@ -601,6 +672,7 @@ public sealed partial class ModelBuilder
 
     public byte[] ExportStl(double quality)
     {
+        if (current.MeshBody != null) return current.MeshBody.ExportStl();
         var body = current.Body;
         if (body is null) throw new FeatureError("There is no geometry to export");
         var (tol, ang) = MeshParams(body, Math.Max(1, quality));
@@ -646,7 +718,7 @@ public sealed partial class ModelBuilder
         return buf;
     }
 
-    public bool HasBody => current.Body != null;
+    public bool HasBody => current.Body != null || current.MeshBody != null;
 
     public int FaceCount() => current.Faces.Count;
 
@@ -677,6 +749,7 @@ public sealed partial class ModelBuilder
         var version = ++importSerial;
         importVersions[blob] = new ImportVersionEntry { Text = text, Version = version };
         importCache.Remove(blob);
+        meshImports.Remove(blob);
         return version;
     }
 
@@ -689,7 +762,7 @@ public sealed partial class ModelBuilder
     private static readonly LinkedList<string> StepOrder = new();
     private static readonly object StepCacheLock = new();
 
-    public static Sh ReadStepCached(string text)
+    public static Sh ReadStepCached(string text, string? sourcePath = null)
     {
         lock (StepCacheLock)
         {
@@ -697,7 +770,7 @@ public sealed partial class ModelBuilder
             if (StepCache.TryGetValue(key, out var shape)) StepOrder.Remove(key);
             else
             {
-                shape = Occ.ReadStep(text);
+                shape = sourcePath != null ? Occ.ReadStepFile(sourcePath) : Occ.ReadStep(text);
                 StepCache[key] = shape;
             }
             StepOrder.AddLast(key);
@@ -711,12 +784,56 @@ public sealed partial class ModelBuilder
         }
     }
 
-    /// <summary>Null when the STEP text reads into geometry, else a readable error.</summary>
-    public static string? CheckStep(string text)
+    /// <summary>
+    /// Null when the STEP text reads into geometry, else a readable error.
+    /// <paramref name="sourcePath"/> may name the file the text was decoded from,
+    /// which the shape is then read out of directly.
+    /// </summary>
+    public static string? CheckStep(string text, string? sourcePath = null)
     {
         try
         {
-            ReadStepCached(text);
+            ReadStepCached(text, sourcePath);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return ErrorText(e);
+        }
+    }
+
+    private static readonly Dictionary<string, Sh> BrepCache = new();
+    private static readonly LinkedList<string> BrepOrder = new();
+    private static readonly object BrepCacheLock = new();
+
+    public static Sh ReadBrepCached(string text)
+    {
+        lock (BrepCacheLock)
+        {
+            var key = HashString(text) + ":" + text.Length;
+            if (BrepCache.TryGetValue(key, out var shape)) BrepOrder.Remove(key);
+            else
+            {
+                shape = Occ.ReadBrep(text);
+                BrepCache[key] = shape;
+            }
+            BrepOrder.AddLast(key);
+            while (BrepCache.Count > 3)
+            {
+                var oldest = BrepOrder.First!.Value;
+                BrepOrder.RemoveFirst();
+                BrepCache.Remove(oldest);
+            }
+            return shape;
+        }
+    }
+
+    /// <summary>Null when the BREP text reads into geometry, else a readable error.</summary>
+    public static string? CheckBrep(string text)
+    {
+        try
+        {
+            ReadBrepCached(text);
             return null;
         }
         catch (Exception e)

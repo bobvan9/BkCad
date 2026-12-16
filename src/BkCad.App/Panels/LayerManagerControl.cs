@@ -317,7 +317,7 @@ public sealed class LayerManagerControl : UserControl
         };
         row.Controls.Add(color);
 
-        var lt = new ComboBox
+        var lt = new FlatComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
@@ -339,7 +339,7 @@ public sealed class LayerManagerControl : UserControl
         };
         row.Controls.Add(lt);
 
-        var lw = new ComboBox
+        var lw = new FlatComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,

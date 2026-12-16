@@ -207,7 +207,10 @@ public static class ThemeTokens
         ["--success-weak"] = "#1b3527",
         ["--viewport"] = "#2b2f35",
         ["--model"] = "#9aa6b4",
-        ["--edge"] = "#0e1013",
+        // Upstream keeps the edge dark here, which works on its shaded WebGL body but
+        // leaves the silhouette of a solid invisible against the near-black viewport;
+        // like the light theme, the line colour is the inverse of the surface colour.
+        ["--edge"] = "#d3d9e1",
         ["--wire"] = "#d3d9e1",
         ["--hidden-edge"] = "#6e7783",
         ["--selection"] = "#4f95ff",

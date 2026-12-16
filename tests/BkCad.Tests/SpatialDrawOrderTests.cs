@@ -120,8 +120,12 @@ public class SpatialIndexTests
             d.Add(new LineEntity { X1 = -5, Y1 = 0, X2 = 5, Y2 = 0 });
             d.Add(new CircleEntity { Cx = 100, Cy = 100, R = 10, Layer = "Hidden" });
         });
-        Assert.Equal([-5.0, 0, 110, 110], idx.Extents());
-        Assert.Equal([-5.0, 0, 5, 0], idx.Extents(id => d.Get(id)!.Layer == "0"));
+        var all = idx.Extents();
+        Assert.NotNull(all);
+        Assert.Equal([-5.0, 0, 110, 110], all);
+        var visible = idx.Extents(id => d.Get(id)!.Layer == "0");
+        Assert.NotNull(visible);
+        Assert.Equal([-5.0, 0, 5, 0], visible);
     }
 
     [Fact]

@@ -1162,12 +1162,18 @@ public static class CmdModify
                 var block = d.Blocks.GetValueOrDefault(ins.Name);
                 if (block == null) return null;
                 var m = Emit.InsertMatrix(ins, block);
+                var overrideColor = Emit.OverridesContentColor(ins);
                 var output = new List<Entity>();
                 foreach (var sub in block.Entities)
                 {
                     var t = Transform.TransformEntity(sub, m);
                     t.Layer = sub.Layer == "0" ? ins.Layer : sub.Layer;
-                    t.Color = sub.Color == Schema.ColorByBlock ? ins.Color : sub.Color;
+                    if (sub.Color == Schema.ColorByBlock ||
+                        (overrideColor && (sub.TrueColor != null || sub.Color != Schema.ColorByLayer)))
+                    {
+                        t.Color = ins.Color;
+                        t.TrueColor = ins.TrueColor;
+                    }
                     t.Lineweight = sub.Lineweight == Schema.LwByBlock ? ins.Lineweight : sub.Lineweight;
                     t.Linetype = sub.Linetype == "ByBlock" ? ins.Linetype : sub.Linetype;
                     output.Add(t);

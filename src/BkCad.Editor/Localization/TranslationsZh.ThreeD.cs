@@ -71,13 +71,13 @@ public static partial class TranslationsZh
 
         // Command descriptions (tooltips and search).
         m["Open a saved part."] = "打开已保存的零件。";
-        m["Open a part file, or a STEP, IGES or SolidWorks file, from this device."] = "从本设备打开零件文件，或 STEP、IGES、SolidWorks 文件。";
+        m["Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file, from this device."] = "从本设备打开零件文件，或 STEP、IGES、SolidWorks、Parasolid、STL 文件。";
         m["Save the part."] = "保存零件。";
         m["Download the part file to this device."] = "将零件文件下载到本设备。";
         m["Export the solid as a STEP file."] = "将实体输出为 STEP 文件。";
         m["Export the solid as an IGES file (trimmed NURBS surfaces)."] = "将实体输出为 IGES 文件（修剪的 NURBS 曲面）。";
         m["Export the solid as an STL mesh for 3D printing."] = "将实体输出为用于 3D 打印的 STL 网格。";
-        m["Insert a STEP or IGES file, or a SolidWorks part, as a solid body."] = "将 STEP 或 IGES 文件或 SolidWorks 零件作为实体插入。";
+        m["Insert a STEP or IGES file, a SolidWorks part, a Parasolid file or an STL file, as a body."] = "将 STEP 或 IGES 文件、SolidWorks 零件、Parasolid 文件或 STL 文件作为实体插入。";
         m["Name, units and precision."] = "名称、单位与精度。";
         m["Rebuild the model."] = "重建模型。";
         m["Rebuild the model from scratch."] = "从头重建模型。";
@@ -175,10 +175,14 @@ public static partial class TranslationsZh
         m["{0} is empty."] = "{0} 为空。";
         m["Could not open the SolidWorks part"] = "无法打开 SolidWorks 零件";
         m["Could not open the SolidWorks file"] = "无法打开 SolidWorks 文件";
+        m["Could not open the Parasolid file"] = "无法打开 Parasolid 文件";
+        m["Could not open the STL file"] = "无法打开 STL 文件";
         m["Could not open the IGES file"] = "无法打开 IGES 文件";
         m["Could not open the STEP file"] = "无法打开 STEP 文件";
         m["Could not read the IGES file"] = "无法读取 IGES 文件";
         m["Opened {0}. SolidWorks feature history is not included: the part is one solid body to build on."] = "已打开 {0}。未包含 SolidWorks 特征历史：该零件是单个实体。";
+        m["Opened {0}. Parasolid feature history is not included: the part is one solid body to build on."] = "已打开 {0}。未包含 Parasolid 特征历史：该零件是单个实体。";
+        m["Opened {0}. STL carries a mesh only: it is opened as one body to view and measure."] = "已打开 {0}。STL 仅包含网格：已作为单个模型打开，可用于查看和测量。";
         m["Opened {0} as a new part."] = "已将 {0} 作为新零件打开。";
         m["Reading {0}..."] = "正在读取 {0}...";
         m["{0} face of {1} could not be converted, so the body may not be a closed solid."] = "{1} 的 {0} 个面无法转换，因此实体可能不是封闭实体。";
@@ -187,9 +191,15 @@ public static partial class TranslationsZh
         m["{0} surfaces of {1} could not be read."] = "{1} 的 {0} 个曲面无法读取。";
         m["Some surfaces of {0} do not close into a solid, so they are imported as surfaces."] = "{0} 的部分曲面无法封闭为实体，因此作为曲面输入。";
         m["The surfaces of {0} do not close into a solid, so they are imported as surfaces."] = "{0} 的曲面无法封闭为实体，因此作为曲面输入。";
+        m["{0} degenerate facet of {1} was ignored."] = "{1} 的 {0} 个退化三角面已忽略。";
+        m["{0} degenerate facets of {1} were ignored."] = "{1} 的 {0} 个退化三角面已忽略。";
+        m["Some of the mesh of {0} is not closed, so it is imported as surfaces."] = "{0} 的部分网格未封闭，因此作为曲面输入。";
+        m["The mesh of {0} is not closed, so it is imported as a surface."] = "{0} 的网格未封闭，因此作为曲面输入。";
         m["This STEP file is too large to import (60 MB limit)."] = "此 STEP 文件过大，无法输入（上限 60 MB）。";
         m["This IGES file is too large to import (60 MB limit)."] = "此 IGES 文件过大，无法输入（上限 60 MB）。";
         m["This SolidWorks file is too large to open (200 MB limit)."] = "此 SolidWorks 文件过大，无法打开（上限 200 MB）。";
+        m["This Parasolid file is too large to open (200 MB limit)."] = "此 Parasolid 文件过大，无法打开（上限 200 MB）。";
+        m["This STL file is too large to open (200 MB limit)."] = "此 STL 文件过大，无法打开（上限 200 MB）。";
         m["This file is too large to open as a part (200 MB limit)."] = "此文件过大，无法作为零件打开（上限 200 MB）。";
         m["Saved to this computer"] = "已保存到此电脑";
         m["Saved to {0}"] = "已保存到 {0}";
@@ -203,28 +213,28 @@ public static partial class TranslationsZh
         m["There is no geometry to export yet."] = "尚无可输出的几何体。";
         m["Export failed"] = "输出失败";
         m["Import failed"] = "输入失败";
-        m["{0} is not a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt)."] = "{0} 不是 STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges) 或 SolidWorks 零件 (.sldprt)。";
+        m["{0} is not a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl)."] = "{0} 不是 STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges)、SolidWorks 零件 (.sldprt)、Parasolid 文本文件 (.x_t) 或 STL 文件 (.stl)。";
         m[" To work on a part file, open it with Open."] = " 要编辑零件文件，请使用“打开”命令。";
         m["Imported {0}"] = "已输入 {0}";
-        m["{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges) or a SolidWorks part (.sldprt)."] = "{0} 不是 3D 可打开的文件。请选择零件 ({1})、STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges) 或 SolidWorks 零件 (.sldprt)。";
+        m["{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl)."] = "{0} 不是 3D 可打开的文件。请选择零件 ({1})、STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges)、SolidWorks 零件 (.sldprt)、Parasolid 文本文件 (.x_t) 或 STL 文件 (.stl)。";
         m["From device..."] = "从设备...";
         m["No parts saved on this computer yet."] = "此电脑上还没有已保存的零件。";
         m["Delete part"] = "删除零件";
         m["Delete \"{0}\"? This cannot be undone."] = "删除“{0}”？此操作无法撤销。";
 
         // File dialog filters.
-        m["Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt|所有文件 (*.*)|*.*";
+        m["Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
         m["3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"] = "3D 零件 (*.bk3d)|*.bk3d|所有文件 (*.*)|*.*";
         m["STEP (*.step;*.stp)|*.step;*.stp|All files (*.*)|*.*"] = "STEP (*.step;*.stp)|*.step;*.stp|所有文件 (*.*)|*.*";
         m["IGES (*.igs;*.iges)|*.igs;*.iges|All files (*.*)|*.*"] = "IGES (*.igs;*.iges)|*.igs;*.iges|所有文件 (*.*)|*.*";
         m["STL (*.stl)|*.stl|All files (*.*)|*.*"] = "STL (*.stl)|*.stl|所有文件 (*.*)|*.*";
-        m["Models|*.step;*.stp;*.igs;*.iges;*.sldprt|All files (*.*)|*.*"] = "模型|*.step;*.stp;*.igs;*.iges;*.sldprt|所有文件 (*.*)|*.*";
+        m["Models|*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] = "模型|*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
 
         // Start card.
         m["Import, view, measure and export 3D parts."] = "输入、查看、测量和输出三维零件。";
         m["Open a part saved on this computer"] = "打开保存在此电脑上的零件";
         m["Open from device"] = "从设备打开";
-        m["Open a part file, or a STEP, IGES or SolidWorks file"] = "打开零件文件，或 STEP、IGES、SolidWorks 文件";
+        m["Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file"] = "打开零件文件，或 STEP、IGES、SolidWorks、Parasolid、STL 文件";
         m["Parts you save stay on this computer."] = "保存的零件仅存放在此电脑上。";
         m["Not saved"] = "未保存";
         m["This computer"] = "此电脑";
@@ -400,6 +410,19 @@ public static partial class TranslationsZh
         m["The STEP file contains no geometry"] = "STEP 文件中没有几何体";
         m["The BREP file could not be read"] = "无法读取 BREP 文件";
         m["The BREP file contains no geometry"] = "BREP 文件中没有几何体";
+        m["BREP export failed"] = "BREP 输出失败";
+        m["The STL file is empty."] = "STL 文件为空。";
+        m["The STL file contains no triangles."] = "STL 文件中没有三角形。";
+        m["The STL file contains only degenerate triangles."] = "STL 文件中只有退化三角形。";
+        m["The STL file is damaged or incomplete."] = "STL 文件已损坏或不完整。";
+        m["The STL file has too many triangles to open."] = "STL 文件的三角形数量过多，无法打开。";
+        m["The STL file is damaged: a facet record is incomplete or out of order."] = "STL 文件已损坏：三角面记录不完整或顺序错误。";
+        m["The STL file is damaged: it has an invalid number."] = "STL 文件已损坏：包含无效数字。";
+        m["The STL file is damaged: it is neither binary nor text STL."] = "STL 文件已损坏：既不是二进制 STL 也不是文本 STL。";
+        m["The STL file contains no geometry that could be read"] = "STL 文件中没有可读取的几何体";
+        m["The STL mesh data is damaged."] = "STL 网格数据已损坏。";
+        m["A mesh body cannot be combined with another body."] = "网格模型不能与其他模型合并。";
+        m["Mesh parts cannot be exported as STEP or IGES."] = "网格模型无法导出为 STEP 或 IGES。";
 
         // Assembly documents and the assembly node tree.
         m["Assembly Nodes"] = "装配节点";

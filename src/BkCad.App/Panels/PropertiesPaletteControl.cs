@@ -18,7 +18,7 @@ public sealed class PropertiesPaletteControl : UserControl
 {
     private readonly PropertiesModel _model;
     private readonly Action<string> _runCommand;
-    private readonly ComboBox _type = new();
+    private readonly FlatComboBox _type = new();
     private Button _selectAll = null!;
     private Button _quickSelect = null!;
     private readonly Panel _body = new();
@@ -349,7 +349,7 @@ public sealed class PropertiesPaletteControl : UserControl
 
     private ComboBox SelectInput(SelectControl se)
     {
-        var cb = new ComboBox
+        var cb = new FlatComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,

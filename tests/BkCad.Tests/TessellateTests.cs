@@ -133,6 +133,75 @@ public class TessellateTests
     }
 
     [Fact]
+    public void RecolorsExplicitAndByBlockBlockContentWithAnExplicitReferenceColor()
+    {
+        var d = MakeDrawing();
+        d.Blocks["B"] = new Block
+        {
+            Name = "B",
+            Entities =
+            [
+                new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 },
+                new LineEntity { Id = 2, Color = 0, X1 = 0, Y1 = 0, X2 = 0, Y2 = 1 },
+                new LineEntity { Id = 3, Layer = "Red", X1 = 0, Y1 = 0, X2 = 1, Y2 = 1 },
+            ],
+        };
+        // A reference with an explicit color draws content that carries its own color
+        // (or ByBlock) in the reference's color; ByLayer content keeps its layer's.
+        var items = EmitOne(d, new InsertEntity { Id = 99, Color = 3, Name = "B", Sx = 1, Sy = 1, Rot = 0 });
+        Assert.Equal(3, items.Count);
+        Assert.Equal(Colors.Palette[3], items[0].Style.Rgb);
+        Assert.Equal(Colors.Palette[3], items[1].Style.Rgb);
+        Assert.Equal(Colors.Palette[1], items[2].Style.Rgb);
+    }
+
+    [Fact]
+    public void AByLayerBlockReferenceLeavesExplicitContentColorsAlone()
+    {
+        var d = MakeDrawing();
+        d.Blocks["B"] = new Block
+        {
+            Name = "B",
+            Entities = [new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 }],
+        };
+        var items = EmitOne(d, new InsertEntity { Id = 99, Layer = "Red", Name = "B", Sx = 1, Sy = 1, Rot = 0 });
+        Assert.Equal(Colors.Palette[2], Assert.Single(items).Style.Rgb);
+    }
+
+    [Fact]
+    public void ATrueColorBlockReferenceRecolorsItsContent()
+    {
+        var d = MakeDrawing();
+        d.Blocks["B"] = new Block
+        {
+            Name = "B",
+            Entities = [new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 }],
+        };
+        var items = EmitOne(d, new InsertEntity { Id = 99, TrueColor = 0x336699, Name = "B", Sx = 1, Sy = 1, Rot = 0 });
+        Assert.Equal(new Rgb(0x33, 0x66, 0x99), Assert.Single(items).Style.Rgb);
+    }
+
+    [Fact]
+    public void AnExplicitReferenceColorReachesNestedBlockContent()
+    {
+        var d = MakeDrawing();
+        d.Blocks["Inner"] = new Block
+        {
+            Name = "Inner",
+            Entities = [new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 }],
+        };
+        d.Blocks["Outer"] = new Block
+        {
+            Name = "Outer",
+            // The nested reference carries an explicit color of its own, so the
+            // outer reference's explicit color re-tints it and its content.
+            Entities = [new InsertEntity { Id = 2, Color = 2, Name = "Inner", Sx = 1, Sy = 1, Rot = 0 }],
+        };
+        var items = EmitOne(d, new InsertEntity { Id = 99, Color = 4, Name = "Outer", Sx = 1, Sy = 1, Rot = 0 });
+        Assert.Equal(Colors.Palette[4], Assert.Single(items).Style.Rgb);
+    }
+
+    [Fact]
     public void StopsRunawayRecursionInSelfReferencingBlocks()
     {
         var d = MakeDrawing();

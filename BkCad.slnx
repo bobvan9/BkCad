@@ -9,6 +9,7 @@
     <Project Path="src/BkCad.Rendering/BkCad.Rendering.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BkCad.PdfUi.Tests/BkCad.PdfUi.Tests.csproj" />
     <Project Path="tests/BkCad.ThreeD.Tests/BkCad.ThreeD.Tests.csproj" />
     <Project Path="tests/BkCad.Tests/BkCad.Tests.csproj" />
   </Folder>

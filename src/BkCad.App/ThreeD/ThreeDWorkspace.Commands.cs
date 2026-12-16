@@ -242,7 +242,7 @@ internal sealed partial class ThreeDWorkspace
         // ---- file ----
         Cmd("open", "Open", () => { _ = OpenAsync(); }, "open", "Ctrl+O", "Open a saved part.");
         Cmd("openDevice", "Open from Device...", () => { _ = OpenFromDeviceAsync(); }, "upload", null,
-            "Open a part file, or a STEP, IGES or SolidWorks file, from this device.");
+            "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file, from this device.");
         Cmd("closePart", "Close Part", ClosePart, "close", null,
             "Close the current part and return to the start screen.", "close file part",
             enabled: () => !_start.Visible);
@@ -258,8 +258,8 @@ internal sealed partial class ThreeDWorkspace
         Cmd("exportStl", "Export STL...", () => { _ = ExportAsAsync("stl"); }, "export", null,
             "Export the solid as an STL mesh for 3D printing.", "3d print mesh", enabled: () => _session.Bbox != null);
         Cmd("importStep", "Import...", () => { _ = ImportAsync(); }, "import", null,
-            "Insert a STEP or IGES file, or a SolidWorks part, as a solid body.",
-            "stp step igs iges sldprt solidworks import");
+            "Insert a STEP or IGES file, a SolidWorks part, a Parasolid file or an STL file, as a body.",
+            "stp step igs iges sldprt solidworks x_t parasolid stl import");
         Cmd("rename", "Rename Part...", () => { _ = RenameAsync(); }, "edit");
         Cmd("properties", "Part Properties...", () => { _ = PropertiesAsync(); }, "part", null, "Name, units and precision.", "units decimals");
 

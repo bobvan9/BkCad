@@ -195,7 +195,7 @@ internal sealed partial class ThreeDWorkspace
                 (ThreeDIcon("open"), "Open",
                     "Open a part saved on this computer",
                     () => { HideCard(); _ = _ws.OpenAsync(); }),
-                (ThreeDIcon("upload"), "Open from device", "Open a part file, or a STEP, IGES or SolidWorks file",
+                (ThreeDIcon("upload"), "Open from device", "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file",
                     () => { HideCard(); _ = _ws.OpenFromDeviceAsync(); }),
             };
             y = LayoutActions(g, x, y, innerW, actions, paint, D) + 18;

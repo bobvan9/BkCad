@@ -77,6 +77,170 @@ public static class TextLayout
         return c;
     }
 
+    /// <summary>Glyph for a code point: the built-in stroke font, then a gdt symbol, then a system typeface, then the box.</summary>
+    private static Glyph GlyphAt(int cp)
+    {
+        var g = TextFont.GlyphIndex(cp);
+        if (g != TextFont.FallbackGlyph) return TextFont.Glyphs[g];
+        if (GdtFont.Resolve(cp) is { } gdt) return gdt;
+        return SystemGlyphs.Resolve(cp) ?? TextFont.Glyphs[TextFont.FallbackGlyph];
+    }
+
+    /// <summary>True when an MTEXT \F font name selects AutoCAD's gdt.shx symbol font.</summary>
+    private static bool IsGdtFont(string name)
+    {
+        var n = name.Trim().ToLowerInvariant();
+        var cut = Math.Max(n.LastIndexOf('/'), n.LastIndexOf('\\'));
+        if (cut >= 0) n = n[(cut + 1)..];
+        if (n.EndsWith(".shx") || n.EndsWith(".ttf") || n.EndsWith(".otf")) n = n[..^4];
+        return n == "gdt";
+    }
+
+    /// <summary>Append a character, turning gdt font codes into their symbol glyphs.</summary>
+    private static void AppendText(StringBuilder sb, char ch, bool gdt)
+    {
+        if (gdt && GdtFont.Encode(ch) is { } code)
+        {
+            sb.Append(char.ConvertFromUtf32(code));
+            return;
+        }
+        sb.Append(ch);
+    }
+
+    /// <summary>
+    /// Apply MTEXT inline formatting: brace groups, \F font switches (characters
+    /// typed in the gdt font become symbol code points), escaped braces and
+    /// backslashes, and parameterized codes (\H, \W, \C, \S, ...) that change
+    /// appearance only. A backslash that starts no known code stays literal, as
+    /// in a file path.
+    /// </summary>
+    private static string DecodeMTextFormat(string raw)
+    {
+        if (!raw.Contains('{') && !raw.Contains('}') && !raw.Contains('\\')) return raw;
+        var sb = new StringBuilder(raw.Length);
+        var outer = new Stack<bool>();
+        var gdt = false;
+        for (var i = 0; i < raw.Length;)
+        {
+            var ch = raw[i];
+            if (ch == '{')
+            {
+                outer.Push(gdt);
+                i++;
+                continue;
+            }
+            if (ch == '}')
+            {
+                if (outer.Count > 0) gdt = outer.Pop();
+                i++;
+                continue;
+            }
+            if (ch != '\\')
+            {
+                AppendText(sb, ch, gdt);
+                i++;
+                continue;
+            }
+            if (i + 1 >= raw.Length) break;
+            var code = raw[i + 1];
+            switch (code)
+            {
+                case '\\':
+                case '{':
+                case '}':
+                    sb.Append(code);
+                    i += 2;
+                    break;
+                case '~':
+                    sb.Append(' ');
+                    i += 2;
+                    break;
+                case 'l':
+                case 'L':
+                case 'o':
+                case 'O':
+                case 'k':
+                case 'K':
+                    // Underline, overline and strike-through toggles.
+                    i += 2;
+                    break;
+                case 'F':
+                {
+                    var end = raw.IndexOf(';', i + 2);
+                    if (end < 0)
+                    {
+                        sb.Append('\\');
+                        i++;
+                        break;
+                    }
+                    // A font name can carry style flags: \FArial|b0|i0|c0|p34;
+                    var name = raw[(i + 2)..end];
+                    var bar = name.IndexOf('|');
+                    if (bar >= 0) name = name[..bar];
+                    gdt = IsGdtFont(name);
+                    i = end + 1;
+                    break;
+                }
+                case 'f':
+                case 'H':
+                case 'W':
+                case 'Q':
+                case 'C':
+                case 'c':
+                case 'T':
+                case 'A':
+                case 'p':
+                {
+                    // Font family, height, width factor, oblique, colour, tracking,
+                    // alignment, paragraph: none change the glyphs.
+                    var end = raw.IndexOf(';', i + 2);
+                    if (end < 0)
+                    {
+                        sb.Append('\\');
+                        i++;
+                        break;
+                    }
+                    i = end + 1;
+                    break;
+                }
+                case 'S':
+                {
+                    // Stacked text: \S1/2; or \S+0.1^-0.2; — keep the parts, joined by a slash.
+                    var end = raw.IndexOf(';', i + 2);
+                    if (end < 0)
+                    {
+                        sb.Append('\\');
+                        i++;
+                        break;
+                    }
+                    for (var j = i + 2; j < end; j++)
+                        AppendText(sb, raw[j] is '^' or '#' ? '/' : raw[j], gdt);
+                    i = end + 1;
+                    break;
+                }
+                case 'U':
+                case 'u':
+                    // \U+XXXX stays for DecodeSpecial.
+                    sb.Append('\\').Append(code);
+                    i += 2;
+                    break;
+                default:
+                    sb.Append('\\');
+                    i++;
+                    break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Decode an MTEXT value: inline formatting first, then drafting control codes.</summary>
+    private static string DecodeMText(string? raw)
+    {
+        var s = DecodeMTextFormat(raw ?? "");
+        if (s.Contains('\r')) s = s.Replace("\r\n", "\n").Replace('\r', '\n');
+        return DecodeSpecial(s);
+    }
+
     /// <summary>Sum of advances of a decoded string in glyph units.</summary>
     private static double AdvanceUnits(string s, bool mono)
     {
@@ -85,7 +249,7 @@ public static class TextLayout
         {
             var cp = CodeAt(s, i);
             if (cp > 0xffff) i++;
-            w += mono ? TextFont.MonoAdvance : TextFont.Glyphs[TextFont.GlyphIndex(cp)].Advance;
+            w += mono ? TextFont.MonoAdvance : GlyphAt(cp).Advance;
         }
         return w;
     }
@@ -137,8 +301,7 @@ public static class TextLayout
         {
             var cp = CodeAt(s, i);
             if (cp > 0xffff) i++;
-            var g = TextFont.GlyphIndex(cp);
-            var glyph = TextFont.Glyphs[g];
+            var glyph = GlyphAt(cp);
             double sc = 1, sh = pen;
             if (mono)
             {
@@ -317,7 +480,7 @@ public static class TextLayout
                     double pw = 0;
                     foreach (var rune in word.EnumerateRunes())
                     {
-                        var cw = mono ? TextFont.MonoAdvance : TextFont.Glyphs[TextFont.GlyphIndex(rune.Value)].Advance;
+                        var cw = mono ? TextFont.MonoAdvance : GlyphAt(rune.Value).Advance;
                         if (piece.Length > 0 && pw + cw > limit + eps)
                         {
                             texts.Add(piece);
@@ -368,7 +531,7 @@ public static class TextLayout
         var (h, wf) = (p.H, p.Wf);
         // Paragraph breaks are '\n' in the model (readers turn MTEXT's \P into
         // it); a backslash left in the value is a real one, as in C:\Projects.
-        var str = DecodeSpecial(Regex.Replace(ent.Value ?? "", "\r\n?", "\n"));
+        var str = DecodeMText(ent.Value);
         var width = ent.Width > 0 ? ent.Width : 0;
         var (texts, widths) = WrapLines(str, width / (h * wf), p.Mono);
         var n = texts.Count;

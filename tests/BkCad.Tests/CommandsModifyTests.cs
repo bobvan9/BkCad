@@ -400,6 +400,43 @@ public class CommandsModifyTests
     }
 
     [Fact]
+    public async Task ExplodeGivesBlockContentTheColorItsReferenceDrawsItIn()
+    {
+        _t.Drawing.Blocks["B"] = new Block
+        {
+            Name = "B",
+            Entities =
+            [
+                new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 },
+                new LineEntity { Id = 2, Color = 0, X1 = 0, Y1 = 0, X2 = 0, Y2 = 1 },
+                new LineEntity { Id = 3, X1 = 0, Y1 = 0, X2 = 1, Y2 = 1 },
+            ],
+        };
+        _t.Add(new InsertEntity { Name = "B", Color = 3, X = 0, Y = 0, Sx = 1, Sy = 1, Rot = 0 });
+        _t.Editor.SetSelection([1]);
+        await _t.Type("EXPLODE");
+        var lines = _t.All(typeof(LineEntity)).Cast<LineEntity>().ToList();
+        Assert.Equal(3, lines.Single(l => l.X2 == 1 && l.Y2 == 0).Color);
+        Assert.Equal(3, lines.Single(l => l.X2 == 0 && l.Y2 == 1).Color);
+        Assert.Equal(Schema.ColorByLayer, lines.Single(l => l.X2 == 1 && l.Y2 == 1).Color);
+    }
+
+    [Fact]
+    public async Task ExplodeCarriesTheReferenceTrueColorOntoRecoloredContent()
+    {
+        _t.Drawing.Blocks["B"] = new Block
+        {
+            Name = "B",
+            Entities = [new LineEntity { Id = 1, Color = 2, X1 = 0, Y1 = 0, X2 = 1, Y2 = 0 }],
+        };
+        _t.Add(new InsertEntity { Name = "B", TrueColor = 0x336699, X = 0, Y = 0, Sx = 1, Sy = 1, Rot = 0 });
+        _t.Editor.SetSelection([1]);
+        await _t.Type("EXPLODE");
+        var line = Assert.IsType<LineEntity>(Assert.Single(_t.All()));
+        Assert.Equal(0x336699u, line.TrueColor);
+    }
+
+    [Fact]
     public async Task ExtendReachesABoundaryOutsideTheView()
     {
         _t.Add(new LineEntity { X1 = 0, Y1 = 0, X2 = 10, Y2 = 0 });

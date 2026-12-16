@@ -13,6 +13,7 @@ using ACadSharp.IO;
 using ACadSharp.Tables;
 using CSMath;
 using BkCad.Core;
+using GeomSpline = BkCad.Geometry.Spline;
 using Block = BkCad.Core.Block;
 using CadColor = ACadSharp.Color;
 using CadDimension = ACadSharp.Entities.Dimension;
@@ -112,7 +113,9 @@ public static class Dxf
 
             foreach (var record in doc.BlockRecords)
             {
-                if (record.Name.StartsWith('*')) continue;
+                // Layout blocks hold model/paper space itself; anonymous blocks
+                // (tables *T0, dynamic *U, ...) are what inserts point at.
+                if (record.Layout != null) continue;
                 var block = new Block { Name = record.Name };
                 if (record.BlockEntity is { } be)
                 {
@@ -190,11 +193,7 @@ public static class Dxf
                 ent = poly2;
                 break;
             case Spline sp:
-                var spline = new SplineEntity { Degree = sp.Degree, Closed = sp.IsClosed };
-                foreach (var cp in sp.ControlPoints) { spline.Ctrl.Add(cp.X); spline.Ctrl.Add(cp.Y); }
-                foreach (var k in sp.Knots) spline.Knots.Add(k);
-                foreach (var fp in sp.FitPoints) { spline.Fit.Add(fp.X); spline.Fit.Add(fp.Y); }
-                ent = spline;
+                ent = ImportSpline(sp);
                 break;
             case Point p:
                 ent = new PointEntity { X = p.Location.X, Y = p.Location.Y };
@@ -261,6 +260,34 @@ public static class Dxf
         if (ent == null) return null;
         ApplyCommon(e, ent);
         return ent;
+    }
+
+    private static SplineEntity ImportSpline(ACadSharp.Entities.Spline sp)
+    {
+        var spline = new SplineEntity { Degree = sp.Degree, Closed = sp.IsClosed };
+        foreach (var fp in sp.FitPoints) { spline.Fit.Add(fp.X); spline.Fit.Add(fp.Y); }
+        var degree = sp.Degree < 1 ? 1 : sp.Degree;
+        if (sp.ControlPoints.Count >= degree + 1)
+        {
+            foreach (var cp in sp.ControlPoints) { spline.Ctrl.Add(cp.X); spline.Ctrl.Add(cp.Y); }
+            foreach (var k in sp.Knots) spline.Knots.Add(k);
+            return spline;
+        }
+        // Fit-point splines (Creo and other exporters leave the control
+        // points empty) are interpolated the way the reference reader does;
+        // the geometry engine evaluates control points only.
+        var st = sp.StartTangent;
+        var et = sp.EndTangent;
+        var geom = GeomSpline.FromFitPoints(spline.Fit, sp.IsClosed,
+            st.X != 0 || st.Y != 0 ? [st.X, st.Y] : null,
+            et.X != 0 || et.Y != 0 ? [et.X, et.Y] : null);
+        if (geom != null)
+        {
+            spline.Degree = geom.Degree;
+            spline.Ctrl.AddRange(geom.Ctrl);
+            spline.Knots.AddRange(geom.Knots);
+        }
+        return spline;
     }
 
     private static CoreEntity? ImportDimension(CadDimension dm)

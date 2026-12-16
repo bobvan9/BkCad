@@ -3854,7 +3854,6 @@ export function createEditor({
             canCommit,
             streamProtection: protection?.original,
             saveOptions: pdfaClaim?.part === 1 ? { useObjectStreams: false } : undefined,
-            incremental: !!fields,
           })) === false
         )
           return;
