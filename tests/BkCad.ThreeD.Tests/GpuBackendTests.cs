@@ -138,6 +138,39 @@ public class GpuBackendTests
         Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
     }
 
+    /// <summary>The gradient background on the GPU is the pixel shader the software path's per-row
+    /// clear stands in for: the frame has to start at the top colour's byte on row 0, end at the
+    /// bottom colour's on the last row and land on the rasteriser's bytes in between.</summary>
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void GradientBackgroundMatchesTheSoftwareFrame(string tier)
+    {
+        static RenderTheme GradientTheme()
+        {
+            var t = new RenderTheme
+            {
+                BackgroundTop = new[] { 0.2, 0.4, 0.8 },
+                BackgroundBottom = new[] { 0.8, 0.6, 0.2 },
+            };
+            return t;
+        }
+        var cpu = NewRenderer(BackendMode.Cpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6);
+        cpu.Theme = GradientTheme();
+        var gpu = NewRenderer(BackendMode.Gpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6, tier: Tier(tier));
+        gpu.Theme = GradientTheme();
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.Equal("gpu", gpu.ActiveBackend);
+        Assert.Equal(0xFF3366CCu, a[0]);
+        Assert.Equal(0xFF3366CCu, b[0]);
+        Assert.Equal(0xFFCC9933u, a[Size * Size - 1]);
+        Assert.Equal(0xFFCC9933u, b[Size * Size - 1]);
+        Assert.NotEqual(a[2 * Size], a[(Size - 3) * Size]);
+        var (worst, bad, n, at) = Compare(a, b);
+        Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+    }
+
     /// <summary>The overlay's world-space pull moves the segment ends towards the viewer on both
     /// backends: the CPU along the view axis or the end's own view ray in double, the GPU with the
     /// same vectors as float constants and a per-vertex rsqrt in the shader. A mesh with a chord

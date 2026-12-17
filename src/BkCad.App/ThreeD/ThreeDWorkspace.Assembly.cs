@@ -5,6 +5,7 @@
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.Editor;
+using BkCad.ThreeD.App;
 using BkCad.ThreeD.Kernel;
 using BkCad.ThreeD.Model;
 using BkCad.ThreeD.Platform;
@@ -29,7 +30,7 @@ internal sealed partial class ThreeDWorkspace
     {
         _tree = new AssemblyTreeControl { Visible = false };
         _tree.VisibilityChanged += OnAssemblyVisibilityChanged;
-        _tree.SelectionChanged += () => _commands?.NotifyChanged();
+        _tree.SelectionChanged += OnTreeSelectionChanged;
         _tree.ExpandedChanged += () => _commands?.NotifyChanged();
         _tree.OpenPart += node => _ = OpenComponentAsync(node);
         _tree.Back += ReturnToAssembly;
@@ -40,6 +41,57 @@ internal sealed partial class ThreeDWorkspace
     {
         if (_assembly == null || _tree?.SelectedId is not { } id) return null;
         return FindNode(_assembly.Root, id);
+    }
+
+    private void OnTreeSelectionChanged()
+    {
+        _commands?.NotifyChanged();
+        if (_assembly != null) _viewport.RefreshStates();
+    }
+
+    private int _treeHighlightVersion = -1;
+    private string? _treeHighlightId;
+    private List<FaceInfo>? _treeHighlightFaces;
+    private List<EdgeInfo>? _treeHighlightEdges;
+    private List<SelItem> _treeHighlightItems = new();
+
+    /// <summary>The faces and edges of the component selected in the assembly tree, so clicking a
+    /// part there highlights it in the view. Cached per build and selection: hover refreshes ask for
+    /// it on every mouse move.</summary>
+    private List<SelItem>? AssemblyHighlightItems()
+    {
+        if (_assembly == null || SelectedAssemblyNode() is not { } node) return null;
+        var faces = _session.Faces;
+        var edges = _session.Edges;
+        if (_treeHighlightVersion == _session.BuildVersion && _treeHighlightId == node.Id &&
+            ReferenceEquals(_treeHighlightFaces, faces) && ReferenceEquals(_treeHighlightEdges, edges))
+            return _treeHighlightItems;
+        _treeHighlightVersion = _session.BuildVersion;
+        _treeHighlightId = node.Id;
+        _treeHighlightFaces = faces;
+        _treeHighlightEdges = edges;
+
+        var ids = new List<string>();
+        foreach (var leaf in node.LeafNodes())
+            if (leaf.HasGeometry) ids.Add(leaf.Id);
+        var items = new List<SelItem>();
+        if (ids.Count > 0)
+        {
+            // Component faces are named "{feature}:{leafId}:f{k}" and an edge is named by the faces
+            // it bounds, so a leaf's id in the middle of a name identifies both.
+            bool OnLeaf(string name)
+            {
+                foreach (var id in ids)
+                    if (name.Contains(":" + id + ":f", StringComparison.Ordinal)) return true;
+                return false;
+            }
+            for (var i = 0; i < faces.Count; i++)
+                if (OnLeaf(faces[i].Name)) items.Add(SelItem.Face(i, faces[i].Name));
+            for (var i = 0; i < edges.Count; i++)
+                if (OnLeaf(edges[i].Name)) items.Add(SelItem.Edge(i, edges[i].Name));
+        }
+        _treeHighlightItems = items;
+        return items;
     }
 
     private static AssemblyNode? FindNode(AssemblyNode node, string id)

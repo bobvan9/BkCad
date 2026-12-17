@@ -103,6 +103,14 @@ public sealed partial class ModelBuilder
             {
                 var shape = Occ.Transform(leaf.WorldShape!, rotation, offset);
                 var named = NameTool(featureId, shape, (_, k, _) => $"{leaf.Id}:f{k}");
+                if (leaf.FaceColors is { } colors)
+                {
+                    for (var k = 0; k < named.Count && k * 4 + 3 < colors.Length; k++)
+                    {
+                        if (colors[k * 4 + 3] == 0) continue;
+                        named[k].Color = new[] { colors[k * 4], colors[k * 4 + 1], colors[k * 4 + 2], (byte)255 };
+                    }
+                }
                 var st = new BuildState { Body = shape, Faces = named };
                 EdgesOf(st);
                 var cache = MeshState(st, quality);

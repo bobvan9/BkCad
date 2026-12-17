@@ -264,6 +264,35 @@ public class AssemblyTests
     }
 
     [Fact]
+    public void LeafFaceColorsBecomeFaceColorsInOrder()
+    {
+        static AssemblyNode LeafWithColors(byte[]? colors) => new()
+        {
+            Id = "0/1", Name = "A", IsAssembly = false, WorldShape = Box(0, 0, 0), LocalShape = Box(0, 0, 0),
+            HasGeometry = true, FaceColors = colors,
+        };
+        // Six box faces in local order: the first red, the fourth green, the rest alpha 0 (no colour).
+        var colors = new byte[]
+        {
+            255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 255, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+        };
+        var assembly = new AssemblyModel(Group("0", "Root", LeafWithColors(colors)));
+        var res = new ModelBuilder().BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(6, res.Faces.Count);
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, res.Faces[0].Color);
+        Assert.Null(res.Faces[1].Color);
+        Assert.Null(res.Faces[2].Color);
+        Assert.Equal(new byte[] { 0, 255, 0, 255 }, res.Faces[3].Color);
+        Assert.Null(res.Faces[4].Color);
+        Assert.Null(res.Faces[5].Color);
+
+        var plain = new AssemblyModel(Group("0", "Root", LeafWithColors(null)));
+        var none = new ModelBuilder().BuildAssembly(plain, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.All(none.Faces, f => Assert.Null(f.Color));
+    }
+
+    [Fact]
     public void SinglePartStepIsNotAnAssembly()
     {
         var step = Encoding.UTF8.GetString(Occ.WriteStepShape(Box(0, 0, 0), "SingleBox"));

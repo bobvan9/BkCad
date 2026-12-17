@@ -131,6 +131,39 @@ public class RendererTests
     }
 
     [Fact]
+    public void DrawFillsVerticalGradientBackground()
+    {
+        var theme = TestTheme();
+        theme.BackgroundTop = new[] { 0.2, 0.4, 0.8 };
+        theme.BackgroundBottom = new[] { 0.8, 0.6, 0.2 };
+        var r = new Renderer(theme);
+        r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Front], true));
+        r.Resize(60, 100, 1);
+        r.Draw();
+        // Row y blends the top colour towards the bottom by y / (height - 1); the theme's flat
+        // Background is not used while both gradient ends are set.
+        Assert.Equal(0xFF3366CCu, r.Pixels[0]);
+        Assert.Equal(0xFF3366CCu, r.Pixels[30]);
+        Assert.Equal(0xFF3366CCu, r.Pixels[59]);
+        Assert.Equal(0xFFCC9933u, r.Pixels[99 * 60]);
+        Assert.Equal(0xFFCC9933u, r.Pixels[99 * 60 + 59]);
+        var prevRed = -1u;
+        for (var y = 0; y < 100; y++)
+        {
+            var p = r.Pixels[y * 60 + 30];
+            Assert.Equal(p, r.Pixels[y * 60]);
+            Assert.Equal(p, r.Pixels[y * 60 + 59]);
+            var red = (p >> 16) & 255;
+            var blue = p & 255;
+            Assert.True(red >= prevRed, $"row {y} did not move towards the bottom colour");
+            prevRed = red;
+            Assert.True(blue <= 204, $"row {y} is blue beyond the top colour");
+        }
+        Assert.NotEqual(0xFF3366CCu, r.Pixels[50 * 60]);
+        Assert.NotEqual(0xFFCC9933u, r.Pixels[50 * 60]);
+    }
+
+    [Fact]
     public void WireframeShowsNoFacesButEdges()
     {
         var r = FrontRenderer();
@@ -497,7 +530,11 @@ public class RendererTests
     public void ParallelBandsMatchSequentialPixels()
     {
         if (!Renderer.ParallelDefault) return;
-        var r = new Renderer(TestTheme());
+        var theme = TestTheme();
+        // A gradient background as well, so every band has to clear its own rows with the frame's values.
+        theme.BackgroundTop = new[] { 0.2, 0.4, 0.8 };
+        theme.BackgroundBottom = new[] { 0.8, 0.6, 0.2 };
+        var r = new Renderer(theme);
         r.Camera.SetState(new CameraState(new Vec3(0, 0, 0), 14, Camera.Views[ViewNames.Trimetric], true));
         r.Resize(520, 300, 1);
         r.SetModel(Quad(), 2, 1);
@@ -684,11 +721,14 @@ public class RendererTests
 
     private static int MixedPixels(Renderer r)
     {
+        // The face is one flat colour (its green channel is the material's, whatever it happens to
+        // be); a pixel between that and the white background is a silhouette blend.
+        var face = Green(r, r.Width / 2, r.Height / 2);
         var mixed = 0;
         foreach (var p in r.Pixels)
         {
             var g = ((p >> 8) & 255) / 255.0;
-            if (g > 0.05 && g < 0.95) mixed++;
+            if (Math.Abs(g - face) > 0.02 && g < 0.95) mixed++;
         }
         return mixed;
     }

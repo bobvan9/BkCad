@@ -17,10 +17,10 @@ public sealed partial class Renderer
     // Diffuse: a floor, a sky-to-ground gradient and the two lights. The floor is
     // low enough that a face turned away from both lights goes clearly dark, which
     // is what gives a smooth body its form.
-    internal const double AmbientK = 0.20;
-    internal const double HemiK = 0.12;
-    internal const double KeyK = 0.62;
-    internal const double FillK = 0.10;
+    internal const double AmbientK = 0.05;
+    internal const double HemiK = 0.10;
+    internal const double KeyK = 0.85;
+    internal const double FillK = 0.06;
     /// <summary>How much the diffuse term falls off towards the silhouette.</summary>
     internal const double ContourK = 0.12;
 
@@ -35,6 +35,17 @@ public sealed partial class Renderer
     internal const double TintSheenK = 0.22;
     /// <summary>The faint reflection of the viewport's surroundings at the silhouette.</summary>
     internal const double RimK = 0.030;
+
+    // Environment reflection: a studio carried by the camera, sampled along the mirror
+    // direction of the view vector. Sky radiance above, dark floor below, and the key
+    // light as a softbox with a broad and a tight lobe. Multiplied by the same Schlick
+    // term as the specular lobes, so a curved body picks up the sky at its grazing
+    // angles and flashes the softbox where the light reflects at the viewer.
+    internal const double EnvK = 0.75;
+    internal const double EnvSkyR = 0.50, EnvSkyG = 0.60, EnvSkyB = 0.74;
+    internal const double EnvGroundR = 0.10, EnvGroundG = 0.11, EnvGroundB = 0.13;
+    internal const double EnvSunK = 0.85;   // broad lobe, (R·L1)^8
+    internal const double EnvHotK = 1.6;    // tight lobe, (R·L1)^32
 
     private static double[] Norm3(double x, double y, double z)
     {
@@ -83,8 +94,27 @@ public sealed partial class Renderer
         var spec = (Fresnel0 + (1 - Fresnel0) * u5) * (SheenK * sheen + GlintK * glint) + RimK * u2;
         var gloss = shade + TintSheenK * sheen;
 
-        cr = br * gloss + spec;
-        cg = bgc * gloss + spec;
-        cb = bb * gloss + spec;
+        // Mirror direction in view space, then the studio: a ground-to-sky blend by the
+        // reflection's elevation and the key light's softbox lobes.
+        var rx = 2 * ndv * nx - vx;
+        var ry = 2 * ndv * ny - vy;
+        var rz = 2 * ndv * nz - vz;
+        var ek = ry * 0.5 + 0.5;
+        if (ek < 0) ek = 0; else if (ek > 1) ek = 1;
+        var sd = Math.Max(rx * L1[0] + ry * L1[1] + rz * L1[2], 0);
+        var sd2 = sd * sd;
+        var sd4 = sd2 * sd2;
+        var sd8 = sd4 * sd4;
+        var sd16 = sd8 * sd8;
+        var sd32 = sd16 * sd16;
+        var sun = EnvSunK * sd8 + EnvHotK * sd32;
+        var envK = EnvK * (Fresnel0 + (1 - Fresnel0) * u5);
+        var envR = envK * (EnvGroundR + (EnvSkyR - EnvGroundR) * ek + sun);
+        var envG = envK * (EnvGroundG + (EnvSkyG - EnvGroundG) * ek + sun);
+        var envB = envK * (EnvGroundB + (EnvSkyB - EnvGroundB) * ek + sun);
+
+        cr = br * gloss + spec + envR;
+        cg = bgc * gloss + spec + envG;
+        cb = bb * gloss + spec + envB;
     }
 }

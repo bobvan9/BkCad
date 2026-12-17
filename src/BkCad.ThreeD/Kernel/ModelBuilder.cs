@@ -27,6 +27,8 @@ public sealed class NamedFace
     public string Name { get; set; } = "";
     public SurfDesc Desc { get; set; } = new();
     public string Feature { get; set; } = "";
+    /// <summary>File-supplied sRGB color (RGBA, alpha 255) overriding the model color; null keeps the model color.</summary>
+    public byte[]? Color { get; set; }
 }
 
 public sealed class NamedEdge
@@ -571,7 +573,7 @@ public sealed partial class ModelBuilder
         foreach (var f in st.Faces)
         {
             var d = f.Desc;
-            var info = new FaceInfo { Name = f.Name, Type = d.Type, Center = d.Center, Area = d.Area, Feature = f.Feature };
+            var info = new FaceInfo { Name = f.Name, Type = d.Type, Center = d.Center, Area = d.Area, Feature = f.Feature, Color = f.Color };
             if (d.Type == "plane" || d.Planar) { info.Normal = d.D; info.Frame = Occ.PlanarFaceFrame(d); }
             if (d.Type == "cylinder" || d.Type == "sphere") { info.Axis = new AxisInfo { P = d.P, D = d.D }; info.Radius = d.R; }
             faces.Add(info);

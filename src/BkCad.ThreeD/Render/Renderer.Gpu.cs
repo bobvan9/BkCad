@@ -71,6 +71,7 @@ public sealed partial class Renderer
     private GpuDevice? _gpu;
     private GpuMeshPass? _gpuPass;
     private GpuEdgePass? _gpuEdges;
+    private GpuGradientPass? _gpuGradient;
     private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
     private Vector4[] _edgeCols = Array.Empty<Vector4>();
     private float[] _edgePulls = Array.Empty<float>();
@@ -98,11 +99,19 @@ public sealed partial class Renderer
         if (!EnsureGpu()) return false;
 
         // Renderer.Pack stores the background as Encode(ToLinear(theme)), and an UNORM target keeps
-        // whatever it is handed, so the clear gets that same final byte rather than the theme's.
-        var bg = Srgb.ToLinear(Theme.Background);
+        // whatever it is handed, so the clear gets that same final byte rather than the theme's. A
+        // theme with a viewport gradient fills the same bytes as rows through the gradient pass.
         var clip = ClipVec();
         _gpu!.Resize(_width, _height);
-        _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
+        if (Theme.BackgroundTop is { } top && Theme.BackgroundBottom is { } bottom)
+        {
+            _gpuGradient!.Fill(_gpu, top, bottom);
+        }
+        else
+        {
+            var bg = Srgb.ToLinear(Theme.Background);
+            _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
+        }
         _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip));
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
         _facesOnGpu = true;
@@ -251,7 +260,7 @@ public sealed partial class Renderer
 
     private bool EnsureGpu()
     {
-        if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null;
+        if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null && _gpuGradient is not null;
         try
         {
             var want = GpuTierOverride ?? (GpuEnv == "warp" ? GpuTier.Warp : GpuTier.Hardware);
@@ -264,6 +273,7 @@ public sealed partial class Renderer
             _gpu = gpu;
             _gpuPass = new GpuMeshPass(gpu);
             _gpuEdges = new GpuEdgePass(gpu);
+            _gpuGradient = new GpuGradientPass(gpu);
             return true;
         }
         catch
@@ -352,9 +362,11 @@ public sealed partial class Renderer
         ReleaseGpuResolve();
         _gpuPass?.Dispose();
         _gpuEdges?.Dispose();
+        _gpuGradient?.Dispose();
         _gpu?.Dispose();
         _gpuPass = null;
         _gpuEdges = null;
+        _gpuGradient = null;
         _gpu = null;
         _edgeCols = Array.Empty<Vector4>();
         _edgePulls = Array.Empty<float>();

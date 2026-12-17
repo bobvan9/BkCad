@@ -148,7 +148,9 @@ public static class ThemeTokens
         ["--success"] = "#1d7a43",
         ["--success-weak"] = "#e3f4ea",
         ["--viewport"] = "#e7eaee",
-        ["--model"] = "#b9c3cf",
+        ["--viewport-top"] = "#f3f5f8",
+        ["--viewport-bottom"] = "#d3dae3",
+        ["--model"] = "#9dabbb",
         ["--edge"] = "#1b1f24",
         ["--wire"] = "#1b1f24",
         ["--hidden-edge"] = "#8b939d",
@@ -206,7 +208,9 @@ public static class ThemeTokens
         ["--success"] = "#4cc283",
         ["--success-weak"] = "#1b3527",
         ["--viewport"] = "#2b2f35",
-        ["--model"] = "#9aa6b4",
+        ["--viewport-top"] = "#3a4049",
+        ["--viewport-bottom"] = "#1d2126",
+        ["--model"] = "#8b97a6",
         // Upstream keeps the edge dark here, which works on its shaded WebGL body but
         // leaves the silhouette of a solid invisible against the near-black viewport;
         // like the light theme, the line colour is the inverse of the surface colour.

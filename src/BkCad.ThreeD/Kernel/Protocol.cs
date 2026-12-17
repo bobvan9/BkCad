@@ -35,6 +35,8 @@ public sealed class FaceInfo
     public double? Radius { get; set; }
     /// <summary>Feature that named this face.</summary>
     public string Feature { get; set; } = "";
+    /// <summary>File-supplied sRGB color (RGBA, alpha 255) overriding the model color; null keeps the model color.</summary>
+    public byte[]? Color { get; set; }
 }
 
 public sealed class EdgeInfo

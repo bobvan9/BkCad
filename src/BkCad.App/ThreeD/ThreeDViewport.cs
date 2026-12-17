@@ -247,7 +247,27 @@ internal sealed class ThreeDViewport : Control
     {
         var c = session.Store.Doc.Color;
         renderer.ModelColor = string.IsNullOrEmpty(c) ? null : BkCad.ThreeD.Platform.Theme.ParseColor(c);
+        ApplyFaceColors();
         renderer.RequestRender();
+    }
+
+    /// <summary>Feeds the colors the STEP file assigned to faces. A face without one keeps the part
+    /// color, which stays the base for the whole body.</summary>
+    private void ApplyFaceColors()
+    {
+        var faces = session.Faces;
+        byte[]? rgba = null;
+        for (var i = 0; i < faces.Count; i++)
+        {
+            var col = faces[i].Color;
+            if (col == null || col.Length < 4 || col[3] == 0) continue;
+            rgba ??= new byte[faces.Count * 4];
+            rgba[i * 4] = col[0];
+            rgba[i * 4 + 1] = col[1];
+            rgba[i * 4 + 2] = col[2];
+            rgba[i * 4 + 3] = 255;
+        }
+        renderer.SetFaceColors(rgba ?? Array.Empty<byte>());
     }
 
     public void RefreshStates(bool hoverOnly = false)

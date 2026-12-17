@@ -43,8 +43,11 @@ internal unsafe struct GpuFrame
     public Vector4 K1;
     public Vector4 K2;
     public Vector4 K3;
+    public Vector4 K4;   // environment: sun lobe, hot lobe, scale, pad
+    public Vector4 K5;   // environment sky radiance
+    public Vector4 K6;   // environment ground radiance
 
-    public const int Size = 224;
+    public const int Size = 272;
 
     /// <summary>Fills the matrices, the camera-fixed lights, the section plane and the material
     /// terms from the same constants the software rasteriser reads.</summary>
@@ -61,6 +64,9 @@ internal unsafe struct GpuFrame
         f.K1 = new Vector4((float)Renderer.AmbientK, (float)Renderer.HemiK, (float)Renderer.KeyK, (float)Renderer.FillK);
         f.K2 = new Vector4((float)Renderer.ContourK, (float)Renderer.Fresnel0, (float)Renderer.SheenK, (float)Renderer.GlintK);
         f.K3 = new Vector4((float)Renderer.TintSheenK, (float)Renderer.RimK, 0, 0);
+        f.K4 = new Vector4((float)Renderer.EnvSunK, (float)Renderer.EnvHotK, (float)Renderer.EnvK, 0);
+        f.K5 = new Vector4((float)Renderer.EnvSkyR, (float)Renderer.EnvSkyG, (float)Renderer.EnvSkyB, 0);
+        f.K6 = new Vector4((float)Renderer.EnvGroundR, (float)Renderer.EnvGroundG, (float)Renderer.EnvGroundB, 0);
         return f;
     }
 
