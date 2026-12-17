@@ -195,6 +195,10 @@ export function listFonts(doc) {
         name('FontDescriptor'),
         PDFDict,
       );
+      // PDF.js names the font after the descriptor when it differs from BaseFont (STSong-Light
+      // in the dictionary is STSongStd-Light in the descriptor), so keep it to match the two.
+      const descriptorName =
+        nameOf(descriptor?.lookup(name('FontName')))?.replace(/^[A-Z]{6}\+/, '') || null;
       const embedded =
         subtype === 'Type3' ||
         ['FontFile', 'FontFile2', 'FontFile3'].some((key) => descriptor?.has(name(key)));
@@ -203,6 +207,7 @@ export function listFonts(doc) {
       if (!fonts.has(key))
         fonts.set(key, {
           name: base.replace(/^[A-Z]{6}\+/, ''),
+          descriptorName,
           subset: /^[A-Z]{6}\+/.test(base),
           type: subtype,
           embedded,

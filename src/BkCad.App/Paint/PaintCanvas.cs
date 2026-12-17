@@ -40,6 +40,9 @@ internal sealed class PaintCanvas : Control
     private SKPoint? _hoverImg;
     private readonly List<(RectangleF Rect, int Action)> _startRects = new();
     private int _startHot = -1;
+    private RectangleF _editRect;
+    private bool _editHover;
+    private bool _editDown;
 
     public PaintCanvas(PaintWorkspace ws)
     {
@@ -137,7 +140,20 @@ internal sealed class PaintCanvas : Control
         CancelDraft();
         _fitMode = true;
         _hoverImg = null;
+        _editHover = false;
+        _editDown = false;
         FitCore();
+        UpdateCursor();
+        Invalidate();
+    }
+
+    public void OnViewingChanged()
+    {
+        CancelDraft();
+        _editHover = false;
+        _editDown = false;
+        _hoverImg = null;
+        _ws.SetPointer(null);
         UpdateCursor();
         Invalidate();
     }
@@ -161,6 +177,7 @@ internal sealed class PaintCanvas : Control
         _eraseBitmap?.Dispose();
         _eraseBitmap = null;
         _rightDown = false;
+        _editDown = false;
         if (Capture) Capture = false;
     }
 
@@ -169,6 +186,11 @@ internal sealed class PaintCanvas : Control
         if (_ws.State == null)
         {
             Cursor = Cursors.Default;
+            return;
+        }
+        if (_ws.Viewing)
+        {
+            Cursor = _space || _drag == DragKind.Pan ? Cursors.SizeAll : _editHover ? Cursors.Hand : Cursors.Default;
             return;
         }
         if (_space || _drag == DragKind.Pan)
@@ -226,6 +248,7 @@ internal sealed class PaintCanvas : Control
         var state = _ws.State;
         if (state == null)
         {
+            _editRect = RectangleF.Empty;
             ChromeStyle.BeginScale(g, this);
             PaintStartScreen(g, w / s, h / s, theme);
             return;
@@ -270,6 +293,25 @@ internal sealed class PaintCanvas : Control
             _bitmap.UnlockBits(data);
         }
         g.DrawImageUnscaled(_bitmap, 0, 0);
+        if (_ws.Viewing) DrawEditButton(g, w / s, theme);
+        else _editRect = RectangleF.Empty;
+    }
+
+    private void DrawEditButton(Graphics g, float wCss, UiTheme theme)
+    {
+        var font = ChromeStyle.Ui(13, bold: true);
+        ChromeStyle.BeginScale(g, this);
+        const string label = "Edit";
+        const float iconSize = 16, gap = 8, padX = 14, height = 38;
+        var textW = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
+        var width = padX * 2 + iconSize + gap + textW;
+        var rect = new RectangleF(MathF.Max(12f, wCss - 22f - width), 16f, width, height);
+        _editRect = rect;
+        var fill = _editHover ? theme.AccentStrong : theme.Accent;
+        ChromeStyle.Box(g, rect, 8f, fill, fill);
+        ChromeStyle.Icon(g, "pencil", new RectangleF(rect.X + padX, rect.Y + (height - iconSize) / 2, iconSize, iconSize), theme.AccentFg);
+        ChromeStyle.Text(g, label, font, theme.AccentFg,
+            new RectangleF(rect.X + padX + iconSize + gap, rect.Y, textW + 2, height), StringAlignment.Near, ellipsis: false);
     }
 
     private static void DrawCheckerboard(SKCanvas canvas, SKRect visible, float originX, float originY, float cell, SKColor c1, SKColor c2)
@@ -377,6 +419,22 @@ internal sealed class PaintCanvas : Control
         var css = new PointF(e.X / s, e.Y / s);
         var state = _ws.State;
         if (state == null) return;
+        if (_ws.Viewing)
+        {
+            if (e.Button == MouseButtons.Left && _editRect.Contains(css))
+            {
+                _editDown = true;
+                return;
+            }
+            if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Middle)
+            {
+                _drag = DragKind.Pan;
+                _panLastCss = css;
+                Capture = true;
+                UpdateCursor();
+            }
+            return;
+        }
         if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && _space))
         {
             _drag = DragKind.Pan;
@@ -454,6 +512,25 @@ internal sealed class PaintCanvas : Control
             }
             return;
         }
+        if (_ws.Viewing)
+        {
+            var overEdit = _editRect.Contains(css);
+            if (overEdit != _editHover)
+            {
+                _editHover = overEdit;
+                UpdateCursor();
+                Invalidate();
+            }
+            if (_drag == DragKind.Pan)
+            {
+                _offset = new SKPoint(_offset.X + (css.X - _panLastCss.X), _offset.Y + (css.Y - _panLastCss.Y));
+                _panLastCss = css;
+                _fitMode = false;
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+            return;
+        }
         var p = ToImage(css);
         if (InsideImage(state, p))
         {
@@ -519,6 +596,28 @@ internal sealed class PaintCanvas : Control
                 _startHot = -1;
                 if (hit == 0) _ws.NewPicture();
                 else if (hit == 1) _ws.OpenPicture();
+            }
+            return;
+        }
+        if (_ws.Viewing)
+        {
+            if (_editDown)
+            {
+                _editDown = false;
+                if (e.Button == MouseButtons.Left && _editRect.Contains(css))
+                {
+                    if (Capture) Capture = false;
+                    _drag = DragKind.None;
+                    _editHover = false;
+                    _ws.SetViewing(false);
+                }
+                return;
+            }
+            if (_drag == DragKind.Pan && e.Button is MouseButtons.Left or MouseButtons.Middle)
+            {
+                _drag = DragKind.None;
+                if (Capture) Capture = false;
+                UpdateCursor();
             }
             return;
         }
@@ -604,6 +703,12 @@ internal sealed class PaintCanvas : Control
         if (_startHot >= 0)
         {
             _startHot = -1;
+            Invalidate();
+        }
+        if (_editHover)
+        {
+            _editHover = false;
+            UpdateCursor();
             Invalidate();
         }
         if (_hoverImg != null)

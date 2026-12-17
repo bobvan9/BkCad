@@ -128,8 +128,10 @@ const STRINGS = {
   "Created with": "创建工具",
   "Produced by": "生成工具",
   "Fonts ({n})": "字体（{x}）",
-  "This PDF uses fonts that are not embedded: {x}. They are shown with fonts installed on this computer or with substitute fonts; the appearance may differ.":
-    "此 PDF 使用了未嵌入的字体：{x}。显示时会尝试本机已安装的字体或替代字体，外观可能与原文件不同。",
+  "This PDF uses fonts that are not embedded; they are shown with substitute fonts: {x}. The appearance may differ.":
+    "此 PDF 使用了未嵌入的字体，显示时使用的替代字体为：{x}。外观可能与原文件不同。",
+  "{x} (built-in)": "{x}（内置）",
+  "{x} (system fallback)": "{x}（系统回退）",
   "The pages use no fonts.": "这些页面未使用任何字体。",
   "Save details": "保存详情",
   "Single page, scrolling": "单页，滚动",
@@ -235,8 +237,9 @@ const STRINGS = {
   "Full screen is not available here.": "此处无法使用全屏。",
   "Maximize": "最大化",
   "Read mode": "阅读模式",
-  "Read mode. Press Escape to show the tools again.": "阅读模式。按 Esc 可重新显示工具。",
-  "Read mode. Turn it off in the View tab to show the tools again.": "阅读模式。可在“视图”选项卡中关闭并重新显示工具。",
+  "Edit PDF": "编辑 PDF",
+  "Read mode. Press Escape or choose Edit to show the tools again.": "阅读模式。按 Esc 或点击“编辑”可重新显示工具。",
+  "Read mode. Choose Edit to show the tools again.": "阅读模式。点击“编辑”可重新显示工具。",
   "Dark page colors": "深色页面",
   "Select tool / Hand tool": "选择工具 / 抓手工具",
   "Drag to move through the pages. Hold Space with any tool to do the same.": "拖动可在页面间移动。使用任何工具时按住空格键也可移动。",
@@ -909,7 +912,7 @@ const STRINGS = {
 
   // Organize, outline, side panels, properties, compare.
   "Organize pages": "整理页面",
-  "Select pages in the grid, then rotate, move, insert, extract, or delete them. Drag pages to reorder.": "在网格中选择页面，然后进行旋转、移动、插入、提取或删除。拖动页面可重新排序。",
+  "Choose pages in the Pages panel, then rotate, move, insert, extract, or delete them. Drag pages in the panel to reorder.": "在页面面板中选择页面，然后进行旋转、移动、插入、提取或删除。拖动页面可重新排序。",
   "Document outline": "文档大纲",
   "Untitled": "未命名",
   "{x} (web link, not followed)": "{x}（网页链接，未打开）",

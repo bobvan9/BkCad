@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.2.0":
+                return Loc.IsZh ? Zh_1_0_2_0 : En_1_0_2_0;
             case "1.0.1.0":
                 return Loc.IsZh ? Zh_1_0_1_0 : En_1_0_1_0;
             case "1.0.0.7":
@@ -29,6 +31,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_2_0 =
+        "• 启动页重新布局：“打开”按钮放大放在最左侧；新建 PDF、新建 DWG、新建图片竖排在其右侧；截图、记事本、计算器竖排在最右侧。\n" +
+        "• PDF：从磁盘打开的 PDF 默认进入纯阅读视图，只显示页面、翻页控件和右上角的“编辑”按钮；点击“编辑”或按 Esc 恢复功能区和侧栏。视图菜单新增“阅读模式”开关，阅读时标题栏同步隐藏编辑菜单和保存、放弃、重做按钮。\n" +
+        "• PDF：未嵌入字体的提示改为列出实际使用的替代字体（例如 Helvetica → Arial，并标注“内置”或“系统回退”）。\n" +
+        "• PDF：左侧面板的页面、大纲、批注、附件、图层、无障碍检查改为面板顶部的横向文字标签页（可用左右方向键及 Home / End 切换）。\n" +
+        "• PDF：整理页面改用左侧页面面板多选：按住 Ctrl 或 Shift 点选、或使用键盘选择多页，拖动缩略图排序；页面功能区中的插入、复制、提取、旋转、删除和上下移动作用于所选页面，未选择时作用于当前页。移除了原来的独立网格整理视图。\n" +
+        "• PIC：打开图片同样默认进入查看视图，只显示图片和右上角的“编辑”按钮，可拖动平移、滚轮缩放；点击“编辑”或按 Esc 恢复工具。新建、粘贴、合并得到的图片保持编辑状态，视图菜单提供“查看模式”开关。";
+
+    private const string En_1_0_2_0 =
+        "• New launch page layout: a larger Open button leads on the left, New PDF, New DWG and New picture are stacked in a column beside it, and Screenshot, Notepad and Calculator sit in a far-right column.\n" +
+        "• PDF: a PDF opened from disk starts as a pure reading view showing only the pages, the page controls and an Edit button at the top right; Edit or Escape brings the ribbon and side panels back. The View menu gains a Read mode switch, and while reading the title bar hides the Edit menu and the Save, Undo and Redo buttons.\n" +
+        "• PDF: the unembedded-font notice now lists the substitute fonts actually used (for example Helvetica → Arial, marked built-in or system fallback).\n" +
+        "• PDF: the side panel tabs (Pages, Outline, Comments, Attachments, Layers, Accessibility check) are now horizontal text tabs across the top of the panel, switched with Left / Right and Home / End as well as the mouse.\n" +
+        "• PDF: organizing pages now works in the left Pages panel: Ctrl-click, Shift-click or the keyboard chooses several pages and thumbnails drag to reorder; the Page ribbon inserts, duplicates, extracts, rotates, deletes and moves the chosen pages, or the current page when none are chosen. The separate organize grid view is removed.\n" +
+        "• PIC: pictures opened from disk start in a viewing page too, showing only the picture and an Edit button at the top right, with drag to pan and the wheel to zoom; Edit or Escape restores the tools. New, pasted and merged pictures stay editable, and the View menu offers a View mode switch.";
 
     private const string Zh_1_0_1_0 =
         "• 修复安装新版本不能覆盖旧版本的问题：安装时会检测并先卸载已安装的旧版本，再安装新版本。\n" +

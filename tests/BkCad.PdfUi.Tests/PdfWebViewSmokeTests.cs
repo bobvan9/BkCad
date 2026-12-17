@@ -9,6 +9,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace BkCad.PdfUi.Tests;
 
+[Collection("MainForm")]
 public sealed class PdfWebViewSmokeTests
 {
     [Fact]
@@ -165,14 +166,52 @@ public sealed class PdfWebViewSmokeTests
         Assert.Contains("Bridge Test", openedBody);
         Assert.Contains("第 1 页", openedBody);
 
+        // A PDF opened from disk starts as the pure viewing page: no ribbon, sidebar or tool
+        // options, only the pages, the page controls and the Edit button.
+        var viewingProp = pdf.GetType().GetProperty("Viewing")!;
+        for (var i = 0; i < 40 && viewingProp.GetValue(pdf) is not true; i++) await Task.Delay(100);
+        Assert.True((bool)viewingProp.GetValue(pdf)!, "The host title bar did not enter viewing mode");
+
+        var viewerRaw = await EvalTextAsync(web, """
+            JSON.stringify((() => {
+              const visible = (el) => {
+                if (!el) return false;
+                const b = el.getBoundingClientRect();
+                return b.width > 0 && b.height > 0 && getComputedStyle(el).display !== 'none';
+              };
+              const editor = document.querySelector('.editor');
+              const edit = document.querySelector('.viewer-edit');
+              return {
+                readOnly: !!editor && editor.classList.contains('read-mode'),
+                headerVisible: visible(document.querySelector('.editor-header')),
+                sidebarVisible: visible(document.querySelector('.page-sidebar')),
+                contextVisible: visible(document.querySelector('.contextbar')),
+                editVisible: visible(edit),
+                editText: edit ? edit.innerText.trim() : '',
+                pageControlsVisible: visible(document.querySelector('.page-controls')),
+              };
+            })())
+            """);
+        using (var viewerDoc = JsonDocument.Parse(viewerRaw))
+        {
+            var v = viewerDoc.RootElement;
+            Assert.True(v.GetProperty("readOnly").GetBoolean(), viewerRaw);
+            Assert.False(v.GetProperty("headerVisible").GetBoolean(), viewerRaw);
+            Assert.False(v.GetProperty("sidebarVisible").GetBoolean(), viewerRaw);
+            Assert.False(v.GetProperty("contextVisible").GetBoolean(), viewerRaw);
+            Assert.True(v.GetProperty("editVisible").GetBoolean(), viewerRaw);
+            Assert.Equal("编辑", v.GetProperty("editText").GetString());
+            Assert.True(v.GetProperty("pageControlsVisible").GetBoolean(), viewerRaw);
+        }
+
         var notice = await ReadFontNoticeAsync(web);
-        for (var i = 0; i < 40 && (notice.Hidden || !notice.Text.Contains("Helvetica", StringComparison.Ordinal)); i++)
+        for (var i = 0; i < 40 && (notice.Hidden || !notice.Text.Contains("Helvetica → Arial", StringComparison.Ordinal)); i++)
         {
             await Task.Delay(150);
             notice = await ReadFontNoticeAsync(web);
         }
         Assert.False(notice.Hidden, "The unembedded-font notice did not appear");
-        Assert.Contains("Helvetica", notice.Text);
+        Assert.Contains("Helvetica → Arial", notice.Text);
         Assert.Contains("未嵌入的字体", notice.Text);
         var dismissed = await EvalTextAsync(web, """
             (() => {
@@ -184,6 +223,51 @@ public sealed class PdfWebViewSmokeTests
             })()
             """);
         Assert.Equal("closed", dismissed);
+
+        // Choosing Edit brings the ribbon and tools back, and the host title bar with them.
+        var editClicked = await EvalTextAsync(web, """
+            (() => {
+              const btn = document.querySelector('.viewer-edit');
+              if (!btn) return 'missing';
+              btn.click();
+              return 'clicked';
+            })()
+            """);
+        Assert.Equal("clicked", editClicked);
+        var editing = false;
+        var editRaw = "";
+        for (var i = 0; i < 60 && !editing; i++)
+        {
+            await Task.Delay(150);
+            editRaw = await EvalTextAsync(web, """
+                JSON.stringify((() => {
+                  const visible = (el) => {
+                    if (!el) return false;
+                    const b = el.getBoundingClientRect();
+                    return b.width > 0 && b.height > 0 && getComputedStyle(el).display !== 'none';
+                  };
+                  const editor = document.querySelector('.editor');
+                  const edit = document.querySelector('.viewer-edit');
+                  return {
+                    readOnly: !!editor && editor.classList.contains('read-mode'),
+                    headerVisible: visible(document.querySelector('.editor-header')),
+                    toolsVisible: visible(document.querySelector('button[data-tool="text"]')),
+                    sidebarVisible: visible(document.querySelector('.page-sidebar')),
+                    editVisible: visible(edit),
+                  };
+                })())
+                """);
+            using var editDoc = JsonDocument.Parse(editRaw);
+            var e = editDoc.RootElement;
+            editing = !e.GetProperty("readOnly").GetBoolean()
+                && e.GetProperty("headerVisible").GetBoolean()
+                && e.GetProperty("toolsVisible").GetBoolean()
+                && e.GetProperty("sidebarVisible").GetBoolean()
+                && !e.GetProperty("editVisible").GetBoolean();
+        }
+        Assert.True(editing, "Choosing Edit did not restore the PDF tools: " + editRaw);
+        for (var i = 0; i < 40 && viewingProp.GetValue(pdf) is true; i++) await Task.Delay(100);
+        Assert.False((bool)viewingProp.GetValue(pdf)!, "The host title bar stayed in viewing mode after Edit");
 
         var addText = await RunFlaggedScriptAsync(web, AddTextScript, "__addTextTest");
         Assert.StartsWith("{", addText);

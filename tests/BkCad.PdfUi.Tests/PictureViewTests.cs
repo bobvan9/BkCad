@@ -1,0 +1,286 @@
+using System.Collections;
+using System.Drawing;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using BkCad.App;
+using BkCad.Core;
+using BkCad.Editor;
+using SkiaSharp;
+
+namespace BkCad.PdfUi.Tests;
+
+[Collection("MainForm")]
+public sealed class PictureViewTests
+{
+    private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    [Fact]
+    public void OpeningPictureStartsInViewingMode_EditBringsTheToolsBack()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+        var dataDir = Path.Combine(root, "data");
+        var workDir = Path.Combine(root, "files");
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(workDir);
+        var samplePath = WriteSamplePng(workDir);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+        try
+        {
+            RunOnSta(
+                () => new MainForm(new Drawing(), "Drawing1")
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(20, 20),
+                    Size = new Size(1280, 800),
+                },
+                form => RunScenario(form, samplePath));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void RunScenario(MainForm form, string picturePath)
+    {
+        form.SetLanguage(Lang.Zh);
+        form.SetPaintMode(true);
+        Pump();
+
+        var paint = typeof(MainForm).GetField("_paint", AnyInstance)!.GetValue(form)!;
+        var paintType = paint.GetType();
+        var canvas = (Control)paintType.GetField("_canvas", AnyInstance)!.GetValue(paint)!;
+        var ribbon = (Control)paintType.GetField("_ribbon", AnyInstance)!.GetValue(paint)!;
+        var status = (Control)paintType.GetField("_status", AnyInstance)!.GetValue(paint)!;
+        var viewingProp = paintType.GetProperty("Viewing")!;
+        bool Viewing() => (bool)viewingProp.GetValue(paint)!;
+        var stateProp = paintType.GetProperty("State")!;
+        var dirtyProp = paintType.GetProperty("Dirty")!;
+        var toolProp = paintType.GetProperty("Tool")!;
+        var colorProp = paintType.GetProperty("Color")!;
+        var handleKey = paintType.GetMethod("HandleKey", AnyInstance)!;
+
+        Assert.False(Viewing());
+
+        typeof(MainForm).GetMethod("OpenPath", AnyInstance)!.Invoke(form, new object[] { picturePath });
+        Pump();
+
+        // A picture opened from disk starts as the pure viewing page: no ribbon, the canvas
+        // fills the workspace, the status bar stays, and the Edit button floats top-right.
+        Assert.True(Viewing(), "A picture opened from disk must start in viewing mode");
+        Assert.False(ribbon.Visible);
+        Assert.True(status.Visible);
+        Assert.Equal(0, canvas.Top);
+        Assert.Equal(((Control)paint).ClientSize.Height - status.Height, canvas.Bottom);
+        var scale = canvas.DeviceDpi / 96f;
+        var editRect = (RectangleF)canvas.GetType().GetField("_editRect", AnyInstance)!.GetValue(canvas)!;
+        Assert.True(editRect.Width > 40 && editRect.Height > 20, $"Edit button was not painted: {editRect}");
+        Assert.True(editRect.X > canvas.Width / scale * 0.6f && editRect.Y < 40,
+            $"Edit button is not in the top-right corner: {editRect}");
+
+        // The host title bar drops the editing menus and quick tools while viewing.
+        var menuText = ReadMenus(form);
+        Assert.DoesNotContain("Edit:", menuText);
+        Assert.Contains("File:[Open picture... | --- | Close picture]", menuText);
+        Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
+        Assert.Contains("Tools:[Options...]", menuText);
+        Assert.Equal(new[] { "OPEN", "CLOSE", "OPTIONS" }, QuickIds(form));
+
+        // Editing is locked: tools, colours, saving and edit shortcuts do nothing.
+        var toolType = toolProp.PropertyType;
+        var initialTool = toolProp.GetValue(paint);
+        var initialColor = colorProp.GetValue(paint);
+        Invoke(paint, "SetTool", Enum.Parse(toolType, "Rect"));
+        Assert.Equal(initialTool, toolProp.GetValue(paint));
+        Invoke(paint, "SetColor", new SKColor(0xE5, 0x39, 0x35));
+        Assert.Equal(initialColor, colorProp.GetValue(paint));
+        Assert.Equal(false, Invoke(paint, "Save"));
+        Assert.Equal(false, Invoke(paint, "SaveAs"));
+        Assert.Equal(false, handleKey.Invoke(paint, new object[] { Keys.B }));
+        Assert.Equal(initialTool, toolProp.GetValue(paint));
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.S }));
+
+        // Dragging the picture pans it instead of painting on it.
+        var stateBefore = stateProp.GetValue(paint);
+        var offsetField = canvas.GetType().GetField("_offset", AnyInstance)!;
+        var offsetBefore = (SKPoint)offsetField.GetValue(canvas)!;
+        var down = new Point(200, 150);
+        var up = new Point(320, 210);
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, down);
+        SendMouse(canvas, "OnMouseMove", MouseButtons.Left, new Point(260, 180));
+        SendMouse(canvas, "OnMouseMove", MouseButtons.Left, up);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, up);
+        var offsetAfter = (SKPoint)offsetField.GetValue(canvas)!;
+        Assert.InRange(Math.Abs(offsetAfter.X - offsetBefore.X - (up.X - down.X) / scale), 0f, 3f);
+        Assert.InRange(Math.Abs(offsetAfter.Y - offsetBefore.Y - (up.Y - down.Y) / scale), 0f, 3f);
+        Assert.Same(stateBefore, stateProp.GetValue(paint));
+        Assert.False((bool)dirtyProp.GetValue(paint)!);
+
+        // Hovering the Edit button highlights it; clicking it brings the tools back.
+        var editCenter = new Point(
+            (int)MathF.Round((editRect.X + editRect.Width / 2) * scale),
+            (int)MathF.Round((editRect.Y + editRect.Height / 2) * scale));
+        SendMouse(canvas, "OnMouseMove", MouseButtons.None, editCenter);
+        Assert.True((bool)canvas.GetType().GetField("_editHover", AnyInstance)!.GetValue(canvas)!);
+        Assert.Same(Cursors.Hand, canvas.Cursor);
+        SendMouse(canvas, "OnMouseMove", MouseButtons.None, new Point(60, 300));
+        Assert.False((bool)canvas.GetType().GetField("_editHover", AnyInstance)!.GetValue(canvas)!);
+
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, editCenter);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, editCenter);
+        Pump();
+
+        Assert.False(Viewing(), "Clicking Edit must leave viewing mode");
+        Assert.True(ribbon.Visible);
+        Assert.Equal(ribbon.Height, canvas.Top);
+        var editingMenus = ReadMenus(form);
+        Assert.Contains("Edit:", editingMenus);
+        Assert.Contains("New picture", editingMenus);
+        Assert.Contains("Save picture as...", editingMenus);
+        Assert.DoesNotContain("View mode [x]", editingMenus);
+        Assert.Equal(new[] { "OPEN", "CLOSE", "SAVE", "UNDO", "REDO", "OPTIONS" }, QuickIds(form));
+        Assert.Same(stateBefore, stateProp.GetValue(paint));
+        Assert.False((bool)dirtyProp.GetValue(paint)!);
+
+        Invoke(paint, "SetTool", Enum.Parse(toolType, "Rect"));
+        Assert.Equal("Rect", toolProp.GetValue(paint)!.ToString());
+
+        // The host View mode command re-enters the viewer, and Escape leaves it.
+        Invoke(paint, "SetViewing", true);
+        Pump();
+        Assert.True(Viewing());
+        Assert.False(ribbon.Visible);
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Escape }));
+        Assert.False(Viewing());
+        Assert.True(ribbon.Visible);
+
+        // A new blank picture stays editable, and closing returns to the start screen.
+        Invoke(paint, "NewBlank", 320, 200, SKColors.White);
+        Pump();
+        Assert.False(Viewing());
+        Assert.True(ribbon.Visible);
+        Assert.Contains("Edit:", ReadMenus(form));
+        Invoke(paint, "CloseDocument");
+        Pump();
+        Assert.False(Viewing());
+        Assert.False(ribbon.Visible);
+        Assert.False(status.Visible);
+        Assert.DoesNotContain("View mode [x]", ReadMenus(form));
+    }
+
+    private static object? Invoke(object target, string method, params object?[] args) =>
+        target.GetType().GetMethod(method, AnyInstance)!.Invoke(target, args);
+
+    private static string ReadMenus(MainForm form)
+    {
+        var menus = (Array)typeof(MainForm).GetMethod("PicTitleMenus", AnyInstance)!.Invoke(form, null)!;
+        var parts = new List<string>();
+        foreach (var entry in menus)
+        {
+            var et = entry!.GetType();
+            var menuLabel = (string)et.GetField("Item1")!.GetValue(entry)!;
+            var factory = (Delegate)et.GetField("Item2")!.GetValue(entry)!;
+            var items = (IEnumerable)factory.DynamicInvoke()!;
+            var labels = new List<string>();
+            foreach (var it in items)
+            {
+                var t = it!.GetType();
+                if ((bool)t.GetField("Separator")!.GetValue(it)!) { labels.Add("---"); continue; }
+                var label = (string?)t.GetField("Label")!.GetValue(it) ?? "?";
+                if ((bool)t.GetField("Checked")!.GetValue(it)!) label += " [x]";
+                labels.Add(label);
+            }
+            parts.Add(menuLabel + ":[" + string.Join(" | ", labels) + "]");
+        }
+        return string.Join(" ", parts);
+    }
+
+    private static List<string> QuickIds(MainForm form)
+    {
+        var list = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!.Invoke(form, new object[] { 1280f })!;
+        var ids = new List<string>();
+        foreach (var q in list)
+        {
+            var t = q!.GetType();
+            if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+            ids.Add((string)t.GetProperty("Id")!.GetValue(q)!);
+        }
+        return ids;
+    }
+
+    private static string WriteSamplePng(string dir)
+    {
+        var path = Path.Combine(dir, "view-sample.png");
+        using var bmp = new SKBitmap(640, 400);
+        using (var c = new SKCanvas(bmp))
+        {
+            c.Clear(new SKColor(0xF2, 0xF5, 0xF8));
+            using var p = new SKPaint { Color = new SKColor(0x2E, 0x7D, 0x32), IsAntialias = true };
+            c.DrawCircle(200, 200, 100, p);
+            p.Color = new SKColor(0x1E, 0x88, 0xE5);
+            c.DrawRect(new SKRect(360, 90, 560, 280), p);
+        }
+        using var img = SKImage.FromBitmap(bmp);
+        using var enc = img.Encode(SKEncodedImageFormat.Png, 100);
+        using var fs = File.Create(path);
+        enc.SaveTo(fs);
+        return path;
+    }
+
+    private static void SendMouse(Control target, string method, MouseButtons button, Point p)
+    {
+        var m = target.GetType().GetMethod(method, AnyInstance)!;
+        var clicks = method == "OnMouseMove" ? 0 : 1;
+        m.Invoke(target, new object[] { new MouseEventArgs(button, clicks, p.X, p.Y, 0) });
+    }
+
+    private static void RunOnSta(Func<MainForm> createForm, Action<MainForm> scenario)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using var form = createForm();
+                form.Shown += (_, _) =>
+                {
+                    try
+                    {
+                        scenario(form);
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                    }
+                    finally
+                    {
+                        try { if (!form.IsDisposed) form.Close(); } catch { }
+                    }
+                };
+                Application.Run(form);
+            }
+            catch (Exception ex)
+            {
+                error ??= ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Picture viewing scenario timed out");
+        if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+    }
+
+    private static void Pump()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Application.DoEvents();
+            Thread.Sleep(15);
+        }
+    }
+}

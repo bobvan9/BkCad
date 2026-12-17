@@ -1,6 +1,6 @@
-// Launch chooser: shown before the main window, offering a new PDF, a new
-// DWG drawing, a new picture, or a single Open button that picks the
-// workspace by file type; a bottom row launches the accessory tools.
+// Launch chooser: shown before the main window. The Open button leads on the
+// left; the three New buttons and the accessory tools (screenshot, notepad,
+// calculator) sit in two vertical columns on the right.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -22,8 +22,8 @@ internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
 
 internal sealed class StartupChooserForm : Form
 {
-    private const float CssW = 600f;
-    private const float CssH = 320f;
+    private const float CssW = 680f;
+    private const float CssH = 380f;
 
     private const string OpenFilter =
         "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
@@ -35,8 +35,6 @@ internal sealed class StartupChooserForm : Form
 
     private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open,
         RectangleF Screenshot, RectangleF Notepad, RectangleF Calculator);
-
-    private const int ToolCount = 7;
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -94,20 +92,28 @@ internal sealed class StartupChooserForm : Form
 
     private static Layout BuildLayout(float w)
     {
-        var contentW = Math.Min(504f, Math.Max(320f, w - 48f));
+        var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
         var x = (w - contentW) / 2f;
-        const float gap = 12f;
-        const float btnH = 46f;
-        var btnW = (contentW - gap * 3) / 4f;
-        const float btnY = 186f;
-        var newPdf = new RectangleF(x, btnY, btnW, btnH);
-        var new2D = new RectangleF(x + btnW + gap, btnY, btnW, btnH);
-        var newPaint = new RectangleF(x + (btnW + gap) * 2, btnY, btnW, btnH);
-        var open = new RectangleF(x + (btnW + gap) * 3, btnY, btnW, btnH);
-        const float toolGap = 8f, toolW = 104f, toolH = 28f, toolsY = 250f;
-        var shot = new RectangleF(x, toolsY, toolW, toolH);
-        var notepad = new RectangleF(x + toolW + toolGap, toolsY, toolW, toolH);
-        var calculator = new RectangleF(x + (toolW + toolGap) * 2, toolsY, toolW, toolH);
+        const float colGap = 22f;
+        const float top = 186f;
+
+        // Far right: the accessory tools, stacked vertically.
+        const float toolW = 104f, toolH = 38f, toolGap = 10f;
+        var toolsX = x + contentW - toolW;
+        // Middle: the three New buttons, stacked vertically.
+        const float newW = 152f, newH = 44f, newGap = 10f;
+        var newX = toolsX - colGap - newW;
+        var newPdf = new RectangleF(newX, top, newW, newH);
+        var new2D = new RectangleF(newX, top + newH + newGap, newW, newH);
+        var newPaint = new RectangleF(newX, top + (newH + newGap) * 2, newW, newH);
+        var stackH = newH * 3 + newGap * 2;
+        var toolsY = top + (stackH - (toolH * 3 + toolGap * 2)) / 2f;
+        var shot = new RectangleF(toolsX, toolsY, toolW, toolH);
+        var notepad = new RectangleF(toolsX, toolsY + toolH + toolGap, toolW, toolH);
+        var calculator = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 2, toolW, toolH);
+        // Left: the main Open action, larger and centred on the stacked columns.
+        const float openH = 96f;
+        var open = new RectangleF(x, top + (stackH - openH) / 2f, newX - colGap - x, openH);
         return new Layout(newPdf, new2D, newPaint, open, shot, notepad, calculator);
     }
 
@@ -139,30 +145,30 @@ internal sealed class StartupChooserForm : Form
         var theme = ThemeManager.Active;
         using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, h);
         var layout = BuildLayout(w);
-        var contentX = layout.NewPdf.X;
-        var contentW = layout.Open.Right - contentX;
+        var contentX = layout.Open.X;
+        var contentW = layout.Calculator.Right - contentX;
 
-        var logo = new RectangleF(contentX, 28, 30, 30);
+        var logo = new RectangleF(contentX, 24, 30, 30);
         if (!AppIcon.Draw(g, logo))
         {
             ChromeStyle.Fill(g, logo, 7, theme.AccentStrong);
             ChromeStyle.Icon(g, "logo", new RectangleF(logo.X + 5, logo.Y + 5, 20, 20), Color.White);
         }
-        ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(20, bold: true), theme.Fg, new RectangleF(logo.X + 40, 28, 240, 30));
+        ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(20, bold: true), theme.Fg, new RectangleF(logo.X + 40, 24, 240, 30));
 
         ChromeStyle.Text(g, "Get started", ChromeStyle.Ui(21, bold: true), theme.Fg,
-            new RectangleF(contentX, 80, contentW, 30));
+            new RectangleF(contentX, 70, contentW, 30));
         ChromeStyle.Text(g, "Create a PDF, a drawing or a picture, or open an existing file.", ChromeStyle.Ui(12.5f), theme.FgMuted,
-            new RectangleF(contentX, 114, contentW, 20));
+            new RectangleF(contentX, 104, contentW, 20));
         ChromeStyle.Text(g, "Opened files switch to the matching workspace automatically.", ChromeStyle.Ui(12.5f), theme.FgMuted,
-            new RectangleF(contentX, 136, contentW, 20));
+            new RectangleF(contentX, 126, contentW, 20));
         ChromeStyle.Text(g, "Supported: PDF, DWG/DXF/CAD, 3D formats, PNG/JPG/BMP/GIF/WebP.", ChromeStyle.Ui(12.5f), theme.FgMuted,
-            new RectangleF(contentX, 158, contentW, 20));
+            new RectangleF(contentX, 148, contentW, 20));
 
-        PaintButton(g, theme, layout.NewPdf, "New PDF", "file-plus", true, 0);
-        PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", true, 1);
-        PaintButton(g, theme, layout.NewPaint, "New picture", "images", true, 2);
-        PaintButton(g, theme, layout.Open, "Open", "folder-open", false, 3);
+        PaintButton(g, theme, layout.Open, "Open", "folder-open", true, 3);
+        PaintButton(g, theme, layout.NewPdf, "New PDF", "file-plus", false, 0);
+        PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", false, 1);
+        PaintButton(g, theme, layout.NewPaint, "New picture", "images", false, 2);
         PaintToolButton(g, theme, layout.Screenshot, "Screenshot", "screenshot", 4);
         PaintToolButton(g, theme, layout.Notepad, "Notepad", "file-text", 5);
         PaintToolButton(g, theme, layout.Calculator, "Calculator", "calculator", 6);
@@ -175,11 +181,12 @@ internal sealed class StartupChooserForm : Form
     {
         var hot = _hover == idx;
         var down = _pressed == idx;
+        var large = box.Height >= 80f;
         Color fill, border, fg;
         if (primary)
         {
-            fill = down ? theme.AccentStrong : hot ? theme.AccentStrong : theme.Accent;
-            border = theme.Accent;
+            fill = hot || down ? theme.AccentStrong : theme.Accent;
+            border = fill;
             fg = theme.AccentFg;
         }
         else
@@ -188,16 +195,17 @@ internal sealed class StartupChooserForm : Form
             border = hot || down ? theme.BorderStrong : theme.Border;
             fg = theme.Fg;
         }
-        ChromeStyle.Box(g, box, 6, fill, border);
-        var font = ChromeStyle.Ui(13, bold: true);
+        ChromeStyle.Box(g, box, large ? 8 : 6, fill, border);
+        var font = ChromeStyle.Ui(large ? 17f : 13f, bold: true);
         var tw = ChromeStyle.Measure(g, label, font).Width;
-        const float iconW = 16f, gap = 7f;
+        var iconW = large ? 24f : 16f;
+        var gap = large ? 10f : 7f;
         var total = iconW + gap + tw;
         var x = box.X + (box.Width - total) / 2f;
         ChromeStyle.Icon(g, icon, new RectangleF(x, box.Y + (box.Height - iconW) / 2f, iconW, iconW), fg);
         ChromeStyle.Text(g, label, font, fg, new RectangleF(x + iconW + gap, box.Y, tw + 2f, box.Height));
         if (_keyboardFocus && _focus == idx)
-            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), 8, theme.Focus, 2);
+            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), large ? 10 : 8, theme.Focus, 2);
     }
 
     private void PaintToolButton(Graphics g, UiTheme theme, RectangleF box, string label, string icon, int idx)
@@ -206,7 +214,7 @@ internal sealed class StartupChooserForm : Form
         var down = _pressed == idx;
         var fill = down ? theme.BgActive : hot ? theme.BgHover : theme.BgInput;
         var border = hot || down ? theme.BorderStrong : theme.Border;
-        ChromeStyle.Box(g, box, 5, fill, border);
+        ChromeStyle.Box(g, box, 6, fill, border);
         var font = ChromeStyle.Ui(12, bold: true);
         var tw = ChromeStyle.Measure(g, label, font).Width;
         const float iconW = 14f, gap = 6f;
@@ -285,14 +293,9 @@ internal sealed class StartupChooserForm : Form
             MoveFocus(shift ? -1 : 1);
             return true;
         }
-        if (key is Keys.Right or Keys.Down)
+        if (key is Keys.Right or Keys.Left or Keys.Up or Keys.Down)
         {
-            MoveFocus(1);
-            return true;
-        }
-        if (key is Keys.Left or Keys.Up)
-        {
-            MoveFocus(-1);
+            MoveArrow(key);
             return true;
         }
         if (key is Keys.Enter or Keys.Space)
@@ -317,10 +320,36 @@ internal sealed class StartupChooserForm : Form
         Activate();
     }
 
+    // Visual order for Tab: Open first, then the New column, then the tools.
+    private static readonly int[] VisualOrder = { 3, 0, 1, 2, 4, 5, 6 };
+
+    private static int ColumnOf(int idx) => idx switch { 3 => 0, <= 2 => 1, _ => 2 };
+    private static int RowOf(int idx) => idx switch { 3 => 1, <= 2 => idx, _ => idx - 4 };
+    private static int At(int col, int row) => col switch { 0 => 3, 1 => row, _ => 4 + row };
+
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        _focus = ((_focus + dir) % ToolCount + ToolCount) % ToolCount;
+        var pos = Array.IndexOf(VisualOrder, _focus);
+        _focus = VisualOrder[(pos + dir + VisualOrder.Length) % VisualOrder.Length];
+        Invalidate();
+    }
+
+    private void MoveArrow(Keys key)
+    {
+        _keyboardFocus = true;
+        var col = ColumnOf(_focus);
+        var row = RowOf(_focus);
+        if (key is Keys.Up or Keys.Down)
+        {
+            if (col != 0) _focus = At(col, (row + (key == Keys.Down ? 1 : -1) + 3) % 3);
+        }
+        else
+        {
+            var next = (col + (key == Keys.Right ? 1 : -1) + 3) % 3;
+            // The Open button on the left lines up with the middle row of the stacks.
+            _focus = At(next, next == 0 || col == 0 ? 1 : row);
+        }
         Invalidate();
     }
 

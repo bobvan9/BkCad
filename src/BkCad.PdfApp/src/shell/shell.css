@@ -1,7 +1,7 @@
 /*
  * The desktop PDF editor shell: a title bar with the menus and the open document, the ribbon
- * of tools, and the work area: a rail of navigation tabs on the left with its panel beside it,
- * then the document with floating quick tools and page controls.
+ * of tools, and the work area: a tabbed navigation panel on the left, then the document with
+ * floating quick tools and page controls.
  * Loaded after style.css; its rules refine the older single-toolbar layout.
  */
 :root {
@@ -11,8 +11,6 @@
   --select: #1473e6;
   --select-ink: #fff;
   --select-wash: #e5f0fd;
-  --rail-active: #2c2c2c;
-  --rail-active-ink: #fff;
   --float-shadow: 0 1px 4px #0000001f, 0 0 0 1px #00000014;
   --menu-shadow: 0 8px 24px #00000024, 0 2px 6px #00000014;
 }
@@ -24,8 +22,6 @@
     --select: #4b9cf5;
     --select-ink: #0b0b0b;
     --select-wash: #1d3047;
-    --rail-active: #e8e8e8;
-    --rail-active-ink: #111;
     --float-shadow: 0 1px 4px #0008, 0 0 0 1px #ffffff1c;
     --menu-shadow: 0 8px 24px #000a, 0 2px 6px #0006;
   }
@@ -37,8 +33,6 @@
   --select: #4b9cf5;
   --select-ink: #0b0b0b;
   --select-wash: #1d3047;
-  --rail-active: #e8e8e8;
-  --rail-active-ink: #111;
   --float-shadow: 0 1px 4px #0008, 0 0 0 1px #ffffff1c;
   --menu-shadow: 0 8px 24px #000a, 0 2px 6px #0006;
 }
@@ -233,20 +227,20 @@
   display: none;
 }
 
-/* The work area: the rail of tabs, its panel, the document. */
+/* The work area: the tabbed panel on the left, then the document. */
 .editor .editor-main {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   background: var(--doc-bg);
 }
 /* Selection settings float over the document instead of taking a column, so selecting
-   something never changes the page's width. They clear the rail, and the open panel. */
+   something never changes the page's width. They clear the open panel. */
 .editor .properties-sidebar {
   position: absolute;
   z-index: 8;
   top: 12px;
-  left: 64px;
+  left: 16px;
   width: 268px;
   max-height: calc(100% - 24px);
   border: 0;
@@ -255,13 +249,13 @@
   overflow: hidden;
 }
 .editor:not(.hide-pages) .properties-sidebar {
-  left: 324px;
+  left: 276px;
 }
 .editor .properties-sidebar.is-empty:not(.is-switching) {
   display: none;
 }
 .document-area {
-  grid-column: 3;
+  grid-column: 2;
   grid-row: 1 / -1;
   position: relative;
   min-width: 0;
@@ -269,65 +263,104 @@
   display: flex;
   flex-direction: column;
 }
-.panel-rail {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  width: 48px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 0;
-  background: var(--surface);
-  border-right: 1px solid var(--chrome-line);
-}
-.panel-rail .sidebar-tabs {
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-}
-.panel-rail .sidebar-tab {
-  width: 34px;
-  min-height: 34px;
-  border-radius: 7px;
-  color: var(--ink);
-}
-.panel-rail .sidebar-tab:hover {
-  background: var(--surface-2);
-}
-.panel-rail .sidebar-tab[aria-selected='true'] {
-  color: var(--ink);
-  background: transparent;
-}
-.editor:not(.hide-pages) .panel-rail .sidebar-tab[aria-selected='true'] {
-  background: var(--rail-active);
-  color: var(--rail-active-ink);
-}
-.panel-rail .tab-count {
-  top: -3px;
-  right: -5px;
-}
-.panel-rail > .icon-btn {
-  margin-top: auto;
-  width: 34px;
-  min-width: 34px;
-  min-height: 34px;
-}
 .editor .page-sidebar {
-  grid-column: 2;
+  grid-column: 1;
   grid-row: 1 / -1;
   width: 260px;
   min-width: 0;
   border-left: 0;
   border-right: 1px solid var(--chrome-line);
+  background: var(--surface);
 }
+/* The panel's text tabs across the top, drawn like the 3D workspace's ribbon tabs. */
 .editor .sidebar-head {
-  height: 48px;
-  padding: 8px 10px 8px 16px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+  height: 30px;
+  padding: 0 4px 0 6px;
+  background: linear-gradient(
+    to bottom,
+    var(--chrome) 0,
+    var(--chrome) calc(100% - 1px),
+    var(--chrome-line) calc(100% - 1px),
+    var(--chrome-line) 100%
+  );
 }
-.editor .sidebar-head h2 {
-  font-size: 14px;
-  font-weight: 600;
+.editor .sidebar-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.editor .sidebar-tabs::-webkit-scrollbar {
+  display: none;
+}
+.editor .sidebar-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: auto;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 24px;
+  white-space: nowrap;
+  cursor: default;
+}
+.editor .sidebar-tab:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.editor .sidebar-tab[aria-selected='true'],
+.editor .sidebar-tab[aria-selected='true']:hover {
+  border-color: var(--chrome-line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.editor .sidebar-tab:focus-visible,
+.editor .sidebar-head > .icon-btn:focus-visible {
+  outline: 2px solid var(--select);
+  outline-offset: -2px;
+}
+.editor .sidebar-tab .tab-count {
+  position: static;
+  flex: none;
+  margin-left: 4px;
+  min-width: 15px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 15px;
+}
+.editor .sidebar-head > .icon-btn {
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-bottom: 2px;
+  padding: 3px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.editor .sidebar-head > .icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
 }
 
 /* Document area */
@@ -533,21 +566,20 @@
 /* Narrower windows: selection settings dock below the work area. */
 @media (max-width: 1000px) {
   .editor .editor-main {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .document-area {
-    grid-column: 3;
+    grid-column: 2;
     grid-row: 1;
   }
   .editor .page-sidebar {
-    grid-column: 2;
+    grid-column: 1;
     grid-row: 1;
     width: 190px;
   }
-  .panel-rail {
-    grid-column: 1;
-    grid-row: 1;
+  .editor .sidebar-tab {
+    padding: 0 10px;
   }
   .editor .properties-sidebar {
     position: static;
@@ -604,26 +636,13 @@
      selection settings. */
   .editor .page-sidebar {
     position: relative;
-    grid-column: 3;
+    grid-column: 2;
     grid-row: 1;
     justify-self: start;
     margin-top: var(--document-bars, 0px);
     z-index: 11;
-    width: 170px;
+    width: 196px;
     box-shadow: 4px 0 16px #0000002e;
-  }
-  .panel-rail {
-    width: 40px;
-    gap: 4px;
-  }
-  .panel-rail .sidebar-tab,
-  .panel-rail > .icon-btn {
-    width: 32px;
-    min-width: 32px;
-  }
-  /* The narrower rail leaves 4 px beside a tab: the comments count stood past the screen's edge. */
-  .panel-rail .tab-count {
-    right: -3px;
   }
   .editor .quick-tools {
     position: static;
@@ -798,18 +817,15 @@
   }
   /* Forced colors drop the shadow that marks a page's edge, and a white page on a light
      high-contrast background would have none. */
-  .page-slot,
-  .organize-thumb canvas {
+  .page-slot {
     outline: 1px solid CanvasText;
   }
   /* Drawn as a background, which forced colors paint over with the canvas. */
-  .appbar-sep,
-  .organize-sep {
+  .appbar-sep {
     background: CanvasText;
   }
 }
 @media print {
-  .panel-rail,
   .appbar {
     display: none !important;
   }
@@ -873,6 +889,15 @@
   outline-offset: 2px;
   border-color: transparent;
 }
+/* Pages chosen in the Pages panel: the ribbon's Organize commands act on them together. */
+.editor .thumbnail[aria-pressed='true'] {
+  background: var(--select-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--select) 45%, transparent);
+  color: var(--ink);
+}
+.editor .thumbnail[aria-pressed='true']:hover {
+  background: color-mix(in srgb, var(--select) 20%, var(--select-wash));
+}
 .editor .thumb-paper canvas {
   border-color: var(--chrome-line);
 }
@@ -897,14 +922,41 @@
   user-select: none;
 }
 
-/* Read mode and full screen keep only the pages and their controls. */
+/* Reading mode is the pure viewing page: the tools and panels give way to the pages,
+   their floating controls and the Edit button. */
+.editor.read-mode .editor-header,
 .editor.read-mode .properties-sidebar,
 .editor.read-mode .page-sidebar,
-.editor.read-mode .panel-rail,
 .editor.read-mode .quick-tools,
 .editor.read-mode .contextbar,
 .editor.read-mode .appbar {
   display: none !important;
+}
+.editor.read-mode .editor-main {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.editor.read-mode .document-area {
+  grid-column: 1;
+  grid-row: 1;
+}
+.viewer-edit {
+  position: absolute;
+  z-index: 10;
+  top: 16px;
+  right: 22px;
+  display: none;
+  box-shadow: var(--float-shadow);
+}
+.editor.read-mode .viewer-edit {
+  display: inline-flex;
+}
+@media (max-width: 760px) {
+  .viewer-edit {
+    top: auto;
+    right: 14px;
+    bottom: 16px;
+  }
 }
 .editor.full-screen .document-area .quick-tools,
 .editor.full-screen .document-area .contextbar {
@@ -951,270 +1003,6 @@
 .find-tool-item:focus-visible,
 .find-tool-item.active {
   background: var(--surface-2);
-}
-
-/* Organize pages */
-.organize-view {
-  position: absolute;
-  inset: 0;
-  z-index: 11;
-  display: flex;
-  flex-direction: column;
-  background: var(--doc-bg);
-}
-.organize-view[hidden] {
-  display: none;
-}
-.editor.organizing .quick-tools,
-.editor.organizing .contextbar,
-.editor.organizing .page-controls,
-.editor.organizing .find-bar {
-  display: none;
-}
-.organize-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 6px 12px 6px 18px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--chrome-line);
-  flex-wrap: wrap;
-}
-.organize-title {
-  font-size: 14px;
-  font-weight: 700;
-  margin-right: 8px;
-}
-.organize-status {
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 130px;
-}
-.organize-sep {
-  width: 1px;
-  height: 22px;
-  margin: 0 6px;
-  background: var(--chrome-line);
-}
-.organize-toolbar .icon-btn {
-  width: 34px;
-  min-width: 34px;
-  min-height: 34px;
-}
-.organize-btn,
-.organize-close {
-  min-height: 32px;
-  font-size: 13px;
-}
-.organize-close {
-  margin-left: auto;
-}
-.organize-size {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-}
-.organize-size input {
-  width: 110px;
-}
-.organize-commands {
-  display: contents;
-}
-/* A phone: the status, tile size and Close share the first row, and the commands take the
-   second, icons only (their names stay for assistive technology and as tooltips), scrolling
-   sideways where the screen is too narrow for all of them. The toolbar wrapped onto three or
-   four rows here, taking the room the pages need. */
-@media (max-width: 760px) {
-  .organize-toolbar {
-    gap: 0 4px;
-    min-height: 0;
-    padding: 2px max(8px, var(--safe-right)) 2px max(8px, var(--safe-left));
-  }
-  .organize-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  /* A long count ("120 of 120 pages selected") takes two lines rather than losing its end. */
-  .organize-status {
-    flex: 1 1 0;
-    min-width: 0;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-  .organize-sep,
-  .organize-size svg,
-  .organize-btn span,
-  .organize-close span {
-    display: none;
-  }
-  .organize-size {
-    min-height: 40px;
-  }
-  .organize-size input {
-    width: 84px;
-  }
-  .organize-close {
-    margin-left: 0;
-  }
-  .organize-toolbar .icon-btn,
-  .organize-btn,
-  .organize-close {
-    width: 40px;
-    min-width: 40px;
-    min-height: 40px;
-    padding: 0;
-    justify-content: center;
-    border-color: transparent;
-    background: transparent;
-  }
-  .organize-commands {
-    order: 1;
-    flex: 1 0 100%;
-    display: flex;
-    gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    scroll-padding-inline: 24px;
-  }
-  /* Inside the button: the row scrolls, and so clips anything outside it. */
-  .organize-commands > :focus-visible {
-    outline-offset: -3px;
-  }
-  .organize-commands.more-start {
-    mask-image: linear-gradient(to right, transparent, #000 24px);
-  }
-  .organize-commands.more-end {
-    mask-image: linear-gradient(to left, transparent, #000 24px);
-  }
-  .organize-commands.more-start.more-end {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 24px,
-      #000 calc(100% - 24px),
-      transparent
-    );
-  }
-}
-/* Spaced so that on the smallest phones a button is cut by the fade, showing there are more. */
-@media (max-width: 360px) {
-  .organize-commands {
-    gap: 6px;
-  }
-}
-.organize-grid {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(calc(var(--tile) + 28px), 1fr));
-  align-content: start;
-  gap: 18px 8px;
-  padding: 24px;
-}
-.organize-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 6px 8px;
-  border-radius: 8px;
-  outline: none;
-  cursor: default;
-  user-select: none;
-}
-.organize-tile:hover {
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-}
-.organize-tile:focus-visible {
-  box-shadow: 0 0 0 2px var(--select);
-}
-.organize-thumb {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: var(--tile);
-  height: calc(var(--tile) * 1.3);
-}
-.organize-thumb canvas {
-  max-width: 100%;
-  max-height: 100%;
-  background: #fff;
-  box-shadow:
-    0 0 0 1px #00000014,
-    0 1px 4px #0000002a;
-}
-.organize-tile[aria-selected='true'] .organize-thumb canvas {
-  outline: 3px solid var(--select);
-  outline-offset: 3px;
-}
-.organize-tile.is-current .organize-label {
-  font-weight: 700;
-}
-.organize-label {
-  font-size: 12px;
-  max-width: 100%;
-  text-align: center;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-}
-.organize-tile-actions {
-  position: absolute;
-  left: 50%;
-  bottom: 8px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: var(--float-shadow);
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.organize-tile:hover .organize-tile-actions,
-.organize-tile:focus-within .organize-tile-actions {
-  opacity: 1;
-}
-@media (pointer: coarse) {
-  .organize-tile-actions {
-    opacity: 1;
-  }
-}
-.organize-tile-actions .icon-btn {
-  width: 28px;
-  min-width: 28px;
-  min-height: 28px;
-}
-.organize-tile.drop-before::before,
-.organize-tile.drop-after::after {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 28px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--select);
-}
-.organize-tile.drop-before::before {
-  left: -5px;
-}
-.organize-tile.drop-after::after {
-  right: -5px;
-}
-.editor.dark-pages .organize-thumb canvas {
-  filter: invert(1) hue-rotate(180deg);
 }
 
 /* Attachments and Layers panels */
@@ -1298,11 +1086,10 @@
 
 /* The browser's own print command prints the current page alone, as before the page stack. */
 @media print {
-  .panel-rail,
   .appbar,
   .quick-tools,
   .page-controls,
-  .organize-view,
+  .viewer-edit,
   .page-slot:not(:has(.paper)) {
     display: none !important;
   }
@@ -1615,8 +1402,7 @@
 
 /* Editing on the page uses the selection blue of desktop editors; the app's red stays its
    brand color elsewhere. */
-.editor .workspace,
-.editor .organize-view {
+.editor .workspace {
   --brand: var(--select);
 }
 /* While editing text, every editable block shows a faint outline, as in a desktop editor's

@@ -266,60 +266,86 @@ public sealed partial class MainForm
 
     // PDF --------------------------------------------------------------------
 
-    private (string Label, Func<List<MenuItem>> Items)[] PdfTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    private (string Label, Func<List<MenuItem>> Items)[] PdfTitleMenus()
     {
-        ("File", () => new List<MenuItem>
+        var menus = new List<(string Label, Func<List<MenuItem>> Items)>
         {
-            PdfItem("open", "Open", "folder-open", "Ctrl+O"),
-            PdfItem("save", "Save", "save", "Ctrl+S"),
-            PdfItem("save-as", "Save as", "save-all", "Ctrl+Shift+S"),
-            PdfItem("save-copy", "Save a copy", "copy-clip"),
-            Sep(),
-            PdfItem("print", "Print", "printer", "Ctrl+P"),
-            Sep(),
-            new() { Label = "Close PDF", Icon = MenuIcon.FromName("x"), Action = () => RunAppCommand("CLOSE") },
-        }),
-        ("Edit", () => new List<MenuItem>
+            ("File", () =>
+            {
+                var items = new List<MenuItem> { PdfItem("open", "Open", "folder-open", "Ctrl+O") };
+                // A PDF just opened shows its pure viewing page: no save until Edit brings the tools.
+                if (!_pdf.Viewing)
+                {
+                    items.Add(PdfItem("save", "Save", "save", "Ctrl+S"));
+                    items.Add(PdfItem("save-as", "Save as", "save-all", "Ctrl+Shift+S"));
+                    items.Add(PdfItem("save-copy", "Save a copy", "copy-clip"));
+                }
+                items.Add(Sep());
+                items.Add(PdfItem("print", "Print", "printer", "Ctrl+P"));
+                items.Add(Sep());
+                items.Add(new() { Label = "Close PDF", Icon = MenuIcon.FromName("x"), Action = () => RunAppCommand("CLOSE") });
+                return items;
+            }),
+        };
+        if (!_pdf.Viewing)
         {
-            PdfItem("undo", "Undo", "undo", "Ctrl+Z", _pdf.CanUndo),
-            PdfItem("redo", "Redo", "redo", "Ctrl+Y", _pdf.CanRedo),
-            Sep(),
-            PdfItem("select-all", "Select all text", "select-all", "Ctrl+A"),
-            PdfItem("goto", "Go to page", "hash", "Ctrl+Alt+G"),
-            Sep(),
-            PdfItem("find", "Find in PDF", "search", "Ctrl+F"),
-        }),
-        ("View", () => new List<MenuItem>
+            menus.Add(("Edit", () => new List<MenuItem>
+            {
+                PdfItem("undo", "Undo", "undo", "Ctrl+Z", _pdf.CanUndo),
+                PdfItem("redo", "Redo", "redo", "Ctrl+Y", _pdf.CanRedo),
+                Sep(),
+                PdfItem("select-all", "Select all text", "select-all", "Ctrl+A"),
+                PdfItem("goto", "Go to page", "hash", "Ctrl+Alt+G"),
+                Sep(),
+                PdfItem("find", "Find in PDF", "search", "Ctrl+F"),
+            }));
+        }
+        menus.Add(("View", () =>
         {
-            PdfItem("zoom-in", "Zoom in", "zoom-in", "Ctrl+="),
-            PdfItem("zoom-out", "Zoom out", "zoom-out", "Ctrl+-"),
-            Sep(),
-            PdfItem("fit-width", "Fit width", "zoom-extents", "Ctrl+2"),
-            PdfItem("fit-page", "Fit page", "maximize", "Ctrl+0"),
-            PdfItem("actual-size", "Actual size", "expand", "Ctrl+1"),
-            Sep(),
-            PdfItem("fullscreen", "Full screen mode", "maximize", "Ctrl+L"),
-            PdfItem("read-mode", "Read mode", "eye"),
-            PdfItem("dark-pages", "Dark page colors", "moon"),
-            Sep(),
-            PdfItem("pages-panel", "Pages panel", "panel-left"),
-            PdfItem("outline-panel", "Outline panel", "list"),
-            PdfItem("comments-panel", "Comments panel", "highlighter"),
-        }),
-        ("Tools", () => new List<MenuItem>
+            var items = new List<MenuItem>
+            {
+                PdfItem("zoom-in", "Zoom in", "zoom-in", "Ctrl+="),
+                PdfItem("zoom-out", "Zoom out", "zoom-out", "Ctrl+-"),
+                Sep(),
+                PdfItem("fit-width", "Fit width", "zoom-extents", "Ctrl+2"),
+                PdfItem("fit-page", "Fit page", "maximize", "Ctrl+0"),
+                PdfItem("actual-size", "Actual size", "expand", "Ctrl+1"),
+                Sep(),
+                PdfItem("fullscreen", "Full screen mode", "maximize", "Ctrl+L"),
+                PdfReadModeItem(),
+                PdfItem("dark-pages", "Dark page colors", "moon"),
+            };
+            if (!_pdf.Viewing)
+            {
+                items.Add(Sep());
+                items.Add(PdfItem("pages-panel", "Pages panel", "panel-left"));
+                items.Add(PdfItem("outline-panel", "Outline panel", "list"));
+                items.Add(PdfItem("comments-panel", "Comments panel", "highlighter"));
+            }
+            return items;
+        }));
+        menus.Add(("Tools", () => new List<MenuItem>
         {
             PdfItem("doc-details", "Document details", "info"),
             PdfItem("compare-files", "Compare files", "copy"),
             Sep(),
             OptionsItem(),
-        }),
-        ("Help", () =>
+        }));
+        menus.Add(("Help", () =>
         {
             var items = new List<MenuItem> { PdfItem("shortcuts", "Keyboard shortcuts", "keyboard"), Sep() };
             items.AddRange(AppHelpItems());
             return items;
-        }),
-    };
+        }));
+        return menus.ToArray();
+    }
+
+    private MenuItem PdfReadModeItem()
+    {
+        var item = PdfItem("read-mode", "Read mode", "eye");
+        item.Checked = _pdf.Viewing;
+        return item;
+    }
 
     private MenuItem PdfItem(string command, string label, string icon, string? keys = null, bool enabled = true) => new()
     {
@@ -343,72 +369,97 @@ public sealed partial class MainForm
         {
             new("OPEN", "folder-open", "Open", "Ctrl+O", true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close PDF", null, true, () => RunAppCommand("CLOSE")),
-            new("SAVE", "save", "Save", "Ctrl+S", true, () => RunAppCommand("SAVE")),
-            TitleQuick.Sep(),
-            new("UNDO", "undo", "Undo", "Ctrl+Z", _pdf.CanUndo, () => _pdf.RunCommand("undo")),
-            new("REDO", "redo", "Redo", "Ctrl+Y", _pdf.CanRedo, () => _pdf.RunCommand("redo")),
         };
+        if (!_pdf.Viewing)
+        {
+            items.Add(new("SAVE", "save", "Save", "Ctrl+S", true, () => RunAppCommand("SAVE")));
+            items.Add(TitleQuick.Sep());
+            items.Add(new("UNDO", "undo", "Undo", "Ctrl+Z", _pdf.CanUndo, () => _pdf.RunCommand("undo")));
+            items.Add(new("REDO", "redo", "Redo", "Ctrl+Y", _pdf.CanRedo, () => _pdf.RunCommand("redo")));
+        }
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 
     // PIC (pictures) ---------------------------------------------------------
 
-    private (string Label, Func<List<MenuItem>> Items)[] PicTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    private (string Label, Func<List<MenuItem>> Items)[] PicTitleMenus()
     {
-        ("File", () => new List<MenuItem>
+        var menus = new List<(string Label, Func<List<MenuItem>> Items)>
         {
-            PicItem("New picture", "file-plus", "Ctrl+N", () => _paint.NewPicture()),
-            PicItem("Open picture...", "folder-open", "Ctrl+O", () => _paint.OpenPicture()),
-            Sep(),
-            PicItem("Save picture", "save", "Ctrl+S", () => _paint.Save(), _paint.HasDocument),
-            PicItem("Save picture as...", "save-all", "Ctrl+Shift+S", () => _paint.SaveAs(), _paint.HasDocument),
-            PicItem("Export picture...", "download", null, () => _paint.ExportPicture(), _paint.HasDocument),
-            Sep(),
-            PicItem("Merge pictures...", "layers", null, () => _paint.MergePictures()),
-            PicItem("Batch compress...", "images", null, () => _paint.BatchCompress()),
-            Sep(),
-            new() { Label = "Close picture", Icon = MenuIcon.FromName("x"), Disabled = !_paint.HasDocument, Action = () => RunAppCommand("CLOSE") },
-        }),
-        ("Edit", () => new List<MenuItem>
+            ("File", () =>
+            {
+                var items = new List<MenuItem>();
+                if (!_paint.Viewing)
+                {
+                    items.Add(PicItem("New picture", "file-plus", "Ctrl+N", () => _paint.NewPicture()));
+                    items.Add(PicItem("Open picture...", "folder-open", "Ctrl+O", () => _paint.OpenPicture()));
+                    items.Add(Sep());
+                    items.Add(PicItem("Save picture", "save", "Ctrl+S", () => _paint.Save(), _paint.HasDocument));
+                    items.Add(PicItem("Save picture as...", "save-all", "Ctrl+Shift+S", () => _paint.SaveAs(), _paint.HasDocument));
+                    items.Add(PicItem("Export picture...", "download", null, () => _paint.ExportPicture(), _paint.HasDocument));
+                    items.Add(Sep());
+                    items.Add(PicItem("Merge pictures...", "layers", null, () => _paint.MergePictures()));
+                    items.Add(PicItem("Batch compress...", "images", null, () => _paint.BatchCompress()));
+                }
+                else
+                {
+                    // A picture just opened shows its pure viewing page: no save until Edit brings the tools.
+                    items.Add(PicItem("Open picture...", "folder-open", "Ctrl+O", () => _paint.OpenPicture()));
+                }
+                items.Add(Sep());
+                items.Add(new() { Label = "Close picture", Icon = MenuIcon.FromName("x"), Disabled = !_paint.HasDocument, Action = () => RunAppCommand("CLOSE") });
+                return items;
+            }),
+        };
+        if (!_paint.Viewing)
         {
-            PicItem("Undo", "undo", "Ctrl+Z", _paint.Undo, _paint.CanUndo),
-            PicItem("Redo", "redo", "Ctrl+Y", _paint.Redo, _paint.CanRedo),
-            Sep(),
-            PicItem("Copy", "copy", "Ctrl+C", _paint.CopyToClipboard, _paint.HasDocument),
-            PicItem("Paste", "paste", "Ctrl+V", _paint.PasteFromClipboard),
-            Sep(),
-            PicItem("Rotate left 90°", "rotate-ccw", null, () => _paint.Rotate(-1), _paint.HasDocument),
-            PicItem("Rotate right 90°", "rotate-cw", null, () => _paint.Rotate(1), _paint.HasDocument),
-            PicItem("Rotate by angle...", "rotate", null, _paint.RotateByAngle, _paint.HasDocument),
-            PicItem("Flip horizontal", "flip-horizontal", null, () => _paint.Flip(true), _paint.HasDocument),
-            PicItem("Flip vertical", "flip-vertical", null, () => _paint.Flip(false), _paint.HasDocument),
-            Sep(),
-            PicItem("Resize picture...", "scale", null, _paint.ResizePicture, _paint.HasDocument),
-        }),
-        ("View", () => new List<MenuItem>
+            menus.Add(("Edit", () => new List<MenuItem>
+            {
+                PicItem("Undo", "undo", "Ctrl+Z", _paint.Undo, _paint.CanUndo),
+                PicItem("Redo", "redo", "Ctrl+Y", _paint.Redo, _paint.CanRedo),
+                Sep(),
+                PicItem("Copy", "copy", "Ctrl+C", _paint.CopyToClipboard, _paint.HasDocument),
+                PicItem("Paste", "paste", "Ctrl+V", _paint.PasteFromClipboard),
+                Sep(),
+                PicItem("Rotate left 90°", "rotate-ccw", null, () => _paint.Rotate(-1), _paint.HasDocument),
+                PicItem("Rotate right 90°", "rotate-cw", null, () => _paint.Rotate(1), _paint.HasDocument),
+                PicItem("Rotate by angle...", "rotate", null, _paint.RotateByAngle, _paint.HasDocument),
+                PicItem("Flip horizontal", "flip-horizontal", null, () => _paint.Flip(true), _paint.HasDocument),
+                PicItem("Flip vertical", "flip-vertical", null, () => _paint.Flip(false), _paint.HasDocument),
+                Sep(),
+                PicItem("Resize picture...", "scale", null, _paint.ResizePicture, _paint.HasDocument),
+            }));
+        }
+        menus.Add(("View", () => new List<MenuItem>
         {
             PicItem("Zoom in", "zoom-in", "Ctrl++", _paint.ZoomIn, _paint.HasDocument),
             PicItem("Zoom out", "zoom-out", "Ctrl+-", _paint.ZoomOut, _paint.HasDocument),
             Sep(),
             PicItem("Fit to window", "maximize", "Ctrl+0", _paint.FitToWindow, _paint.HasDocument),
             PicItem("Actual size", "expand", "Ctrl+1", _paint.ActualSize, _paint.HasDocument),
-        }),
-        ("Tools", () =>
+            Sep(),
+            PicViewModeItem(),
+        }));
+        menus.Add(("Tools", () =>
         {
-            var items = PicToolItems();
-            items.Add(Sep());
-            var shapes = _paint.Tool is PaintTool.Rect or PaintTool.Ellipse;
-            items.Add(new MenuItem
+            var items = new List<MenuItem>();
+            if (!_paint.Viewing)
             {
-                Label = "Fill shapes", Icon = MenuIcon.FromName("square"), Checked = shapes && _paint.FillShapes,
-                Disabled = !shapes, Action = _paint.ToggleFillShapes,
-            });
-            items.Add(Sep());
+                items.AddRange(PicToolItems());
+                items.Add(Sep());
+                var shapes = _paint.Tool is PaintTool.Rect or PaintTool.Ellipse;
+                items.Add(new MenuItem
+                {
+                    Label = "Fill shapes", Icon = MenuIcon.FromName("square"), Checked = shapes && _paint.FillShapes,
+                    Disabled = !shapes, Action = _paint.ToggleFillShapes,
+                });
+                items.Add(Sep());
+            }
             items.Add(OptionsItem());
             return items;
-        }),
-        ("Help", () =>
+        }));
+        menus.Add(("Help", () =>
         {
             var items = new List<MenuItem>
             {
@@ -417,8 +468,16 @@ public sealed partial class MainForm
             };
             items.AddRange(AppHelpItems());
             return items;
-        }),
-    };
+        }));
+        return menus.ToArray();
+    }
+
+    private MenuItem PicViewModeItem()
+    {
+        var item = PicItem("View mode", "eye", null, () => _paint.SetViewing(!_paint.Viewing), _paint.HasDocument);
+        item.Checked = _paint.Viewing;
+        return item;
+    }
 
     private List<MenuItem> PicToolItems()
     {
@@ -461,11 +520,14 @@ public sealed partial class MainForm
         {
             new("OPEN", "folder-open", "Open picture...", "Ctrl+O", true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close picture", null, _paint.HasDocument, () => RunAppCommand("CLOSE")),
-            new("SAVE", "save", "Save picture", "Ctrl+S", _paint.HasDocument, () => RunAppCommand("SAVE")),
-            TitleQuick.Sep(),
-            new("UNDO", "undo", "Undo", "Ctrl+Z", _paint.CanUndo, _paint.Undo),
-            new("REDO", "redo", "Redo", "Ctrl+Y", _paint.CanRedo, _paint.Redo),
         };
+        if (!_paint.Viewing)
+        {
+            items.Add(new("SAVE", "save", "Save picture", "Ctrl+S", _paint.HasDocument, () => RunAppCommand("SAVE")));
+            items.Add(TitleQuick.Sep());
+            items.Add(new("UNDO", "undo", "Undo", "Ctrl+Z", _paint.CanUndo, _paint.Undo));
+            items.Add(new("REDO", "redo", "Redo", "Ctrl+Y", _paint.CanRedo, _paint.Redo));
+        }
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }

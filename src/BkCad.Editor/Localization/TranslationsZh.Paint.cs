@@ -70,6 +70,7 @@ public static partial class TranslationsZh
 
         // Canvas start screen and status bar.
         m["Picture canvas"] = "图片画布";
+        m["View mode"] = "查看模式";
         m["No picture open"] = "未打开图片";
         m["Create a new picture or open an image file to start painting."] = "新建图片或打开图像文件以开始绘制。";
         m["Supported: PNG, JPG, BMP, GIF and WebP."] = "支持：PNG、JPG、BMP、GIF 和 WebP。";
