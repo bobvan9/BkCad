@@ -44,9 +44,9 @@ internal sealed class MassPropertiesDialog : ThreeDFormDialog
         var s = u.Scale;
         var dec = Math.Max(2, doc.Decimals);
         var ownDensity = density / u.MassScale * Math.Pow(u.Scale / 1000, 3);
-        var densityText = doc.Units is UnitSystem.IPS or UnitSystem.CGS
-            ? Js.Num(density) + " kg/m³ = " + ThreeDWorkspace.FormatGroup(new[] { ownDensity }, 3)[0] + " " + u.Mass + "/" + L + "³"
-            : Js.Num(density) + " kg/m³";
+        var densityText = doc.Units == UnitSystem.IPS
+            ? ThreeDText.Density(density) + " = " + ThreeDWorkspace.FormatGroup(new[] { ownDensity }, 3)[0] + " " + u.Mass + "/" + L + "³"
+            : ThreeDText.Density(density);
         var massKg = mp.Volume * 1e-9 * density;
         var mass = massKg / u.MassScale;
         string[] Group(double[] vs, int d = int.MinValue) => ThreeDWorkspace.FormatGroup(vs, d == int.MinValue ? dec : d);

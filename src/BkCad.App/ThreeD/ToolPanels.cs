@@ -315,7 +315,7 @@ internal sealed class QuickMeasurePanel : PropertyPanel
 
         var mat = doc.Material;
         rows.Add(("Material", mat != null
-            ? ThreeDText.MaterialName(mat.Name) + " (" + Js.Num(mat.Density) + " kg/m³)"
+            ? ThreeDText.MaterialName(mat.Name) + " (" + ThreeDText.Density(mat.Density) + ")"
             : "Not specified"));
         if (mat == null) rows.Add(("Weight", WeightHint));
         else if (error != null) rows.Add(("Weight", error));
