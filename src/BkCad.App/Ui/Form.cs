@@ -318,18 +318,7 @@ public class Form : Window, IWin32Window, IDisposable
         set
         {
             _region = value;
-            if (value == null)
-            {
-                _surface.Clip = null;
-                return;
-            }
-            var scans = value.GetRegionScans(new System.Drawing.Drawing2D.Matrix());
-            if (scans.Length == 0)
-            {
-                _surface.Clip = new RectangleGeometry(new Rect(0, 0, 0, 0));
-                return;
-            }
-            _surface.Clip = new RectangleGeometry(new Rect(scans[0].X, scans[0].Y, Math.Max(0, scans[0].Width), Math.Max(0, scans[0].Height)));
+            _surface.Clip = value == null ? null : RegionClip.GeometryOf(value);
         }
     }
 
@@ -422,7 +411,14 @@ public class Form : Window, IWin32Window, IDisposable
     public Color BackColor
     {
         get => _backColor;
-        set { _backColor = value; _surface.BackColor = value; }
+        set
+        {
+            _backColor = value;
+            _surface.BackColor = value;
+            base.Background = value.A == 0
+                ? null
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(value.A, value.R, value.G, value.B));
+        }
     }
 
     public Color ForeColor

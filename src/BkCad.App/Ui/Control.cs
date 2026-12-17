@@ -33,6 +33,23 @@ using Brush = System.Drawing.Brush;
 using SolidBrush = System.Drawing.SolidBrush;
 using Pen = System.Drawing.Pen;
 using ContentAlignment = System.Drawing.ContentAlignment;
+internal static class RegionClip
+{
+    /// <summary>A GDI+ region's scan bands only tile it together; any single band is just a sliver.</summary>
+    public static Geometry GeometryOf(System.Drawing.Region region)
+    {
+        var scans = region.GetRegionScans(new Matrix());
+        if (scans.Length == 0) return new RectangleGeometry(new WpfRect(0, 0, 0, 0));
+        if (scans.Length == 1)
+            return new RectangleGeometry(new WpfRect(scans[0].X, scans[0].Y, Math.Max(0, scans[0].Width), Math.Max(0, scans[0].Height)));
+        var group = new GeometryGroup { FillRule = FillRule.Nonzero };
+        foreach (var r in scans)
+            if (r.Width > 0 && r.Height > 0)
+                group.Children.Add(new RectangleGeometry(new WpfRect(r.X, r.Y, r.Width, r.Height)));
+        return group;
+    }
+}
+
 /// <summary>
 /// A WinForms-shaped control base hosted on WPF: layout coordinates are CSS
 /// pixels (DIPs), painting goes through <see cref="UiGraphics"/> on the WPF
@@ -290,19 +307,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
         set
         {
             _region = value;
-            if (value == null)
-            {
-                Clip = null;
-                return;
-            }
-            var scans = value.GetRegionScans(new Matrix());
-            if (scans.Length == 0)
-            {
-                Clip = new RectangleGeometry(new WpfRect(0, 0, 0, 0));
-                return;
-            }
-            var geo = new RectangleGeometry(new WpfRect(scans[0].X, scans[0].Y, Math.Max(0, scans[0].Width), Math.Max(0, scans[0].Height)));
-            Clip = geo;
+            Clip = value == null ? null : RegionClip.GeometryOf(value);
         }
     }
 
