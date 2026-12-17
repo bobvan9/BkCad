@@ -85,7 +85,7 @@ internal sealed class StartupChooserForm : Form
 
     private void ApplySize()
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var size = new Size((int)Math.Round(CssW * s), (int)Math.Round(CssH * s));
         if (ClientSize != size) ClientSize = size;
     }

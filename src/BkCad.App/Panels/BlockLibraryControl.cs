@@ -417,7 +417,7 @@ public sealed class BlockLibraryControl : UserControl
 
         public InsertBlockDialog(Drawing drawing) : base("Insert block", 640)
         {
-            var s = DeviceDpi / 96f;
+            var s = ChromeStyle.Scale(this);
             var model = new BlockModel(() => drawing);
             var rows = model.Render().Rows;
             var host = new Panel

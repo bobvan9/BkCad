@@ -6,7 +6,7 @@ internal sealed class MissingFontsDialog : ShellDialog
 {
     private MissingFontsDialog(IReadOnlyList<string> fonts) : base("Missing fonts", 460)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var message = Dlg.Label(
             "The drawing references fonts that are missing or cannot be loaded. Text is displayed with the built-in or system substitute font instead, so the appearance may differ from the original.");
         message.MaximumSize = new Size((int)(420 * s), 0);

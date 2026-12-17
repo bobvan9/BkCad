@@ -160,13 +160,14 @@ public sealed partial class ModelBuilder
     /// <summary>Bounding box of a shape, computed once per shape.</summary>
     internal BBox? BoxOf(Sh shape)
     {
-        if (!boxes.TryGetValue(shape, out var b))
+        lock (boxes)
         {
+            if (boxes.TryGetValue(shape, out var b)) return b;
             var r = Occ.Bbox(shape);
             b = r is { } v ? new BBox { Min = v.Min, Max = v.Max } : null;
             boxes[shape] = b;
+            return b;
         }
-        return b;
     }
 
     /// <summary>Volume of a body, computed once per shape (each body is compared with the next one).</summary>
@@ -429,23 +430,41 @@ public sealed partial class ModelBuilder
 
     private List<NamedFace> NameTool(string featId, Sh tool, Func<SurfDesc, int, Sh, string> classify)
     {
-        var output = new List<NamedFace>();
-        var k = 0;
-        foreach (var shape in Occ.SubShapes(tool, TopoKind.face))
-        {
-            var desc = Occ.DescribeFace(shape);
-            output.Add(new NamedFace { Shape = shape, Desc = desc, Name = $"{featId}:{classify(desc, k, shape)}", Feature = featId });
-            k++;
-        }
+        var shapes = Occ.SubShapes(tool, TopoKind.face);
+        var descs = DescribeFaces(shapes);
+        var output = new List<NamedFace>(shapes.Count);
+        for (var k = 0; k < shapes.Count; k++)
+            output.Add(new NamedFace { Shape = shapes[k], Desc = descs[k], Name = $"{featId}:{classify(descs[k], k, shapes[k])}", Feature = featId });
         return output;
+    }
+
+    /// <summary>Describes each face; plenty of faces are described on all cores.</summary>
+    private static SurfDesc[] DescribeFaces(List<Sh> shapes)
+    {
+        var descs = new SurfDesc[shapes.Count];
+        if (shapes.Count >= 16)
+        {
+            Occ.ForAll(shapes.Count, i => descs[i] = Occ.DescribeFace(shapes[i]));
+            return descs;
+        }
+        for (var i = 0; i < shapes.Count; i++) descs[i] = Occ.DescribeFace(shapes[i]);
+        return descs;
     }
 
     /// <summary>Combines an imported body with the part and renames faces.</summary>
     private void ApplyTool(string featId, BuildState st, Sh tool, List<NamedFace> toolFaces, string noGain = DefaultNoGain)
     {
-        var body = st.Body != null ? Occ.Fuse(st.Body, tool) : tool;
+        if (st.Body == null)
+        {
+            // The first body is the tool itself: its faces are already named and described.
+            st.Body = tool;
+            st.Faces = toolFaces;
+            st.Edges = null;
+            return;
+        }
+        var body = Occ.Fuse(st.Body, tool);
         // An imported body wholly inside the part changed nothing, without a word.
-        var v0 = st.Body != null ? VolumeOfBody(st.Body) : 0;
+        var v0 = VolumeOfBody(st.Body);
         if (v0 > 0 && VolumeOfBody(body) <= v0 * (1 + 1e-9)) warning = noGain;
         st.Faces = NameFaces(featId, body, st, toolFaces);
         st.Body = body;
@@ -489,7 +508,7 @@ public sealed partial class ModelBuilder
         return fallback;
     }
 
-    private MeshCache MeshState(BuildState st, double quality)
+    private MeshCache MeshState(BuildState st, double quality, bool ensureMesh = true)
     {
         if (st.MeshBody != null)
         {
@@ -498,7 +517,7 @@ public sealed partial class ModelBuilder
         }
         if (st.Body is null) return new MeshCache { Mesh = null, Faces = new List<FaceInfo>(), Edges = new List<EdgeInfo>() };
         var (tol, ang) = MeshParams(st.Body, quality);
-        var m = Occ.MeshShape(st.Body, tol, ang);
+        var m = Occ.MeshShape(st.Body, tol, ang, ensureMesh);
         var faceIndex = new Occ.ShapeIndex(st.Faces.Select(f => f.Shape).ToList());
         var vertexFace = new float[m.Positions.Length / 3];
         var claimed = new HashSet<int>();
@@ -784,7 +803,7 @@ public sealed partial class ModelBuilder
     private static readonly LinkedList<string> StepOrder = new();
     private static readonly object StepCacheLock = new();
 
-    public static Sh ReadStepCached(string text, string? sourcePath = null)
+    public static Sh ReadStepCached(string text, string? sourcePath = null, Action<double>? progress = null)
     {
         lock (StepCacheLock)
         {
@@ -792,7 +811,7 @@ public sealed partial class ModelBuilder
             if (StepCache.TryGetValue(key, out var shape)) StepOrder.Remove(key);
             else
             {
-                shape = sourcePath != null ? Occ.ReadStepFile(sourcePath) : Occ.ReadStep(text);
+                shape = sourcePath != null ? Occ.ReadStepFile(sourcePath, progress) : Occ.ReadStep(text, progress);
                 StepCache[key] = shape;
             }
             StepOrder.AddLast(key);
@@ -809,13 +828,14 @@ public sealed partial class ModelBuilder
     /// <summary>
     /// Null when the STEP text reads into geometry, else a readable error.
     /// <paramref name="sourcePath"/> may name the file the text was decoded from,
-    /// which the shape is then read out of directly.
+    /// which the shape is then read out of directly. <paramref name="progress"/>
+    /// receives OCCT's overall transfer position (0..1) while the file is read.
     /// </summary>
-    public static string? CheckStep(string text, string? sourcePath = null)
+    public static string? CheckStep(string text, string? sourcePath = null, Action<double>? progress = null)
     {
         try
         {
-            ReadStepCached(text, sourcePath);
+            ReadStepCached(text, sourcePath, progress);
             return null;
         }
         catch (Exception e)

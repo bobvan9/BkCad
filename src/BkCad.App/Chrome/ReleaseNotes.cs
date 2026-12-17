@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.0":
+                return Loc.IsZh ? Zh_1_0_5_0 : En_1_0_5_0;
             case "1.0.4.0":
                 return Loc.IsZh ? Zh_1_0_4_0 : En_1_0_4_0;
             case "1.0.3.0":
@@ -35,6 +37,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_0 =
+        "• 3D：打开 STEP 装配体的速度大幅提升（以 74 个部件的测试装配体为例，打开时间从约 27 秒缩短到约 4 秒）：装配体直接读取，不再先把文件解析两遍；面的描述、包围盒、命名与网格划分按面并行计算；同一零件被多个实例引用时只计算一次几何，其余实例按位姿复用；移动或旋转过的实例直接复用源零件的包围盒结果。\n" +
+        "• 3D：打开或导入 STEP 文件时显示读取进度（“正在读取 文件名... N%”）。\n" +
+        "• 修复系统显示缩放大于 100% 时部分对话框和弹出菜单被重复放大的问题。";
+
+    private const string En_1_0_5_0 =
+        "• 3D: opening STEP assemblies is much faster (a 74-component test assembly opens in about 4 seconds instead of about 27): assemblies are read in one pass instead of parsing the file twice; face descriptions, bounding boxes, naming and meshing run face by face in parallel; a part placed by several instances is computed once and the rest reuse its geometry by placement; moved or rotated instances reuse the bounding boxes of the source part.\n" +
+        "• 3D: opening or importing a STEP file shows reading progress (\"Reading <name>... N%\").\n" +
+        "• Fixed dialogs and popup menus being scaled twice when the Windows display scaling is above 100%.";
 
     private const string Zh_1_0_4_0 =
         "• 3D：模块内支持多窗口。从装配体打开部件时新开一个零件窗口，原装配体窗口保持不变，“返回装配体”直接切回原窗口；功能区下方的窗口标签栏可在各窗口间切换（也可按 Ctrl+Tab），并可新建窗口或关闭其他窗口；打开部件直接复用装配体已构建的几何数据，显示更快。\n" +

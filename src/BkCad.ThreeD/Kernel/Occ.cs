@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using BkCad.ThreeD.Model;
@@ -347,6 +348,24 @@ public static partial class Occ
         return true;
     }
 
+    /// <summary>
+    /// Describes the same face placed by a rigid motion: every point p moves to R*p + t.
+    /// Mirrors and non-unit scaling are not supported (the caller checks the transform).
+    /// </summary>
+    public static SurfDesc MoveDesc(SurfDesc d, gp_Trsf t)
+    {
+        Vec3 P(Vec3 p) => Xyz(new gp_Pnt(p.X, p.Y, p.Z).Transformed(t));
+        Vec3 V(Vec3 v) => Xyz(new gp_Vec(v.X, v.Y, v.Z).Transformed(t));
+        var center = P(d.Center);
+        if (d.Type == "plane")
+            return new SurfDesc { Type = d.Type, P = center, D = V(d.D), Center = center, Area = d.Area };
+        if (d.Type == "sphere")
+            return new SurfDesc { Type = d.Type, P = P(d.P), D = new Vec3(0, 0, 1), R = d.R, Center = center, Area = d.Area };
+        if (d.Type == "cylinder")
+            return CanonicalAxis(new SurfDesc { Type = d.Type, P = P(d.P), D = V(d.D), R = d.R, Center = center, Area = d.Area });
+        return new SurfDesc { Type = d.Type, P = center, D = Vec.Normalize(V(d.D)), Center = center, Area = d.Area, Planar = d.Planar };
+    }
+
     public static bool SameSurface(SurfDesc a, SurfDesc b, double tol)
     {
         if (a.Type != b.Type) return false;
@@ -531,12 +550,58 @@ public static partial class Occ
         return props.Mass();
     }
 
-    public static (Vec3 Min, Vec3 Max)? Bbox(Sh shape)
+    /// <summary>Face count from which the optimal box is built face by face in parallel.</summary>
+    private const int ParallelBoxFaces = 16;
+
+    /// <summary>Runs the body for every index on all cores, one index per work item: with
+    /// default range chunks the heavy faces pile up behind whichever worker took their
+    /// stretch of the list.</summary>
+    public static void ForAll(int count, Action<int> body)
+    {
+        try
+        {
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), range =>
+            {
+                for (var i = range.Item1; i < range.Item2; i++) body(i);
+            });
+        }
+        catch (AggregateException e) { ExceptionDispatchInfo.Capture(e.InnerException ?? e).Throw(); }
+    }
+
+    private static (Vec3 Min, Vec3 Max)? OptimalBox(Sh shape)
     {
         var box = new Bnd_Box();
         BRepBndLib.AddOptimal(shape, ref box, false, false);
         if (box.IsVoid()) return null;
         return (Xyz(box.CornerMin()), Xyz(box.CornerMax()));
+    }
+
+    public static (Vec3 Min, Vec3 Max)? Bbox(Sh shape)
+    {
+        if (shape.IsNull()) return null;
+        // A face's own box: skip the sub-shape scans, callers bounding thousands of
+        // faces each paid for three traversals per face.
+        if (shape.ShapeType() == TopAbs_ShapeEnum.TopAbs_FACE) return OptimalBox(shape);
+        // The optimal box of a shape is the union of the optimal boxes of its faces
+        // (the edges of a solid lie on its faces); a shape with many faces splits
+        // that work over the cores, where a single thread takes seconds.
+        var faces = SubShapes(shape, TopoKind.face);
+        if (faces.Count >= ParallelBoxFaces
+            && SubShapes(shape, TopoKind.edge, TopoKind.face).Count == 0
+            && SubShapes(shape, TopoKind.vertex, TopoKind.edge).Count == 0)
+        {
+            var parts = new (Vec3 Min, Vec3 Max)?[faces.Count];
+            ForAll(faces.Count, i => parts[i] = OptimalBox(faces[i]));
+            Vec3? min = null, max = null;
+            foreach (var part in parts)
+            {
+                if (part is not { } p) continue;
+                min = min is { } a ? new Vec3(Math.Min(a.X, p.Min.X), Math.Min(a.Y, p.Min.Y), Math.Min(a.Z, p.Min.Z)) : p.Min;
+                max = max is { } b ? new Vec3(Math.Max(b.X, p.Max.X), Math.Max(b.Y, p.Max.Y), Math.Max(b.Z, p.Max.Z)) : p.Max;
+            }
+            return min is { } lo ? (lo, max!.Value) : null;
+        }
+        return OptimalBox(shape);
     }
 
     /// <summary>A translated copy of the shape.</summary>
@@ -560,9 +625,15 @@ public static partial class Occ
 
     // ---------- meshing ----------
 
-    public static RawMesh MeshShape(Sh shape, double tolerance, double angular)
+    /// <summary>Triangulates the shape in place; a no-op when the faces already carry a mesh at least as fine.</summary>
+    public static void EnsureMeshed(Sh shape, double tolerance, double angular)
     {
         new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true).Perform();
+    }
+
+    public static RawMesh MeshShape(Sh shape, double tolerance, double angular, bool ensure = true)
+    {
+        if (ensure) EnsureMeshed(shape, tolerance, angular);
         var positions = new List<float>();
         var normals = new List<float>();
         var indices = new List<uint>();
@@ -751,13 +822,13 @@ public static partial class Occ
         return Encoding.UTF8.GetBytes(named);
     }
 
-    public static Sh ReadStep(string text)
+    public static Sh ReadStep(string text, Action<double>? progress = null)
     {
         var tmp = TempPath("step");
         try
         {
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            return ReadStepFile(tmp);
+            return ReadStepFile(tmp, progress);
         }
         finally
         {
@@ -768,13 +839,22 @@ public static partial class Occ
     /// <summary>
     /// Reads a STEP file in place. For a file the user just chose this avoids the
     /// copy a text read needs, which is a full write and read of a large file.
+    /// <paramref name="progress"/> receives OCCT's overall transfer position (0..1).
     /// </summary>
-    public static Sh ReadStepFile(string path)
+    public static Sh ReadStepFile(string path, Action<double>? progress = null)
     {
         var reader = new STEPControl_Reader();
-        var progress = new Message_ProgressRange();
         if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("The STEP file could not be read");
-        reader.TransferRoots(progress);
+        if (progress == null)
+        {
+            reader.TransferRoots(new Message_ProgressRange());
+        }
+        else
+        {
+            var relay = new ProgressRelay(progress);
+            reader.TransferRoots(relay.Start());
+            GC.KeepAlive(relay);
+        }
         var shape = reader.OneShape();
         if (IsEmpty(shape)) throw new FeatureError("The STEP file contains no geometry");
         return shape;
@@ -820,4 +900,29 @@ public static partial class Occ
     {
         try { File.Delete(path); } catch { /* best effort */ }
     }
+}
+
+/// <summary>
+/// Relays OCCT's overall progress (0..1) to a callback. OCCT weighs progress by
+/// entity rather than time, so the value can hold still while one large shape is
+/// handled; only whole-percent changes are reported.
+/// </summary>
+internal sealed class ProgressRelay : Message_ProgressIndicator
+{
+    private readonly Action<double> _report;
+    private int _last = -1;
+
+    public ProgressRelay(Action<double> report) => _report = report;
+
+    protected override void Show(Message_ProgressScope theScope, bool isForce)
+    {
+        int pct;
+        try { pct = (int)(GetPosition() * 100); }
+        catch (Exception) { return; }
+        if (pct <= _last) return;
+        _last = pct;
+        _report(pct / 100.0);
+    }
+
+    protected override bool UserBreak() => false;
 }

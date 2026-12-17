@@ -85,7 +85,7 @@ internal sealed class CommandPaletteForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var w = (int)(560 * s);
         var h = (int)(400 * s);
         var b = Owner?.Bounds ?? Screen.PrimaryScreen!.WorkingArea;
@@ -223,7 +223,7 @@ internal sealed class CommandPaletteForm : Form
         if (e.Index < 0 || e.Index >= _list.Items.Count) return;
         if (_list.Items[e.Index] is not Row row) return;
         var t = ThemeManager.Active;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         if ((e.State & DrawItemState.Selected) != 0)
         {
             using var sel = new SolidBrush(t.AccentSoft);

@@ -78,7 +78,7 @@ internal sealed class StyleDialog : ShellDialog
         if (!_work.ContainsKey(_current)) _current = _names.FirstOrDefault() ?? "Standard";
         _selected = _current;
 
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         _list.DrawMode = DrawMode.OwnerDrawFixed;
         _list.BorderStyle = BorderStyle.FixedSingle;
         _list.BackColor = T.BgElev;

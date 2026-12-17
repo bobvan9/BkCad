@@ -19,7 +19,7 @@ internal sealed class LinetypesDialog : ShellDialog
         _d = drawing;
         Add(Dlg.Label("Checked linetypes are available in this drawing.", muted: true));
 
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var list = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 4, 0, 0) };
         list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var r = 0;
