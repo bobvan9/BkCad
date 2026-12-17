@@ -188,17 +188,22 @@ const pdfWorker = () => {
   }
   return sharedWorker;
 };
+// PDF.js fetches these files from inside its worker, where a relative URL resolves
+// against the worker script (assets/) rather than the page, so resolve them against the
+// page here; otherwise CMaps (needed by non-embedded CJK fonts), standard fonts, wasm
+// decoders and ICC profiles all fail to load in the built app.
+const pdfAsset = (path) => new URL(`${import.meta.env.BASE_URL}${path}`, document.baseURI).href;
 const loadPdf = (bytes) =>
   pdfjs.getDocument({
     data: bytes,
     worker: pdfWorker(),
     isEvalSupported: false,
     enableXfa: false,
-    cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
+    cMapUrl: pdfAsset('pdfjs/cmaps/'),
     cMapPacked: true,
-    standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
-    wasmUrl: `${import.meta.env.BASE_URL}pdfjs/wasm/`,
-    iccUrl: `${import.meta.env.BASE_URL}pdfjs/iccs/`,
+    standardFontDataUrl: pdfAsset('pdfjs/standard_fonts/'),
+    wasmUrl: pdfAsset('pdfjs/wasm/'),
+    iccUrl: pdfAsset('pdfjs/iccs/'),
   });
 
 /** Publish a completed bitmap in one task, so clearing/resizing never reaches the screen. */

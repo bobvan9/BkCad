@@ -199,8 +199,16 @@ internal sealed partial class TitleBarControl : Control
         var brand = new RectangleF(12, 8, 34, 24);
         ChromeStyle.Fill(g, brand, 5, theme.AccentStrong);
         ChromeStyle.Text(g, "PDF", ChromeStyle.Ui(10, bold: true), Color.White, brand, StringAlignment.Center);
-        var brandText = new RectangleF(brand.Right + 8, 0, 90, H);
-        ChromeStyle.Text(g, Loc.T("PDF Editor"), ChromeStyle.Ui(13, bold: true), theme.Fg, brandText);
+        var brandFont = ChromeStyle.Ui(13, bold: true);
+        var brandW = ChromeStyle.Measure(g, "PDF Editor", brandFont).Width;
+        var brandText = new RectangleF(brand.Right + 8, 0, brandW + 2, H);
+        ChromeStyle.Text(g, "PDF Editor", brandFont, theme.Fg, brandText);
+
+        // Quick access tools: open, close and save the document.
+        var x = brandText.Right + 10;
+        x = Qat(g, theme, x, "OPEN", "folder-open", Loc.T("Open"), "Ctrl+O");
+        x = Qat(g, theme, x, "CLOSE", "x", Loc.T("Close PDF"), "");
+        x = Qat(g, theme, x, "SAVE", "save", Loc.T("Save"), "Ctrl+S");
 
         // Right side: theme, then the PDF | 2D | 3D switch at the far right.
         var right = w - 6;
@@ -228,7 +236,7 @@ internal sealed partial class TitleBarControl : Control
         var nameW = ChromeStyle.Measure(g, _title, nameFont).Width;
         var pillW = _edited ? 11 + ChromeStyle.Measure(g, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
         var total = nameW + pillW;
-        var minX = brandText.Right + 8;
+        var minX = x + 8;
         var maxRight = themeRect.X - 8;
         var cx = Math.Max(minX, (w - total) / 2);
         if (cx + total > maxRight) cx = Math.Max(minX, maxRight - total);
@@ -252,8 +260,16 @@ internal sealed partial class TitleBarControl : Control
         var brand = new RectangleF(12, 8, 40, 24);
         ChromeStyle.Fill(g, brand, 5, theme.AccentStrong);
         ChromeStyle.Text(g, "Paint", ChromeStyle.Ui(10, bold: true), Color.White, brand, StringAlignment.Center, ellipsis: false);
-        var brandText = new RectangleF(brand.Right + 8, 0, 100, H);
-        ChromeStyle.Text(g, Loc.T("Paint Editor"), ChromeStyle.Ui(13, bold: true), theme.Fg, brandText);
+        var brandFont = ChromeStyle.Ui(13, bold: true);
+        var brandW = ChromeStyle.Measure(g, "Paint Editor", brandFont).Width;
+        var brandText = new RectangleF(brand.Right + 8, 0, brandW + 2, H);
+        ChromeStyle.Text(g, "Paint Editor", brandFont, theme.Fg, brandText);
+
+        // Quick access tools: open, close and save the picture.
+        var x = brandText.Right + 10;
+        x = Qat(g, theme, x, "OPEN", "folder-open", Loc.T("Open picture..."), "Ctrl+O");
+        x = Qat(g, theme, x, "CLOSE", "x", Loc.T("Close picture"), "");
+        x = Qat(g, theme, x, "SAVE", "save", Loc.T("Save picture"), "Ctrl+S");
 
         // Right side: theme, then the PDF | 2D | 3D | Paint switch at the far right.
         var right = w - 6;
@@ -281,7 +297,7 @@ internal sealed partial class TitleBarControl : Control
         var nameW = ChromeStyle.Measure(g, _title, nameFont).Width;
         var pillW = _edited ? 11 + ChromeStyle.Measure(g, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
         var total = nameW + pillW;
-        var minX = brandText.Right + 8;
+        var minX = x + 8;
         var maxRight = themeRect.X - 8;
         var cx = Math.Max(minX, (w - total) / 2);
         if (cx + total > maxRight) cx = Math.Max(minX, maxRight - total);
@@ -368,6 +384,7 @@ internal sealed partial class TitleBarControl : Control
             new() { Label = "New", Icon = MenuIcon.FromName("file-plus"), Shortcut = "Ctrl+N", Action = () => _host.RunAppCommand("NEW") },
             new() { Label = "Open...", Icon = MenuIcon.FromName("folder-open"), Shortcut = "Ctrl+O", Action = () => _host.RunAppCommand("OPEN") },
             new() { Label = "Open sample drawing", Icon = MenuIcon.FromName("file-text"), Action = () => _host.RunAppCommand("OPEN_SAMPLE") },
+            new() { Label = "New window", Icon = MenuIcon.FromName("app-window"), Action = () => _host.RunAppCommand("NEW_WINDOW") },
             new() { Label = "Save", Icon = MenuIcon.FromName("save"), Shortcut = "Ctrl+S", Action = () => _host.RunAppCommand("SAVE") },
             new() { Label = "Save as...", Icon = MenuIcon.FromName("save-all"), Shortcut = "Ctrl+Shift+S", Action = () => _host.RunAppCommand("SAVEAS") },
             new() { Separator = true },

@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.6":
+                return Loc.IsZh ? Zh_1_0_0_6 : En_1_0_0_6;
             case "1.0.0.5":
                 return Loc.IsZh ? Zh_1_0_0_5 : En_1_0_0_5;
             case "1.0.0.4":
@@ -23,6 +25,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_6 =
+        "• 新增画图工作区（第 4 个模式）：查看、旋转、翻转、调整大小、裁剪图片，添加文字、箭头、高亮、编号、马赛克和模糊，批量压缩、合并与输出图片（PNG/JPG/BMP/GIF/WebP）。\n" +
+        "• 主窗口关闭后驻留通知区域（托盘图标），右键菜单可退出，并可直接启动截图、记事本和计算器；启动页同样提供这三个小工具。\n" +
+        "• 单实例运行：再次启动或双击文件会交给已运行的进程，在新窗口中打开；同一文件只会切回已打开的窗口。\n" +
+        "• PDF、2D 和画图在关闭或退出时如有未保存的修改会先提示保存（3D 不提示）；PDF 和画图标题栏新增“打开 / 关闭 / 保存”按钮。\n" +
+        "• PDF 修复未内嵌字体的中文 PDF（例如打印生成的文档）文字缺失的问题。\n" +
+        "• 3D 材料编辑与质量属性中的密度单位改为 g/cm³。";
+
+    private const string En_1_0_0_6 =
+        "• New Paint workspace (the fourth mode): view, rotate, flip, resize and crop pictures, add text, arrows, highlights, numbers, mosaic and blur, and compress, merge or export images (PNG/JPG/BMP/GIF/WebP).\n" +
+        "• Closing the main window keeps BkCad in the notification area (tray icon); right-click the icon to exit, or launch Screenshot, Notepad and Calculator from the same menu — the launch page offers these three tools too.\n" +
+        "• Single instance: launching again or double-clicking a file hands it to the running process, which opens a new window; the same file only brings forward the window already showing it.\n" +
+        "• PDF, 2D and Paint ask to save unsaved changes before closing or exiting (3D does not); the PDF and Paint title bars gain Open, Close and Save buttons.\n" +
+        "• PDF: fixed missing text in Chinese PDFs without embedded fonts (for example print-to-PDF documents).\n" +
+        "• 3D material editing and mass properties now show density in g/cm³.";
 
     private const string Zh_1_0_0_5 =
         "• 3D 修复薄壁表面透出隐藏边线的问题（缩小视图时的假横线）。\n" +

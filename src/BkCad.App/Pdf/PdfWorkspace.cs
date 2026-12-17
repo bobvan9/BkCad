@@ -33,15 +33,24 @@ internal sealed class PdfWorkspace : Panel
     private readonly WebView2 _webView;
     private readonly Label _fallback;
     private readonly Dictionary<string, PendingSave> _saves = new();
+    private readonly Queue<string> _pendingCommands = new();
     private string? _pendingPath;
     private string _lastDir = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _ready;
     private bool _started;
     private bool _wantFocus;
+    private TaskCompletionSource<bool>? _saveWait;
+
+    private static readonly object EnvGate = new();
+    private static string? _envDir;
+    private static Task<CoreWebView2Environment>? _envTask;
 
     /// <summary>The PDF app reports the open document's name and unsaved state.</summary>
     public event Action<string, bool>? TitleChanged;
+
+    /// <summary>The file the workspace is showing, when it came from or was saved to a file.</summary>
+    public string? CurrentPath { get; private set; }
 
     public PdfWorkspace()
     {
@@ -77,7 +86,77 @@ internal sealed class PdfWorkspace : Panel
     public void OpenPath(string path)
     {
         _pendingPath = path;
+        CurrentPath = path;
         FlushPending();
+    }
+
+    /// <summary>
+    /// Asks the PDF app to save its open document when it has unsaved changes, through the save
+    /// dialog when it has no file yet. True when the document is saved; a cancelled or failed
+    /// save leaves it dirty.
+    /// </summary>
+    public async Task<bool> SaveAsync() => !Dirty || await SaveCommandAsync();
+
+    /// <summary>
+    /// Saves the open document now, as the Save command does: over its own file, or through the
+    /// save dialog when it has none.
+    /// </summary>
+    public async Task<bool> SaveCommandAsync()
+    {
+        if (_webView.CoreWebView2 == null || !_ready) return false;
+        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _saveWait?.TrySetResult(false);
+        _saveWait = wait;
+        Post(new { type = "save" });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var cancel = timeout.Token.Register(() => wait.TrySetResult(false));
+        return await wait.Task;
+    }
+
+    /// <summary>Asks the PDF app to show its Open dialog, as its own Open command does.</summary>
+    public void RequestOpen() => SendOrQueue("open");
+
+    /// <summary>Asks the PDF app to close its document and show a blank one.</summary>
+    public void RequestClose()
+    {
+        CurrentPath = null;
+        SendOrQueue("close");
+    }
+
+    // A command that arrives while the page is still starting is sent once it reports ready.
+    private void SendOrQueue(string command)
+    {
+        EnsureStarted();
+        if (_ready) Post(new { type = command });
+        else _pendingCommands.Enqueue(command);
+    }
+
+    // WebView2 refuses a second environment with different options for one data
+    // folder, so every window of the process shares a single one.
+    private static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
+    {
+        lock (EnvGate)
+        {
+            if (_envTask != null && _envTask.Status is not (TaskStatus.Faulted or TaskStatus.Canceled) &&
+                string.Equals(_envDir, dataDir, StringComparison.OrdinalIgnoreCase))
+                return _envTask;
+            _envDir = dataDir;
+            _envTask = CoreWebView2Environment.CreateAsync(null, dataDir);
+            return _envTask;
+        }
+    }
+
+    private static bool SamePath(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     public void ApplyTheme(ThemeMode mode)
@@ -111,7 +190,7 @@ internal sealed class PdfWorkspace : Panel
         {
             var dataDir = Path.Combine(AppStore.Dir, "pdf-webview");
             Directory.CreateDirectory(dataDir);
-            var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+            var env = await SharedEnvironmentAsync(dataDir);
             if (IsDisposed) return;
             await _webView.EnsureCoreWebView2Async(env);
             if (IsDisposed) return;
@@ -204,6 +283,7 @@ internal sealed class PdfWorkspace : Panel
         {
             _ready = true;
             FlushPending();
+            while (_pendingCommands.Count > 0) Post(new { type = _pendingCommands.Dequeue() });
             if (_wantFocus && Visible) _webView.Focus();
         }
         else if (type == "title")
@@ -212,6 +292,12 @@ internal sealed class PdfWorkspace : Panel
             var dirty = ReadBool(message, "dirty");
             Dirty = dirty;
             TitleChanged?.Invoke(name.Length > 0 ? name : Loc.T("Untitled.pdf"), dirty);
+        }
+        else if (type == "save-done")
+        {
+            var wait = _saveWait;
+            _saveWait = null;
+            wait?.TrySetResult(ReadBool(message, "saved"));
         }
     }
 
@@ -325,10 +411,11 @@ internal sealed class PdfWorkspace : Panel
         return result;
     }
 
-    private static async Task<string> ReadChunkAsync(string path, long offset, int length)
+    private async Task<string> ReadChunkAsync(string path, long offset, int length)
     {
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (offset == 0 && path.Length > 0) CurrentPath = path;
         if (offset > 0) fs.Seek(offset, SeekOrigin.Begin);
         var buffer = new byte[length];
         var total = 0;
@@ -405,6 +492,7 @@ internal sealed class PdfWorkspace : Panel
             try { File.Delete(save.TempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }
+        CurrentPath = save.TargetPath;
         return new Dictionary<string, object>
         {
             ["path"] = save.TargetPath,
@@ -419,7 +507,7 @@ internal sealed class PdfWorkspace : Panel
         try { File.Delete(save.TempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private static object RenameFile(string path, string name)
+    private object RenameFile(string path, string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || name is "." or ".." ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('\\'))
@@ -431,6 +519,7 @@ internal sealed class PdfWorkspace : Panel
         if (File.Exists(target))
             throw new InvalidOperationException(Loc.F("A file named {0} already exists in that folder.", name));
         File.Move(path, target);
+        if (SamePath(CurrentPath, path)) CurrentPath = target;
         return new Dictionary<string, object> { ["path"] = target, ["name"] = name };
     }
 
@@ -445,6 +534,8 @@ internal sealed class PdfWorkspace : Panel
     {
         if (disposing)
         {
+            _saveWait?.TrySetResult(false);
+            _saveWait = null;
             foreach (var token in _saves.Keys.ToArray()) AbortSave(token);
             _webView.Dispose();
         }

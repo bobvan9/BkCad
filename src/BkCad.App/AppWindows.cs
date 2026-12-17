@@ -1,0 +1,214 @@
+// The process-wide window manager: one BkCad process owns every main window
+// and the single tray icon. Files opened from outside a window (the launch
+// chooser, a file association, a second launch, drag and drop) open in a
+// window of their own, or bring forward the window already showing the file.
+
+using BkCad.App.Chrome;
+using BkCad.Editor;
+
+namespace BkCad.App;
+
+internal sealed class AppWindows : ApplicationContext
+{
+    private readonly Control _marshal;
+    private readonly TrayIcon _tray;
+    private readonly List<MainForm> _forms = new();
+    private MainForm? _lastActive;
+    private StartupChooserForm? _chooser;
+    private bool _hintShown;
+    private bool _exiting;
+
+    public AppWindows()
+    {
+        // Language must be applied before the tray menu is built: its labels
+        // are read once at construction.
+        Loc.Set(AppStore.LoadLanguage());
+        Current = this;
+        // A window-less control that lives as long as the process: the pipe
+        // listener marshals second launches onto the UI thread through it.
+        _marshal = new Control();
+        _ = _marshal.Handle;
+        _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
+    }
+
+    /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
+    public static AppWindows? Current { get; private set; }
+
+    public int WindowCount => _forms.Count;
+
+    /// <summary>Opens the first window, or the chooser first when the launch named no file.</summary>
+    public void Start(string[] args)
+    {
+        if (Program.ResolveStartup(args) is { } startup)
+        {
+            OpenWindow(startup);
+            return;
+        }
+        if (PickStartup() is { } choice) OpenWindow(choice);
+    }
+
+    /// <summary>Called on the pipe listener thread when a later launch handed its command line over.</summary>
+    public void OnSecondLaunch(string[] args)
+    {
+        try
+        {
+            _marshal.BeginInvoke(() => Dispatch(args));
+        }
+        catch (InvalidOperationException)
+        {
+            // The window manager is shutting down: drop the launch.
+        }
+    }
+
+    // On the UI thread.
+    private void Dispatch(string[] args)
+    {
+        var startup = Program.ResolveStartup(args);
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            if (startup != null) chooser.Accept(startup);
+            else chooser.BringUp();
+            return;
+        }
+        if (startup != null)
+        {
+            OpenFromShell(startup);
+            return;
+        }
+        ShowLast();
+    }
+
+    /// <summary>Opens a file handed in from outside a window; false when its type is not supported.</summary>
+    public bool OpenFileFromShell(string path)
+    {
+        if (Program.ClassifyPath(path) is not { } kind) return false;
+        OpenFromShell(new StartupChoice(kind, path));
+        return true;
+    }
+
+    private void OpenFromShell(StartupChoice startup)
+    {
+        if (startup.Path is { Length: > 0 } path)
+        {
+            foreach (var form in _forms.ToArray())
+            {
+                if (!form.ActivateIfOpen(path)) continue;
+                form.RestoreFromTray();
+                return;
+            }
+        }
+        OpenWindow(startup);
+    }
+
+    /// <summary>Shows the launch chooser and opens what it picks in a new window.</summary>
+    public void NewWindow()
+    {
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            chooser.BringUp();
+            return;
+        }
+        if (PickStartup() is { } choice) OpenWindow(choice);
+    }
+
+    public MainForm OpenWindow(StartupChoice choice)
+    {
+        var form = new MainForm(choice);
+        if (_lastActive is { Visible: true } anchor)
+        {
+            var step = anchor.LogicalToDeviceUnits(30);
+            var wa = Screen.FromControl(anchor).WorkingArea;
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(
+                Math.Max(wa.Left, Math.Min(anchor.Left + step, wa.Right - form.Width)),
+                Math.Max(wa.Top, Math.Min(anchor.Top + step, wa.Bottom - form.Height)));
+        }
+        form.FormClosed += (_, _) => Forget(form);
+        form.Activated += (_, _) => _lastActive = form;
+        _forms.Add(form);
+        _lastActive = form;
+        form.Show();
+        return form;
+    }
+
+    private void Forget(MainForm form)
+    {
+        _forms.Remove(form);
+        if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
+        if (_forms.Count == 0) ExitThread();
+    }
+
+    private StartupChoice? PickStartup()
+    {
+        using var chooser = new StartupChooserForm();
+        _chooser = chooser;
+        try
+        {
+            return chooser.ShowDialog() == DialogResult.OK ? chooser.Choice : null;
+        }
+        finally
+        {
+            _chooser = null;
+        }
+    }
+
+    private void ShowLast()
+    {
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            chooser.BringUp();
+            return;
+        }
+        (_lastActive ?? _forms.LastOrDefault())?.RestoreFromTray();
+    }
+
+    private IReadOnlyList<(string Label, Action Run)> WindowList() =>
+        _forms.Where(f => !f.IsDisposed).Select(f => (f.Text, (Action)f.RestoreFromTray)).ToList();
+
+    /// <summary>The balloon note shown once per run when the first window hides.</summary>
+    public void ShowTrayHintOnce()
+    {
+        if (_hintShown) return;
+        _hintShown = true;
+        _tray.ShowHint();
+    }
+
+    /// <summary>Switches the UI language for every window and the tray menu.</summary>
+    public void SetLanguage(Lang lang)
+    {
+        AppStore.SaveLanguage(lang);
+        if (lang == Loc.Current) { _tray.ApplyLanguage(); return; }
+        Loc.Set(lang);
+        _tray.ApplyLanguage();
+        foreach (var form in _forms.ToArray()) form.RefreshLanguage();
+    }
+
+    /// <summary>Asks every window and exits when none objects; one "no" leaves them all open.</summary>
+    public async void ExitAll()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        try
+        {
+            var forms = _forms.ToArray();
+            foreach (var form in forms)
+                if (!await form.ConfirmCloseAsync()) return;
+            foreach (var form in forms) form.CloseForExit();
+        }
+        finally
+        {
+            _exiting = false;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            if (ReferenceEquals(Current, this)) Current = null;
+            _tray.Dispose();
+            _marshal.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

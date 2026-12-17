@@ -31,8 +31,6 @@ public static partial class TranslationsZh
         // Documents and recovery.
         m["Save changes to {0}?"] = "是否保存对 {0} 的更改？";
         m["Close BkCad"] = "关闭 BkCad";
-        m["Unsaved drawings cannot be kept for recovery. Close anyway?"] =
-            "未保存的图形无法保留用于恢复。仍要关闭吗？";
         m["{0} drawings"] = "{0} 个图形";
         m["{0} could not be recovered because the copy kept on this computer is damaged."] =
             "{0} 无法恢复，因为本机保留的副本已损坏。";
@@ -104,6 +102,7 @@ public static partial class TranslationsZh
         m["Switch to PDF"] = "切换到 PDF";
         m["PDF Editor"] = "PDF 编辑";
         m["Open PDF"] = "打开 PDF";
+        m["Close PDF"] = "关闭 PDF";
         m["Save file"] = "保存文件";
         m["Open, annotate, fill and organize PDF files on this device."] = "在本机打开、批注、填写并整理 PDF 文件。";
         m["PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*"] =
@@ -117,7 +116,7 @@ public static partial class TranslationsZh
         m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use PDF files."] =
             "未安装 Microsoft Edge WebView2 运行时。请从 https://aka.ms/webview2 安装后使用 PDF 功能。";
         m["The PDF workspace could not start. {0}"] = "PDF 工作区无法启动。{0}";
-        m["The PDF has unsaved changes. Close anyway?"] = "PDF 有未保存的更改。仍要关闭吗？";
+        m["The PDF has unsaved changes. Save before closing?"] = "PDF 有未保存的更改。是否保存？";
         m["Untitled.pdf"] = "未命名.pdf";
         m["Unknown request."] = "未知请求。";
         m["The file has no folder."] = "该文件没有所在文件夹。";
@@ -164,5 +163,16 @@ public static partial class TranslationsZh
         // Special property values (shown like AutoCAD's 随层/随块).
         m["ByLayer"] = "随层";
         m["ByBlock"] = "随块";
+
+        // Notification-area icon.
+        m["Show main window"] = "显示主窗口";
+        m["New window"] = "新建窗口";
+        m["New window..."] = "新建窗口...";
+        m["Screenshot"] = "截图";
+        m["Notepad"] = "记事本";
+        m["Calculator"] = "计算器";
+        m["Exit"] = "退出";
+        m["BkCad is still running in the notification area. Right-click the tray icon to exit."] =
+            "BkCad 仍在后台运行。右键单击托盘图标可退出。";
     }
 }

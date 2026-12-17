@@ -1,6 +1,6 @@
 // Launch chooser: shown before the main window, offering a new PDF, a new
 // DWG drawing, a new picture, or a single Open button that picks the
-// workspace by file type.
+// workspace by file type; a bottom row launches the accessory tools.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -23,7 +23,7 @@ internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
 internal sealed class StartupChooserForm : Form
 {
     private const float CssW = 600f;
-    private const float CssH = 300f;
+    private const float CssH = 320f;
 
     private const string OpenFilter =
         "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
@@ -33,7 +33,10 @@ internal sealed class StartupChooserForm : Form
         "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
         "All files (*.*)|*.*";
 
-    private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open);
+    private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open,
+        RectangleF Screenshot, RectangleF Notepad, RectangleF Calculator);
+
+    private const int ToolCount = 7;
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -101,7 +104,11 @@ internal sealed class StartupChooserForm : Form
         var new2D = new RectangleF(x + btnW + gap, btnY, btnW, btnH);
         var newPaint = new RectangleF(x + (btnW + gap) * 2, btnY, btnW, btnH);
         var open = new RectangleF(x + (btnW + gap) * 3, btnY, btnW, btnH);
-        return new Layout(newPdf, new2D, newPaint, open);
+        const float toolGap = 8f, toolW = 104f, toolH = 28f, toolsY = 250f;
+        var shot = new RectangleF(x, toolsY, toolW, toolH);
+        var notepad = new RectangleF(x + toolW + toolGap, toolsY, toolW, toolH);
+        var calculator = new RectangleF(x + (toolW + toolGap) * 2, toolsY, toolW, toolH);
+        return new Layout(newPdf, new2D, newPaint, open, shot, notepad, calculator);
     }
 
     private Layout LayoutNow()
@@ -117,6 +124,9 @@ internal sealed class StartupChooserForm : Form
         if (layout.New2D.Contains(p)) return 1;
         if (layout.NewPaint.Contains(p)) return 2;
         if (layout.Open.Contains(p)) return 3;
+        if (layout.Screenshot.Contains(p)) return 4;
+        if (layout.Notepad.Contains(p)) return 5;
+        if (layout.Calculator.Contains(p)) return 6;
         return -1;
     }
 
@@ -153,6 +163,9 @@ internal sealed class StartupChooserForm : Form
         PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", true, 1);
         PaintButton(g, theme, layout.NewPaint, "New picture", "images", true, 2);
         PaintButton(g, theme, layout.Open, "Open", "folder-open", false, 3);
+        PaintToolButton(g, theme, layout.Screenshot, "Screenshot", "screenshot", 4);
+        PaintToolButton(g, theme, layout.Notepad, "Notepad", "file-text", 5);
+        PaintToolButton(g, theme, layout.Calculator, "Calculator", "calculator", 6);
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
             new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
@@ -183,6 +196,24 @@ internal sealed class StartupChooserForm : Form
         var x = box.X + (box.Width - total) / 2f;
         ChromeStyle.Icon(g, icon, new RectangleF(x, box.Y + (box.Height - iconW) / 2f, iconW, iconW), fg);
         ChromeStyle.Text(g, label, font, fg, new RectangleF(x + iconW + gap, box.Y, tw + 2f, box.Height));
+        if (_keyboardFocus && _focus == idx)
+            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), 8, theme.Focus, 2);
+    }
+
+    private void PaintToolButton(Graphics g, UiTheme theme, RectangleF box, string label, string icon, int idx)
+    {
+        var hot = _hover == idx;
+        var down = _pressed == idx;
+        var fill = down ? theme.BgActive : hot ? theme.BgHover : theme.BgInput;
+        var border = hot || down ? theme.BorderStrong : theme.Border;
+        ChromeStyle.Box(g, box, 5, fill, border);
+        var font = ChromeStyle.Ui(12, bold: true);
+        var tw = ChromeStyle.Measure(g, label, font).Width;
+        const float iconW = 14f, gap = 6f;
+        var total = iconW + gap + tw;
+        var x = box.X + (box.Width - total) / 2f;
+        ChromeStyle.Icon(g, icon, new RectangleF(x, box.Y + (box.Height - iconW) / 2f, iconW, iconW), theme.Fg);
+        ChromeStyle.Text(g, label, font, theme.Fg, new RectangleF(x + iconW + gap, box.Y, tw + 2f, box.Height));
         if (_keyboardFocus && _focus == idx)
             ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), 8, theme.Focus, 2);
     }
@@ -272,10 +303,24 @@ internal sealed class StartupChooserForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    /// <summary>A second launch named a file while the chooser was up: take that choice.</summary>
+    internal void Accept(StartupChoice choice)
+    {
+        if (IsDisposed) return;
+        Finish(choice);
+    }
+
+    /// <summary>A second launch without a file brings the chooser back to the front.</summary>
+    internal void BringUp()
+    {
+        if (IsDisposed) return;
+        Activate();
+    }
+
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        _focus = ((_focus + dir) % 4 + 4) % 4;
+        _focus = ((_focus + dir) % ToolCount + ToolCount) % ToolCount;
         Invalidate();
     }
 
@@ -295,6 +340,16 @@ internal sealed class StartupChooserForm : Form
         if (idx == 2)
         {
             Finish(new StartupChoice(StartupKind.NewPaint));
+            return;
+        }
+        if (idx is >= 4 and <= 6)
+        {
+            _hover = -1;
+            Cursor = Cursors.Default;
+            if (idx == 4) QuickTools.Screenshot();
+            else if (idx == 5) QuickTools.Notepad();
+            else QuickTools.Calculator();
+            Invalidate();
             return;
         }
         if (idx != 3) return;

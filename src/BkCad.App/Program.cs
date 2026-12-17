@@ -1,6 +1,9 @@
-// Entry point: the launch chooser offers a new PDF, a new drawing or opening
-// any supported file in its workspace; a file association/command-line path
-// opens directly in its workspace.
+// Entry point: one BkCad process runs every main window. The launch chooser
+// offers a new PDF, a new drawing, a new picture or opening any supported
+// file in its own window; a file association/command-line path opens directly
+// in a new window. Only one instance runs per profile: a second launch hands
+// its command line to the running instance, which opens the file in a new
+// window (or brings forward the window already showing it) and exits.
 // A headless screenshot is also available (`BkCad.App --screenshot out.png`).
 
 using BkCad.Core;
@@ -19,15 +22,17 @@ static class Program
             Environment.ExitCode = Screenshot(args[1]);
             return;
         }
-        ApplicationConfiguration.Initialize();
-        if (ResolveStartup(args) is { } startup)
+        using var guard = SingleInstance.Acquire();
+        if (guard == null)
         {
-            Application.Run(new MainForm(startup));
+            SingleInstance.Forward(args);
             return;
         }
-        using var chooser = new StartupChooserForm();
-        if (chooser.ShowDialog() != DialogResult.OK || chooser.Choice is not { } choice) return;
-        Application.Run(new MainForm(choice));
+        ApplicationConfiguration.Initialize();
+        using var windows = new AppWindows();
+        guard.Listen(windows.OnSecondLaunch);
+        windows.Start(args);
+        if (windows.WindowCount > 0) Application.Run(windows);
     }
 
     internal static StartupChoice? ResolveStartup(string[] args)

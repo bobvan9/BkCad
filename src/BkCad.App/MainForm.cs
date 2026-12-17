@@ -80,7 +80,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private bool _panning;
     private bool _cmdlineDown;
     private bool _threeDMode;
-    private ThreeDWorkspace _threeD = null!;
+    private ThreeDWorkspace? _threeD;
     private bool _pdfMode;
     private PdfWorkspace _pdf = null!;
     private string _pdfTitle = "Untitled.pdf";
@@ -89,6 +89,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private PaintWorkspace _paint = null!;
     private string _paintTitle = "Untitled.png";
     private bool _paintDirty;
+    private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
 
     private readonly PropertiesModel _propsModel;
@@ -110,12 +111,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private readonly RecoveryStore _recovery = new(AppStore.Dir);
     private readonly Dictionary<string, System.Windows.Forms.Timer> _autosaveTimers = new();
     private readonly HashSet<Task> _autosaving = new();
-    private FileStream? _sessionLock;
+    private SessionState _session = null!;
     private bool _ownsSession = true;
     private bool _recoveryFailed;
-    private bool _sessionUnread;
-    private List<string>? _sessionKept;
     private int _docSeq;
+    private readonly List<Doc> _discarded = new();
 
     private TextBox? _textEditor;
     private TaskCompletionSource<string?>? _textTcs;
@@ -185,8 +185,6 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Controls.Add(_docBar);
         Controls.Add(_ribbon);
         Controls.Add(_title);
-        _threeD = new ThreeDWorkspace(this) { Visible = false };
-        Controls.Add(_threeD);
         _pdf = new PdfWorkspace { Visible = false };
         _pdf.TitleChanged += SetPdfTitle;
         Controls.Add(_pdf);
@@ -248,15 +246,14 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
         EnableFileDrop(this);
 
-        // Only one window restores and records the session; others start fresh.
-        _ownsSession = AcquireSessionLock();
+        // Every window of the process shares one recovery session.
+        JoinSession();
         if (startup == null)
         {
             if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
         }
         else
         {
-            KeepPreviousSession();
             AddDoc(drawing, name, null);
         }
         ApplySettings();
@@ -276,100 +273,297 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     private void ApplyStartup()
     {
-        if (_startup == null) return;
-        if (_startup.Kind == StartupKind.Open2D && _startup.Path is { Length: > 0 } drawingPath)
+        if (_startup != null) ApplyChoice(_startup);
+    }
+
+    /// <summary>
+    /// Brings this window forward on a file it already shows; false when the
+    /// window does not hold that file.
+    /// </summary>
+    internal bool ActivateIfOpen(string path)
+    {
+        var kind = Program.ClassifyPath(path);
+        if (kind == StartupKind.OpenPaint)
         {
+            if (!SamePath(_paint.FilePath, path)) return false;
+            SetPaintMode(true);
+            return true;
+        }
+        if (kind == StartupKind.OpenPdf)
+        {
+            if (!SamePath(_pdf.CurrentPath, path)) return false;
+            SetPdfMode(true);
+            return true;
+        }
+        if (kind == StartupKind.Open3D)
+        {
+            if (!SamePath(_threeD?.CurrentPath, path)) return false;
+            SetThreeDMode(true);
+            return true;
+        }
+        if (kind != StartupKind.Open2D) return false;
+        var doc = _docs.FirstOrDefault(d => SamePath(d.Ed.File, path));
+        if (doc == null) return false;
+        if (_pdfMode) SetPdfMode(false);
+        if (_paintMode) SetPaintMode(false);
+        if (_threeDMode) SetThreeDMode(false);
+        Activate(doc);
+        return true;
+    }
+
+    private static bool SamePath(string? a, string? b)
+    {
+        if (a == null || b == null) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void ApplyChoice(StartupChoice startup)
+    {
+        if (startup.Kind == StartupKind.Open2D && startup.Path is { Length: > 0 } drawingPath)
+        {
+            if (_pdfMode) SetPdfMode(false);
+            if (_paintMode) SetPaintMode(false);
+            if (_threeDMode) SetThreeDMode(false);
             OpenPath(drawingPath);
         }
-        else if (_startup.Kind == StartupKind.Open3D && _startup.Path is { Length: > 0 } modelPath)
+        else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
         {
             SetThreeDMode(true);
-            _ = _threeD.OpenStartupFileAsync(modelPath);
+            _ = EnsureThreeD().OpenStartupFileAsync(modelPath);
         }
-        else if (_startup.Kind == StartupKind.NewPdf)
+        else if (startup.Kind == StartupKind.NewPdf)
         {
             SetPdfMode(true);
         }
-        else if (_startup.Kind == StartupKind.OpenPdf && _startup.Path is { Length: > 0 } pdfPath)
+        else if (startup.Kind == StartupKind.OpenPdf && startup.Path is { Length: > 0 } pdfPath)
         {
             SetPdfMode(true);
             _pdf.OpenPath(pdfPath);
         }
-        else if (_startup.Kind == StartupKind.NewPaint)
+        else if (startup.Kind == StartupKind.NewPaint)
         {
             SetPaintMode(true);
         }
-        else if (_startup.Kind == StartupKind.OpenPaint && _startup.Path is { Length: > 0 } picturePath)
+        else if (startup.Kind == StartupKind.OpenPaint && startup.Path is { Length: > 0 } picturePath)
         {
+            if (_paint.Dirty && !_paint.ConfirmDiscard()) return;
             SetPaintMode(true);
             _paint.OpenPath(picturePath);
         }
     }
 
-    /// <summary>Keeps recovery records from an earlier run listed when the chooser starts fresh.</summary>
-    private void KeepPreviousSession()
+    // Session (process-wide) ------------------------------------------------
+    // Every window of the process belongs to one recovery session: one lock
+    // file, the records kept from the previous run, and session.json listing
+    // the drawings of all windows. The records of the previous run stay
+    // listed when the chooser starts fresh.
+
+    private sealed class SessionState
     {
-        if (!_ownsSession) return;
-        try
+        public required RecoveryStore Store;
+        public bool Initialized;
+        public FileStream? Lock;
+        public bool Owned = true;
+        public bool Unread;
+        public List<string>? Kept;
+        public MainForm? LastActive;
+        public readonly List<MainForm> Windows = new();
+    }
+
+    private static readonly Dictionary<string, SessionState> Sessions = new(StringComparer.OrdinalIgnoreCase);
+
+    private void JoinSession()
+    {
+        var dir = AppStore.Dir;
+        SessionState s;
+        lock (Sessions)
         {
-            var (readable, session) = _recovery.GetSession();
-            if (!readable)
+            if (!Sessions.TryGetValue(dir, out s!))
             {
-                _sessionUnread = true;
-                return;
+                s = new SessionState { Store = new RecoveryStore(dir) };
+                Sessions[dir] = s;
             }
-            if (session is { Docs.Count: > 0 }) _sessionKept = [.. session.Docs];
         }
-        catch
+        lock (s)
         {
-            // Recovery is best effort.
+            if (!s.Initialized)
+            {
+                s.Initialized = true;
+                s.Owned = AcquireSessionLock(s, dir);
+                if (s.Owned)
+                {
+                    try
+                    {
+                        var (readable, session) = s.Store.GetSession();
+                        if (!readable) s.Unread = true;
+                        else if (session is { Docs.Count: > 0 }) s.Kept = [.. session.Docs];
+                    }
+                    catch
+                    {
+                        // Recovery is best effort.
+                    }
+                }
+            }
+            _ownsSession = s.Owned;
+            s.Windows.Add(this);
+            s.LastActive ??= this;
+        }
+        _session = s;
+    }
+
+    private void LeaveSession()
+    {
+        if (_session is null) return;
+        var s = _session;
+        lock (s)
+        {
+            s.Windows.Remove(this);
+            if (ReferenceEquals(s.LastActive, this)) s.LastActive = s.Windows.LastOrDefault();
+            if (s.Windows.Count > 0) return;
+            // The last window of this profile closed: the next one starts afresh.
+            s.Lock?.Dispose();
+            s.Lock = null;
+            s.Initialized = false;
+            s.Owned = true;
+            s.Unread = false;
+            s.Kept = null;
+            s.LastActive = null;
         }
     }
 
-    // The reference's beforeunload: write pending recovery copies now, and
-    // warn when unsaved work would have no copy to come back to. The copies
-    // are written synchronously here, so nothing can still be pending after.
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        _session.LastActive = this;
+    }
+
+    // The reference's beforeunload: ask about each unsaved document (3D has nothing to
+    // save and never prompts), then write pending recovery copies now. The copies are
+    // written synchronously here, so nothing can still be pending after.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (AppWindows.Current != null && !_closeConfirmed && e.CloseReason == CloseReason.UserClosing)
+        {
+            // Closing the window keeps the app in the notification area; Exit lives on the tray menu.
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+        if (!_closeConfirmed && !WaitWithPump(ConfirmCloseAsync()))
+        {
+            e.Cancel = true;
+            return;
+        }
+        base.OnFormClosing(e);
+        if (e.Cancel)
+        {
+            _closeConfirmed = false;
+            return;
+        }
+        CommitClose();
+        _sessionTimer.Stop();
+    }
+
+    /// <summary>Asks about each unsaved document; false keeps the window open.</summary>
+    internal async Task<bool> ConfirmCloseAsync()
+    {
+        _discarded.Clear();
+        if ((_pdf.Dirty || _paint.Dirty || _docs.Any(d => d.Drawing.Modified)) &&
+            (!Visible || WindowState == FormWindowState.Minimized))
+            RestoreFromTray();
         if (_pdf.Dirty)
         {
-            var r = MessageBox.Show(this,
-                Loc.T("The PDF has unsaved changes. Close anyway?"),
-                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (r != DialogResult.Yes)
-            {
-                e.Cancel = true;
-                return;
-            }
+            var r = AskSave("The PDF has unsaved changes. Save before closing?");
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes && !await _pdf.SaveAsync()) return false;
         }
         if (_paint.Dirty)
         {
-            var r = MessageBox.Show(this,
-                Loc.T("The picture has unsaved changes. Close anyway?"),
-                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (r != DialogResult.Yes)
+            var r = AskSave("The picture has unsaved changes. Save before closing?");
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes && !_paint.Save()) return false;
+        }
+        foreach (var doc in _docs.ToArray())
+        {
+            if (!doc.Drawing.Modified) continue;
+            var r = MessageBox.Show(this, Loc.F("Save changes to {0}?", doc.Name), Loc.T("Close BkCad"),
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes)
             {
-                e.Cancel = true;
-                return;
+                if (!SaveDrawing(doc, saveAs: false)) return false;
+            }
+            else
+            {
+                _discarded.Add(doc);
+                if (_autosaveTimers.Remove(doc.Id, out var timer))
+                {
+                    timer.Stop();
+                    timer.Dispose();
+                }
             }
         }
         FlushAutosave();
-        if (_docs.Any(d => d.Drawing.Modified) && (!_ownsSession || _recoveryFailed))
+        return true;
+    }
+
+    private DialogResult AskSave(string question, string title = "Close BkCad") =>
+        MessageBox.Show(this, Loc.T(question), Loc.T(title), MessageBoxButtons.YesNoCancel,
+            MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+
+    // OnFormClosing cannot await, and a standalone window has no window manager to run the
+    // exit loop; pump messages so the PDF save's continuation runs on this thread.
+    private static bool WaitWithPump(Task<bool> task)
+    {
+        while (!task.IsCompleted)
         {
-            var r = MessageBox.Show(this,
-                Loc.T("Unsaved drawings cannot be kept for recovery. Close anyway?"),
-                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (r != DialogResult.Yes)
-            {
-                e.Cancel = true;
-                return;
-            }
+            Application.DoEvents();
+            Thread.Sleep(1);
         }
-        base.OnFormClosing(e);
-        if (e.Cancel) return;
-        _sessionTimer.Stop();
-        _sessionLock?.Dispose();
-        _sessionLock = null;
+        return task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>Finishes a confirmed close: drawings the user chose not to save lose their recovery copies.</summary>
+    private void CommitClose()
+    {
+        foreach (var doc in _discarded)
+        {
+            if (!doc.Drawing.Modified || !_docs.Contains(doc)) continue;
+            _recovery.Delete(doc.Id);
+        }
+        _discarded.Clear();
+    }
+
+    /// <summary>Closes the window as part of exiting the app; ConfirmCloseAsync already asked.</summary>
+    internal void CloseForExit()
+    {
+        if (IsDisposed) return;
+        _closeConfirmed = true;
+        Close();
+    }
+
+    // Notification area -----------------------------------------------------
+
+    private void HideToTray()
+    {
+        Hide();
+        AppWindows.Current?.ShowTrayHintOnce();
+    }
+
+    internal void RestoreFromTray()
+    {
+        if (IsDisposed) return;
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
     }
 
     // Documents --------------------------------------------------------------
@@ -471,14 +665,14 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     /// <summary>
     /// Claim the recovery session, like the reference's navigator.locks lock:
-    /// held until this window closes. The lock file is deleted on close, so a
-    /// crashed run never leaves a stale claim (any new handle may open it).
+    /// held until the last window of the process closes. The lock file is
+    /// deleted then, so a crashed run never leaves a stale claim.
     /// </summary>
-    private bool AcquireSessionLock()
+    private static bool AcquireSessionLock(SessionState s, string dir)
     {
         try
         {
-            Directory.CreateDirectory(AppStore.Dir);
+            Directory.CreateDirectory(dir);
         }
         catch
         {
@@ -487,7 +681,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         }
         try
         {
-            _sessionLock = new FileStream(Path.Combine(AppStore.Dir, "session.lock"),
+            s.Lock = new FileStream(Path.Combine(dir, "session.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             return true;
         }
@@ -620,18 +814,28 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     private void WriteSession()
     {
-        if (_sessionUnread)
+        if (!_ownsSession) return;
+        var s = _session;
+        lock (s)
         {
-            // The drawings of last time were not restored because they could not
-            // be read. Keep them listed, or the next start would delete their copies.
-            var (readable, last) = _recovery.GetSession();
-            if (!readable) return;
-            _sessionUnread = false;
-            _sessionKept = last?.Docs ?? new List<string>();
+            if (s.Unread)
+            {
+                // The drawings of last time were not restored because they could not
+                // be read. Keep them listed, or the next start would delete their copies.
+                var (readable, last) = s.Store.GetSession();
+                if (!readable) return;
+                s.Unread = false;
+                s.Kept = last?.Docs ?? new List<string>();
+            }
+            // session.json lists the drawings of every window of the process.
+            var docs = new List<string>();
+            foreach (var w in s.Windows)
+                foreach (var d in w._docs)
+                    if (!docs.Contains(d.Id)) docs.Add(d.Id);
+            var kept = (s.Kept ?? new List<string>()).Where(id => !docs.Contains(id));
+            var active = s.LastActive?._doc?.Id ?? _doc?.Id;
+            s.Store.SetSession(new RecoverySession { Docs = [.. kept, .. docs], Active = active });
         }
-        var docs = _docs.Select(d => d.Id).ToList();
-        var kept = (_sessionKept ?? new List<string>()).Where(id => !docs.Contains(id));
-        _recovery.SetSession(new RecoverySession { Docs = [.. kept, .. docs], Active = _doc?.Id });
     }
 
     private bool RestoreSession()
@@ -642,7 +846,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             : session is { Docs.Count: > 0 } ? _recovery.All() : new List<RecoveryRecord>();
         if (all == null)
         {
-            _sessionUnread = true;
+            _session.Unread = true;
             return false;
         }
         if (session == null || session.Docs.Count == 0) return false;
@@ -712,7 +916,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         }
         if (_threeDMode)
         {
-            _threeD.SyncChrome();
+            _threeD?.SyncChrome();
             return;
         }
         var name = _doc?.Name ?? "";
@@ -747,9 +951,21 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     }
 
     public bool ThreeDMode => _threeDMode;
-    ThreeDWorkspace ITitleHost.ThreeD => _threeD;
+    ThreeDWorkspace ITitleHost.ThreeD => EnsureThreeD();
     public bool PdfMode => _pdfMode;
     public bool PaintMode => _paintMode;
+
+    // The 3D workspace owns a render thread and a GPU device, so a window
+    // builds it only when it first shows 3D.
+    private ThreeDWorkspace EnsureThreeD()
+    {
+        if (_threeD == null)
+        {
+            _threeD = new ThreeDWorkspace(this) { Visible = false };
+            Controls.Add(_threeD);
+        }
+        return _threeD;
+    }
 
     public void SetThreeDMode(bool threeD)
     {
@@ -763,8 +979,9 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         ArrangeChrome();
         if (threeD)
         {
-            _threeD.Activate();
-            _threeD.FocusViewport();
+            var workspace = EnsureThreeD();
+            workspace.Activate();
+            workspace.FocusViewport();
         }
         else
         {
@@ -954,10 +1171,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         }
     }
 
-    // Drawings dragged in from Explorer open like the Open dialog opens them
-    // (the reference bindDrop). Every control takes the drop, so the cursor
-    // anywhere over the window offers copy; dialogs are windows of their own
-    // and take no drops, so a drop cannot land behind one that is open.
+    // Drawings dragged in from Explorer open in windows of their own, like
+    // files handed to the app from outside. Every control takes the drop, so
+    // the cursor anywhere over the window offers copy; dialogs are windows of
+    // their own and take no drops, so a drop cannot land behind one that is open.
     private void EnableFileDrop(Control root)
     {
         if (!root.AllowDrop)
@@ -984,7 +1201,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private void DropFilesOnto(object? sender, DragEventArgs e)
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files) return;
-        foreach (var path in files) OpenPath(path);
+        foreach (var path in files)
+        {
+            if (AppWindows.Current is { } windows && windows.OpenFileFromShell(path)) continue;
+            OpenPath(path);
+        }
     }
 
     private bool SaveDrawing(Doc doc, bool saveAs)
@@ -1384,13 +1605,20 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     public void SetLanguage(Lang lang)
     {
-        if (lang == Loc.Current)
+        if (AppWindows.Current is { } windows)
         {
-            AppStore.SaveLanguage(lang);
+            windows.SetLanguage(lang);
             return;
         }
         AppStore.SaveLanguage(lang);
+        if (lang == Loc.Current) return;
         Loc.Set(lang);
+        RefreshLanguage();
+    }
+
+    /// <summary>Repaints the window for the current UI language (after Loc.Set).</summary>
+    internal void RefreshLanguage()
+    {
         _cmdLine.ApplyTheme();
         RefreshAll();
         UpdateTitle();
@@ -1472,7 +1700,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD.Visible = false;
+            _threeD?.Visible = false;
             _paint.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _pdf.Visible = true;
@@ -1490,7 +1718,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD.Visible = false;
+            _threeD?.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _paint.Visible = true;
             _paint.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1508,12 +1736,13 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _status.Visible = false;
             _workspace.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
-            _threeD.Visible = true;
-            _threeD.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            _threeD.BringToFront();
+            var workspace = EnsureThreeD();
+            workspace.Visible = true;
+            workspace.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            workspace.BringToFront();
             return;
         }
-        _threeD.Visible = false;
+        _threeD?.Visible = false;
         _status.Visible = true;
         _workspace.Visible = true;
 
@@ -1834,7 +2063,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
-            if (_threeD.HandleKey(keyData)) return true;
+            if (_threeD!.HandleKey(keyData)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
         var key = keyData & Keys.KeyCode;
@@ -1964,7 +2193,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessDialogKey(Keys keyData)
     {
-        if (_threeDMode && _threeD.HandleDialogKey(keyData)) return true;
+        if (_threeDMode && _threeD!.HandleDialogKey(keyData)) return true;
         if (_paintMode && _paint.HandleDialogKey(keyData)) return true;
         return base.ProcessDialogKey(keyData);
     }
@@ -1997,6 +2226,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     public void RunAppCommand(string name)
     {
+        if (name == "NEW_WINDOW")
+        {
+            AppWindows.Current?.NewWindow();
+            return;
+        }
         if (name == "OPEN_SAMPLE")
         {
             OpenSample();
@@ -2012,7 +2246,59 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             ShowAboutApp();
             return;
         }
+        if (_pdfMode && name is "OPEN" or "CLOSE" or "SAVE")
+        {
+            RunPdfCommand(name);
+            return;
+        }
+        if (_paintMode && name is "OPEN" or "CLOSE" or "SAVE")
+        {
+            RunPaintCommand(name);
+            return;
+        }
         RunNamedCommand(name);
+    }
+
+    private void RunPdfCommand(string name)
+    {
+        switch (name)
+        {
+            case "OPEN": _pdf.RequestOpen(); break;
+            case "CLOSE": _ = ClosePdfAsync(); break;
+            case "SAVE": _ = _pdf.SaveCommandAsync(); break;
+        }
+    }
+
+    private void RunPaintCommand(string name)
+    {
+        switch (name)
+        {
+            case "OPEN": _paint.OpenPicture(); break;
+            case "CLOSE": ClosePicture(); break;
+            case "SAVE": _paint.Save(); break;
+        }
+    }
+
+    private async Task ClosePdfAsync()
+    {
+        if (_pdf.Dirty)
+        {
+            var r = AskSave("The PDF has unsaved changes. Save before closing?", "Close PDF");
+            if (r == DialogResult.Cancel) return;
+            if (r == DialogResult.Yes && !await _pdf.SaveAsync()) return;
+        }
+        _pdf.RequestClose();
+    }
+
+    private void ClosePicture()
+    {
+        if (_paint.Dirty)
+        {
+            var r = AskSave("The picture has unsaved changes. Save before closing?", "Close picture");
+            if (r == DialogResult.Cancel) return;
+            if (r == DialogResult.Yes && !_paint.Save()) return;
+        }
+        _paint.CloseDocument();
     }
 
     private void ShowAboutApp()
@@ -2762,6 +3048,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         ThemeManager.Changed -= ApplyTheme;
+        LeaveSession();
         foreach (var d in _docs) d.Watch.Dispose();
         _refreshTimer.Dispose();
         _viewTimer.Dispose();
