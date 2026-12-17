@@ -85,18 +85,13 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.ContextRequested += (item, screen, _) => OnViewportContextMenu(item, screen);
         _viewport.ContextChanged += OnSelectionChange;
         _viewport.CameraMoved += CheckAdaptiveMesh;
-        _viewport.GotFocus += (_, _) =>
-        {
-            if (_ribbonTabFocused)
-            {
-                _ribbonTabFocused = false;
-                Invalidate();
-            }
-        };
+        _viewport.GotFocus += (_, _) => _ribbon?.ClearTabFocus();
 
         _start = new StartCardControl(this) { Visible = false };
+        _ribbon = CreateRibbon();
         Controls.Add(_viewport);
         Controls.Add(_start);
+        Controls.Add(_ribbon);
 
         WirePanelHooks();
         WireAssemblyHooks();
@@ -134,6 +129,7 @@ internal sealed partial class ThreeDWorkspace : Control
         ApplyTextBoxColors();
         NewDocument("Part1");
         _start.ShowCard();
+        if (_ribbon != null) _ribbon.Visible = true;
         SyncChrome();
         ArrangeChildren();
         Invalidate();
@@ -229,6 +225,7 @@ internal sealed partial class ThreeDWorkspace : Control
     private void OnCommandsChanged()
     {
         SyncChrome();
+        _ribbon?.RefreshState();
         _viewport.Invalidate();
         Invalidate();
     }
@@ -241,6 +238,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _commands.Changed += OnCommandsChanged;
         _viewport.AccessibleName = Loc.T("3D view");
         _start.AccessibleName = Loc.T("Start");
+        if (_ribbon != null) _ribbon.AccessibleName = Loc.T("3D tools");
         if (_tree != null) _tree.AccessibleName = Loc.T("Assembly Nodes");
         ApplyTextBoxColors();
         var n = _session.Selection.Items.Count;
@@ -254,6 +252,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _start.Invalidate();
         _tree?.Invalidate();
         _viewport.Invalidate();
+        _ribbon?.RefreshState();
         SyncChrome();
         Invalidate();
     }
@@ -266,6 +265,7 @@ internal sealed partial class ThreeDWorkspace : Control
         ApplyTextBoxColors();
         _start?.Invalidate();
         _tree?.Invalidate();
+        _ribbon?.Invalidate();
         Invalidate();
     }
 
@@ -592,11 +592,7 @@ internal sealed partial class ThreeDWorkspace : Control
     internal void FocusViewport()
     {
         if (_start.Visible) return;
-        if (_ribbonTabFocused)
-        {
-            _ribbonTabFocused = false;
-            Invalidate();
-        }
+        _ribbon?.ClearTabFocus();
         if (IsHandleCreated) _viewport.Focus();
     }
 
@@ -609,6 +605,7 @@ internal sealed partial class ThreeDWorkspace : Control
         var h = ClientSize.Height;
         var statusPx = (int)Math.Ceiling(StatusH * s);
         var cmPx = (int)Math.Ceiling(RibbonHeightCss * s);
+        if (_ribbon != null) _ribbon.SetBounds(0, 0, w, cmPx);
         var vx = (int)Math.Round((_leftW + 2) * s);
         var vw = Math.Max(10, w - vx);
         var vh = Math.Max(10, h - statusPx - cmPx);
@@ -634,7 +631,6 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         using (var bg = new SolidBrush(ThreeDTheme.Color("--viewport"))) g.FillRectangle(bg, 0, 0, w, h);
         var bodyH = h - StatusH;
-        PaintRibbon(g, w);
         var cmH = RibbonHeightCss;
         var paneH = Math.Max(1f, bodyH - cmH);
         var innerW = _leftW - 1;
@@ -751,13 +747,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 _hoverTag = "";
                 Invalidate();
             }
-            RibbonMouseMove(p, PointToScreen(e.Location));
             return;
-        }
-        if (_ribbonHover.Length > 0)
-        {
-            _ribbonHover = "";
-            Invalidate();
         }
         var tag = CoreHit(p);
         if (tag != _hoverTag)
@@ -779,7 +769,6 @@ internal sealed partial class ThreeDWorkspace : Control
             Invalidate();
         }
         Tooltips.Hide();
-        RibbonMouseLeave();
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -788,14 +777,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (e.Button != MouseButtons.Left) return;
         Focus();
         var p = CssPoint(e.Location);
-        var cmH = RibbonHeightCss;
-        if (p.Y < cmH)
-        {
-            _ribbonTabFocused = RibbonHitAt(p)?.Kind == "rtab";
-            RibbonMouseDown(p);
-            return;
-        }
-        _ribbonTabFocused = false;
+        _ribbon?.ClearTabFocus();
         var tag = CoreHit(p);
         if (tag == "splitter")
         {
@@ -814,7 +796,6 @@ internal sealed partial class ThreeDWorkspace : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        var p = CssPoint(e.Location);
         if (_splitDrag)
         {
             _splitDrag = false;
@@ -822,19 +803,6 @@ internal sealed partial class ThreeDWorkspace : Control
             Invalidate();
             return;
         }
-        if (_ribbonDown.Length > 0)
-        {
-            RibbonMouseUp(p);
-            return;
-        }
-    }
-
-    protected override void OnMouseWheel(MouseEventArgs e)
-    {
-        // MouseEventArgs carries screen coordinates; route the wheel to the ribbon when it is over it.
-        var p = CssPoint(PointToClient(Cursor.Position));
-        if (_activated && RibbonWheel(p, e.Delta)) return;
-        base.OnMouseWheel(e);
     }
 
     private void ShowPmHost()
@@ -882,13 +850,13 @@ internal sealed partial class ThreeDWorkspace : Control
             if (_session.Selection.Items.Count > 0) _session.Selection.Clear();
             return true;
         }
-        if (_ribbonTabFocused && !ctrl && !alt && code is Keys.Left or Keys.Right or Keys.Home or Keys.End)
+        if (_ribbon?.TabFocusMode == true && !ctrl && !alt && code is Keys.Left or Keys.Right or Keys.Home or Keys.End)
         {
-            CycleRibbonTab(code);
+            _ribbon.CycleTab(code);
             return true;
         }
-        if (_panel != null && !_ribbonTabFocused && _pm.HandleHostKey(keyData)) return true;
-        if (_panel != null && !ctrl && !alt && code == Keys.Return && !_ribbonTabFocused)
+        if (_panel != null && _ribbon?.TabFocusMode != true && _pm.HandleHostKey(keyData)) return true;
+        if (_panel != null && !ctrl && !alt && code == Keys.Return && _ribbon?.TabFocusMode != true)
         {
             ClosePanel(true);
             return true;

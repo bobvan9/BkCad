@@ -15,15 +15,16 @@ import { createFormLayer } from './form-layer.js';
 import { choiceInputOptions, structureAnnotations } from './core/form-draft.js';
 import { createImageLayer } from './image-layer.js';
 import { createPropertiesPanel } from './properties-panel.js';
-import { createToolsPanel } from './shell/tools-panel.js';
 import { toolIcon } from './shell/icons.js';
+import { createRibbon } from './shell/ribbon.js';
 import { createPageStack } from './page-stack.js';
 import { createOrganizeView } from './organize-view.js';
 import { inspectImages, editImage, imagePreview, replaceImage } from './core/image-edit.js';
 import { inspectPaths, editPath, pathPreview } from './core/path-edit.js';
 import { selectedTextQuads, alignTextLayer, pageTextRange } from './text-selection.js';
 import { addHighlight, listHighlights, editHighlight, MARKUP_KINDS } from './core/highlight.js';
-import { openMenu as showMenu, createMenubar, closeMenu } from './lib/menu.js';
+import { openMenu as showMenu, closeMenu } from './lib/menu.js';
+import { createColorPicker, DEFAULT_COLOR } from './lib/color-picker.js';
 import { parsePageRange, formatPageRange, extractPages } from './core/pages.js';
 import { printPages, pageImage } from './print.js';
 import { signatureDialog } from './signature-dialog.js';
@@ -266,7 +267,6 @@ export function createEditor({
     pendingZoom = null,
     zoom = 1;
   let pagePixelRatio = 1;
-  let toolsBusy = null; // the busy state the tools pane last showed
   let shownTitle = null; // the document's own title, when it asks to be shown by it
   let pdfaClaim = null; // the PDF/A level the file claims, read when it opens or is converted
   // The pages' own labels (front matter in roman numerals, an appendix as A-1, A-2), when the
@@ -301,7 +301,7 @@ export function createEditor({
           )
         ? 'annotate'
         : 'edit';
-  let color = '#111111',
+  let color = DEFAULT_COLOR,
     stroke = 2,
     textSize = 16,
     textBold = false,
@@ -321,6 +321,7 @@ export function createEditor({
   function setDarkPages(on) {
     darkPages = on;
     editorRoot.classList.toggle('dark-pages', on);
+    ribbon.refresh();
     try {
       if (on) localStorage.setItem(DARK_PAGES_KEY, 'dark');
       else localStorage.removeItem(DARK_PAGES_KEY);
@@ -330,7 +331,7 @@ export function createEditor({
   }
   // Text and drawings share a color; highlights and notes keep their own.
   const toolColors = {
-    mark: '#111111',
+    mark: DEFAULT_COLOR,
     highlight: '#f2c438',
     note: '#f2c438',
     comment: '#e5322d',
@@ -466,39 +467,6 @@ export function createEditor({
   );
   /** A tooltip naming a command and its shortcut, as this platform writes it. */
   const withShortcut = (label, spec) => `${t(label)} (${formatShortcut(spec)})`;
-  const saveButton = button(
-    'Save',
-    'Save',
-    safe(() => save()),
-    'btn primary',
-  );
-  const undoButton = stepButton(
-    'Undo',
-    'Undo2',
-    safe(() => history('undo')),
-    {
-      title: withShortcut('Undo', 'Mod+Z'),
-    },
-  );
-  const redoButton = stepButton(
-    'Redo',
-    'Redo2',
-    safe(() => history('redo')),
-    {
-      title: withShortcut('Redo', 'Mod+Shift+Z'),
-    },
-  );
-  // Discard a pending object edit before a pointer click can blur its numeric
-  // field and turn that draft into an unintended PDF transaction.
-  undoButton.addEventListener('pointerdown', (e) => {
-    if (e.button === 0 && pageImages.dirty) e.preventDefault();
-    // Arrow-key moves waiting to be saved are saved by the Undo itself (see applyHistory).
-    // Saved as the press takes the focus, the save would turn Undo off before the click.
-    if (e.button === 0) holdNudges();
-  });
-  redoButton.addEventListener('pointerdown', (e) => {
-    if (e.button === 0) holdNudges();
-  });
   function holdNudges() {
     textEdit?.positionControl?.keys?.hold();
     textEdit?.widthControl?.keys?.hold();
@@ -976,6 +944,15 @@ export function createEditor({
     standardsText,
     button('Check compliance', null, () => pageDialog(() => pdfaDialog('check'))(), 'text-btn'),
   );
+  // Fonts the pages use without embedding them; shown once the file is open.
+  const missingFontsText = el('span', { class: 'signature-bar-text' });
+  const missingFontsBar = el(
+    'div',
+    { class: 'standards-bar tone-unknown missing-fonts-bar', role: 'status', hidden: true },
+    el('span', { class: 'signature-bar-icon', 'aria-hidden': 'true' }, icon('Info', 15)),
+    missingFontsText,
+    button('Close', null, () => { missingFontsBar.hidden = true; }, 'text-btn'),
+  );
   let sidebarTab = 'pages';
   // The panel is narrow: the tabs are icons and the heading names the one that is open.
   const SIDEBAR_TABS = [
@@ -1075,6 +1052,7 @@ export function createEditor({
     if (id === 'pages') revealThumbnail();
     else if (id === 'attachments' && pdf) loadAttachments(pdf);
     else if (id === 'outline') outline.setCurrent(pageIndex, { reveal: true });
+    ribbon.refresh();
   }
   // PDF.js names annotations "12R"; the editors use pdf-lib's "12 0 R". Comments written into
   // the page's Annots directly have IDs of PDF.js's own making, paired as the page is drawn.
@@ -1148,7 +1126,7 @@ export function createEditor({
           ?.focus({ preventScroll: true });
     }
   }
-  // The navigation panels open beside the right-hand rail, as in desktop PDF editors.
+  // The navigation panels open beside the left-hand rail, as in desktop PDF editors.
   const sidebarClose = iconButton('Close pages panel', 'X', () => toggleSidebar(false));
   const sidebar = el(
     'aside',
@@ -1481,10 +1459,6 @@ export function createEditor({
     can: (permission) => !!access()[permission],
     isBusy: () => busy,
     actions: organizeActions,
-    // The tools pane's Organize commands name and act on the pages chosen in the grid.
-    onSelectionChange: () => {
-      if (toolsPanel.current === 'organize') toolsPanel.refresh();
-    },
   });
   function openOrganizer() {
     if (!pdf) return;
@@ -1501,7 +1475,6 @@ export function createEditor({
     const hadFocus = organizer.root.contains(document.activeElement);
     organizer.hide();
     editorRoot.classList.remove('organizing');
-    if (toolsPanel.current === 'organize') toolsPanel.showAll();
     stack.scrollTo(pageIndex);
     stack.refresh();
     if (hadFocus) workspace.focus({ preventScroll: true });
@@ -1540,12 +1513,11 @@ export function createEditor({
     { class: 'tool-hint' },
     forPointer('Click to select, drag to move, or double-click text to edit.'),
   );
-  const colorInput = el('input', {
-    type: 'color',
+  const colorInput = createColorPicker({
     value: color,
-    'aria-label': 'Annotation color',
-    oninput: (e) => {
-      color = e.target.value;
+    label: 'Annotation color',
+    onChange: (hex) => {
+      color = hex;
       toolColors[colorGroup()] = color;
       if (textEdit) {
         textEdit.hex = color;
@@ -1783,6 +1755,7 @@ export function createEditor({
         gesture = null;
         clearOverlay();
         if (tool === 'shape') hint.textContent = t(SHAPE_HINTS[shapeSelect.value]);
+        ribbon.refresh();
       },
     },
     el('option', { value: 'rectangle' }, 'Rectangle'),
@@ -1852,6 +1825,7 @@ export function createEditor({
         measurePath = [];
         clearOverlay();
         hint.textContent = measureHint();
+        ribbon.refresh();
       },
     },
     el('option', { value: 'distance' }, 'Distance'),
@@ -1902,7 +1876,7 @@ export function createEditor({
         colorInput.value = color;
         labelMarkupButton();
         updateHighlightMode();
-        toolsPanel.refresh();
+        ribbon.refresh();
       },
     },
     el('option', { value: 'highlight' }, 'Highlight'),
@@ -1941,13 +1915,18 @@ export function createEditor({
     const onPage = redactionMarks.filter((other) => other.page === mark.page);
     return onPage.length > 1 ? ` ${onPage.indexOf(mark) + 1}` : '';
   };
-  /** The marks waiting to be applied, read while the Redact tool is open. */
-  async function refreshRedactionMarks() {
-    if (toolsPanel.current !== 'redact' || !pdf) return;
+  /** Read the marks waiting to be applied into redactionMarks; false once the editor has closed. */
+  async function readRedactionMarks() {
+    if (!pdf) return false;
     const doc = await loadPdfDocument(session.bytes, { updateMetadata: false });
-    if (destroyed) return;
+    if (destroyed) return false;
     redactionMarks = (await loadRedaction()).listRedactionMarks(doc);
-    toolsPanel.refresh();
+    return true;
+  }
+  /** Keep the marks fresh for the Comment tab's Redact commands. */
+  async function refreshRedactionMarks() {
+    if (!pdf || ribbon.selected !== 'comment') return;
+    if (await readRedactionMarks()) ribbon.refresh();
   }
   const highlightButton = button(
     'Highlight selection',
@@ -1982,35 +1961,6 @@ export function createEditor({
     centerButton,
     cropMarginsButton,
     cropDoneButton,
-  );
-  const toolButtons = new Map();
-  const toolDefs = [
-    ['select', 'Select', 'MousePointer2'],
-    ['hand', 'Hand', 'Hand'],
-    ['text', 'Text', 'Type'],
-    ['highlight', 'Highlight', 'Highlighter'],
-    ['ink', 'Draw', 'Pencil'],
-    ['shape', 'Shape', 'Square'],
-    ['note', 'Note', 'StickyNote'],
-  ];
-  const toolGroup = el(
-    'div',
-    { class: 'tool-group', role: 'group', 'aria-label': 'Annotation tools' },
-    ...toolDefs.map(([id, label, glyph]) => {
-      const b = button(
-        label,
-        glyph,
-        safe(() => setTool(id)),
-        'tool-btn',
-        {
-          'aria-pressed': id === tool,
-          'data-permission': toolPermission(id),
-          'data-tool': id,
-        },
-      );
-      toolButtons.set(id, b);
-      return b;
-    }),
   );
   // The find box is a combobox: the tools its words match are offered in a list beneath it.
   const searchInput = el('input', {
@@ -2060,7 +2010,7 @@ export function createEditor({
   }
   const activeToolOption = () =>
     suggestedTools().findIndex((option) => option.classList.contains('active'));
-  /** The names and hints of a tool's commands, as the tools pane shows them. */
+  /** The names and hints of a tool's commands, searched beside the tool's own name. */
   function commandWords(entry) {
     let sections;
     try {
@@ -2132,6 +2082,18 @@ export function createEditor({
       return found(`${command.label} ${command.words || COMMAND_WORDS[command.label] || ''}`);
     });
   }
+  /** Whether this PDF allows the tool: every permission it asks for is granted. */
+  const allowsTool = (entry) =>
+    !entry.permission || [entry.permission].flat().every((permission) => !!access()[permission]);
+  /**
+   * Run a tool chosen in the find box: a one-step tool runs at once, Organize pages opens its
+   * grid, and a tool that is a ribbon tab selects the tab that holds its commands.
+   */
+  function runCatalogTool(entry) {
+    if (entry.run && !entry.sections) return entry.run();
+    if (entry.id === 'organize') return openOrganizer();
+    if (entry.tab) ribbon.select(entry.tab, { expand: true });
+  }
   function suggestTools() {
     const query = searchInput.value.trim().toLowerCase();
     // Words are matched from their start, as typed: "rot" finds the tool that rotates pages,
@@ -2157,19 +2119,13 @@ export function createEditor({
             role: 'option',
             'aria-selected': 'false',
             'aria-label': `打开工具：${t(entry.label)}`,
-            // A tool this PDF does not allow is offered as the pane shows it, dimmed: choosing
-            // it used to close the find bar and do nothing.
-            disabled: !toolsPanel.allows(entry.id),
-            onclick: safe(async () => {
+            // A tool this PDF does not allow is offered dimmed, so choosing it would not close
+            // the find bar and do nothing.
+            disabled: !allowsTool(entry),
+            onclick: () => {
               closeSearch();
-              if (entry.run && !entry.sections) return toolsPanel.open(entry.id);
-              toolsPanel.open(entry.id);
-              // A tool with a view of its own (Organize pages) shows it; where the pane would
-              // cover that view, the pane stays aside, as when the tool is chosen in the pane.
-              const covers = window.matchMedia('(max-width: 1000px)').matches;
-              if (editorRoot.classList.contains('hide-tools') && !(entry.takesView && covers))
-                await toggleToolsPanel(true);
-            }),
+              runCatalogTool(entry);
+            },
           },
           toolIcon(entry.icon || entry.id, 18),
           el('span', {}, entry.label),
@@ -2272,293 +2228,1421 @@ export function createEditor({
     toolSuggestions,
   );
   const statusPage = el('span');
-  const pagesButton = iconButton('Toggle pages panel', 'PanelRight', () => toggleSidebar(), {
+  const pagesButton = iconButton('Toggle pages panel', 'PanelLeft', () => toggleSidebar(), {
     'aria-controls': 'page-sidebar',
     'aria-expanded': 'true',
   });
-  // The menu bar sits in the title bar, where a desktop PDF editor's window keeps its menus.
-  const menubar = createMenubar(
-    [
-      { label: 'File', open: openFileMenu },
-      { label: 'Edit', open: openEditMenu },
-      { label: 'View', open: openViewMenu },
-      { label: 'Page', open: openPageMenu },
-      { label: 'Insert', open: openInsertMenu },
-    ],
-    { label: 'PDF menus' },
-  );
-  // On a phone the menus fold into one button; its File menu ends with the others.
-  const menuButton = iconButton(
-    'Menu',
-    'EllipsisVertical',
-    (e) => openFileMenu(e.currentTarget, true),
-    { class: 'icon-btn mobile-only', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
-  );
-  // The tools pane on the left lists every tool, then holds the chosen tool's commands.
-  const toolsPanel = createToolsPanel({
-    catalog: () => toolCatalog(),
-    can: (permission) => !!access()[permission],
-    onClose: () => toggleToolsPanel(false),
-    onChange: () => syncTopTabs(),
-    // Where the pane overlays the document, it steps aside once a command needs the page.
-    onAct: () => {
-      if (window.matchMedia('(max-width: 1000px)').matches) toggleToolsPanel(false);
-    },
-  });
-  const toolsPane = el(
-    'aside',
-    { id: 'tools-pane', class: 'tools-pane', 'aria-label': 'Tools' },
-    toolsPanel.root,
-  );
-  /** The tabs across the top open the most used tools, as in a desktop PDF editor. */
-  const TOP_TABS = [
-    ['all', 'Tools'],
-    ['edit', 'Edit'],
-    ['comment', 'Comment'],
-    ['export', 'Export'],
-    ['fill-sign', 'Fill & Sign'],
-  ];
-  const topTabs = el(
-    'nav',
-    { class: 'top-tabs', 'aria-label': 'Tool sets' },
-    ...TOP_TABS.map(([id, label]) =>
-      el(
-        'button',
-        {
-          type: 'button',
-          class: 'top-tab',
-          'data-tool': id,
-          'aria-pressed': 'false',
-          onclick: safe(() => openToolSet(id)),
-        },
-        label,
-      ),
-    ),
-  );
-  function syncTopTabs() {
-    const shown = !editorRoot.classList.contains('hide-tools');
-    const current = toolsPanel.current || 'all';
-    let chosen = null;
-    topTabs.querySelectorAll('.top-tab').forEach((tab) => {
-      const pressed = shown && tab.dataset.tool === current;
-      if (pressed && tab.getAttribute('aria-pressed') !== 'true') chosen = tab;
-      tab.setAttribute('aria-pressed', String(pressed));
-    });
-    // Measured once pressed, as the chosen tab's bolder label is wider.
-    if (chosen) revealTab(chosen);
-  }
-  // Where the tool sets do not fit (a phone), they scroll sideways. A fade marks each side
-  // with more tabs, and the chosen tab is brought clear of the fade.
-  function markTabOverflow() {
-    const { scrollLeft, scrollWidth, clientWidth } = topTabs;
-    topTabs.classList.toggle('more-start', scrollLeft > 1);
-    topTabs.classList.toggle('more-end', scrollLeft + clientWidth < scrollWidth - 1);
-  }
-  function revealTab(tab) {
-    if (topTabs.scrollWidth <= topTabs.clientWidth) return;
-    const bar = topTabs.getBoundingClientRect(),
-      box = tab.getBoundingClientRect(),
-      fade = 24;
-    if (box.left < bar.left + fade) topTabs.scrollLeft -= bar.left + fade - box.left;
-    else if (box.right > bar.right - fade) topTabs.scrollLeft += box.right - (bar.right - fade);
-  }
-  topTabs.addEventListener('scroll', markTabOverflow, { passive: true });
-  const tabsObserver = new ResizeObserver(markTabOverflow);
-  tabsObserver.observe(topTabs);
-  /** Show the tools pane with a tool, or with the list of every tool. */
-  async function openToolSet(id) {
-    const shown = !editorRoot.classList.contains('hide-tools');
-    // Where the pane overlays the page it steps aside while a tool is in use; Tools brings it
-    // back with that tool rather than leaving it.
-    const resume = !shown && toolsPanel.current && window.matchMedia('(max-width: 1000px)').matches;
-    if (id === 'all' && resume) {
-      await toggleToolsPanel(true);
-      return;
-    }
-    if (id === 'all') toolsPanel.showAll();
-    else toolsPanel.open(id);
-    if (!shown) await toggleToolsPanel(true);
-    syncTopTabs();
-  }
-  async function toggleToolsPanel(show = editorRoot.classList.contains('hide-tools')) {
-    const hadFocus = toolsPane.contains(document.activeElement);
-    // On a phone both panels lie over the page, and the tools pane covered most of the side
-    // panel; one overlay at a time, as with popovers.
-    if (show && window.matchMedia('(max-width: 760px)').matches) hideSidebar();
-    editorRoot.classList.toggle('hide-tools', !show);
-    if (!show && hadFocus) workspace.focus({ preventScroll: true });
-    syncTopTabs();
-    snapPaper();
-    setTimeout(refitPage, 0);
-  }
-  const findToolsButton = el(
-    'button',
-    {
-      type: 'button',
-      class: 'find-tools',
-      'aria-label': 'Find text or tools',
-      title: withShortcut('Find text or tools', 'Mod+F'),
-      onclick: () => openSearch(),
-    },
-    el('span', {}, 'Find text or tools'),
-    icon('Search', 17),
-  );
-  // The quick tools are one stop in the tab order, as a toolbar is: the arrow keys move
-  // between them and Home and End go to the ends. The stop stays on the last one used.
-  let toolbarStop = null;
-  const toolbarKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
-  const quickTools = el(
+  /** The document's name, save state and protection badge, at the right of the tab strip. */
+  const docChip = el(
     'div',
-    {
-      class: 'toolbar quick-tools',
-      role: 'toolbar',
-      'aria-label': 'PDF tools',
-      onfocusin: (e) => {
-        if (!(e.target instanceof HTMLButtonElement)) return;
-        toolbarStop = e.target;
-        syncToolbarStop();
-      },
-      onkeydown: (e) => {
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !toolbarKeys.includes(e.key))
-          return;
-        const buttons = [...quickTools.querySelectorAll('button')].filter(
-          (b) => !b.disabled && b.getClientRects().length,
-        );
-        const at = buttons.indexOf(document.activeElement);
-        if (at === -1) return;
-        // Home and End are the toolbar's here, not the document's first and last page.
-        e.preventDefault();
-        e.stopPropagation();
-        const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
-        const next =
-          e.key === 'Home'
-            ? buttons[0]
-            : e.key === 'End'
-              ? buttons.at(-1)
-              : buttons[(at + step + buttons.length) % buttons.length];
-        next.focus();
-      },
-    },
-    toolGroup,
-    el(
-      'div',
-      { class: 'tool-group' },
-      button('Image', 'Image', safe(insertImage), 'tool-btn', {
-        'data-permission': 'edit',
-      }),
-      button('Sign', 'Signature', safe(insertSignature), 'tool-btn', {
-        'data-permission': 'edit',
-      }),
-      button('Fill forms', 'ListChecks', safe(formDialog), 'tool-btn', {
-        'data-permission': 'fill',
-      }),
-    ),
+    { class: 'rb-doc' },
+    el('span', { class: 'rb-doc-icon', 'aria-hidden': 'true' }, appIcon(16, 'PDF Editor')),
+    el('h1', { class: 'document-title' }, nameButton),
+    saveStatus,
+    protectionBadge,
   );
-  /** Keep the toolbar's tab stop on a button that can take it. */
-  function syncToolbarStop() {
-    const buttons = [...quickTools.querySelectorAll('button')];
-    // While busy every button is briefly disabled; the stop waits for them rather than moving.
-    if (!toolbarStop || (toolbarStop.disabled && !busy)) {
-      const usable = (b) => !b.disabled && b.getClientRects().length > 0;
-      const pressed = (b) => b.getAttribute('aria-pressed') === 'true';
-      // Before the toolbar is laid out nothing is usable yet; it must still keep a stop.
-      toolbarStop =
-        buttons.find((b) => pressed(b) && usable(b)) ||
-        buttons.find(usable) ||
-        toolbarStop ||
-        buttons.find(pressed) ||
-        buttons[0];
-    }
-    for (const b of buttons) {
-      const index = b === toolbarStop ? 0 : -1;
-      if (b.tabIndex !== index) b.tabIndex = index;
-    }
-  }
+  const ribbonFindButton = iconButton('Find text or tools', 'Search', () => openSearch(), {
+    class: 'rb-tool',
+    title: withShortcut('Find text or tools', 'Mod+F'),
+  });
+  const ribbonSettingsButton = iconButton('Settings', 'Settings2', settings, { class: 'rb-tool' });
+  /**
+   * The ribbon across the top of the editor: tabs of commands in titled panels, drawn like
+   * the 2D workspace's ribbon. Every state is read again whenever refresh() runs.
+   */
+  const ribbon = createRibbon({
+    label: 'PDF tools',
+    end: [
+      docChip,
+      el('span', { class: 'rb-sep', 'aria-hidden': 'true' }),
+      ribbonFindButton,
+      ribbonSettingsButton,
+    ],
+    onTab: (id) => {
+      if (id === 'comment') refreshRedactionMarks().catch(() => {});
+    },
+    tabs: [
+      {
+        id: 'home',
+        label: 'Home',
+        panels: [
+          {
+            title: 'File',
+            items: [
+              {
+                id: 'save',
+                label: 'Save',
+                icon: 'Save',
+                shortcut: 'Mod+S',
+                disabled: () => saving || busy,
+                run: () => safe(() => save())(),
+              },
+              {
+                col: [
+                  {
+                    id: 'open',
+                    label: 'Open…',
+                    icon: 'FolderOpen',
+                    shortcut: 'Mod+O',
+                    run: () => onOpen?.(),
+                  },
+                  {
+                    id: 'new',
+                    label: 'New blank PDF',
+                    icon: 'FilePlus2',
+                    run: () => onNew?.(),
+                  },
+                  {
+                    id: 'save-as',
+                    label: 'Save as…',
+                    icon: 'SaveAll',
+                    shortcut: 'Mod+Shift+S',
+                    disabled: () => saving || busy,
+                    run: () => safe(saveAs)(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'save-copy',
+                    label: 'Save a copy…',
+                    icon: 'Copy',
+                    disabled: () => saving || busy || downloading,
+                    run: () => safe(downloadPdf)(),
+                  },
+                  {
+                    id: 'print',
+                    label: 'Print…',
+                    icon: 'print',
+                    shortcut: 'Mod+P',
+                    disabled: () => busy || !access().print,
+                    run: () => pageDialog(printDialog)(),
+                  },
+                  {
+                    id: 'export',
+                    label: 'Export a PDF',
+                    icon: 'export',
+                    menuWidth: 260,
+                    menu: () => permissionMenu(exportItems()),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Edit a PDF',
+            items: [
+              {
+                id: 'tool-text',
+                label: 'Add text',
+                icon: 'add-text',
+                tool: 'text',
+                pressed: () => tool === 'text',
+                disabled: () => busy || !access().edit,
+                run: () => safe(() => setTool('text'))(),
+              },
+              {
+                id: 'edit-content',
+                label: 'Edit text and images',
+                icon: 'edit',
+                pressed: () => tool === 'select',
+                disabled: () => busy,
+                run: () => safe(() => setTool('select'))(),
+              },
+              {
+                id: 'add-image',
+                label: 'Add image',
+                icon: 'add-image',
+                disabled: () => busy || !access().edit,
+                run: () => safe(insertImage)(),
+              },
+              {
+                col: [
+                  {
+                    id: 'crop-pages-home',
+                    label: 'Crop pages',
+                    icon: 'crop',
+                    tool: 'crop',
+                    pressed: () => tool === 'crop',
+                    disabled: () => busy || !access().edit,
+                    run: () => pageAction(() => setTool('crop'))(),
+                  },
+                  {
+                    id: 'add-link-home',
+                    label: 'Add link',
+                    icon: 'link',
+                    tool: 'link',
+                    pressed: () => tool === 'link',
+                    disabled: () => busy || !pdf || !access().annotate,
+                    run: () => pageAction(() => setTool('link'))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Tools',
+            items: [
+              {
+                id: 'tool-highlight',
+                label: 'Highlight',
+                icon: 'Highlighter',
+                tool: 'highlight',
+                pressed: () => tool === 'highlight' && markupKind.value === 'highlight',
+                disabled: () => busy || !access().annotate,
+                run: () => safe(() => setMarkup('highlight'))(),
+              },
+              {
+                id: 'tool-ink',
+                label: 'Drawing',
+                icon: 'Pencil',
+                tool: 'ink',
+                pressed: () => tool === 'ink',
+                disabled: () => busy || !access().edit,
+                run: () => safe(() => setTool('ink'))(),
+              },
+              {
+                id: 'tool-shape',
+                label: 'Shape',
+                icon: 'Square',
+                tool: 'shape',
+                pressed: () => tool === 'shape',
+                disabled: () => busy || !access().edit,
+                run: () => safe(() => setTool('shape'))(),
+              },
+              {
+                id: 'tool-note',
+                label: 'Note',
+                icon: 'StickyNote',
+                tool: 'note',
+                pressed: () => tool === 'note',
+                disabled: () => busy || !access().annotate,
+                run: () => safe(() => setTool('note'))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'tool-hand',
+                    label: 'Hand',
+                    icon: 'Hand',
+                    tool: 'hand',
+                    pressed: () => tool === 'hand',
+                    disabled: () => busy,
+                    run: () => safe(() => setTool('hand'))(),
+                  },
+                  {
+                    id: 'tool-select',
+                    label: 'Select',
+                    icon: 'MousePointer2',
+                    tool: 'select',
+                    pressed: () => tool === 'select',
+                    disabled: () => busy,
+                    run: () => safe(() => setTool('select'))(),
+                  },
+                  {
+                    id: 'tool-textbox-home',
+                    label: 'Add text comment',
+                    icon: 'comment',
+                    tool: 'textbox',
+                    pressed: () => tool === 'textbox',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setTool('textbox'))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Edit',
+            items: [
+              {
+                id: 'undo',
+                label: 'Undo',
+                icon: 'Undo2',
+                shortcut: 'Mod+Z',
+                run: (_event, button) => {
+                  if (!stepOff(button)) safe(() => history('undo'))();
+                },
+              },
+              {
+                id: 'redo',
+                label: 'Redo',
+                icon: 'Redo2',
+                shortcut: 'Mod+Shift+Z',
+                run: (_event, button) => {
+                  if (!stepOff(button)) safe(() => history('redo'))();
+                },
+              },
+              {
+                col: [
+                  {
+                    id: 'select-all',
+                    label: 'Select all text',
+                    icon: 'Type',
+                    shortcut: 'Mod+A',
+                    disabled: () => !pageReady || !textContainer.firstChild,
+                    run: () => {
+                      selectPageText();
+                      workspace.focus({ preventScroll: true });
+                    },
+                  },
+                  {
+                    id: 'goto',
+                    label: 'Go to page…',
+                    icon: 'Hash',
+                    shortcut: 'Mod+Alt+G',
+                    disabled: () => !pdf || pdf.numPages < 2 || busy,
+                    run: () => safe(goToPage)(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'comment',
+        label: 'Comment',
+        panels: [
+          {
+            title: 'Comment',
+            items: [
+              {
+                id: 'comment-note',
+                label: 'Sticky note',
+                icon: 'StickyNote',
+                tool: 'note',
+                pressed: () => tool === 'note',
+                disabled: () => busy || !access().annotate,
+                run: () => safe(() => setTool('note'))(),
+              },
+              {
+                id: 'comment-highlight',
+                label: 'Highlight text',
+                icon: 'Highlighter',
+                pressed: () => tool === 'highlight' && markupKind.value === 'highlight',
+                disabled: () => busy || !access().annotate,
+                run: () => safe(() => setMarkup('highlight'))(),
+              },
+              {
+                id: 'comment-pencil',
+                label: 'Pencil',
+                icon: 'Pencil',
+                tool: 'pencil',
+                pressed: () => tool === 'pencil',
+                disabled: () => busy || !access().annotate,
+                run: () => safe(() => setTool('pencil'))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'comment-underline',
+                    label: 'Underline text',
+                    icon: 'Underline',
+                    pressed: () => tool === 'highlight' && markupKind.value === 'underline',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setMarkup('underline'))(),
+                  },
+                  {
+                    id: 'comment-strike',
+                    label: 'Strike through text',
+                    icon: 'Strikethrough',
+                    pressed: () => tool === 'highlight' && markupKind.value === 'strikeout',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setMarkup('strikeout'))(),
+                  },
+                  {
+                    id: 'comment-textbox',
+                    label: 'Add text comment',
+                    icon: 'add-text',
+                    tool: 'textbox',
+                    pressed: () => tool === 'textbox',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setTool('textbox'))(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'comment-callout',
+                    label: 'Callout',
+                    icon: 'MessageSquareText',
+                    tool: 'callout',
+                    pressed: () => tool === 'callout',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setTool('callout'))(),
+                  },
+                  {
+                    id: 'comment-shapes',
+                    label: 'Shapes',
+                    icon: 'Square',
+                    tool: 'cshape',
+                    pressed: () => tool === 'cshape',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setTool('cshape'))(),
+                  },
+                  {
+                    id: 'comment-stamp',
+                    label: 'Add stamp…',
+                    icon: 'stamp',
+                    disabled: () => busy || !access().edit,
+                    run: () => safe(insertStamp)(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Share comments',
+            items: [
+              {
+                id: 'comments-export',
+                label: 'Export comments (XFDF)',
+                icon: 'Download',
+                disabled: () => busy || !pdf,
+                run: () => safe(() => exportComments('xfdf'))(),
+              },
+              {
+                id: 'comments-summary',
+                label: 'Comment summary',
+                icon: 'FileText',
+                disabled: () => busy || !pdf,
+                run: () => safe(() => exportComments('summary'))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'comments-import',
+                    label: 'Import comments…',
+                    icon: 'Upload',
+                    disabled: () => busy || !pdf || !access().annotate,
+                    run: () => importComments(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Measure',
+            items: [
+              {
+                id: 'measure-distance',
+                label: 'Distance',
+                icon: 'measure',
+                tool: 'measure',
+                pressed: () => tool === 'measure' && measureMode.value === 'distance',
+                disabled: () => busy || !pdf || !access().annotate,
+                run: () =>
+                  safe(async () => {
+                    measureMode.value = 'distance';
+                    measurePath = [];
+                    await setTool('measure');
+                  })(),
+              },
+              {
+                id: 'measure-perimeter',
+                label: 'Perimeter',
+                icon: 'measure',
+                tool: 'measure',
+                pressed: () => tool === 'measure' && measureMode.value === 'perimeter',
+                disabled: () => busy || !pdf || !access().annotate,
+                run: () =>
+                  safe(async () => {
+                    measureMode.value = 'perimeter';
+                    measurePath = [];
+                    await setTool('measure');
+                  })(),
+              },
+              {
+                id: 'measure-area',
+                label: '面积',
+                icon: 'measure',
+                tool: 'measure',
+                pressed: () => tool === 'measure' && measureMode.value === 'area',
+                disabled: () => busy || !pdf || !access().annotate,
+                run: () =>
+                  safe(async () => {
+                    measureMode.value = 'area';
+                    measurePath = [];
+                    await setTool('measure');
+                  })(),
+              },
+            ],
+          },
+          {
+            title: 'Redact',
+            items: [
+              {
+                id: 'redact-mark',
+                label: 'Redact text and images',
+                icon: 'redact',
+                pressed: () => redacting(),
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => safe(() => setMarkup('redact'))(),
+              },
+              {
+                id: 'redact-apply',
+                label: 'Apply redactions…',
+                icon: 'redact',
+                disabled: () => busy || !pdf || !redactionMarks.length || !access().edit,
+                run: () => pageDialog(applyRedactionsDialog)(),
+              },
+              {
+                col: [
+                  {
+                    id: 'redact-find',
+                    label: 'Find text and redact…',
+                    icon: 'Search',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => pageDialog(findRedactDialog)(),
+                  },
+                  {
+                    id: 'redact-pages',
+                    label: 'Redact pages…',
+                    icon: 'Files',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => pageDialog(redactPagesDialog)(),
+                  },
+                  {
+                    id: 'redact-props',
+                    label: 'Redaction properties…',
+                    icon: 'Settings2',
+                    run: () => redactionPropertiesDialog(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'redact-sanitize',
+                    label: 'Remove hidden information…',
+                    icon: 'Shrink',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => pageDialog(sanitizeDialog)(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'insert',
+        label: 'Insert',
+        panels: [
+          {
+            title: 'Content',
+            items: [
+              {
+                id: 'insert-text',
+                label: 'Add text',
+                icon: 'add-text',
+                tool: 'text',
+                pressed: () => tool === 'text',
+                disabled: () => busy || !access().edit,
+                run: () => safe(() => setTool('text'))(),
+              },
+              {
+                id: 'insert-image',
+                label: 'Add image',
+                icon: 'add-image',
+                disabled: () => busy || !access().edit,
+                run: () => safe(insertImage)(),
+              },
+              {
+                id: 'insert-signature',
+                label: 'Add signature…',
+                icon: 'fill-sign',
+                disabled: () => busy || !access().edit,
+                run: () => safe(insertSignature)(),
+              },
+              {
+                col: [
+                  {
+                    id: 'insert-stamp',
+                    label: 'Add stamp…',
+                    icon: 'stamp',
+                    disabled: () => busy || !access().edit,
+                    run: () => safe(insertStamp)(),
+                  },
+                  {
+                    id: 'insert-link',
+                    label: 'Add link',
+                    icon: 'link',
+                    tool: 'link',
+                    pressed: () => tool === 'link',
+                    disabled: () => busy || !pdf || !access().annotate,
+                    run: () => pageAction(() => setTool('link'))(),
+                  },
+                  {
+                    id: 'insert-note',
+                    label: 'Note',
+                    icon: 'StickyNote',
+                    tool: 'note',
+                    pressed: () => tool === 'note',
+                    disabled: () => busy || !access().annotate,
+                    run: () => safe(() => setTool('note'))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Page design',
+            items: [
+              {
+                id: 'page-header-footer',
+                label: 'Header and footer…',
+                icon: 'header-footer',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => pageDialog(headerFooterDialog)(),
+              },
+              {
+                id: 'page-watermark',
+                label: 'Watermark…',
+                icon: 'watermark',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => pageDialog(watermarkDialog)(),
+              },
+              {
+                id: 'page-numbers',
+                label: 'Page numbers…',
+                icon: 'page-numbers',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => pageDialog(pageNumbersDialog)(),
+              },
+              {
+                col: [
+                  {
+                    id: 'page-bates',
+                    label: 'Bates numbering…',
+                    icon: 'bates',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => pageDialog((version) => headerFooterDialog(version, { bates: true }))(),
+                  },
+                  {
+                    id: 'page-remove-hf',
+                    label: 'Remove headers and footers',
+                    icon: 'Minus',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => removeMarks(['Header', 'Footer']))(),
+                  },
+                  {
+                    id: 'page-remove-wm',
+                    label: 'Remove watermarks',
+                    icon: 'Droplets',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => removeMarks(['Watermark']))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Pages',
+            items: [
+              {
+                id: 'page-blank',
+                label: 'Insert blank page after',
+                icon: 'FilePlus2',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () =>
+                  pageAction(() =>
+                    mutate(
+                      (doc) => {
+                        insertBlankPage(doc, pageIndex);
+                        afterInsert(pageIndex);
+                      },
+                      null,
+                      'assemble',
+                    ),
+                  )(),
+              },
+              {
+                id: 'page-insert',
+                label: 'Insert pages from PDF…',
+                icon: 'insert-pages',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () => pageDialog((version) => mergeDialog(pageIndex, version))(),
+              },
+              {
+                id: 'page-duplicate',
+                label: 'Duplicate page',
+                icon: 'Copy',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () =>
+                  pageAction(() =>
+                    mutate(
+                      async (doc) => {
+                        await duplicatePage(doc, pageIndex);
+                        afterInsert(pageIndex);
+                      },
+                      'Page duplicated.',
+                      'assemble',
+                    ),
+                  )(),
+              },
+              {
+                col: [
+                  {
+                    id: 'page-pictures',
+                    label: 'Insert pictures as pages…',
+                    icon: 'Images',
+                    disabled: () => busy || !pdf || !access().assemble,
+                    run: () => pageAction(() => insertPicturePages(pageIndex))(),
+                  },
+                  {
+                    id: 'page-extract',
+                    label: 'Extract pages…',
+                    icon: 'FileOutput',
+                    disabled: () => busy || !pdf || !access().copy,
+                    run: () => pageDialog(extractDialog)(),
+                  },
+                  {
+                    id: 'page-combine',
+                    label: 'Combine files',
+                    icon: 'combine',
+                    run: () =>
+                      onOpenBytes
+                        ? pageDialog(combineDialog)()
+                        : pageDialog((version) => mergeDialog(pageIndex, version))(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'page',
+        label: 'Page',
+        panels: [
+          {
+            title: 'Organize',
+            items: [
+              {
+                id: 'organize-pages',
+                label: 'Organize pages',
+                icon: 'organize',
+                pressed: () => organizer.visible,
+                disabled: () => busy || !pdf,
+                run: () => (organizer.visible ? closeOrganizer() : openOrganizer()),
+              },
+              {
+                col: [
+                  {
+                    id: 'rotate-cw',
+                    label: 'Rotate clockwise',
+                    icon: 'RotateCw',
+                    disabled: () => busy || !pdf || !access().assemble,
+                    run: () =>
+                      pageAction(() =>
+                        mutate((doc) => rotatePage(doc, pageIndex), null, 'assemble'),
+                      )(),
+                  },
+                  {
+                    id: 'rotate-ccw',
+                    label: 'Rotate counterclockwise',
+                    icon: 'RotateCcw',
+                    disabled: () => busy || !pdf || !access().assemble,
+                    run: () =>
+                      pageAction(() =>
+                        mutate((doc) => rotatePage(doc, pageIndex, -90), null, 'assemble'),
+                      )(),
+                  },
+                  {
+                    id: 'delete-page',
+                    label: 'Delete page',
+                    icon: 'Trash2',
+                    danger: true,
+                    disabled: () => busy || !pdf || pdf.numPages <= 1 || !access().assemble,
+                    run: () => pageDialog(() => deletePageAt(pageIndex))(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'move-earlier',
+                    label: 'Move page earlier',
+                    icon: 'ArrowUp',
+                    disabled: () => busy || !pdf || pageIndex === 0 || !access().assemble,
+                    run: () => pageAction(() => movePageTo(pageIndex, pageIndex - 1))(),
+                  },
+                  {
+                    id: 'move-later',
+                    label: 'Move page later',
+                    icon: 'ArrowDown',
+                    disabled: () =>
+                      busy || !pdf || pageIndex >= (pdf?.numPages || 1) - 1 || !access().assemble,
+                    run: () => pageAction(() => movePageTo(pageIndex, pageIndex + 1))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'All pages',
+            items: [
+              {
+                id: 'rotate-all-cw',
+                label: 'Rotate all pages clockwise',
+                icon: 'rotate',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () =>
+                  pageAction(() => mutate((doc) => rotateAllPages(doc), null, 'assemble'))(),
+              },
+              {
+                id: 'rotate-all-ccw',
+                label: 'Rotate all pages counterclockwise',
+                icon: 'RotateCcw',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () =>
+                  pageAction(() =>
+                    mutate((doc) => rotateAllPages(doc, -90), null, 'assemble'),
+                  )(),
+              },
+            ],
+          },
+          {
+            title: 'Crop & bookmark',
+            items: [
+              {
+                id: 'crop-pages',
+                label: 'Crop pages',
+                icon: 'crop',
+                tool: 'crop',
+                pressed: () => tool === 'crop',
+                disabled: () => busy || !access().edit,
+                run: () => pageAction(() => setTool('crop'))(),
+              },
+              {
+                id: 'remove-crop',
+                label: 'Remove crop',
+                icon: 'Expand',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () =>
+                  pageAction(async () => {
+                    // Stays null when the edit was declined (a signed PDF asks first).
+                    let changed = null;
+                    await mutate(
+                      (doc) => (changed = resetCrop(doc, [pageIndex])),
+                      'The full page is shown again.',
+                    );
+                    if (changed === false && !destroyed) toast('This page is not cropped.');
+                  })(),
+              },
+              {
+                id: 'add-bookmark',
+                label: 'Add bookmark for this page…',
+                icon: 'Bookmark',
+                disabled: () => busy || !pdf || !access().assemble,
+                run: () =>
+                  pageDialog(async () => {
+                    const title = await promptText(
+                      'Add bookmark',
+                      'Bookmark name',
+                      `Page ${pageIndex + 1}`,
+                    );
+                    if (title == null || destroyed) return;
+                    let added = false;
+                    await mutate(
+                      (doc) => {
+                        addBookmark(doc, { title, pageIndex });
+                        added = true;
+                      },
+                      'Bookmark added. Find it in the Outline tab.',
+                      'assemble',
+                    );
+                    if (!added || destroyed || editorRoot.classList.contains('hide-pages')) return;
+                    showSidebarTab('outline');
+                    const tab = sidebarTabs.querySelector('[data-tab="outline"]');
+                    tab.hidden = false;
+                  })(),
+              },
+              {
+                col: [
+                  {
+                    id: 'page-download-image',
+                    label: 'Download page as image',
+                    icon: 'ImageDown',
+                    disabled: () => busy || !pdf || !access().copy,
+                    run: () => pageAction(() => downloadPageImage(pageIndex))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Process',
+            items: [
+              {
+                id: 'compress-pdf',
+                label: 'Compress a PDF',
+                icon: 'compress',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => pageDialog(reduceSizeDialog)(),
+              },
+              {
+                id: 'compare-files',
+                label: 'Compare files',
+                icon: 'compare',
+                disabled: () => busy,
+                run: () => pageDialog(compareDialog)(),
+              },
+              {
+                col: [
+                  {
+                    id: 'split-pdf',
+                    label: 'Split a PDF',
+                    icon: 'split',
+                    disabled: () => busy || !pdf || pdf.numPages < 2 || !access().copy,
+                    run: () => pageDialog(splitDialog)(),
+                  },
+                  {
+                    id: 'batch-process',
+                    label: 'Batch process',
+                    icon: 'batch',
+                    disabled: () => busy,
+                    run: () => pageDialog(batchDialog)(),
+                  },
+                  {
+                    id: 'doc-details',
+                    label: 'Document details…',
+                    icon: 'Info',
+                    disabled: () => busy || !pdf,
+                    run: () => pageDialog(detailsDialog)(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'view',
+        label: 'View',
+        panels: [
+          {
+            title: 'Zoom',
+            items: [
+              {
+                id: 'zoom-in',
+                label: 'Zoom in',
+                icon: 'ZoomIn',
+                shortcut: 'Mod+Plus',
+                run: (_event, button) => {
+                  if (!stepOff(button)) safe(() => setZoom(zoomStep(1)))();
+                },
+              },
+              {
+                id: 'zoom-out',
+                label: 'Zoom out',
+                icon: 'ZoomOut',
+                shortcut: 'Mod+Minus',
+                run: (_event, button) => {
+                  if (!stepOff(button)) safe(() => setZoom(zoomStep(-1)))();
+                },
+              },
+              {
+                col: [
+                  {
+                    id: 'fit-width',
+                    label: 'Fit width',
+                    icon: 'MoveHorizontal',
+                    shortcut: 'Mod+2',
+                    pressed: () => scaleMode === 'fit',
+                    run: () => safe(() => setZoom('fit'))(),
+                  },
+                  {
+                    id: 'fit-page',
+                    label: 'Fit page',
+                    icon: 'Maximize',
+                    shortcut: 'Mod+0',
+                    pressed: () => scaleMode === 'page',
+                    run: () => safe(() => setZoom('page'))(),
+                  },
+                  {
+                    id: 'actual-size',
+                    label: 'Actual size',
+                    icon: 'Expand',
+                    shortcut: 'Mod+1',
+                    pressed: () => scaleMode === '1',
+                    run: () => safe(() => setZoom('1'))(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Page display',
+            items: [
+              {
+                col: [
+                  {
+                    id: 'display-continuous',
+                    label: 'Scrolling',
+                    icon: 'MoveHorizontal',
+                    pressed: () => stack.continuous && !stack.twoUp,
+                    run: () => setPageDisplay('continuous'),
+                  },
+                  {
+                    id: 'display-single',
+                    label: 'Single page',
+                    icon: 'FileText',
+                    pressed: () => !stack.continuous && !stack.twoUp,
+                    run: () => setPageDisplay('single'),
+                  },
+                  {
+                    id: 'display-two-continuous',
+                    label: 'Two-page scrolling',
+                    icon: 'Files',
+                    pressed: () => stack.continuous && stack.twoUp,
+                    run: () => setPageDisplay('two-continuous'),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'display-two',
+                    label: 'Two-page',
+                    icon: 'LayoutGrid',
+                    pressed: () => !stack.continuous && stack.twoUp,
+                    run: () => setPageDisplay('two'),
+                  },
+                  {
+                    id: 'show-cover',
+                    label: 'Show cover page',
+                    icon: 'BookOpen',
+                    pressed: () => stack.cover,
+                    disabled: () => !stack.twoUp,
+                    run: () => setCoverPage(!stack.cover),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Show',
+            items: [
+              {
+                id: 'read-mode',
+                label: 'Read mode',
+                icon: 'BookOpen',
+                pressed: () => editorRoot.classList.contains('read-mode'),
+                run: () => setReadMode(!editorRoot.classList.contains('read-mode')),
+              },
+              {
+                id: 'fullscreen',
+                label: 'Full screen mode',
+                icon: 'Maximize',
+                shortcut: 'Mod+L',
+                disabled: () => !document.fullscreenEnabled,
+                run: () => toggleFullScreen(),
+              },
+              {
+                id: 'dark-pages',
+                label: 'Dark page colors',
+                icon: 'Moon',
+                pressed: () => darkPages,
+                run: () => safe(() => setDarkPages(!darkPages))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'pages-panel',
+                    label: 'Pages panel',
+                    icon: 'PanelLeft',
+                    pressed: () =>
+                      !editorRoot.classList.contains('hide-pages') && sidebarTab === 'pages',
+                    run: () =>
+                      safe(async () => {
+                        const shown = !editorRoot.classList.contains('hide-pages');
+                        if (shown && sidebarTab === 'pages') return toggleSidebar(false);
+                        showSidebarTab('pages');
+                        if (!shown) await toggleSidebar(true);
+                      })(),
+                  },
+                  {
+                    id: 'outline-panel',
+                    label: 'Outline panel',
+                    icon: 'ListTree',
+                    pressed: () =>
+                      !editorRoot.classList.contains('hide-pages') && sidebarTab === 'outline',
+                    disabled: () => !outline.hasItems,
+                    run: () =>
+                      safe(async () => {
+                        const shown = !editorRoot.classList.contains('hide-pages');
+                        if (shown && sidebarTab === 'outline') return toggleSidebar(false);
+                        showSidebarTab('outline');
+                        if (!shown) await toggleSidebar(true);
+                      })(),
+                  },
+                  {
+                    id: 'comments-panel',
+                    label: 'Comments panel',
+                    icon: 'MessageSquareText',
+                    pressed: () =>
+                      !editorRoot.classList.contains('hide-pages') && sidebarTab === 'comments',
+                    run: () =>
+                      safe(async () => {
+                        const shown = !editorRoot.classList.contains('hide-pages');
+                        if (shown && sidebarTab === 'comments') return toggleSidebar(false);
+                        showSidebarTab('comments');
+                        if (!shown) await toggleSidebar(true);
+                      })(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'read-aloud',
+                    label: 'Read out loud',
+                    icon: 'Volume2',
+                    menu: () => readingItems(),
+                  },
+                  {
+                    id: 'appearance',
+                    label: 'Appearance and account…',
+                    icon: 'Settings2',
+                    run: () => settings(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'shortcuts',
+                    label: 'Keyboard shortcuts…',
+                    icon: 'Keyboard',
+                    hidden: () => !shortcuts,
+                    run: () => shortcuts?.(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'forms',
+        label: 'Forms',
+        panels: [
+          {
+            title: 'Fill & Sign',
+            items: [
+              {
+                id: 'fill-forms',
+                label: 'Fill in form fields…',
+                icon: 'form',
+                disabled: () => busy || !access().fill,
+                run: () => safe(formDialog)(),
+              },
+              {
+                id: 'fill-signature',
+                label: 'Add signature…',
+                icon: 'fill-sign',
+                disabled: () => busy || !access().edit,
+                run: () => safe(insertSignature)(),
+              },
+              {
+                id: 'fill-text',
+                label: 'Add text',
+                icon: 'add-text',
+                tool: 'text',
+                pressed: () => tool === 'text',
+                disabled: () => busy || !access().edit,
+                run: () => safe(() => setTool('text'))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'fill-check',
+                    label: 'Check mark or cross',
+                    icon: 'Check',
+                    pressed: () =>
+                      tool === 'shape' && ['check', 'cross'].includes(shapeSelect.value),
+                    disabled: () => busy || !access().edit,
+                    run: () =>
+                      safe(async () => {
+                        if (!['check', 'cross'].includes(shapeSelect.value))
+                          shapeSelect.value = 'check';
+                        await setTool('shape');
+                      })(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Prepare a form',
+            items: [
+              ...(() => {
+                const type = (kind) => ({
+                  tool: 'field',
+                  pressed: () => tool === 'field' && fieldType === kind,
+                  disabled: () => busy || !pdf || !access().edit,
+                  run: () =>
+                    safe(async () => {
+                      fieldType = kind;
+                      await setTool('field');
+                    })(),
+                });
+                return [
+                  {
+                    id: 'field-text',
+                    label: 'Text field',
+                    icon: 'Type',
+                    ...type('text'),
+                  },
+                  {
+                    id: 'field-checkbox',
+                    label: 'Check box',
+                    icon: 'Check',
+                    ...type('checkbox'),
+                  },
+                  {
+                    id: 'field-radio',
+                    label: 'Radio button',
+                    icon: 'Circle',
+                    ...type('radio'),
+                  },
+                  {
+                    id: 'field-dropdown',
+                    label: 'Dropdown',
+                    icon: 'ChevronDown',
+                    ...type('dropdown'),
+                  },
+                  {
+                    id: 'field-listbox',
+                    label: 'List box',
+                    icon: 'ListTree',
+                    ...type('listbox'),
+                  },
+                  {
+                    id: 'field-date',
+                    label: 'Date field',
+                    icon: 'Hash',
+                    ...type('date'),
+                  },
+                  {
+                    id: 'field-button',
+                    label: 'Button',
+                    icon: 'Square',
+                    ...type('button'),
+                  },
+                  {
+                    id: 'field-signature',
+                    label: 'Signature field',
+                    icon: 'Signature',
+                    ...type('signature'),
+                  },
+                ];
+              })(),
+              {
+                col: [
+                  {
+                    id: 'detect-fields',
+                    label: 'Detect form fields…',
+                    icon: 'Search',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => pageDialog(detectFieldsDialog)(),
+                  },
+                  {
+                    id: 'tab-rows',
+                    label: 'Tab order: by rows',
+                    icon: 'ListChecks',
+                    disabled: () => busy || !pdf || !formFields.length || !access().edit,
+                    run: () => safe(() => orderFieldTabs('row'))(),
+                  },
+                  {
+                    id: 'tab-cols',
+                    label: 'Tab order: by columns',
+                    icon: 'ListChecks',
+                    disabled: () => busy || !pdf || !formFields.length || !access().edit,
+                    run: () => safe(() => orderFieldTabs('column'))(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'protect',
+        label: 'Protect',
+        panels: [
+          {
+            title: 'Password',
+            items: [
+              {
+                id: 'protect-password',
+                label: () => (protection ? 'Change password…' : 'Protect with password…'),
+                icon: 'protect',
+                disabled: () => busy,
+                run: () => safe(securityDialog)(),
+              },
+              {
+                id: 'remove-password',
+                label: 'Remove password',
+                icon: 'LockOpen',
+                hidden: () => !protection,
+                disabled: () => busy,
+                run: () =>
+                  safe(async () => {
+                    if (access().owner || (await unlockOwner())) await setProtection(null);
+                  })(),
+              },
+              {
+                col: [
+                  {
+                    id: 'flatten',
+                    label: 'Flatten…',
+                    icon: 'flatten',
+                    disabled: () => busy || !pdf || !(access().edit && access().annotate),
+                    run: () => pageDialog(flattenDialog)(),
+                  },
+                  {
+                    id: 'protect-details',
+                    label: 'Document details…',
+                    icon: 'Info',
+                    disabled: () => busy || !pdf,
+                    run: () => pageDialog(detailsDialog)(),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'PDF standards',
+            items: [
+              {
+                id: 'check-pdfa',
+                label: 'Check compliance…',
+                icon: 'standards',
+                disabled: () => busy || !pdf,
+                run: () => pageDialog(() => pdfaDialog('check'))(),
+              },
+              {
+                id: 'convert-pdfa',
+                label: 'Save as PDF/A…',
+                icon: 'standards',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => pageDialog(() => pdfaDialog('convert'))(),
+              },
+            ],
+          },
+          {
+            title: 'Accessibility',
+            items: [
+              {
+                id: 'a11y-check',
+                label: 'Accessibility check',
+                icon: 'accessibility',
+                disabled: () => busy || !pdf,
+                run: () => safe(() => runAccessibilityCheck())(),
+              },
+              {
+                id: 'a11y-tags',
+                label: 'Autotag document',
+                icon: 'Check',
+                disabled: () => busy || !pdf || !access().edit,
+                run: () => safe(() => fixAccessibility('tags'))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'a11y-title',
+                    label: 'Set the document title…',
+                    icon: 'Type',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('title'))(),
+                  },
+                  {
+                    id: 'a11y-language',
+                    label: 'Set the document language…',
+                    icon: 'BookOpen',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('language'))(),
+                  },
+                  {
+                    id: 'a11y-alt-text',
+                    label: 'Add alternate text…',
+                    icon: 'Image',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('alt-text'))(),
+                  },
+                ],
+              },
+              {
+                col: [
+                  {
+                    id: 'a11y-field-desc',
+                    label: 'Describe form fields…',
+                    icon: 'ListChecks',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('field-descriptions'))(),
+                  },
+                  {
+                    id: 'a11y-tab-order',
+                    label: 'Set tab order',
+                    icon: 'ListTree',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('tab-order'))(),
+                  },
+                  {
+                    id: 'a11y-bookmarks',
+                    label: 'Add bookmarks from headings',
+                    icon: 'Bookmark',
+                    disabled: () => busy || !pdf || !access().edit,
+                    run: () => safe(() => fixAccessibility('bookmarks'))(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const undoButton = ribbon.button('undo');
+  const redoButton = ribbon.button('redo');
+  // Discard a pending object edit before a pointer click can blur its numeric
+  // field and turn that draft into an unintended PDF transaction.
+  undoButton.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && pageImages.dirty) e.preventDefault();
+    if (e.button === 0) holdNudges();
+  });
+  redoButton.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) holdNudges();
+  });
   const editorRoot = el(
     'div',
     { class: darkPages ? 'editor dark-pages' : 'editor', 'data-tool': tool },
-    // One banner over the page: the title bar with the menus and the document, the tool sets
-    // and file commands, and the find bar. Kept together so no control sits outside a
-    // landmark for anyone browsing by region.
-    el(
-      'header',
-      { class: 'editor-header' },
-      el(
-        'div',
-        { class: 'topbar editor-topbar' },
-        el(
-          'div',
-          { class: 'topbar-row' },
-          menubar.el,
-          el(
-            'div',
-            { class: 'document-tab' },
-            el('span', { class: 'editor-brand' }, appIcon(18, 'PDF Editor')),
-            el(
-              'div',
-              { class: 'document-info' },
-              el('h1', { class: 'document-title' }, nameButton),
-              el('div', { class: 'status-row' }, saveStatus, protectionBadge),
-            ),
-          ),
-          el(
-            'div',
-            { class: 'header-right' },
-            menuButton,
-            iconButton('Settings', 'Settings2', settings),
-          ),
-        ),
-      ),
-      el(
-        'div',
-        { class: 'appbar' },
-        topTabs,
-        el(
-          'div',
-          { class: 'appbar-end' },
-          findToolsButton,
-          el('span', { class: 'appbar-sep', 'aria-hidden': 'true' }),
-          undoButton,
-          redoButton,
-          el('span', { class: 'appbar-sep', 'aria-hidden': 'true' }),
-          iconButton(
-            'Save a copy',
-            'Download',
-            safe(() => downloadPdf()),
-            { class: 'icon-btn download-btn', title: 'Save a copy' },
-          ),
-          iconButton(
-            'Print file',
-            'Printer',
-            () => {
-              if (!busy) pageDialog(printDialog)();
-            },
-            {
-              class: 'icon-btn print-btn',
-              'data-permission': 'print',
-              title: withShortcut('Print file', 'Mod+P'),
-            },
-          ),
-          saveButton,
-        ),
-      ),
-      pageForms.error,
-    ),
+    // One banner over the page: the ribbon across the top and the find bar beneath it. Kept
+    // together so no control sits outside a landmark for anyone browsing by region.
+    el('header', { class: 'editor-header' }, ribbon.root, pageForms.error),
     el(
       'main',
       { id: 'main', class: 'editor-main', tabindex: '-1' },
-      toolsPane,
+      // The rail comes first in the keyboard order, so a tab leads straight into its panel.
+      el('nav', { class: 'panel-rail', 'aria-label': 'Panels' }, sidebarTabs, pagesButton),
+      sidebar,
       properties.root,
       el(
         'div',
         { class: 'document-area' },
         el('div', { class: 'contextbar' }, hint, toolOptions),
         searchBar,
+        missingFontsBar,
         standardsBar,
         el(
           'div',
           { class: 'document-view' },
-          quickTools,
           workspace,
           organizer.root,
           el(
@@ -2575,12 +3659,10 @@ export function createEditor({
           ),
         ),
       ),
-      // The rail comes first in the keyboard order, so a tab leads straight into its panel.
-      el('nav', { class: 'right-rail', 'aria-label': 'Panels' }, sidebarTabs, pagesButton),
-      sidebar,
       accessibleText,
     ),
   );
+  ribbon.refresh();
   root.replaceChildren(editorRoot);
   const printNotice = el('p', { class: 'print-permissions-message' });
   document.body.append(printNotice);
@@ -2641,9 +3723,7 @@ export function createEditor({
     const refreshing = !initializing && (busy || !pageReady);
     if (refreshing !== editorRoot.classList.contains('refreshing')) {
       editorRoot
-        .querySelectorAll(
-          '.editor-header button, .statusbar button, .quick-tools button, .right-rail button',
-        )
+        .querySelectorAll('.editor-header button, .statusbar button, .panel-rail button')
         .forEach((button) => {
           button.classList.toggle(
             'busy-enabled',
@@ -2652,12 +3732,7 @@ export function createEditor({
         });
       editorRoot.classList.toggle('refreshing', refreshing);
     }
-    editorRoot.querySelectorAll('.toolbar button').forEach((b) => {
-      b.disabled = busy || (b.dataset.permission && !access()[b.dataset.permission]);
-    });
-    syncToolbarStop();
-    editorRoot.querySelector('.download-btn').disabled = busy || downloading;
-    editorRoot.querySelector('.print-btn').disabled = busy || !access().print;
+    ribbon.refresh();
     textTargets.querySelectorAll('button').forEach((button) => {
       button.disabled = busy || !pageReady;
     });
@@ -2712,11 +3787,6 @@ export function createEditor({
                 : t('Not saved yet'),
     );
     saveStatus.title = saveStatus.textContent;
-    saveButton.disabled = saving || busy;
-    const saveLabel = t('Save');
-    setText(saveButton.querySelector('span'), saveLabel);
-    saveButton.setAttribute('aria-label', saveLabel);
-    saveButton.title = withShortcut(saveLabel, 'Mod+S');
     nameButton.disabled = busy || saving;
     centerButton.disabled = busy || !pageReady;
     highlightButton.disabled = busy || !pageReady || !(highlightSelection || highlightCaptureTimer);
@@ -2753,11 +3823,6 @@ export function createEditor({
     // A page chosen elsewhere while organizing (a thumbnail, a find result) moves the grid's mark.
     if (organizer.visible && (organizer.busy !== busy || organizer.current !== pageIndex))
       organizer.updateState();
-    // The tools pane's commands follow the busy state; redraw only when it changes.
-    if (toolsBusy !== busy) {
-      toolsBusy = busy;
-      toolsPanel.refresh();
-    }
   }
   async function reload(retainedScale = null) {
     if (destroyed) return;
@@ -2850,7 +3915,6 @@ export function createEditor({
         refitPage();
       });
       renderThumbnails();
-      toolsPanel.refresh();
       organizer.refresh();
       refreshRedactionMarks().catch(() => {});
       const isCurrent = () => !destroyed && pdf === next;
@@ -3642,14 +4706,9 @@ export function createEditor({
         return;
       }
     const hadFocus = sidebar.contains(document.activeElement);
-    if (
-      show &&
-      window.matchMedia('(max-width: 760px)').matches &&
-      !editorRoot.classList.contains('hide-tools')
-    )
-      toggleToolsPanel(false);
     editorRoot.classList.toggle('hide-pages', !show);
     pagesButton.setAttribute('aria-expanded', String(show));
+    ribbon.refresh();
     // The tab of the panel shown takes the keyboard's stop again, wherever the arrow keys moved
     // it while the panel was closed.
     if (show)
@@ -3673,6 +4732,7 @@ export function createEditor({
     if (sidebar.contains(document.activeElement)) workspace.focus({ preventScroll: true });
     editorRoot.classList.add('hide-pages');
     pagesButton.setAttribute('aria-expanded', 'false');
+    ribbon.refresh();
   }
   if (window.matchMedia('(max-width: 760px)').matches) hideSidebar();
   // The accessibility report has a tab once a check has run.
@@ -3708,10 +4768,12 @@ export function createEditor({
       stack.scrollTo(pageIndex);
       stack.refresh();
     }
+    ribbon.refresh();
   }
   const COVER_PAGE_KEY = 'pdf-editor:cover-page';
   function setCoverPage(on, { remember = true } = {}) {
     stack.setCover(on);
+    ribbon.refresh();
     if (remember)
       try {
         if (on) localStorage.setItem(COVER_PAGE_KEY, 'on');
@@ -3736,11 +4798,12 @@ export function createEditor({
   /** Read mode keeps only the pages and their controls on screen. */
   function setReadMode(on) {
     editorRoot.classList.toggle('read-mode', on);
+    ribbon.refresh();
     if (on)
       toast(
         // A touch screen usually has no Escape key.
         touchScreen?.matches
-          ? 'Read mode. Turn it off in the View menu to show the tools again.'
+          ? 'Read mode. Turn it off in the View tab to show the tools again.'
           : 'Read mode. Press Escape to show the tools again.',
       );
     setTimeout(refitPage, 0);
@@ -3753,7 +4816,7 @@ export function createEditor({
   const onFullscreen = () => {
     editorRoot.classList.toggle('full-screen', !!document.fullscreenElement);
     // Full screen shows the pages alone. A control left with the focus outside them (the View
-    // menu's name, after choosing it there) would take the keys meant for reading on.
+    // tab's name, after choosing it there) would take the keys meant for reading on.
     const shown = document.fullscreenElement;
     if (shown && editorRoot.contains(shown) && !shown.contains(document.activeElement))
       workspace.focus({ preventScroll: true });
@@ -3819,21 +4882,14 @@ export function createEditor({
   };
   workspace.addEventListener('pointerup', endPan);
   workspace.addEventListener('pointercancel', endPan);
-  // Below desktop widths the tools pane overlays the page, so it starts closed there.
-  if (window.matchMedia('(max-width: 1000px)').matches) editorRoot.classList.add('hide-tools');
-  syncTopTabs();
-  // A window narrowed past those widths while open (a tablet turned upright, a window snapped
-  // to half the screen) closes the panels that would now lie over the page, as they start
-  // closed there; otherwise the two together left only a sliver of the page in view.
-  const overlaidTools = window.matchMedia('(max-width: 1000px)'),
-    overlaidPages = window.matchMedia('(max-width: 760px)');
-  const onOverlaidTools = (e) => {
-    if (e.matches && !editorRoot.classList.contains('hide-tools')) toggleToolsPanel(false);
-  };
+  ribbon.refresh();
+  // A window narrowed past the phone layout while open (a tablet turned upright, a window
+  // snapped to half the screen) closes the panel that would now lie over the page, as it
+  // starts closed there.
+  const overlaidPages = window.matchMedia('(max-width: 760px)');
   const onOverlaidPages = (e) => {
     if (e.matches && !editorRoot.classList.contains('hide-pages')) hideSidebar();
   };
-  overlaidTools.addEventListener('change', onOverlaidTools);
   overlaidPages.addEventListener('change', onOverlaidPages);
   async function mutate(
     operation,
@@ -4046,11 +5102,13 @@ export function createEditor({
     cancelTextSelection();
     await finishDrafts();
     tool = next;
+    // The field boxes of Prepare a form belong to the field tool.
+    if (preparing !== (tool === 'field')) setPreparing(tool === 'field');
     selectedHighlight = null;
     gesture = null;
     discardCropDraft();
     clearOverlay();
-    toolButtons.forEach((b, id) => b.setAttribute('aria-pressed', String(id === tool)));
+    ribbon.refresh();
     const passive = tool === 'select' || tool === 'hand';
     overlay.classList.toggle('active', !passive);
     overlay.classList.toggle('tap-to-place', tool === 'text' || tool === 'note');
@@ -4109,7 +5167,6 @@ export function createEditor({
       );
       colorInput.hidden = true;
     }
-    toolsPanel.refresh();
     editorRoot.dataset.tool = tool;
     if (tool === 'highlight') updateHighlightMode();
     else clearHighlightSelection();
@@ -6331,7 +7388,7 @@ export function createEditor({
       const physicalSize = Number((textEdit.size * textEdit.physicalScale).toFixed(2));
       showTextSize(physicalSize);
       textSize = physicalSize;
-      colorInput.value = /^#[0-9a-f]{6}$/i.test(textEdit.hex) ? textEdit.hex : '#111111';
+      colorInput.value = /^#[0-9a-f]{6}$/i.test(textEdit.hex) ? textEdit.hex : DEFAULT_COLOR;
       color = colorInput.value;
     }
     setTextEditing(edit, editing, undefined, { focus: focus && canFocusSelection(focusFrom) });
@@ -7757,8 +8814,10 @@ export function createEditor({
   }
   const toolPressed = (id) => tool === id;
   /**
-   * Every tool in the tools pane. Entries are read when the pane draws, so their enabled and
-   * pressed states are current; commands run through the same guards as the menus.
+   * The tools the find box offers by name and by the commands they name. Entries are read when
+   * they are matched, so their enabled and pressed states are current; commands run through the
+   * same guards as the menus. A tool whose commands live on a ribbon tab names that tab, which
+   * choosing the tool selects.
    */
   function toolCatalog() {
     const noDocument = () => busy || !pdf;
@@ -7766,9 +8825,8 @@ export function createEditor({
       {
         id: 'export',
         label: 'Export a PDF',
-        group: 'Create & Edit',
-        featured: true,
         description: 'Save the PDF, or its pages, in another format.',
+        tab: 'home',
         keywords:
           'convert word docx excel xlsx spreadsheet powerpoint pptx slides rtf html txt png jpeg jpg',
         sections: () => [
@@ -7816,9 +8874,8 @@ export function createEditor({
       {
         id: 'edit',
         label: 'Edit a PDF',
-        group: 'Create & Edit',
-        featured: true,
         description: 'Change text and images, or add new content to the pages.',
+        tab: 'home',
         keywords: 'link hyperlink url',
         permission: 'edit',
         sections: () => [
@@ -7924,9 +8981,8 @@ export function createEditor({
       {
         id: 'create',
         label: 'Create a PDF',
-        group: 'Create & Edit',
-        featured: true,
         description: 'Start a new PDF, or turn pictures into PDF pages.',
+        tab: 'home',
         sections: () => [
           {
             title: 'Create',
@@ -7956,8 +9012,6 @@ export function createEditor({
       {
         id: 'combine',
         label: 'Combine files',
-        group: 'Create & Edit',
-        featured: true,
         keywords: 'merge join pdfs pictures images',
         description: 'Combine PDFs and pictures into one new PDF.',
         run: () =>
@@ -7968,15 +9022,10 @@ export function createEditor({
       {
         id: 'organize',
         label: 'Organize pages',
-        group: 'Create & Edit',
-        featured: true,
         keywords:
           'rotate delete remove move reorder rearrange insert extract duplicate split pages',
         description:
           'Select pages in the grid, then rotate, move, insert, extract, or delete them. Drag pages to reorder.',
-        enter: () => openOrganizer(),
-        leave: () => closeOrganizer(),
-        takesView: true,
         // The commands act on the pages selected in the grid, or the current page.
         sections: () => {
           const chosen =
@@ -8099,15 +9148,10 @@ export function createEditor({
       {
         id: 'comment',
         label: 'Add comments',
-        group: 'Review',
-        featured: true,
         description: 'Leave notes, highlight text, and mark up pages.',
+        tab: 'comment',
         keywords: 'annotate markup draw drawing ink freehand strikethrough',
         permission: 'annotate',
-        enter: () => {
-          showSidebarTab('comments');
-          if (editorRoot.classList.contains('hide-pages')) toggleSidebar(true);
-        },
         sections: () => [
           {
             title: 'Comment',
@@ -8207,9 +9251,8 @@ export function createEditor({
       {
         id: 'fill-sign',
         label: 'Fill & Sign',
-        group: 'Forms & Signatures',
-        featured: true,
         description: 'Fill in forms and add your signature.',
+        tab: 'forms',
         sections: () => [
           {
             title: 'Fill in',
@@ -8259,18 +9302,12 @@ export function createEditor({
       {
         id: 'form',
         label: 'Prepare a form',
-        group: 'Forms & Signatures',
-        featured: true,
         permission: 'edit',
         keywords: 'form fields fillable acroform text field checkbox radio dropdown',
         description: forPointer(
           'Add fillable fields: choose a field type, then drag a box on the page or click to place one. Double-click a field for its properties.',
         ),
-        enter: () => setPreparing(true),
-        leave: () => {
-          setPreparing(false);
-          if (tool === 'field') safe(() => setTool('select'))();
-        },
+        tab: 'forms',
         sections: () => {
           const types = [
             ['text', 'Text field', 'field-text'],
@@ -8349,9 +9386,8 @@ export function createEditor({
       {
         id: 'protect',
         label: 'Protect a PDF',
-        group: 'Protect & Standardize',
-        featured: true,
         description: 'Require a password to open the PDF, or limit what others can do with it.',
+        tab: 'protect',
         keywords: 'encrypt encryption lock unlock remove password permissions restrict secure',
         sections: () => [
           {
@@ -8379,20 +9415,11 @@ export function createEditor({
       {
         id: 'redact',
         label: 'Redact a PDF',
-        group: 'Protect & Standardize',
-        featured: true,
         permission: 'edit',
         keywords: 'redaction black out remove sensitive sanitize hidden information',
         description:
           'Mark text, pictures, or areas, then apply to remove them from the file for good.',
-        enter: () => refreshRedactionMarks().catch(() => {}),
-        leave: () => {
-          if (markupKind.value !== 'redact') return;
-          markupKind.value = 'highlight';
-          toolColors.highlight = MARKUP_COLORS.highlight;
-          labelMarkupButton();
-          if (tool === 'highlight') safe(() => setTool('select'))();
-        },
+        tab: 'comment',
         sections: () => [
           {
             title: 'Mark for redaction',
@@ -8428,26 +9455,6 @@ export function createEditor({
             ],
           },
           {
-            title: redactionMarks.length
-              ? `${redactionMarks.length} ${redactionMarks.length === 1 ? 'mark' : 'marks'} to apply`
-              : 'No marks yet',
-            items: redactionMarks.slice(0, 50).map((mark) => ({
-              // Several marks on one page are numbered, so each has a name of its own.
-              label: `移除第 ${mark.page + 1} 页的标记${markNumber(mark)}${mark.overlayText ? `（${mark.overlayText}）` : ''}`,
-              glyph: 'X',
-              permission: 'edit',
-              disabled: busy,
-              onSelect: () =>
-                safe(() =>
-                  mutate(
-                    async (doc) =>
-                      (await loadRedaction()).removeRedactionMark(doc, mark.page, mark.id),
-                    'Redaction mark removed.',
-                  ),
-                )(),
-            })),
-          },
-          {
             title: 'Apply',
             items: [
               {
@@ -8471,8 +9478,6 @@ export function createEditor({
       {
         id: 'compress',
         label: 'Compress a PDF',
-        group: 'Protect & Standardize',
-        featured: true,
         permission: 'edit',
         description: 'Make the file smaller by shrinking its pictures.',
         keywords: 'reduce file size optimize',
@@ -8481,56 +9486,48 @@ export function createEditor({
       {
         id: 'stamp',
         label: 'Stamp',
-        group: 'Review',
         permission: 'edit',
         run: () => safe(insertStamp)(),
       },
       {
         id: 'split',
         label: 'Split a PDF',
-        group: 'Create & Edit',
         permission: 'copy',
         run: () => pageDialog(splitDialog)(),
       },
       {
         id: 'extract',
         label: 'Extract pages',
-        group: 'Create & Edit',
         permission: 'copy',
         run: () => pageDialog(extractDialog)(),
       },
       {
         id: 'insert-pages',
         label: 'Insert pages',
-        group: 'Create & Edit',
         permission: 'assemble',
         run: () => pageDialog((version) => mergeDialog(pageIndex, version))(),
       },
       {
         id: 'crop',
         label: 'Crop pages',
-        group: 'Create & Edit',
         permission: 'edit',
         run: () => pageAction(() => setTool('crop'))(),
       },
       {
         id: 'header-footer',
         label: 'Add header and footer',
-        group: 'Create & Edit',
         permission: 'edit',
         run: () => pageDialog(headerFooterDialog)(),
       },
       {
         id: 'watermark',
         label: 'Add watermark',
-        group: 'Create & Edit',
         permission: 'edit',
         run: () => pageDialog(watermarkDialog)(),
       },
       {
         id: 'bates',
         label: 'Bates numbering',
-        group: 'Create & Edit',
         keywords: 'legal production stamp number',
         permission: 'edit',
         run: () => pageDialog((version) => headerFooterDialog(version, { bates: true }))(),
@@ -8538,24 +9535,22 @@ export function createEditor({
       {
         id: 'page-numbers',
         label: 'Add page numbers',
-        group: 'Create & Edit',
         permission: 'edit',
         run: () => pageDialog(pageNumbersDialog)(),
       },
       {
         id: 'flatten',
         label: 'Flatten',
-        group: 'Print production',
         permission: ['edit', 'annotate'],
         run: () => pageDialog(flattenDialog)(),
       },
       {
         id: 'accessibility',
         label: 'Prepare for accessibility',
-        group: 'Protect & Standardize',
         keywords: 'accessibility check tags alt text screen reader pdf/ua reading order',
         description:
           'Check the PDF for accessibility problems and fix them: tags, title, language, alternate text, and more.',
+        tab: 'protect',
         sections: () => [
           {
             title: 'Check',
@@ -8592,9 +9587,9 @@ export function createEditor({
       {
         id: 'standards',
         label: 'PDF standards',
-        group: 'Protect & Standardize',
         keywords: 'pdf/a archive preflight compliance iso 19005 standard',
         description: 'Check a PDF against PDF/A for long-term archiving, or convert it.',
+        tab: 'protect',
         sections: () => [
           {
             title: 'PDF/A',
@@ -8619,10 +9614,10 @@ export function createEditor({
       {
         id: 'measure',
         label: 'Measure',
-        group: 'Review',
         keywords: 'distance perimeter area ruler scale length',
         permission: 'annotate',
         description: 'Measure distances, perimeters, and areas at a drawing scale.',
+        tab: 'comment',
         sections: () => [
           {
             title: 'Measure',
@@ -8649,7 +9644,6 @@ export function createEditor({
       {
         id: 'compare',
         label: 'Compare files',
-        group: 'Review',
         keywords: 'difference diff versions changes',
         description: 'Find the differences between two versions of a PDF.',
         run: () => pageDialog(compareDialog)(),
@@ -8657,7 +9651,6 @@ export function createEditor({
       {
         id: 'batch',
         label: 'Batch process',
-        group: 'Customize',
         keywords: 'action wizard guided actions automate many files bulk',
         description: 'Apply the same steps to several PDFs at once.',
         run: () => pageDialog(batchDialog)(),
@@ -8665,16 +9658,55 @@ export function createEditor({
       {
         id: 'print',
         label: 'Print',
-        group: 'Print production',
         permission: 'print',
         run: () => pageDialog(printDialog)(),
       },
       {
         id: 'document-properties',
         label: 'Document properties',
-        group: 'Protect & Standardize',
         keywords: 'metadata title author subject info details',
         run: () => pageDialog(detailsDialog)(),
+      },
+    ];
+  }
+  /** The export formats offered by the Export menu on the Home tab. */
+  function exportItems() {
+    const noDocument = () => busy || !pdf;
+    return [
+      ...[
+        ['docx', 'Microsoft Word (.docx)…', 'export-docx'],
+        ['xlsx', 'Spreadsheet (.xlsx)…', 'export-xlsx'],
+        ['pptx', 'Presentation (.pptx)…', 'export-pptx'],
+        ['rtf', 'Rich text (.rtf)…', 'export-rtf'],
+        ['html', 'Web page (.html)…', 'export-html'],
+        ['txt', 'Plain text (.txt)…', 'export-txt'],
+      ].map(([format, label, glyph]) => ({
+        label,
+        icon: glyph,
+        permission: 'copy',
+        disabled: noDocument(),
+        onSelect: () => pageDialog(() => officeExportDialog(format))(),
+      })),
+      {
+        label: 'Image (PNG or JPEG)…',
+        icon: 'export-image',
+        permission: 'copy',
+        disabled: noDocument(),
+        onSelect: () => pageDialog(pageImagesDialog)(),
+      },
+      {
+        label: 'This page as a picture',
+        icon: 'ImageDown',
+        permission: 'copy',
+        disabled: noDocument(),
+        onSelect: () => pageAction(() => downloadPageImage(pageIndex))(),
+      },
+      { separator: true },
+      {
+        label: 'PDF copy',
+        icon: 'Download',
+        disabled: busy || downloading,
+        onSelect: () => safe(downloadPdf)(),
       },
     ];
   }
@@ -8904,12 +9936,6 @@ export function createEditor({
         shortcut: 'Mod+L',
         disabled: !document.fullscreenEnabled,
         onSelect: () => toggleFullScreen(),
-      },
-      {
-        label: 'Tools pane',
-        checked: !editorRoot.classList.contains('hide-tools'),
-        shortcut: 'Shift+F4',
-        onSelect: () => toggleToolsPanel(),
       },
       { separator: true },
       {
@@ -9255,27 +10281,6 @@ export function createEditor({
         onSelect: safe(() => setTool('shape')),
       },
     ];
-  }
-  function openFileMenu(anchor, folded = false) {
-    openMenu({
-      anchor,
-      items: fileItems(folded),
-      align: folded ? 'end' : 'start',
-      label: 'File',
-      minWidth: 250,
-    });
-  }
-  function openEditMenu(anchor) {
-    openMenu({ anchor, items: editItems(), label: 'Edit', minWidth: 230 });
-  }
-  function openViewMenu(anchor) {
-    openMenu({ anchor, items: viewItems(), label: 'View', minWidth: 230 });
-  }
-  function openPageMenu(anchor) {
-    openMenu({ anchor, items: pageItems(), label: 'Page', minWidth: 240 });
-  }
-  function openInsertMenu(anchor) {
-    openMenu({ anchor, items: insertItems(), label: 'Insert', minWidth: 230 });
   }
   /** Move a page; the page being viewed stays in view, wherever it lands in the new order. */
   function movePageTo(from, to) {
@@ -9647,9 +10652,15 @@ export function createEditor({
   /** Apply every mark: what lies under it is removed from the file, then it is filled. */
   async function applyRedactionsDialog() {
     requireAccess('edit');
+    if (!pdf) return;
     const { applyRedactions } = await loadRedaction();
     const { sanitizeDocument, SANITIZE_DEFAULTS } = await loadSanitize();
+    // The marks may have changed since the Redact commands last read them.
+    await readRedactionMarks().catch(() => {});
+    if (destroyed || !pdf) return;
     const sanitize = el('input', { type: 'checkbox', id: 'redact-sanitize', checked: true });
+    const summary = el('p');
+    const marks = el('div', { class: 'redact-marks' });
     const apply = safe(async () => {
       let report = null,
         sanitized = null;
@@ -9700,18 +10711,52 @@ export function createEditor({
         [button('OK', null, () => notice.close(), 'btn primary')],
       );
     });
+    const applyButton = button('Apply', null, apply, 'btn primary');
+    // Several marks on one page are numbered, so each has a name of its own.
+    const markName = (mark) =>
+      `第 ${mark.page + 1} 页的标记${markNumber(mark)}${mark.overlayText ? `（${mark.overlayText}）` : ''}`;
+    const removeMark = async (mark) => {
+      if (busy || destroyed) return;
+      await mutate(
+        async (doc) => (await loadRedaction()).removeRedactionMark(doc, mark.page, mark.id),
+        'Redaction mark removed.',
+      );
+      if (destroyed || !d.open) return;
+      await readRedactionMarks().catch(() => {});
+      if (destroyed || !d.open) return;
+      ribbon.refresh();
+      renderMarks();
+    };
+    /** The marks listed for removal; the count the paragraph and Apply follow. */
+    function renderMarks() {
+      const count = redactionMarks.length;
+      summary.textContent = count
+        ? `将应用 ${count} 处标记。每个标记下的文本、图片、绘图、链接和批注都会从 PDF 中移除，而不仅仅是遮盖。标记下的表单字段会在其出现的所有位置被移除。`
+        : '每个标记下的文本、图片、绘图、链接和批注都会从 PDF 中移除，而不仅仅是遮盖。标记下的表单字段会在其出现的所有位置被移除。';
+      marks.replaceChildren(
+        el(
+          'div',
+          { class: 'redact-marks-title' },
+          count ? `${count} ${count === 1 ? 'mark' : 'marks'} to apply` : 'No marks yet',
+        ),
+        ...redactionMarks.slice(0, 50).map((mark) =>
+          el(
+            'div',
+            { class: 'redact-mark-row' },
+            el('span', { class: 'redact-mark-name' }, markName(mark)),
+            iconButton(`移除${markName(mark)}`, 'X', safe(() => removeMark(mark))),
+          ),
+        ),
+      );
+      applyButton.disabled = !count;
+    }
     const d = modal(
       'Apply redactions',
       el(
         'div',
         { class: 'stack' },
-        el(
-          'p',
-          {},
-          redactionMarks.length
-            ? `将应用 ${redactionMarks.length} 处标记。每个标记下的文本、图片、绘图、链接和批注都会从 PDF 中移除，而不仅仅是遮盖。标记下的表单字段会在其出现的所有位置被移除。`
-            : '每个标记下的文本、图片、绘图、链接和批注都会从 PDF 中移除，而不仅仅是遮盖。标记下的表单字段会在其出现的所有位置被移除。',
-        ),
+        summary,
+        marks,
         el(
           'label',
           { class: 'checkbox-row', for: 'redact-sanitize' },
@@ -9729,8 +10774,9 @@ export function createEditor({
           'You can undo this while the PDF is open. Once saved, the removed content cannot be recovered.',
         ),
       ),
-      [button('Cancel', null, () => d.close()), button('Apply', null, apply, 'btn primary')],
+      [button('Cancel', null, () => d.close()), applyButton],
     );
+    renderMarks();
   }
   /** Remove hidden information, choosing which kinds. */
   async function sanitizeDialog() {
@@ -11770,7 +12816,6 @@ export function createEditor({
       viewport,
     );
     designer.setEnabled(true);
-    toolsPanel.refresh();
   }
   function setPreparing(on) {
     preparing = on;
@@ -12375,6 +13420,22 @@ export function createEditor({
     standardsBar.hidden = !pdfaClaim;
     if (pdfaClaim)
       standardsText.textContent = t(`This file claims compliance with PDF/A-${pdfaClaim.part}${pdfaClaim.conformance}. Edits keep that claim only if the result still complies.`);
+  }
+  function showMissingFontsNotice(doc) {
+    let missing = [];
+    try {
+      missing = [...new Set(listFonts(doc).filter((font) => !font.embedded).map((font) => font.name))];
+    } catch {
+      missing = [];
+    }
+    missingFontsBar.hidden = missing.length === 0;
+    if (!missing.length) return;
+    const shown = missing.slice(0, 6);
+    const more = missing.length - shown.length;
+    const names = shown.join(', ') + (more > 0 ? ` (+${more})` : '');
+    missingFontsText.textContent = t(
+      `This PDF uses fonts that are not embedded: ${names}. They are shown with fonts installed on this computer or with substitute fonts; the appearance may differ.`,
+    );
   }
   /** Check against a PDF/A level, or convert to it, and show what is left to fix. */
   async function pdfaDialog(mode = 'check') {
@@ -13927,10 +14988,9 @@ export function createEditor({
     } else if (modifier && !e.shiftKey && !e.altKey && key === 'l') {
       e.preventDefault();
       toggleFullScreen();
-    } else if (e.key === 'F4' && !modifier && !e.altKey) {
+    } else if (e.key === 'F4' && !modifier && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      if (e.shiftKey) toggleToolsPanel();
-      else safe(() => toggleSidebar())();
+      safe(() => toggleSidebar())();
     } else if (
       !modifier &&
       !e.altKey &&
@@ -13940,7 +15000,7 @@ export function createEditor({
       !stack.continuous &&
       !organizer.visible &&
       (e.key === 'PageDown' || e.key === 'PageUp') &&
-      !e.target.closest?.('.page-sidebar, .tools-pane, .menu, .compare-view')
+      !e.target.closest?.('.page-sidebar, .menu, .compare-view')
     ) {
       // Shown a page (or a pair) at a time, Page Down and Page Up scroll the page on view as
       // far as it goes and then turn to the next or previous one, as PDF readers do.
@@ -13957,7 +15017,7 @@ export function createEditor({
       });
     } else if (!modifier && !e.altKey && !typing && (e.key === 'Home' || e.key === 'End')) {
       // In Compare files they scroll the comparison to its first or last pages instead.
-      if (!pdf || claimed || e.target.closest?.('.page-sidebar, .tools-pane, .menu, .compare-view'))
+      if (!pdf || claimed || e.target.closest?.('.page-sidebar, .menu, .compare-view'))
         return;
       e.preventDefault();
       navigate(e.key === 'Home' ? 0 : pageCount - 1);
@@ -13969,7 +15029,7 @@ export function createEditor({
       !claimed &&
       !textEdit &&
       ['v', 'h'].includes(key) &&
-      !e.target.closest?.('.page-sidebar, .tools-pane, .menu, .form-layer')
+      !e.target.closest?.('.page-sidebar, .menu, .form-layer')
     ) {
       // Single-key tool shortcuts: V for Select, H for Hand.
       e.preventDefault();
@@ -13998,22 +15058,12 @@ export function createEditor({
   }
   window.addEventListener('keydown', onKey);
   /**
-   * Where the tools pane or the side panel lies over the page, Escape from inside it (or from
-   * the control that opened it) closes it as it would a popover, and the focus goes back to
-   * that control. Docked beside the page they stay, as panels do.
+   * Where the side panel lies over the page, Escape from inside it (or from the control that
+   * opened it) closes it as it would a popover, and the focus goes back to that control.
+   * Docked beside the page it stays, as panels do.
    */
   function closeOverlaidPanel(target) {
     if (!(target instanceof Node)) return false;
-    if (
-      !editorRoot.classList.contains('hide-tools') &&
-      window.matchMedia('(max-width: 1000px)').matches &&
-      (toolsPane.contains(target) || topTabs.contains(target))
-    ) {
-      const opener = topTabs.querySelector('.top-tab[aria-pressed="true"]');
-      toggleToolsPanel(false);
-      opener?.focus({ preventScroll: true });
-      return true;
-    }
     if (
       !editorRoot.classList.contains('hide-pages') &&
       window.matchMedia('(max-width: 760px)').matches &&
@@ -14163,7 +15213,6 @@ export function createEditor({
     stopReading();
     stack.destroy();
     document.removeEventListener('fullscreenchange', onFullscreen);
-    overlaidTools.removeEventListener('change', onOverlaidTools);
     overlaidPages.removeEventListener('change', onOverlaidPages);
     window.removeEventListener('keydown', onSpace);
     window.removeEventListener('keyup', onSpace);
@@ -14186,7 +15235,6 @@ export function createEditor({
     clearTimeout(resizeTimer);
     clearTimeout(highlightCaptureTimer);
     resizeObserver.disconnect();
-    tabsObserver.disconnect();
     thumbnailObserver?.disconnect();
     renderTask?.cancel();
     textLayer?.cancel();
@@ -14198,7 +15246,7 @@ export function createEditor({
     document.removeEventListener('pointermove', followTextDrag, true);
     document.removeEventListener('pointerup', endTextDrag, true);
     document.removeEventListener('pointercancel', endTextDrag, true);
-    menubar.destroy();
+    ribbon.destroy();
     reorder.destroy();
     closeMenu();
     document.querySelector('#announcer').textContent = '';
@@ -14225,6 +15273,7 @@ export function createEditor({
     const view = readInitialView(doc);
     pdfaClaim = readPdfaClaim(doc);
     showStandardsBar();
+    showMissingFontsNotice(doc);
     if (view.displayTitle) {
       const title = doc.getTitle?.()?.trim();
       if (title) shownTitle = title;

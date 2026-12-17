@@ -65,6 +65,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private readonly List<(double Cx, double Cy, double Scale)> _viewStack = new();
     private readonly List<Action> _afterSize = new();
     private bool _sized;
+    private IReadOnlyList<string>? _pendingMissingFonts;
 
     private readonly TitleBarControl _title;
     private readonly RibbonControl _ribbon;
@@ -223,7 +224,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         };
 
         ThemeManager.Changed += ApplyTheme;
-        Resize += (_, _) => ArrangeChrome();
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Minimized && Visible && !_restoring) HideToTray();
+            ArrangeChrome();
+        };
         DpiChanged += (_, _) =>
         {
             if (_dock.Width < (int)(320 * ChromeStyle.Scale(this)))
@@ -242,7 +247,18 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _cmdLine.Log("Ready. Type a command, or pick a tool from the ribbon. Press F1 for help.", "muted");
             ApplyStartup();
         };
-        Shown += (_, _) => _ = UpdateService.OnStartupAsync(this);
+        Shown += (_, _) =>
+        {
+            if (_pendingMissingFonts is { } fonts)
+            {
+                _pendingMissingFonts = null;
+                BeginInvoke(() =>
+                {
+                    if (!IsDisposed) MissingFontsDialog.Show(this, fonts);
+                });
+            }
+            _ = UpdateService.OnStartupAsync(this);
+        };
 
         EnableFileDrop(this);
 
@@ -449,13 +465,6 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     // written synchronously here, so nothing can still be pending after.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (AppWindows.Current != null && !_closeConfirmed && e.CloseReason == CloseReason.UserClosing)
-        {
-            // Closing the window keeps the app in the notification area; Exit lives on the tray menu.
-            e.Cancel = true;
-            HideToTray();
-            return;
-        }
         if (!_closeConfirmed && !WaitWithPump(ConfirmCloseAsync()))
         {
             e.Cancel = true;
@@ -550,6 +559,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     }
 
     // Notification area -----------------------------------------------------
+    // Closing a window really closes it (the app exits with its last window);
+    // minimizing puts the window away to the tray icon instead.
+
+    private bool _restoring;
 
     private void HideToTray()
     {
@@ -560,8 +573,16 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     internal void RestoreFromTray()
     {
         if (IsDisposed) return;
-        if (!Visible) Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        _restoring = true;
+        try
+        {
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        }
+        finally
+        {
+            _restoring = false;
+        }
         Activate();
         BringToFront();
     }
@@ -1148,9 +1169,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         }
         try
         {
+            var report = new ImportReport();
             var drawing = kind == "native"
                 ? NativeFile.Decode(File.ReadAllBytes(path))
-                : Dxf.ImportFile(path);
+                : Dxf.ImportFile(path, report);
             var doc = AddDoc(drawing, NativeFile.BaseName(path), path);
             var blank = _docs.FirstOrDefault(d =>
                 !ReferenceEquals(d, doc) && d.Ed.File == null &&
@@ -1158,6 +1180,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             if (blank != null) _ = CloseDocAsync(blank);
             ZoomExtentsSoon(doc);
             _cmdLine.Log(Loc.F("Opened {0} ({1:N0} objects)", name, drawing.Entities.Count), "muted");
+            if (report.MissingFonts.Count > 0)
+            {
+                _cmdLine.Log(Loc.F("Missing fonts: {0}", string.Join(", ", report.MissingFonts)), "muted");
+                ShowMissingFontsNotice(report.MissingFonts.ToArray());
+            }
         }
         catch (Exception ex)
         {
@@ -1169,6 +1196,20 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
                 : ex.Message;
             _cmdLine.Log(Loc.F("Could not open the file. {0}", message), "error");
         }
+    }
+
+    private void ShowMissingFontsNotice(IReadOnlyList<string> fonts)
+    {
+        if (IsDisposed) return;
+        if (!IsHandleCreated || !Visible)
+        {
+            _pendingMissingFonts = fonts;
+            return;
+        }
+        BeginInvoke(() =>
+        {
+            if (!IsDisposed) MissingFontsDialog.Show(this, fonts);
+        });
     }
 
     // Drawings dragged in from Explorer open in windows of their own, like

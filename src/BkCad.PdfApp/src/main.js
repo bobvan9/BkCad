@@ -1,6 +1,7 @@
 import './style.css';
 import './shell/shell.css';
 import './glass-icons.css';
+import './shell/ribbon.css';
 import {
   el,
   appIcon,
@@ -106,7 +107,6 @@ function shortcuts() {
         ['Document properties', keys('Mod+D')],
         ['Full screen', keys('Mod+L')],
         ['Show or hide the side panel', 'F4'],
-        ['Show or hide the tools pane', keys('Shift+F4')],
         ['Select tool / Hand tool', 'V / H'],
         ['Move the pages while held', 'Space'],
       ].map(([label, key]) => el('div', {}, el('span', {}, label), el('kbd', {}, key))),

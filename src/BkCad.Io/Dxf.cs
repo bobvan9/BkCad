@@ -37,10 +37,10 @@ public static class Dxf
 {
     // Reading ------------------------------------------------------------
 
-    public static Drawing ImportFile(string path)
+    public static Drawing ImportFile(string path, ImportReport? report = null)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension == ".dwg" && Dwg12.TryImportFile(path, out var drawing))
+        if (extension == ".dwg" && Dwg12.TryImportFile(path, out var drawing, report))
             return drawing!;
         using var reader = extension switch
         {
@@ -50,10 +50,10 @@ public static class Dxf
         };
         var doc = reader.Read();
         if (doc == null) throw new InvalidDataException("The file could not be read.");
-        return Import(doc);
+        return Import(doc, report, Path.GetDirectoryName(Path.GetFullPath(path)));
     }
 
-    public static Drawing Import(CadDocument doc)
+    public static Drawing Import(CadDocument doc, ImportReport? report = null, string? drawingDirectory = null)
     {
         var d = new Drawing();
         d.Transaction("DXF import", () =>
@@ -132,6 +132,9 @@ public static class Dxf
         });
         d.ClearHistory();
         d.MarkSaved();
+        if (report != null)
+            ImportFonts.ReportMissingFonts(report, d, drawingDirectory,
+                doc.TextStyles.Select(ts => (ts.Name, (string?)ts.Filename, (string?)ts.BigFontFilename)));
         return d;
     }
 

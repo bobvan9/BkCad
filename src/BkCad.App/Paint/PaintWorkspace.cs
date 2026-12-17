@@ -42,12 +42,11 @@ internal sealed class PaintWorkspace : Panel
         "Black", "White", "Gray", "Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "Brown",
     };
 
-    private const float ToolbarH = PaintToolbar.HeightCss;
     private const float StatusH = PaintStatusBar.HeightCss;
     private const int DefaultQuality = 85;
 
     private readonly PaintCanvas _canvas;
-    private readonly PaintToolbar _toolbar;
+    private readonly RibbonBar _ribbon;
     private readonly PaintStatusBar _status;
     private PaintHistory? _history;
     private PaintState? _savedState;
@@ -83,12 +82,14 @@ internal sealed class PaintWorkspace : Panel
         DoubleBuffered = true;
         BackColor = ThemeManager.Active.BgApp;
         _canvas = new PaintCanvas(this);
-        _toolbar = new PaintToolbar(this);
+        _ribbon = new RibbonBar { AccessibleName = Loc.T("Paint tools") };
+        _ribbon.SetTabs(PaintRibbon.Build(this));
+        _ribbon.HeightChanged += LayoutChrome;
         _status = new PaintStatusBar(this);
         Controls.Add(_canvas);
-        Controls.Add(_toolbar);
+        Controls.Add(_ribbon);
         Controls.Add(_status);
-        _toolbar.Visible = false;
+        _ribbon.Visible = false;
         _status.Visible = false;
     }
 
@@ -107,16 +108,16 @@ internal sealed class PaintWorkspace : Panel
         var h = ClientSize.Height;
         if (_history == null)
         {
-            _toolbar.Visible = false;
+            _ribbon.Visible = false;
             _status.Visible = false;
             _canvas.SetBounds(0, 0, w, h);
             return;
         }
-        var tbH = (int)MathF.Ceiling(ToolbarH * s);
+        var tbH = (int)MathF.Ceiling(_ribbon.HeightCss * s);
         var stH = (int)MathF.Ceiling(StatusH * s);
-        _toolbar.Visible = true;
+        _ribbon.Visible = true;
         _status.Visible = true;
-        _toolbar.SetBounds(0, 0, w, tbH);
+        _ribbon.SetBounds(0, 0, w, tbH);
         _status.SetBounds(0, h - stH, w, stH);
         _canvas.SetBounds(0, tbH, w, Math.Max(10, h - tbH - stH));
     }
@@ -124,7 +125,7 @@ internal sealed class PaintWorkspace : Panel
     public void OnAppThemeChanged()
     {
         BackColor = ThemeManager.Active.BgApp;
-        _toolbar.Invalidate();
+        _ribbon.Invalidate();
         _status.Invalidate();
         _canvas.Invalidate();
     }
@@ -132,14 +133,15 @@ internal sealed class PaintWorkspace : Panel
     public void OnLanguageChanged()
     {
         RefreshStatus();
-        _toolbar.Invalidate();
+        _ribbon.AccessibleName = Loc.T("Paint tools");
+        _ribbon.Invalidate();
         _canvas.Invalidate();
     }
 
     public void RefreshStatus()
     {
         _status.RefreshState();
-        _toolbar.RefreshState();
+        _ribbon.RefreshState();
     }
 
     public void SetPointer(SKPoint? point)
@@ -177,8 +179,6 @@ internal sealed class PaintWorkspace : Panel
         _nextNumber = 1;
         _pointerText = "";
         _canvas.OnDocumentLoaded();
-        _toolbar.Visible = true;
-        _status.Visible = true;
         LayoutChrome();
         RefreshStatus();
         NotifyTitle();
@@ -645,27 +645,27 @@ internal sealed class PaintWorkspace : Panel
         _canvas.CancelDraft();
         _canvas.OnToolChanged();
         _canvas.Invalidate();
-        _toolbar.RefreshState();
+        _ribbon.RefreshState();
     }
 
     public void SetColor(SKColor color)
     {
         if (color.Alpha == 0) return;
         _color = new SKColor(color.Red, color.Green, color.Blue, 255);
-        _toolbar.RefreshState();
+        _ribbon.RefreshState();
         _canvas.Invalidate();
     }
 
     public void SetStrokeWidth(float width)
     {
         _strokeWidth = Math.Clamp(width, 1f, 64f);
-        _toolbar.RefreshState();
+        _ribbon.RefreshState();
     }
 
     public void ToggleFillShapes()
     {
         _fillShapes = !_fillShapes;
-        _toolbar.RefreshState();
+        _ribbon.RefreshState();
         _canvas.Invalidate();
     }
 

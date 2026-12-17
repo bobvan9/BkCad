@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.7":
+                return Loc.IsZh ? Zh_1_0_0_7 : En_1_0_0_7;
             case "1.0.0.6":
                 return Loc.IsZh ? Zh_1_0_0_6 : En_1_0_0_6;
             case "1.0.0.5":
@@ -25,6 +27,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_7 =
+        "• 四个工作区的菜单统一为功能区（ribbon）风格：3D 和画图改用与 2D 相同的功能区，PDF 编辑器顶部新增功能区（常用 / 批注 / 插入 / 页面 / 视图 / 表单 / 保护）。\n" +
+        "• PDF：移除左侧“所有工具”栏，工具集中到功能区，搜索框可直接跳转到对应工具；页面、大纲、批注等侧栏移到窗口左侧；“应用涂黑”对话框内列出待应用的涂黑标记，可逐条移除；批注颜色改用新的颜色选择器。\n" +
+        "• PDF：打开使用了未嵌入字体的 PDF 时，顶部提示具体缺失的字体名称。\n" +
+        "• 2D：打开 DXF/DWG 图形时，如文字样式引用的字体缺失或无法加载，弹窗列出缺失的字体（文字改用内置或系统字体替代显示）。\n" +
+        "• 多窗口：关闭窗口即真正关闭（有未保存的修改先提示保存，关闭最后一个窗口后退出程序）；最小化窗口时才收进托盘图标。\n" +
+        "• 安装程序为各类关联文件（PDF、DWG/DXF/CAD、STEP/IGES、SolidWorks 零件、X_T、STL、BK3D）设置各自的文件图标。";
+
+    private const string En_1_0_0_7 =
+        "• All four workspaces share the ribbon menu style: 3D and Paint move to the same ribbon as 2D, and the PDF editor gains a top ribbon (Home / Comment / Insert / Page / View / Forms / Protect).\n" +
+        "• PDF: the All tools pane is gone and its tools live on the ribbon (the find box jumps to them); the pages, outline, comments and other panels move to the left side of the window; the Apply redactions dialog lists the marks waiting to be applied with per-mark removal; annotations pick colours from a new colour picker.\n" +
+        "• PDF: a notice at the top names the fonts when a PDF relies on fonts that are not embedded.\n" +
+        "• 2D: opening a DXF/DWG drawing lists text-style fonts that are missing or cannot be loaded (text falls back to the built-in or a system font).\n" +
+        "• Multi-window: closing a window really closes it (unsaved changes are offered for saving, and the app exits with its last window); minimizing puts the window in the notification area instead.\n" +
+        "• The installer gives each associated file type (PDF, DWG/DXF/CAD, STEP/IGES, SolidWorks part, X_T, STL, BK3D) its own file icon.";
 
     private const string Zh_1_0_0_6 =
         "• 新增画图工作区（第 4 个模式）：查看、旋转、翻转、调整大小、裁剪图片，添加文字、箭头、高亮、编号、马赛克和模糊，批量压缩、合并与输出图片（PNG/JPG/BMP/GIF/WebP）。\n" +

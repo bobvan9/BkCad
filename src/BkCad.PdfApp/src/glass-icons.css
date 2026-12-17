@@ -175,8 +175,7 @@ svg.ico .inkf { fill: var(--pen-color, currentColor); stroke: currentColor; }
 
 /* ---- PDF ---- */
 /* The badges' knock ring takes the colour of the bar the icon sits on. */
-.editor-topbar,
-.tools-pane {
+.editor-topbar {
   --ico-knock: var(--chrome);
 }
 .menu {
@@ -212,16 +211,16 @@ svg.ico .inkf { fill: var(--pen-color, currentColor); stroke: currentColor; }
 }
 .appbar .icon-btn,
 .editor .quick-tools .tool-btn,
-.right-rail .sidebar-tab,
-.right-rail > .icon-btn,
+.panel-rail .sidebar-tab,
+.panel-rail > .icon-btn,
 .organize-toolbar .icon-btn {
   transition: background-color 0.12s, box-shadow 0.12s;
 }
 @media (hover: hover) {
   .appbar .icon-btn:hover:is(:not(:disabled), .busy-enabled),
   .editor .quick-tools .tool-btn:hover:is(:not(:disabled), .busy-enabled),
-  .right-rail .sidebar-tab:hover,
-  .right-rail > .icon-btn:hover:is(:not(:disabled), .busy-enabled),
+  .panel-rail .sidebar-tab:hover,
+  .panel-rail > .icon-btn:hover:is(:not(:disabled), .busy-enabled),
   .organize-toolbar .icon-btn:hover:is(:not(:disabled), .busy-enabled) {
     background: var(--cmd-glass);
     box-shadow: var(--cmd-glass-edge);
@@ -229,8 +228,8 @@ svg.ico .inkf { fill: var(--pen-color, currentColor); stroke: currentColor; }
 }
 .appbar .icon-btn:active:is(:not(:disabled), .busy-enabled),
 .editor .quick-tools .tool-btn:active:is(:not(:disabled), .busy-enabled),
-.right-rail .sidebar-tab:active,
-.right-rail > .icon-btn:active:is(:not(:disabled), .busy-enabled),
+.panel-rail .sidebar-tab:active,
+.panel-rail > .icon-btn:active:is(:not(:disabled), .busy-enabled),
 .organize-toolbar .icon-btn:active:is(:not(:disabled), .busy-enabled) {
   background: var(--cmd-glass-pressed);
   box-shadow: var(--cmd-glass-pressed-edge);
@@ -239,8 +238,8 @@ svg.ico .inkf { fill: var(--pen-color, currentColor); stroke: currentColor; }
    swallow a coloured icon. */
 .editor .quick-tools .tool-btn[aria-pressed='true'],
 .editor .quick-tools .tool-btn[aria-pressed='true']:hover:is(:not(:disabled), .busy-enabled),
-.editor:not(.hide-pages) .right-rail .sidebar-tab[aria-selected='true'],
-.editor:not(.hide-pages) .right-rail .sidebar-tab[aria-selected='true']:hover {
+.editor:not(.hide-pages) .panel-rail .sidebar-tab[aria-selected='true'],
+.editor:not(.hide-pages) .panel-rail .sidebar-tab[aria-selected='true']:hover {
   background: var(--cmd-glass-pressed);
   box-shadow: var(--cmd-glass-active-edge);
   color: var(--ink);
@@ -253,19 +252,19 @@ svg.ico .inkf { fill: var(--pen-color, currentColor); stroke: currentColor; }
 @media (prefers-reduced-motion: reduce) {
   .appbar .icon-btn,
   .editor .quick-tools .tool-btn,
-  .right-rail .sidebar-tab,
-  .right-rail > .icon-btn,
+  .panel-rail .sidebar-tab,
+  .panel-rail > .icon-btn,
   .organize-toolbar .icon-btn {
     transition: none;
   }
 }
 @media (forced-colors: active) {
   .editor .quick-tools .tool-btn,
-  .right-rail .sidebar-tab,
+  .panel-rail .sidebar-tab,
   .appbar .icon-btn {
     box-shadow: none;
   }
-  .editor:not(.hide-pages) .right-rail .sidebar-tab[aria-selected='true'] {
+  .editor:not(.hide-pages) .panel-rail .sidebar-tab[aria-selected='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

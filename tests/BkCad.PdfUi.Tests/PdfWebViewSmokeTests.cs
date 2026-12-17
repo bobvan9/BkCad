@@ -155,14 +155,35 @@ public sealed class PdfWebViewSmokeTests
         Assert.Contains("编辑 PDF", initialBody);
         var initialTitle = await EvalTextAsync(web, "document.title");
         Assert.Contains("PDF 编辑", initialTitle);
+        Assert.True((await ReadFontNoticeAsync(web)).Hidden);
 
         pdf.GetType().GetMethod("OpenPath")!.Invoke(pdf, [samplePath]);
         for (var i = 0; i < 80 && !form.Text.Contains("sample.pdf"); i++) await Task.Delay(250);
         Assert.Contains("sample.pdf", form.Text);
 
-        var openedBody = await WaitForBodyAsync(web, "Bridge Test");
+        var openedBody = await WaitForBodyAsync(web, "第 1 页");
         Assert.Contains("Bridge Test", openedBody);
         Assert.Contains("第 1 页", openedBody);
+
+        var notice = await ReadFontNoticeAsync(web);
+        for (var i = 0; i < 40 && (notice.Hidden || !notice.Text.Contains("Helvetica", StringComparison.Ordinal)); i++)
+        {
+            await Task.Delay(150);
+            notice = await ReadFontNoticeAsync(web);
+        }
+        Assert.False(notice.Hidden, "The unembedded-font notice did not appear");
+        Assert.Contains("Helvetica", notice.Text);
+        Assert.Contains("未嵌入的字体", notice.Text);
+        var dismissed = await EvalTextAsync(web, """
+            (() => {
+              const bar = document.querySelector('.missing-fonts-bar');
+              const btn = bar && bar.querySelector('button');
+              if (!btn) return 'missing';
+              btn.click();
+              return bar.hidden ? 'closed' : 'still-open';
+            })()
+            """);
+        Assert.Equal("closed", dismissed);
 
         var addText = await RunFlaggedScriptAsync(web, AddTextScript, "__addTextTest");
         Assert.StartsWith("{", addText);
@@ -279,6 +300,19 @@ public sealed class PdfWebViewSmokeTests
             await Task.Delay(250);
         }
         return text;
+    }
+
+    private static async Task<(bool Hidden, string Text)> ReadFontNoticeAsync(CoreWebView2 web)
+    {
+        var raw = await EvalTextAsync(web, """
+            JSON.stringify((() => {
+              const bar = document.querySelector('.missing-fonts-bar');
+              return { hidden: !bar || bar.hidden, text: bar ? bar.innerText : '' };
+            })())
+            """);
+        using var doc = JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        return (root.GetProperty("hidden").GetBoolean(), root.GetProperty("text").GetString() ?? "");
     }
 
     private static async Task<string> RunFlaggedScriptAsync(
