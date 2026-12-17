@@ -13,6 +13,9 @@ let listening = false;
 let nextId = 1;
 const pending = new Map();
 const openHandlers = new Set();
+const saveHandlers = new Set();
+const openRequestHandlers = new Set();
+const closeHandlers = new Set();
 
 function listen() {
   if (listening || !webview()) return;
@@ -28,6 +31,12 @@ function listen() {
       else waiting.reject(new Error(message.error || t('The desktop request failed.')));
     } else if (message.type === 'open-path' && message.path) {
       for (const handler of openHandlers) handler(message.path);
+    } else if (message.type === 'save') {
+      for (const handler of saveHandlers) handler();
+    } else if (message.type === 'open') {
+      for (const handler of openRequestHandlers) handler();
+    } else if (message.type === 'close') {
+      for (const handler of closeHandlers) handler();
     }
   });
 }
@@ -52,6 +61,32 @@ function notify(type, payload = {}) {
 export function onOpenPath(handler) {
   listen();
   openHandlers.add(handler);
+}
+
+/**
+ * The host asks for the open document to be saved, from its Save button or because the user
+ * chose to save. The handler saves and then answers with `hostSaveDone`.
+ */
+export function onSaveRequested(handler) {
+  listen();
+  saveHandlers.add(handler);
+}
+
+/** Answer a host save request: whether the open document is saved now. */
+export function hostSaveDone(saved) {
+  notify('save-done', { saved: !!saved });
+}
+
+/** The host asks for its Open dialog to be shown, as its title bar Open button does. */
+export function onOpenRequested(handler) {
+  listen();
+  openRequestHandlers.add(handler);
+}
+
+/** The host asks for the open document to be closed; the handler then reports the new title. */
+export function onCloseRequested(handler) {
+  listen();
+  closeHandlers.add(handler);
 }
 
 /** Tell the host the app is up: it then sends a file it launched with, if any. */

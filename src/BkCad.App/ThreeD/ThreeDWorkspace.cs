@@ -209,6 +209,7 @@ internal sealed partial class ThreeDWorkspace : Control
     internal bool Dirty => _session.Dirty;
     internal bool HasLocation => _location != null;
     internal string DocName => _session.DocName;
+    internal string? CurrentPath => _location is { IsFile: true } loc ? loc.Path : null;
     internal ThreeDCommandRegistry Commands => _commands;
 
     /// <summary>Hands focus back to the workspace after the title bar search closes.</summary>

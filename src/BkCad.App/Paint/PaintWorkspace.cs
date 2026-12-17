@@ -184,6 +184,24 @@ internal sealed class PaintWorkspace : Panel
         NotifyTitle();
     }
 
+    /// <summary>Closes the open picture and returns to the start screen.</summary>
+    public void CloseDocument()
+    {
+        if (_history == null) return;
+        _canvas.CancelDraft();
+        _history = null;
+        _savedState = null;
+        _path = null;
+        _format = null;
+        _title = Loc.T("Untitled.png");
+        _nextNumber = 1;
+        _pointerText = "";
+        LayoutChrome();
+        RefreshStatus();
+        NotifyTitle();
+        _canvas.Invalidate();
+    }
+
     public void NewBlank(int width, int height, SKColor background)
     {
         var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));

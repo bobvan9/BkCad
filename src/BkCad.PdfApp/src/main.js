@@ -20,7 +20,11 @@ import {
   hostOpenDialog,
   hostReadFile,
   hostOpenNotices,
+  hostSaveDone,
   onOpenPath,
+  onSaveRequested,
+  onOpenRequested,
+  onCloseRequested,
 } from './lib/host.js';
 import { safeName, MAX_FILE_SIZE, MAX_IMAGE_SIZE } from './core/file-limits.js';
 
@@ -530,6 +534,33 @@ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',
 // The host may open a file from a launch argument or its own Open command, at any time.
 onOpenPath((path) => {
   run(() => openPath(path))();
+});
+// The host's Save button and its answer "save" to the exit prompt.
+onSaveRequested(() => {
+  void run(async () => {
+    const target = editor;
+    if (!target) {
+      hostSaveDone(true);
+      return;
+    }
+    try {
+      await target.save();
+    } catch (error) {
+      toast(error.message || 'The PDF could not be saved.', { error: true });
+    }
+    // A cancelled or failed save leaves the document dirty, which keeps the window open.
+    hostSaveDone(target === editor && !target.dirty);
+  })();
+});
+// The host's title bar buttons: Open shows its file dialog; Close returns to a blank PDF.
+onOpenRequested(() => pickDevice());
+onCloseRequested(() => {
+  void run(async () => {
+    // The host already asked about unsaved changes before sending the close.
+    editor?.destroy();
+    editor = null;
+    await openDocument(newBlankPdf, '未命名.pdf');
+  })();
 });
 // The app opens straight into a blank PDF; a file the host launched with follows right after
 // and replaces it.

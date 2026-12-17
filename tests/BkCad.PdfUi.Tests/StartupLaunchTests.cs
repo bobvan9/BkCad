@@ -17,6 +17,12 @@ public sealed class StartupLaunchTests
     [InlineData("part.x_t", "Open3D")]
     [InlineData("part.stl", "Open3D")]
     [InlineData("part.bk3d", "Open3D")]
+    [InlineData("image.png", "OpenPaint")]
+    [InlineData("image.jpg", "OpenPaint")]
+    [InlineData("image.jpeg", "OpenPaint")]
+    [InlineData("image.bmp", "OpenPaint")]
+    [InlineData("image.gif", "OpenPaint")]
+    [InlineData("image.webp", "OpenPaint")]
     public void ResolvesAssociatedFileExtensions(string name, string expected)
     {
         var path = Path.Combine(@"C:\Design Files", name);
@@ -47,8 +53,7 @@ public sealed class StartupLaunchTests
     }
 
     [Theory]
-    [InlineData("image.png")]
-    [InlineData("image.bmp")]
+    [InlineData("image.svg")]
     [InlineData("sheet.xlsx")]
     [InlineData("notes.txt")]
     public void UnsupportedExtensionsFallBackToTheLauncher(string name)

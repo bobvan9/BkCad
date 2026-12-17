@@ -77,6 +77,7 @@ public static partial class TranslationsZh
         // Workspace messages.
         m["Untitled.png"] = "未命名.png";
         m["Open picture"] = "打开图片";
+        m["Close picture"] = "关闭图片";
         m["Save picture as"] = "图片另存为";
         m["Export picture"] = "输出图片";
         m["Batch compress"] = "批量压缩";
@@ -84,7 +85,7 @@ public static partial class TranslationsZh
         m["Pasted picture"] = "粘贴的图片";
         m["Merged"] = "合并图片";
         m["The picture has unsaved changes. Discard them?"] = "图片有未保存的更改，确定要放弃吗？";
-        m["The picture has unsaved changes. Close anyway?"] = "图片有未保存的更改。仍要关闭吗？";
+        m["The picture has unsaved changes. Save before closing?"] = "图片有未保存的更改。是否保存？";
         m["Could not open the picture. {0}"] = "无法打开图片。{0}";
         m["Could not save the picture. {0}"] = "无法保存图片。{0}";
         m["Could not merge the pictures. {0}"] = "无法合并图片。{0}";
