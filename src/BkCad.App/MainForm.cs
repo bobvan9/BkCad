@@ -11,6 +11,7 @@ using System.Drawing.Printing;
 using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
+using BkCad.App.Paint;
 using BkCad.App.Panels;
 using BkCad.App.Pdf;
 using BkCad.App.ThreeD;
@@ -19,6 +20,7 @@ using BkCad.Editor;
 using BkCad.Editor.Commands;
 using BkCad.Editor.Panels;
 using BkCad.Geometry;
+using BkCad.Imaging;
 using BkCad.Io;
 using BkCad.Io.Export;
 using BkCad.Rendering;
@@ -83,6 +85,10 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private PdfWorkspace _pdf = null!;
     private string _pdfTitle = "Untitled.pdf";
     private bool _pdfDirty;
+    private bool _paintMode;
+    private PaintWorkspace _paint = null!;
+    private string _paintTitle = "Untitled.png";
+    private bool _paintDirty;
     private readonly StartupChoice? _startup;
 
     private readonly PropertiesModel _propsModel;
@@ -184,6 +190,9 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _pdf = new PdfWorkspace { Visible = false };
         _pdf.TitleChanged += SetPdfTitle;
         Controls.Add(_pdf);
+        _paint = new PaintWorkspace { Visible = false };
+        _paint.TitleChanged += SetPaintTitle;
+        Controls.Add(_paint);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -286,6 +295,15 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             SetPdfMode(true);
             _pdf.OpenPath(pdfPath);
         }
+        else if (_startup.Kind == StartupKind.NewPaint)
+        {
+            SetPaintMode(true);
+        }
+        else if (_startup.Kind == StartupKind.OpenPaint && _startup.Path is { Length: > 0 } picturePath)
+        {
+            SetPaintMode(true);
+            _paint.OpenPath(picturePath);
+        }
     }
 
     /// <summary>Keeps recovery records from an earlier run listed when the chooser starts fresh.</summary>
@@ -317,6 +335,17 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         {
             var r = MessageBox.Show(this,
                 Loc.T("The PDF has unsaved changes. Close anyway?"),
+                Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
+        if (_paint.Dirty)
+        {
+            var r = MessageBox.Show(this,
+                Loc.T("The picture has unsaved changes. Close anyway?"),
                 Loc.T("Close BkCad"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (r != DialogResult.Yes)
             {
@@ -675,6 +704,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             Text = (_pdfDirty ? "* " : "") + _pdfTitle + " - PDF";
             return;
         }
+        if (_paintMode)
+        {
+            _title.SetTitle(_paintTitle, _paintDirty);
+            Text = (_paintDirty ? "* " : "") + _paintTitle + " - Paint";
+            return;
+        }
         if (_threeDMode)
         {
             _threeD.SyncChrome();
@@ -702,13 +737,27 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _title.RefreshThreeD();
     }
 
+    private void SetPaintTitle(string name, bool modified)
+    {
+        _paintTitle = name;
+        _paintDirty = modified;
+        if (!_paintMode) return;
+        UpdateTitle();
+        _title.Invalidate();
+    }
+
     public bool ThreeDMode => _threeDMode;
     ThreeDWorkspace ITitleHost.ThreeD => _threeD;
     public bool PdfMode => _pdfMode;
+    public bool PaintMode => _paintMode;
 
     public void SetThreeDMode(bool threeD)
     {
-        if (threeD) _pdfMode = false;
+        if (threeD)
+        {
+            _pdfMode = false;
+            _paintMode = false;
+        }
         if (_threeDMode == threeD) return;
         _threeDMode = threeD;
         ArrangeChrome();
@@ -730,11 +779,39 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     {
         if (_pdfMode == pdf) return;
         _pdfMode = pdf;
-        if (pdf) _threeDMode = false;
+        if (pdf)
+        {
+            _threeDMode = false;
+            _paintMode = false;
+        }
         ArrangeChrome();
         if (pdf)
         {
             _pdf.Activate();
+            UpdateTitle();
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshThreeD();
+    }
+
+    public void SetPaintMode(bool paint)
+    {
+        if (_paintMode == paint) return;
+        _paintMode = paint;
+        if (paint)
+        {
+            _pdfMode = false;
+            _threeDMode = false;
+        }
+        ArrangeChrome();
+        if (paint)
+        {
+            _paint.Activate();
             UpdateTitle();
         }
         else
@@ -832,6 +909,12 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     /// </summary>
     private void OpenPath(string path)
     {
+        if (ImageFile.IsSupported(path))
+        {
+            SetPaintMode(true);
+            _paint.OpenPath(path);
+            return;
+        }
         var name = Path.GetFileName(path);
         var kind = NativeFile.FileKind(path);
         if (kind == null)
@@ -1319,6 +1402,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _dock.Invalidate();
         _threeD?.Invalidate();
         _pdf?.Invalidate();
+        _paint?.OnLanguageChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1340,6 +1424,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _dock.Invalidate();
         _threeD?.OnAppThemeChanged();
         _pdf?.ApplyTheme(_themePref);
+        _paint?.OnAppThemeChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1388,6 +1473,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             _status.Visible = false;
             _workspace.Visible = false;
             _threeD.Visible = false;
+            _paint.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _pdf.Visible = true;
             _pdf.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1395,6 +1481,23 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
             return;
         }
         _pdf.Visible = false;
+
+        if (_paintMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _threeD.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _paint.Visible = true;
+            _paint.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _paint.BringToFront();
+            return;
+        }
+        _paint.Visible = false;
 
         if (_threeDMode)
         {
@@ -1723,6 +1826,11 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (_pdfMode) return base.ProcessCmdKey(ref msg, keyData);
+        if (_paintMode)
+        {
+            if (_paint.HandleKey(keyData)) return true;
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
@@ -1857,6 +1965,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     protected override bool ProcessDialogKey(Keys keyData)
     {
         if (_threeDMode && _threeD.HandleDialogKey(keyData)) return true;
+        if (_paintMode && _paint.HandleDialogKey(keyData)) return true;
         return base.ProcessDialogKey(keyData);
     }
 

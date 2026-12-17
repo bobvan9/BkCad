@@ -91,10 +91,7 @@ public static partial class TranslationsZh
         m["No change"] = "无更改";
         m["No drawing open"] = "未打开图形";
         m["Get started"] = "开始使用";
-        m["Create a PDF or DWG drawing, or open an existing file."] = "新建 PDF 或 DWG 图形，或打开已有文件。";
         m["Opened files switch to the matching workspace automatically."] = "打开的各类文件会自动进入对应工作区。";
-        m["Supported: PDF, DWG/DXF/CAD, STEP/STP, IGES, SLDPRT, X_T, STL, BK3D, JSON."] =
-            "支持：PDF、DWG/DXF/CAD、STEP/STP、IGES、SLDPRT、X_T、STL、BK3D、JSON";
         m["New PDF"] = "新建 PDF";
         m["New DWG"] = "新建 DWG";
         m["Open File"] = "打开文件";
