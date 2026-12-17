@@ -1437,22 +1437,29 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         string? err;
         AssemblyModel? assembly = null;
+        var reportRead = BeginReadNotice(fileName, out var endRead);
         try
         {
             err = await Task.Run(() =>
             {
-                var check = isBrep ? ModelBuilder.CheckBrep(data) : isMesh ? Stl.CheckMesh(data) : ModelBuilder.CheckStep(data, sourcePath);
-                if (check == null && !isBrep && !isMesh && AssemblyModel.MayContainAssembly(data))
+                // An assembly is an XCAF read on its own; a plain STEP read first would
+                // parse the whole file a second time before the build discards it.
+                if (!isBrep && !isMesh && AssemblyModel.MayContainAssembly(data))
                 {
-                    try { assembly = AssemblyModel.Read(data, sourcePath); }
+                    try { assembly = AssemblyModel.Read(data, sourcePath, reportRead); }
                     catch (Exception) { assembly = null; }
+                    if (assembly != null) return (string?)null;
                 }
-                return check;
+                return isBrep ? ModelBuilder.CheckBrep(data) : isMesh ? Stl.CheckMesh(data) : ModelBuilder.CheckStep(data, sourcePath, reportRead);
             });
         }
         catch (Exception e)
         {
             err = e.Message;
+        }
+        finally
+        {
+            endRead();
         }
         if (signal.IsCancellationRequested) return;
         if (err != null)
@@ -1495,6 +1502,45 @@ internal sealed partial class ThreeDWorkspace : Control
                             ? Loc.F("Opened {0} as an assembly.", fileName)
                             : Loc.F("Opened {0} as a new part.", fileName),
             null, solidWorks || parasolid || stl ? 7000 : null);
+    }
+
+    // A reading notice for a kernel read: OCCT reports its progress (0..1) from the
+    // worker thread, the toast appears only once the read has run long enough to be
+    // worth noticing, and the caller's end takes it down when the read finishes.
+    private Action<double> BeginReadNotice(string fileName, out Action end)
+    {
+        ThreeDToast? toast = null;
+        var finished = false;
+        var watch = Stopwatch.StartNew();
+        var pct = -1;
+        void Report(double fraction)
+        {
+            if (IsDisposed) return;
+            Post(() =>
+            {
+                if (finished || IsDisposed) return;
+                // A second read (the plain check after an XCAF read found no assembly)
+                // starts over at 0%; the notice only moves forward.
+                var next = Math.Max(pct, (int)Math.Round(fraction * 100));
+                if (toast == null && watch.ElapsedMilliseconds < 250) return;
+                if (toast != null && next == pct) return;
+                var text = Loc.F("Reading {0}...", fileName);
+                if (next > 0) text += $" {next}%";
+                if (toast == null) toast = AddToast("info", null, text, null, 0);
+                else
+                {
+                    toast.Message = text;
+                    _viewport?.Invalidate();
+                }
+                pct = next;
+            });
+        }
+        end = () =>
+        {
+            finished = true;
+            RemoveToast(toast);
+        };
+        return Report;
     }
 
     private async Task<string?> ConvertSolidWorksAsync(byte[] data, string fileName)
@@ -1913,13 +1959,18 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         string? err;
+        var reportRead = BeginReadNotice(fileName, out var endRead);
         try
         {
-            err = await Task.Run(() => format == "brep" ? ModelBuilder.CheckBrep(text) : format == "stl" ? Stl.CheckMesh(text) : ModelBuilder.CheckStep(text));
+            err = await Task.Run(() => format == "brep" ? ModelBuilder.CheckBrep(text) : format == "stl" ? Stl.CheckMesh(text) : ModelBuilder.CheckStep(text, null, reportRead));
         }
         catch (Exception e)
         {
             err = e.Message;
+        }
+        finally
+        {
+            endRead();
         }
         if (Changed(win, docVersion)) return;
         if (err != null)

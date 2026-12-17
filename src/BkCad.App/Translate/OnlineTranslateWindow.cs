@@ -125,7 +125,7 @@ internal sealed class OnlineTranslateWindow : Form
         base.OnLoad(e);
         if (_laidOut) return;
         _laidOut = true;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         int Px(float v) => (int)Math.Round(v * s);
         ClientSize = new Size(Px(W), Px(H));
         _input.SetBounds(Px(Pad), Px(14), Px(W - 2 * Pad), Px(112));

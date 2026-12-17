@@ -125,7 +125,7 @@ internal sealed class PlotDialog : ShellDialog
         _doc = doc;
         _cameraBounds = cameraBounds;
         _st = st;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
 
         _paper = Dlg.Combo(Plot.PaperSizes.Select(p =>
                 new ComboOption(p.Id, Loc.F("{0} ({1} x {2} mm)", Loc.T(p.Label), Math.Round(p.W), Math.Round(p.H)))),

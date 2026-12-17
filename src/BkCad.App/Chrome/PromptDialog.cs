@@ -101,7 +101,7 @@ internal sealed class PromptDialog : Form
         base.OnLoad(e);
         if (_okShown) return;
         _okShown = true;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var w = (int)(380 * s);
         var h = (int)(170 * s);
         ClientSize = new Size(w, h);

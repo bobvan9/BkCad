@@ -30,7 +30,7 @@ internal sealed class HelpDialog : ShellDialog
 
     private HelpDialog(IEnumerable<CommandDef> commands) : base("Help", 580)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
 
         var bullets = new List<Control>();
         foreach (var line in GettingStarted)
@@ -153,7 +153,7 @@ internal sealed class ShortcutsDialog : ShellDialog
 
     private ShortcutsDialog((string Group, (string Label, string Keys)[] Rows)[]? shortcuts = null) : base("Keyboard shortcuts", 560)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var inner = new TableLayoutPanel
         {
             ColumnCount = 1,

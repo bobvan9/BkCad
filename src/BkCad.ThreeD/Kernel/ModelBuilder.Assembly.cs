@@ -3,7 +3,9 @@
 // and changing the mesh quality only meshes the components again.
 
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using BkCad.ThreeD.Model;
+using OCC.Core.gp;
 using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace BkCad.ThreeD.Kernel;
@@ -65,6 +67,16 @@ public sealed partial class ModelBuilder
         var leaves = new List<AssemblyNode>();
         foreach (var leaf in assembly.Leaves)
             if (visible(leaf) && leaf.WorldShape is { } world && !world.IsNull()) leaves.Add(leaf);
+        var leafBuilds = new LeafBuild?[leaves.Count];
+        var pending = new List<int>();
+        for (var i = 0; i < leaves.Count; i++)
+        {
+            if (assemblyLeaves.TryGetValue(leaves[i].Id, out var cached)) leafBuilds[i] = cached;
+            else pending.Add(i);
+        }
+        if (pending.Count > 0) PrepareLeaves(leaves, pending, leafBuilds, featureId, rotation, offset);
+        MeshLeaves(leafBuilds, quality);
+
         var faces = new List<NamedFace>();
         var edges = new List<NamedEdge>();
         var bodies = new List<Sh>();
@@ -106,36 +118,12 @@ public sealed partial class ModelBuilder
         var total = leaves.Count;
         var done = 0;
         var lastPartial = 0L;
-        foreach (var leaf in leaves)
+        for (var li = 0; li < total; li++)
         {
+            var leaf = leaves[li];
             progress?.Invoke(done + 1, total, leaf.Name);
-            if (!assemblyLeaves.TryGetValue(leaf.Id, out var built))
-            {
-                var shape = Occ.Transform(leaf.WorldShape!, rotation, offset);
-                var named = NameTool(featureId, shape, (_, k, _) => $"{leaf.Id}:f{k}");
-                if (leaf.FaceColors is { } colors)
-                {
-                    for (var k = 0; k < named.Count && k * 4 + 3 < colors.Length; k++)
-                    {
-                        if (colors[k * 4 + 3] == 0) continue;
-                        named[k].Color = new[] { colors[k * 4], colors[k * 4 + 1], colors[k * 4 + 2], (byte)255 };
-                    }
-                }
-                var st = new BuildState { Body = shape, Faces = named };
-                EdgesOf(st);
-                var box = Occ.Bbox(shape);
-                built = new LeafBuild
-                {
-                    State = st,
-                    Box = box is { } vb ? new BBox { Min = vb.Min, Max = vb.Max } : null,
-                };
-                assemblyLeaves[leaf.Id] = built;
-            }
-            if (built.Cache is not { } cache)
-            {
-                cache = MeshState(built.State, quality);
-                built.Cache = cache;
-            }
+            var built = leafBuilds[li]!;
+            var cache = built.Cache!;
             var faceOffset = faces.Count;
             var edgeOffset = edges.Count;
             var vertexOffset = positions.Count / 3;
@@ -199,6 +187,293 @@ public sealed partial class ModelBuilder
         var status = new List<FeatureStatus>();
         if (!string.IsNullOrEmpty(featureId)) status.Add(new FeatureStatus { Id = featureId, Ok = true });
         return Snapshot(status);
+    }
+
+    // A translation or a quarter-turn about a coordinate axis maps axis-aligned boxes
+    // onto axis-aligned boxes: coordinate i of a moved point is Sign[i] * Old[Axis[i]] +
+    // Shift[i] (i = 0..2). Anything else gives null.
+    private static (int[] Axis, double[] Sign, Vec3 Shift)? AxisBoxMove(gp_Trsf rel)
+    {
+        var m = rel.GetRotation().GetMatrix();
+        var axis = new int[3];
+        var sign = new double[3];
+        for (var i = 0; i < 3; i++)
+        {
+            var ones = 0;
+            for (var j = 0; j < 3; j++)
+            {
+                var v = m.Value(i + 1, j + 1);
+                if (Math.Abs(v) > 0.5)
+                {
+                    if (Math.Abs(Math.Abs(v) - 1) > 1e-12) return null;
+                    axis[i] = j;
+                    sign[i] = Math.Sign(v);
+                    ones++;
+                }
+                else if (Math.Abs(v) > 1e-12) return null;
+            }
+            if (ones != 1) return null;
+        }
+        if (axis[0] == axis[1] || axis[0] == axis[2] || axis[1] == axis[2]) return null;
+        var t = rel.TranslationPart();
+        return (axis, sign, new Vec3(t.X(), t.Y(), t.Z()));
+    }
+
+    private static (Vec3 Min, Vec3 Max) MoveBox((Vec3 Min, Vec3 Max) box, (int[] Axis, double[] Sign, Vec3 Shift) move)
+    {
+        double[] lo = { box.Min.X, box.Min.Y, box.Min.Z };
+        double[] hi = { box.Max.X, box.Max.Y, box.Max.Z };
+        double[] shift = { move.Shift.X, move.Shift.Y, move.Shift.Z };
+        var min = new double[3];
+        var max = new double[3];
+        for (var i = 0; i < 3; i++)
+        {
+            var a = move.Axis[i];
+            if (move.Sign[i] > 0) { min[i] = lo[a] + shift[i]; max[i] = hi[a] + shift[i]; }
+            else { min[i] = -hi[a] + shift[i]; max[i] = -lo[a] + shift[i]; }
+        }
+        return (new Vec3(min[0], min[1], min[2]), new Vec3(max[0], max[1], max[2]));
+    }
+
+    // Maps head-final coordinates onto instance-final coordinates: both are the
+    // world placement composed with the build's own rotation and offset.
+    private static gp_Trsf? RelativePlacement(gp_Trsf place, Sh headShape, Sh shape)
+    {
+        try
+        {
+            var head = place.Multiplied(headShape.Location().Transformation());
+            var inst = place.Multiplied(shape.Location().Transformation());
+            var rel = inst.Multiplied(head.Inverted());
+            if (rel.IsNegative() || Math.Abs(rel.ScaleFactor() - 1) > 1e-9) return null;
+            return rel;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Names, describes and bounds the leaves not in the cache yet. Instances of one
+    // part share their faces up to a rigid motion, so a topology's faces are described
+    // once and the descriptors moved to the other instances. A face's box is measured
+    // per instance too, unless the instance's motion carries axis-aligned boxes onto
+    // axis-aligned boxes (a translation or an axis-aligned quarter-turn): those
+    // instances take the head's face boxes moved. The measuring and the per-leaf
+    // naming run on all cores.
+    private void PrepareLeaves(List<AssemblyNode> leaves, List<int> pending, LeafBuild?[] leafBuilds, string featureId, Quat rotation, Vec3 offset)
+    {
+        var count = pending.Count;
+        var shapes = new Sh[count];
+        var faceLists = new List<Sh>[count];
+        var faceOffsets = new int[count];
+        var faceCount = 0;
+        for (var p = 0; p < count; p++)
+        {
+            var shape = Occ.Transform(leaves[pending[p]].WorldShape!, rotation, offset);
+            shapes[p] = shape;
+            faceLists[p] = Occ.SubShapes(shape, TopoKind.face);
+            faceOffsets[p] = faceCount;
+            faceCount += faceLists[p].Count;
+        }
+        var allFaces = new List<Sh>(faceCount);
+        foreach (var list in faceLists) allFaces.AddRange(list);
+
+        var place = new gp_Trsf();
+        if (!PartTransform.IsIdentity(rotation) || offset.X != 0 || offset.Y != 0 || offset.Z != 0)
+            place.SetTransformation(new gp_Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W), new gp_Vec(offset.X, offset.Y, offset.Z));
+        var headOf = new int[count];
+        var relTo = new gp_Trsf?[count];
+        var boxMoves = new (int[] Axis, double[] Sign, Vec3 Shift)?[count];
+        var heads = new List<int>();
+        var uniqueFaces = new List<Sh>();
+        var uniqueOffsets = new int[count];
+        for (var p = 0; p < count; p++)
+        {
+            var head = -1;
+            gp_Trsf? rel = null;
+            for (var k = 0; k < heads.Count; k++)
+            {
+                var h = heads[k];
+                if (!leaves[pending[h]].WorldShape!.IsPartner(leaves[pending[p]].WorldShape!)
+                    || leaves[pending[h]].WorldShape!.Orientation() != leaves[pending[p]].WorldShape!.Orientation()
+                    || faceLists[p].Count != faceLists[h].Count) continue;
+                rel = RelativePlacement(place, leaves[pending[h]].WorldShape!, leaves[pending[p]].WorldShape!);
+                if (rel != null) head = h;
+                break;
+            }
+            if (head >= 0)
+            {
+                headOf[p] = head;
+                relTo[p] = rel;
+                boxMoves[p] = AxisBoxMove(rel!.Value);
+            }
+            else
+            {
+                headOf[p] = -1;
+                heads.Add(p);
+                uniqueOffsets[p] = uniqueFaces.Count;
+                uniqueFaces.AddRange(faceLists[p]);
+            }
+        }
+
+        var descs = new SurfDesc[uniqueFaces.Count];
+        var faceBoxes = new (Vec3 Min, Vec3 Max)?[faceCount];
+        // The faces still needing a description and a measured box, and for the
+        // described ones the index their head's descriptor goes to.
+        var uniqOfFace = new int[faceCount];
+        Array.Fill(uniqOfFace, -1);
+        var measured = new List<int>(faceCount);
+        for (var p = 0; p < count; p++)
+        {
+            if (headOf[p] < 0)
+            {
+                for (var k = 0; k < faceLists[p].Count; k++)
+                {
+                    uniqOfFace[faceOffsets[p] + k] = uniqueOffsets[p] + k;
+                    measured.Add(faceOffsets[p] + k);
+                }
+            }
+            else if (boxMoves[p] == null)
+            {
+                for (var k = 0; k < faceLists[p].Count; k++) measured.Add(faceOffsets[p] + k);
+            }
+        }
+        void DescribeAndBound(int i)
+        {
+            var f = measured[i];
+            if (uniqOfFace[f] >= 0) descs[uniqOfFace[f]] = Occ.DescribeFace(allFaces[f]);
+            faceBoxes[f] = Occ.Bbox(allFaces[f]);
+        }
+        if (measured.Count >= 16) Occ.ForAll(measured.Count, DescribeAndBound);
+        else for (var i = 0; i < measured.Count; i++) DescribeAndBound(i);
+        for (var p = 0; p < count; p++)
+        {
+            if (boxMoves[p] is not { } move) continue;
+            var headOffset = faceOffsets[headOf[p]];
+            for (var k = 0; k < faceLists[p].Count; k++)
+                faceBoxes[faceOffsets[p] + k] = faceBoxes[headOffset + k] is { } hb ? MoveBox(hb, move) : null;
+        }
+
+        var pendingBuilt = new LeafBuild?[count];
+        void Finish(int p)
+        {
+            var leaf = leaves[pending[p]];
+            var shape = shapes[p];
+            var shapeFaces = faceLists[p];
+            var head = headOf[p];
+            var rel = relTo[p];
+            var k0 = uniqueOffsets[head < 0 ? p : head];
+            var named = new List<NamedFace>(shapeFaces.Count);
+            for (var k = 0; k < shapeFaces.Count; k++)
+            {
+                var desc = rel is { } t ? Occ.MoveDesc(descs[k0 + k], t) : descs[k0 + k];
+                named.Add(new NamedFace { Shape = shapeFaces[k], Desc = desc, Name = $"{featureId}:{leaf.Id}:f{k}", Feature = featureId });
+            }
+            if (leaf.FaceColors is { } colors)
+            {
+                for (var k = 0; k < named.Count && k * 4 + 3 < colors.Length; k++)
+                {
+                    if (colors[k * 4 + 3] == 0) continue;
+                    named[k].Color = new[] { colors[k * 4], colors[k * 4 + 1], colors[k * 4 + 2], (byte)255 };
+                }
+            }
+            var st = new BuildState { Body = shape, Faces = named };
+            EdgesOf(st);
+            Vec3? min = null, max = null;
+            for (var k = faceOffsets[p]; k < faceOffsets[p] + shapeFaces.Count; k++)
+            {
+                if (faceBoxes[k] is not { } fb) continue;
+                min = min is { } a ? new Vec3(Math.Min(a.X, fb.Min.X), Math.Min(a.Y, fb.Min.Y), Math.Min(a.Z, fb.Min.Z)) : fb.Min;
+                max = max is { } b ? new Vec3(Math.Max(b.X, fb.Max.X), Math.Max(b.Y, fb.Max.Y), Math.Max(b.Z, fb.Max.Z)) : fb.Max;
+            }
+            // A shape's optimal box is the union of its faces' boxes; edges or vertices
+            // outside every face (wires) still take the whole-shape computation.
+            var whole = shapeFaces.Count == 0 || min == null
+                || st.Edges!.Exists(e => e.Faces.Count == 0)
+                || Occ.SubShapes(shape, TopoKind.vertex, TopoKind.edge).Count > 0;
+            var box = whole
+                ? Occ.Bbox(shape) is { } vb ? new BBox { Min = vb.Min, Max = vb.Max } : null
+                : new BBox { Min = min!.Value, Max = max!.Value };
+            lock (boxes) boxes[shape] = box;
+            pendingBuilt[p] = new LeafBuild { State = st, Box = box };
+        }
+        if (count >= 2) Occ.ForAll(count, Finish);
+        else for (var p = 0; p < count; p++) Finish(p);
+        for (var p = 0; p < count; p++)
+        {
+            assemblyLeaves[leaves[pending[p]].Id] = pendingBuilt[p]!;
+            leafBuilds[pending[p]] = pendingBuilt[p];
+        }
+    }
+
+    // Instances of one part share their topology, where OpenCascade stores the
+    // triangulation: it is meshed once per distinct topology while every leaf's
+    // mesh readback runs on its own core (read-only on the triangulations).
+    private void MeshLeaves(LeafBuild?[] leafBuilds, double quality)
+    {
+        var todo = new List<int>();
+        for (var i = 0; i < leafBuilds.Length; i++)
+            if (leafBuilds[i]!.Cache == null) todo.Add(i);
+        if (todo.Count == 0) return;
+        var heads = new List<Sh>();
+        var headLeaf = new List<int>();
+        var gateOf = new int[leafBuilds.Length];
+        foreach (var i in todo)
+        {
+            var body = leafBuilds[i]!.State.Body!;
+            var g = -1;
+            for (var k = 0; k < heads.Count; k++) if (heads[k].IsPartner(body)) { g = k; break; }
+            if (g < 0)
+            {
+                heads.Add(body);
+                headLeaf.Add(i);
+                g = heads.Count - 1;
+            }
+            gateOf[i] = g;
+        }
+        var threads = Environment.ProcessorCount;
+        if (todo.Count == 1 || threads <= 1)
+        {
+            foreach (var i in todo) leafBuilds[i]!.Cache = MeshState(leafBuilds[i]!.State, quality);
+            return;
+        }
+        // The first leaf of a topology meshes it for all of its instances, with that
+        // head leaf's parameters so the triangulation does not depend on scheduling.
+        var tolOf = new double[heads.Count];
+        var angOf = new double[heads.Count];
+        var gates = new object[heads.Count];
+        var meshed = new bool[heads.Count];
+        for (var g = 0; g < heads.Count; g++)
+        {
+            var (tol, ang) = MeshParams(leafBuilds[headLeaf[g]]!.State.Body!, quality);
+            tolOf[g] = tol;
+            angOf[g] = ang;
+            gates[g] = new object();
+        }
+        // One gate per topology: the group's leaves read their meshes back on their
+        // own cores as soon as the topology is meshed, overlapping with the other
+        // groups' triangulation instead of waiting for all of them.
+        try
+        {
+            Parallel.ForEach(todo, new ParallelOptions { MaxDegreeOfParallelism = threads }, i =>
+            {
+                var built = leafBuilds[i]!;
+                var g = gateOf[i];
+                lock (gates[g])
+                {
+                    if (!meshed[g])
+                    {
+                        Occ.EnsureMeshed(leafBuilds[headLeaf[g]]!.State.Body!, tolOf[g], angOf[g]);
+                        meshed[g] = true;
+                    }
+                }
+                built.Cache = MeshState(built.State, quality, false);
+            });
+        }
+        catch (AggregateException e)
+        {
+            ExceptionDispatchInfo.Capture(e.InnerException ?? e).Throw();
+        }
     }
 
     /// <summary>

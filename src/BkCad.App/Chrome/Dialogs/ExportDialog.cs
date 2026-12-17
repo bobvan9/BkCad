@@ -35,7 +35,7 @@ internal sealed class ExportDialog : ShellDialog
 
     private ExportDialog() : base("Export", 480)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         _fmt = new RadioList("pdf", Formats);
         Add(Dlg.Section("Format", _fmt));
 

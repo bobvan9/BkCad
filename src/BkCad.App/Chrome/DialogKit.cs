@@ -233,7 +233,7 @@ internal abstract class ShellDialog : Form
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var root = new TableLayoutPanel
         {
             ColumnCount = 1,

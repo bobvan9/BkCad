@@ -1707,7 +1707,7 @@ internal sealed class LayerMenuPopup : Form
 
     private void ComputeSize()
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var listH = Math.Min(_visibleList, _layers.Count * 30 + 8);
         var total = _listTop + listH + 9 + 30 + 4;
         Size = new Size((int)(_width * s), (int)(total * s));

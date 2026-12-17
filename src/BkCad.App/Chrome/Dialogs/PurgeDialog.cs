@@ -70,7 +70,7 @@ internal sealed class PurgeDialog : ShellDialog
             foreach (var n in g.Names) _doomed.Add((g.Table, n));
         _total = _doomed.Count;
 
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         if (_total == 0)
         {
             Add(Dlg.Label("Nothing to purge. Every layer, linetype, style and block is in use."));

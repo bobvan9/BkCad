@@ -386,6 +386,24 @@ public class AssemblyTests
     }
 
     [Fact]
+    public void StepReadsReportProgressFromZeroToOne()
+    {
+        var assembly = new List<double>();
+        Assert.NotNull(AssemblyModel.Read(StepFixture("assembly-two-pins.stp"), progress: assembly.Add));
+        Assert.NotEmpty(assembly);
+        Assert.Equal(0, assembly[0]);
+        Assert.Equal(1, assembly[^1]);
+        for (var i = 1; i < assembly.Count; i++) Assert.True(assembly[i] > assembly[i - 1]);
+
+        var step = Encoding.UTF8.GetString(Occ.WriteStepShape(Box(1, 2, 3, 4), "ProgressBox"));
+        var part = new List<double>();
+        Assert.Null(ModelBuilder.CheckStep(step, null, part.Add));
+        Assert.NotEmpty(part);
+        Assert.Equal(1, part[^1]);
+        for (var i = 1; i < part.Count; i++) Assert.True(part[i] > part[i - 1]);
+    }
+
+    [Fact]
     public void BuildsAndFiltersAParsedStepAssembly()
     {
         var model = AssemblyModel.Read(StepFixture("assembly-two-pins.stp"))!;

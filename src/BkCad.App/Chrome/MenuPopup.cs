@@ -179,14 +179,14 @@ internal sealed class MenuPopup : Form
             else if (it.Header != null) height += 25;
             else height += 30;
         }
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         Size = new Size((int)Math.Ceiling(width * s), (int)Math.Ceiling(height * s));
         MinimumSize = Size;
     }
 
     private void Place(Rectangle anchor, bool alignRight)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var w = Width;
         var h = Height;
         var x = alignRight ? anchor.Right - w : anchor.Left;
@@ -233,7 +233,7 @@ internal sealed class MenuPopup : Form
             else y += 30;
         }
         var h = _items[index].Separator ? 9 : _items[index].Header != null ? 25 : 30;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         return new RectangleF(4, y, Width / s - 8, h);
     }
 
@@ -346,7 +346,7 @@ internal sealed class MenuPopup : Form
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var hit = HitTest(new PointF(e.X / s, e.Y / s));
         if (hit != _hot)
         {
@@ -366,7 +366,7 @@ internal sealed class MenuPopup : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
-        var s = DeviceDpi / 96f;
+        var s = ChromeStyle.Scale(this);
         var hit = HitTest(new PointF(e.X / s, e.Y / s));
         if (hit >= 0) Activate(hit);
     }
@@ -378,7 +378,7 @@ internal sealed class MenuPopup : Form
         if (it.Submenu != null)
         {
             var r = ItemRect(index);
-            var s = DeviceDpi / 96f;
+            var s = ChromeStyle.Scale(this);
             var pt = PointToScreen(new Point((int)((r.Right - 2) * s), (int)((r.Y - 4) * s)));
             var screen = Screen.FromPoint(pt).WorkingArea;
             var child = new MenuPopup(it.Submenu, parentMenu: true, _theme);

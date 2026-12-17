@@ -82,8 +82,9 @@ public sealed class AssemblyModel
     /// Null for a single-part STEP file or when the product structure cannot be read.
     /// <paramref name="sourcePath"/> is the file <paramref name="stepText"/> was decoded
     /// from; passing it avoids copying the whole file to a temporary one.
+    /// <paramref name="progress"/> receives OCCT's overall transfer position (0..1).
     /// </summary>
-    public static AssemblyModel? Read(string stepText, string? sourcePath = null)
+    public static AssemblyModel? Read(string stepText, string? sourcePath = null, Action<double>? progress = null)
     {
         if (string.IsNullOrWhiteSpace(stepText)) return null;
         string? temp = null;
@@ -103,7 +104,17 @@ public sealed class AssemblyModel
             reader.SetNameMode(true);
             reader.SetColorMode(true);
             if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
-            if (!reader.Transfer(doc)) return null;
+            if (progress == null)
+            {
+                if (!reader.Transfer(doc)) return null;
+            }
+            else
+            {
+                var relay = new ProgressRelay(progress);
+                var done = reader.Transfer(doc, relay.Start());
+                GC.KeepAlive(relay);
+                if (!done) return null;
+            }
             var shapeTool = XCAFDoc_DocumentTool.ShapeTool(doc.Main());
             var colorTool = XCAFDoc_DocumentTool.ColorTool(doc.Main());
             var free = new TDF_LabelSequence();
