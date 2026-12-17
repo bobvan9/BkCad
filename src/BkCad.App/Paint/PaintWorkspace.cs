@@ -214,7 +214,7 @@ internal sealed class PaintWorkspace : Panel
     public bool ConfirmDiscard()
     {
         if (!Dirty) return true;
-        var res = MessageBox.Show(FindForm(), Loc.T("The picture has unsaved changes. Discard them?"), Loc.T("Paint"),
+        var res = MessageBox.Show(FindForm(), Loc.T("The picture has unsaved changes. Discard them?"), Loc.T("PIC"),
             MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
         return res == DialogResult.OK;
     }
@@ -252,7 +252,7 @@ internal sealed class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
-            MessageBox.Show(FindForm(), Loc.F("Could not open the picture. {0}", ex.Message), Loc.T("Paint"),
+            MessageBox.Show(FindForm(), Loc.F("Could not open the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -314,7 +314,7 @@ internal sealed class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("Paint"),
+            MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
@@ -389,7 +389,7 @@ internal sealed class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("Paint"),
+            MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -520,7 +520,7 @@ internal sealed class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException)
         {
-            MessageBox.Show(FindForm(), Loc.F("Could not merge the pictures. {0}", ex.Message), Loc.T("Paint"),
+            MessageBox.Show(FindForm(), Loc.F("Could not merge the pictures. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally

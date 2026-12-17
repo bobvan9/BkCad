@@ -30,7 +30,7 @@ using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.App;
 
-public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, IDocBarHost,
+public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, IDocBarHost,
     ICommandLineHost, IStatusHost, IViewNavHost, IDockHost
 {
     private sealed class Doc
@@ -135,6 +135,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         Loc.Set(AppStore.LoadLanguage());
         _themePref = AppStore.LoadTheme();
         ThemeManager.Set(_themePref);
+        ThreeDTheme.SyncChoice(_themePref);
 
         Text = "BkCad";
         Icon = AppIcon.Small;
@@ -913,6 +914,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
     private void RefreshAll()
     {
         UpdateTitle();
+        _title.Invalidate();
         RefreshDocTabs();
         _ribbon.RefreshState();
         _status.RefreshState();
@@ -932,7 +934,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         if (_paintMode)
         {
             _title.SetTitle(_paintTitle, _paintDirty);
-            Text = (_paintDirty ? "* " : "") + _paintTitle + " - Paint";
+            Text = (_paintDirty ? "* " : "") + _paintTitle + " - PIC";
             return;
         }
         if (_threeDMode)
@@ -1678,6 +1680,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     private void ApplyTheme()
     {
+        ThreeDTheme.SyncChoice(ThemeManager.Mode);
         var theme = ThemeManager.Active;
         BackColor = theme.BgApp;
         _workspace.BackColor = theme.BgApp;
@@ -2095,10 +2098,23 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (_pdfMode) return base.ProcessCmdKey(ref msg, keyData);
+        if (_pdfMode)
+        {
+            var pk = keyData & Keys.KeyCode;
+            var pc = (keyData & Keys.Control) != 0;
+            var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
+            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (_paintMode)
         {
             if (_paint.HandleKey(keyData)) return true;
+            var pk = keyData & Keys.KeyCode;
+            var pc = (keyData & Keys.Control) != 0;
+            var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
+            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
         if (_threeDMode)
@@ -2450,9 +2466,36 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
 
     public void OpenSearch()
     {
+        if (_pdfMode || _paintMode)
+        {
+            var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
+            action?.Invoke();
+            return;
+        }
         var name = CommandPaletteForm.ShowCommands(this, _editor);
         if (name == null) return;
         RunNamedCommand(name);
+    }
+
+    /// <summary>The title bar's help button (F1): shortcuts for the active workspace.</summary>
+    public void ShowHelp()
+    {
+        if (_pdfMode)
+        {
+            _pdf.RunCommand("shortcuts");
+            return;
+        }
+        if (_paintMode)
+        {
+            ShortcutsDialog.ShowPicture(this);
+            return;
+        }
+        if (ShowingThreeD)
+        {
+            _threeD!.Commands.Run("shortcuts");
+            return;
+        }
+        RunNamedCommand("HELP");
     }
 
     internal void FocusThreeDSearch() => _title.FocusThreeDSearch();
@@ -2832,6 +2875,7 @@ public sealed class MainForm : Form, IPropertiesHost, IRibbonHost, ITitleHost, I
         _editor.DrawOverlay();
         _canvas.Invalidate();
         UpdateTitle();
+        _title.Invalidate();
         RefreshDocTabs();
         RefreshPanels(force: false);
     }

@@ -437,7 +437,7 @@ internal static class RibbonDef
                 Items =
                 [
                     C("DSETTINGS", "lg", label: "Drafting"),
-                    C("OPTIONS", "lg", label: "Settings"),
+                    C("OPTIONS", "lg", label: "Options..."),
                     C("SHORTCUTS", "lg", label: "Shortcuts"),
                 ],
             },

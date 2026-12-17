@@ -74,6 +74,12 @@ internal sealed class PdfWorkspace : Panel
 
     public bool Dirty { get; private set; }
 
+    /// <summary>Whether the PDF app has an edit it can undo (its Undo button is on).</summary>
+    public bool CanUndo { get; private set; }
+
+    /// <summary>Whether the PDF app has an edit it can redo (its Redo button is on).</summary>
+    public bool CanRedo { get; private set; }
+
     /// <summary>Shows and focuses the PDF workspace, starting the web app on first use.</summary>
     public void Activate()
     {
@@ -129,6 +135,14 @@ internal sealed class PdfWorkspace : Panel
         EnsureStarted();
         if (_ready) Post(new { type = command });
         else _pendingCommands.Enqueue(command);
+    }
+
+    /// <summary>Runs a command of the PDF app by ribbon id, as its own ribbon buttons do.</summary>
+    public void RunCommand(string command)
+    {
+        EnsureStarted();
+        if (_ready) Post(new { type = "command", command });
+        else _pendingCommands.Enqueue("command:" + command);
     }
 
     // WebView2 refuses a second environment with different options for one data
@@ -283,7 +297,14 @@ internal sealed class PdfWorkspace : Panel
         {
             _ready = true;
             FlushPending();
-            while (_pendingCommands.Count > 0) Post(new { type = _pendingCommands.Dequeue() });
+            while (_pendingCommands.Count > 0)
+            {
+                var queued = _pendingCommands.Dequeue();
+                if (queued.StartsWith("command:", StringComparison.Ordinal))
+                    Post(new { type = "command", command = queued[8..] });
+                else
+                    Post(new { type = queued });
+            }
             if (_wantFocus && Visible) _webView.Focus();
         }
         else if (type == "title")
@@ -291,6 +312,8 @@ internal sealed class PdfWorkspace : Panel
             var name = ReadString(message, "name");
             var dirty = ReadBool(message, "dirty");
             Dirty = dirty;
+            CanUndo = ReadBool(message, "canUndo");
+            CanRedo = ReadBool(message, "canRedo");
             TitleChanged?.Invoke(name.Length > 0 ? name : Loc.T("Untitled.pdf"), dirty);
         }
         else if (type == "save-done")

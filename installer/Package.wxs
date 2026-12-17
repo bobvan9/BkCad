@@ -20,6 +20,18 @@
     <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/BkCad" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/BkCad" />
 
+    <!-- Default the install folder to the directory used by a previous installation. Versions up to
+         1.0.0.7 did not record it in the registry, so fall back to the location of their BkCad.App.exe
+         component (the component GUID is deterministic and shared by every build since 1.0.0.6). -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="InstallDirFromRegistry" Root="HKLM" Key="Software\BkCad" Name="InstallDir" Type="raw" Bitness="always64" />
+      <ComponentSearch Id="InstallDirFromComponent" Guid="{7974EF34-E458-578E-8EC5-3D20694A9BCC}" Type="file" />
+    </Property>
+    <!-- An INSTALLFOLDER passed on the msiexec command line wins over the searches above. -->
+    <SetProperty Id="CMDLINE_INSTALLFOLDER" Value="[INSTALLFOLDER]" Before="AppSearch" Sequence="both" />
+    <SetProperty Id="INSTALLFOLDER" Value="[CMDLINE_INSTALLFOLDER]" After="AppSearch" Sequence="both" Condition="CMDLINE_INSTALLFOLDER" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="BkCad">
         <Directory Id="IconsFolder" Name="icons" />
@@ -44,6 +56,7 @@
 
     <Component Id="FileAssociations" Guid="*">
       <RegistryValue Root="HKLM" Key="Software\BkCad" Name="FileAssociations" Type="integer" Value="1" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
 
       <RegistryValue Root="HKLM" Key="Software\Classes\.pdf" Type="string" Value="BkCad.PDF" />
       <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="BkCad.PDF" Type="string" Value="" />

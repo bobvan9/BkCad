@@ -369,6 +369,13 @@ export function createRibbon({
     refresh,
     setCollapsed,
     button: (id) => itemButtons.get(id) || null,
+    // Runs a ribbon item by id as a click does; false when the item is missing, hidden or disabled.
+    run: (id) => {
+      const button = itemButtons.get(id);
+      if (!button || button.disabled || button.hidden) return false;
+      button.click();
+      return true;
+    },
     tabButton: (id) => tabButtons.get(id) || null,
     destroy: () => observer.disconnect(),
   };

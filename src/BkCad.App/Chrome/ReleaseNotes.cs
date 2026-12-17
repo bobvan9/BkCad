@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.1.0":
+                return Loc.IsZh ? Zh_1_0_1_0 : En_1_0_1_0;
             case "1.0.0.7":
                 return Loc.IsZh ? Zh_1_0_0_7 : En_1_0_0_7;
             case "1.0.0.6":
@@ -27,6 +29,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_1_0 =
+        "• 修复安装新版本不能覆盖旧版本的问题：安装时会检测并先卸载已安装的旧版本，再安装新版本。\n" +
+        "• 安装路径默认沿用上次选择的目录（例如 D:\\Program Files\\BkCad），不再总是显示 C:\\Program Files\\BkCad，仍可在安装向导中修改。\n" +
+        "• 四个工作区（PIC / PDF / 2D / 3D）的标题栏统一为 3D 样式：左侧为应用图标、模式名和文件 / 编辑 / 视图 / 工具 / 帮助菜单，接着是打开、关闭、保存、放弃、重做等快捷图标，居中显示文档名和状态，右侧为命令搜索、主题、帮助和模式切换。\n" +
+        "• 各工作区的菜单保持一致：工具菜单末尾都有“选项...”，标题栏也有对应的齿轮快捷图标；2D 原来的“设置”改名为“选项...”，PDF 与 PIC 的选项窗口提供主题和语言设置。\n" +
+        "• 画图模式更名为 PIC，四个模式名统一为英文缩写：PIC / PDF / 2D / 3D。";
+
+    private const string En_1_0_1_0 =
+        "• Fixed installing a new version over an existing one: setup now detects and removes the previous installation before installing.\n" +
+        "• The install path defaults to the folder chosen last time (for example D:\\Program Files\\BkCad) instead of always C:\\Program Files\\BkCad; it can still be changed in the wizard.\n" +
+        "• Unified the title bar of all four workspaces (PIC / PDF / 2D / 3D) with the 3D layout: app icon, mode name and File / Edit / View / Tools / Help menus on the left, then quick icons such as Open, Close, Save, Undo and Redo, the document name and state in the center, and command search, theme, help and the mode switch on the right.\n" +
+        "• Kept the menus consistent across workspaces: every Tools menu ends with Options... and the title bar has the matching gear icon; the 2D \"Settings\" entry is now called Options..., and the PDF and PIC options dialog offers theme and language.\n" +
+        "• Renamed the Paint mode to PIC so the four mode names are consistent English abbreviations: PIC / PDF / 2D / 3D.";
 
     private const string Zh_1_0_0_7 =
         "• 四个工作区的菜单统一为功能区（ribbon）风格：3D 和画图改用与 2D 相同的功能区，PDF 编辑器顶部新增功能区（常用 / 批注 / 插入 / 页面 / 视图 / 表单 / 保护）。\n" +

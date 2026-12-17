@@ -16,6 +16,7 @@ const openHandlers = new Set();
 const saveHandlers = new Set();
 const openRequestHandlers = new Set();
 const closeHandlers = new Set();
+const commandHandlers = new Set();
 
 function listen() {
   if (listening || !webview()) return;
@@ -37,6 +38,8 @@ function listen() {
       for (const handler of openRequestHandlers) handler();
     } else if (message.type === 'close') {
       for (const handler of closeHandlers) handler();
+    } else if (message.type === 'command' && message.command) {
+      for (const handler of commandHandlers) handler(message.command);
     }
   });
 }
@@ -89,6 +92,12 @@ export function onCloseRequested(handler) {
   closeHandlers.add(handler);
 }
 
+/** The host's title bar menus and shortcut search ask to run a ribbon command by id. */
+export function onCommandRequested(handler) {
+  listen();
+  commandHandlers.add(handler);
+}
+
 /** Tell the host the app is up: it then sends a file it launched with, if any. */
 let readySent = false;
 export function hostReady() {
@@ -97,9 +106,9 @@ export function hostReady() {
   notify('ready');
 }
 
-/** Name the open document in the host window's title bar. */
-export function hostTitle(name, dirty) {
-  notify('title', { name, dirty });
+/** Name the open document in the host window's title bar, with its undo and redo state. */
+export function hostTitle(name, dirty, canUndo = false, canRedo = false) {
+  notify('title', { name, dirty, canUndo: !!canUndo, canRedo: !!canRedo });
 }
 
 /** Ask the host for files to open; resolves `[{ path, name, size }]`, empty when cancelled. */

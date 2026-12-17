@@ -1,9 +1,9 @@
-// ThreeD title bar: ported from app/shell.ts (buildShell) and app/app.ts
-// (bindShell command search and syncChrome) — AGPL-3.0-only. TitleBarControl
-// paints this in place of the CAD title bar while the parametric workspace is
-// active: brand, menubar, quick access, document title and state, command
-// search with its results popup, the 2D | 3D switch and the narrow-window menu
-// button.
+// Unified title bar paint: brand + workspace name, menubar, quick access,
+// document title and state, command search with its results popup, the
+// PDF | 2D | 3D | PIC switch and the narrow-window menu button. Ported from
+// app/shell.ts (buildShell) and app/app.ts (bindShell command search and
+// syncChrome) — AGPL-3.0-only. The other workspaces feed their menus and
+// quick access items through ITitleHost.
 
 using BkCad.App.ThreeD;
 using BkCad.Editor;
@@ -28,9 +28,13 @@ internal sealed partial class TitleBarControl
 
     internal ThreeDWorkspace ThreeD => _host.ThreeD;
 
+    private bool ShowingThreeD => _host.ThreeDMode && _host.ThreeD.Ready;
+
     internal bool SearchFocused => _searchBox != null && _searchBox.Focused;
 
-    /// <summary>Keeps the parametric title bar parts (search box, menus) in step with the workspace.</summary>
+    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.ThreeDMode ? "3D" : "2D";
+
+    /// <summary>Keeps the 3D command search box and menus in step with the workspace.</summary>
     internal void RefreshThreeD()
     {
         var on = _host.ThreeDMode && _host.ThreeD.Ready;
@@ -89,7 +93,7 @@ internal sealed partial class TitleBarControl
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
-        right -= ModeSwitchWidth();   // 2D | 3D switch at the far right
+        right -= ModeSwitchWidth();   // PDF | 2D | 3D | PIC switch at the far right
         right -= 6f + 30f;            // help
         right -= 30f;                 // theme
         right -= 6f;
@@ -141,7 +145,7 @@ internal sealed partial class TitleBarControl
 
     // ---- paint ----
 
-    private void PaintThreeD(Graphics g, float w)
+    private void PaintBar(Graphics g, float w)
     {
         _regions.Clear();
         var fg = ThreeDTheme.Color("--text");
@@ -153,7 +157,7 @@ internal sealed partial class TitleBarControl
         var accentBorder = ThreeDTheme.Color("--accent-border");
         var border = ThreeDTheme.Color("--border");
         var chrome = ThreeDTheme.Color("--chrome");
-        var cmds = ThreeD.Commands;
+        var showingThreeD = ShowingThreeD;
 
         using (var bg = new SolidBrush(chrome)) g.FillRectangle(bg, 0, 0, w, H);
         using (var pen = new Pen(border)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
@@ -175,7 +179,7 @@ internal sealed partial class TitleBarControl
             x = mr.Right + TbGap;
         }
 
-        // .tb-brand: icon and name (the name hides at ≤1240px).
+        // .tb-brand: icon and workspace name (the name hides at ≤1240px).
         if (!AppIcon.Draw(g, new RectangleF(x, 9, 22, 22)))
         {
             ChromeStyle.Fill(g, new RectangleF(x, 9, 22, 22), 5, accent);
@@ -186,8 +190,9 @@ internal sealed partial class TitleBarControl
         {
             x += 7f;
             var nameFont = ChromeStyle.Ui(14, bold: true);
-            var nameW = ChromeStyle.Measure(g, "3D", nameFont).Width;
-            ChromeStyle.Text(g, "3D", nameFont, fg, new RectangleF(x, 0, nameW + 2, H));
+            var mode = ModeName();
+            var nameW = ChromeStyle.Measure(g, mode, nameFont).Width;
+            ChromeStyle.Text(g, mode, nameFont, fg, new RectangleF(x, 0, nameW + 2, H));
             x += nameW;
         }
         x += 4f;
@@ -196,7 +201,7 @@ internal sealed partial class TitleBarControl
         if (w > 1023)
         {
             x += TbGap;
-            var menus = ThreeD.TitleMenus();
+            var menus = _host.TitleMenus();
             var mf = ChromeStyle.Ui(13);
             for (var i = 0; i < menus.Length; i++)
             {
@@ -219,16 +224,12 @@ internal sealed partial class TitleBarControl
         }
 
         // .quick
-        float QuickButton(float bx, string id, string? runs = null)
+        float QuickButton(float bx, TitleQuick q)
         {
-            var c = cmds.Get(id);
-            if (c == null) return bx;
-            var runId = runs ?? id;
-            var runCmd = runs == null ? c : cmds.Get(runId) ?? c;
             var r = new RectangleF(bx, 6, 28, 28);
-            var enabled = cmds.IsEnabled(runId);
-            var pressed = enabled && c.Checked != null && cmds.IsChecked(id);
-            var hot = _hot == "qc:" + id && enabled;
+            var enabled = q.Enabled;
+            var pressed = enabled && q.Pressed;
+            var hot = _hot == "qc:" + q.Id && enabled;
             if (pressed)
             {
                 ChromeStyle.Fill(g, r, 3, accentWeak);
@@ -240,13 +241,12 @@ internal sealed partial class TitleBarControl
             }
             var col = pressed ? accent : hot ? fg : fg2;
             if (!enabled) col = ChromeStyle.Mixed(fg2, chrome, 0.62f);
-            ChromeStyle.Icon(g, c.Icon ?? ThreeDWorkspace.ThreeDIcon("settings"), new RectangleF(bx + 5, 11, 18, 18), col);
-            var tip = new TipSpec(c.Label, runCmd.Description,
-                runCmd.Shortcut == null ? null : ThreeDCommandRegistry.FormatShortcut(runCmd.Shortcut));
+            ChromeStyle.Icon(g, q.Icon, new RectangleF(bx + 5, 11, 18, 18), col);
+            var tip = new TipSpec(q.Label, q.Desc, q.Keys);
             _regions.Add(new Region
             {
-                Rect = r, Tag = "qc:" + id, Tip = enabled ? tip : null,
-                Click = () => { if (cmds.IsEnabled(runId)) cmds.Run(runId); },
+                Rect = r, Tag = "qc:" + q.Id, Tip = enabled ? tip : null,
+                Click = () => { if (q.Enabled) q.Click(); },
             });
             return bx + 28f + 1f;
         }
@@ -256,15 +256,11 @@ internal sealed partial class TitleBarControl
             g.DrawLine(pen, bx + 4.5f, 10, bx + 4.5f, 30);
             return bx + 4f + 1f + 4f + 1f;
         }
-        x = QuickButton(x, "open");
-        x = QuickButton(x, "closePart");
-        x = QuickButton(x, "save");
-        x = QuickSep(x);
-        x = QuickButton(x, "undo");
-        x = QuickButton(x, "redo");
-        x = QuickSep(x);
-        x = QuickButton(x, "rebuild");
-        if (w > 1180) x = QuickButton(x, "options");
+        foreach (var q in _host.TitleQuick(w))
+        {
+            if (q.Separator) x = QuickSep(x);
+            else x = QuickButton(x, q);
+        }
         x -= 1f; // the trailing .quick gap
 
         // .tb-center: document title and state, centered between the quick
@@ -274,8 +270,8 @@ internal sealed partial class TitleBarControl
         var centerRight = searchRect.X - TbGap;
         if (centerRight > centerLeft)
         {
-            var docName = ThreeD.DocName;
-            var state = ThreeD.Dirty ? "Edited" : ThreeD.HasLocation ? "Saved" : "";
+            var docName = _title;
+            var state = _host.DocState;
             var titleFont = ChromeStyle.Ui(13);
             var nameW = ChromeStyle.Measure(g, docName, titleFont).Width;
             var titleW = nameW + 18f;
@@ -296,14 +292,15 @@ internal sealed partial class TitleBarControl
                 new RectangleF(titleRect.X + 8, titleRect.Y, titleRect.Width - 16, titleRect.Height), StringAlignment.Center);
             _regions.Add(new Region
             {
-                Rect = titleRect, Tag = "doctitle", Tip = new TipSpec(Loc.F("Rename {0}", docName)),
-                Click = () => ThreeD.Commands.Run("rename"),
+                Rect = titleRect, Tag = "doctitle",
+                Tip = showingThreeD ? new TipSpec(Loc.F("Rename {0}", docName)) : null,
+                Click = showingThreeD ? () => ThreeD.Commands.Run("rename") : null,
             });
             if (showState)
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right: command search, theme, help and the 2D | 3D switch at the far right.
+        // .tb-right: command search, theme, help and the mode switch at the far right.
         var switchW = ModeSwitchWidth(g);
         ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
@@ -313,7 +310,7 @@ internal sealed partial class TitleBarControl
         _regions.Add(new Region
         {
             Rect = helpRect, Tag = "help", Tip = new TipSpec("Help", null, "F1"),
-            Click = () => ThreeD.Commands.Run("shortcuts"),
+            Click = () => _host.ShowHelp(),
         });
         rp -= 30f;
         var themeIcon = _host.ThemePreference switch
@@ -332,8 +329,9 @@ internal sealed partial class TitleBarControl
             Click = ShowThemeMenu,
         });
 
-        // Command search input (the TextBox child sits on top of the box).
-        var searchFocused = _searchBox?.Focused == true;
+        // Command search box: the 3D workspace types into a TextBox child that
+        // sits on top of the box; the other workspaces open the command palette.
+        var searchFocused = showingThreeD && _searchBox?.Focused == true;
         ChromeStyle.Box(g, searchRect, 5, ThreeDTheme.Color("--panel"),
             searchFocused ? ThreeDTheme.Color("--focus") : border, searchFocused ? 2f : 1f);
         ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("search"),
@@ -341,9 +339,17 @@ internal sealed partial class TitleBarControl
         var kbd = "Ctrl K";
         var kw = ChromeStyle.Measure(g, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
         var kr = new RectangleF(searchRect.Right - 6 - kw, searchRect.Y + 5, kw, 18);
+        if (!showingThreeD)
+            ChromeStyle.Text(g, w > 1180 ? "Search commands" : "Search", ChromeStyle.Ui(12), fg3,
+                new RectangleF(searchRect.X + 28, searchRect.Y, Math.Max(10f, kr.X - 4 - searchRect.X - 28),
+                    searchRect.Height));
         ChromeStyle.Box(g, kr, 4, ThreeDTheme.Color("--panel-2"), border);
         ChromeStyle.Text(g, kbd, ChromeStyle.Ui(11, mono: true), fg3, kr, StringAlignment.Center);
-        _regions.Add(new Region { Rect = searchRect, Tag = "search", Click = FocusSearch });
+        _regions.Add(new Region
+        {
+            Rect = searchRect, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
+            Click = showingThreeD ? FocusSearch : () => _host.OpenSearch(),
+        });
     }
 
     // ---- title menus ----
@@ -353,7 +359,7 @@ internal sealed partial class TitleBarControl
 
     private void OpenTitleMenu(int index, RectangleF? cssRect = null)
     {
-        var menus = ThreeD.TitleMenus();
+        var menus = _host.TitleMenus();
         if (menus.Length == 0) return;
         index = ((index % menus.Length) + menus.Length) % menus.Length;
         if (_menuPopup != null && _menuIndex == index)
@@ -416,7 +422,7 @@ internal sealed partial class TitleBarControl
 
     private void ShowMobileMenu(RectangleF cssRect)
     {
-        var menus = ThreeD.TitleMenus();
+        var menus = _host.TitleMenus();
         var items = menus.Select(m => new MenuItem { Label = m.Label, Submenu = m.Items() }).ToList();
         var s = ChromeStyle.Scale(this);
         var anchor = RectangleToScreen(new Rectangle(
