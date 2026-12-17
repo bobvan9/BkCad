@@ -275,7 +275,7 @@ public static partial class TranslationsZh
         m["Enter a finite, positive density."] = "请输入有限的正数密度。";
         m["Enter all four elastic properties as positive numbers, with a Poisson's ratio from 0 to below 0.5 (or leave them all empty)."] = "请输入全部四项弹性属性且均为正数，泊松比需在 0 到小于 0.5 之间（或全部留空）。";
         m["The yield strength cannot be above the tensile strength."] = "屈服强度不能高于抗拉强度。";
-        m["Density (kg/m³)"] = "密度 (kg/m³)";
+        m["Density (g/cm³)"] = "密度 (g/cm³)";
         m["Elastic modulus (GPa)"] = "弹性模量 (GPa)";
         m["Poisson's ratio"] = "泊松比";
         m["Yield strength (MPa)"] = "屈服强度 (MPa)";

@@ -20,8 +20,15 @@ internal sealed class MaterialDialog : ThreeDFormDialog
     private const string YieldError = "The yield strength cannot be above the tensile strength.";
     private static readonly string[] Labels =
     {
-        "Name", "Density (kg/m³)", "Elastic modulus (GPa)", "Poisson's ratio", "Yield strength (MPa)", "Tensile strength (MPa)",
+        "Name", "Density (g/cm³)", "Elastic modulus (GPa)", "Poisson's ratio", "Yield strength (MPa)", "Tensile strength (MPa)",
     };
+
+    // The model keeps density in kg/m³; the dialog edits it in g/cm³.
+    private static double DensityFromInput(string text)
+    {
+        var kgPerM3 = CssNumber(text) * 1000;
+        return double.IsFinite(kgPerM3) ? Math.Round(kgPerM3, 6) : kgPerM3;
+    }
 
     private readonly TextBox _customName;
     private readonly TextBox _customDensity;
@@ -54,7 +61,7 @@ internal sealed class MaterialDialog : ThreeDFormDialog
         var own = cur != null && preset == null ? Materials.ElasticOf(cur) : null;
         _select = cur == null ? "" : preset != null ? preset.Name : CustomValue;
         _customName = AddInput(cur != null && preset == null ? cur.Name : Loc.T("Custom material"));
-        _customDensity = AddInput(Js.Num(cur?.Density ?? 1000));
+        _customDensity = AddInput(Js.Num((cur?.Density ?? 1000) / 1000));
         _customE = AddInput(own != null ? Js.Num(own.E / 1000) : "");
         _customNu = AddInput(own != null ? Js.Num(own.Nu) : "");
         _customYield = AddInput(own != null ? Js.Num(own.Yield) : "");
@@ -127,7 +134,7 @@ internal sealed class MaterialDialog : ThreeDFormDialog
 
     private bool ValidateMaterial()
     {
-        var density = CssNumber(_customDensity.Text);
+        var density = DensityFromInput(_customDensity.Text);
         var densityOk = _select != CustomValue || (double.IsFinite(density) && density > 0);
         var elasticInvalid = false;
         if (_select == CustomValue) (elasticInvalid, _) = CustomElastic();
@@ -149,14 +156,14 @@ internal sealed class MaterialDialog : ThreeDFormDialog
         if (_select.Length == 0) return Loc.T(NotSpecified);
         if (_select == CustomValue) return Loc.T(CustomLabel);
         var m = Materials.MATERIALS.FirstOrDefault(x => x.Name == _select);
-        return m == null ? Loc.T(NotSpecified) : ThreeDText.MaterialName(m.Name) + "  (" + Js.Num(m.Density) + " kg/m³)";
+        return m == null ? Loc.T(NotSpecified) : ThreeDText.MaterialName(m.Name) + "  (" + ThreeDText.Density(m.Density) + ")";
     }
 
     protected override void OnHit(string id)
     {
         if (id != "select") return;
         var options = new List<(string Value, string Label)> { ("", Loc.T(NotSpecified)) };
-        foreach (var m in Materials.MATERIALS) options.Add((m.Name, ThreeDText.MaterialName(m.Name) + "  (" + Js.Num(m.Density) + " kg/m³)"));
+        foreach (var m in Materials.MATERIALS) options.Add((m.Name, ThreeDText.MaterialName(m.Name) + "  (" + ThreeDText.Density(m.Density) + ")"));
         options.Add((CustomValue, Loc.T(CustomLabel)));
         OpenSelect(_selectRect, options, _select, value =>
         {
@@ -181,7 +188,7 @@ internal sealed class MaterialDialog : ThreeDFormDialog
         if (_select == CustomValue)
         {
             var name = _customName.Text.Trim();
-            m = new MaterialRef { Name = name.Length > 0 ? name : Loc.T("Custom material"), Density = CssNumber(_customDensity.Text) };
+            m = new MaterialRef { Name = name.Length > 0 ? name : Loc.T("Custom material"), Density = DensityFromInput(_customDensity.Text) };
             var (invalid, e) = CustomElastic();
             if (!invalid && e != null)
             {

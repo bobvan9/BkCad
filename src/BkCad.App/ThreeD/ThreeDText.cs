@@ -2,6 +2,7 @@
 // (PropertyManager field validation, unsupported feature type) for display.
 
 using BkCad.Editor;
+using BkCad.ThreeD;
 
 namespace BkCad.App.ThreeD;
 
@@ -9,6 +10,9 @@ internal static class ThreeDText
 {
     public static string MaterialName(string name) =>
         Loc.IsZh && name == "Copper" ? "铜" : Loc.T(name);
+
+    /// <summary>Density as shown in the UI (g/cm³) from the model's kg/m³.</summary>
+    public static string Density(double kgPerM3) => Js.Num(kgPerM3 / 1000) + " g/cm³";
 
     public static string Error(string error)
     {
