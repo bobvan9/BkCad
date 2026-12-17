@@ -45,6 +45,10 @@ texts.push(
     '\n' +
     readFileSync('public/fonts/NotoSansCJK-OFL.txt', 'utf8'),
 );
+texts.push(
+  'Noto Sans SC display fallback font (pdfjs/standard_fonts/cjk/)\n\n' +
+    readFileSync('vendor/cjk-display/SOURCE.txt', 'utf8'),
+);
 texts.push('Great Vibes font\n\n' + readFileSync('public/fonts/GreatVibes-OFL.txt', 'utf8'));
 
 // The PDF.js standard-font substitutes bundled under pdfjs/standard_fonts/ include Liberation

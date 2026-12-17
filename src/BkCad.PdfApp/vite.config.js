@@ -1,9 +1,13 @@
 import { defineConfig } from 'vite';
 import { cpSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { patchCjkFallbackSource } from './scripts/cjk-fallback.mjs';
 let workerDevelopmentUrl;
 export default defineConfig({
   base: './',
+  // The worker entry is loaded as a source module in dev; keep it out of the pre-bundler so
+  // the pdf-cjk-fallback transform below rewrites it there too.
+  optimizeDeps: { exclude: ['pdfjs-dist/build/pdf.worker.mjs'] },
   plugins: [
     {
       // Keep the worker's module export: PDF.js imports WorkerMessageHandler on the main
@@ -28,6 +32,16 @@ export default defineConfig({
       },
     },
     {
+      // Give PDF.js's unembedded CJK standard fonts a bundled Noto Sans SC face to fall back
+      // to on machines that have none of the named local fonts (see scripts/cjk-fallback.mjs).
+      name: 'pdf-cjk-fallback',
+      transform(code, id) {
+        const file = id.split('?')[0].replace(/\\/g, '/');
+        if (file.startsWith('\0') || !file.endsWith('pdfjs-dist/build/pdf.worker.mjs')) return;
+        return { code: patchCjkFallbackSource(code), map: null };
+      },
+    },
+    {
       name: 'pdf-assets',
       closeBundle() {
         for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
@@ -40,13 +54,20 @@ export default defineConfig({
         cpSync('vendor/liberation-fonts', 'dist/pdfjs/standard_fonts/liberation-source', {
           recursive: true,
         });
+        // The display face for unembedded CJK fonts (scripts/cjk-display.mjs), requested as
+        // pdfjs/standard_fonts/cjk/NotoSansSC-Regular.ttf.
+        cpSync('vendor/cjk-display', 'dist/pdfjs/standard_fonts/cjk', { recursive: true });
       },
       configureServer(server) {
         server.middlewares.use('/pdfjs', async (req, res, next) => {
           const { createReadStream, existsSync } = await import('node:fs');
           const { resolve, sep } = await import('node:path');
-          const root = resolve('node_modules/pdfjs-dist');
-          const path = resolve(root, '.' + (req.url || '').split('?')[0]);
+          const url = (req.url || '').split('?')[0];
+          const cjkPrefix = '/standard_fonts/cjk/';
+          const [root, relative] = url.startsWith(cjkPrefix)
+            ? [resolve('vendor/cjk-display'), '.' + url.slice(cjkPrefix.length - 1)]
+            : [resolve('node_modules/pdfjs-dist'), '.' + url];
+          const path = resolve(root, relative);
           if (!path.startsWith(root + sep) || !existsSync(path)) return next();
           if (path.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm');
           createReadStream(path).on('error', next).pipe(res);

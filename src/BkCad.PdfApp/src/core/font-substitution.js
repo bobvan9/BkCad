@@ -9,6 +9,7 @@ const BUNDLED_FONTS = {
   'LiberationSans-Bold.ttf': 'Liberation Sans Bold',
   'LiberationSans-Italic.ttf': 'Liberation Sans Italic',
   'LiberationSans-BoldItalic.ttf': 'Liberation Sans Bold Italic',
+  'NotoSansSC-Regular.ttf': 'Noto Sans SC',
 };
 
 const GENERIC_FAMILIES = new Set([
