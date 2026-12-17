@@ -35,6 +35,10 @@ public static partial class TranslationsZh
         m["{0} could not be recovered because the copy kept on this computer is damaged."] =
             "{0} 无法恢复，因为本机保留的副本已损坏。";
         m["Opened {0} ({1:N0} objects)"] = "已打开 {0} ({1:N0} 个对象)";
+        m["Missing fonts"] = "字体缺失";
+        m["Missing fonts: {0}"] = "缺少字体：{0}";
+        m["The drawing references fonts that are missing or cannot be loaded. Text is displayed with the built-in or system substitute font instead, so the appearance may differ from the original."] =
+            "图形引用了以下缺失或无法加载的字体。文字将使用内置字体或系统字体替代显示，字形可能与原图不同。";
         m["Saved {0}"] = "已保存 {0}";
         m["Exported {0}"] = "已输出 {0}";
         m["Could not open the file. {0}"] = "无法打开文件。{0}";

@@ -140,5 +140,7 @@ public static partial class TranslationsZh
             "合并结果会作为新图片打开。当前图片可作为第一个来源包含在内。";
         m["Enter a spacing from 0 to 500 pixels."] = "间距请输入 0 到 500 像素。";
         m["Add at least two pictures to merge."] = "请至少添加两张图片再合并。";
+        m["Image"] = "图片";
+        m["Colors"] = "颜色";
     }
 }

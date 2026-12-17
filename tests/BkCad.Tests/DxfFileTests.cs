@@ -7,6 +7,7 @@ using CadDocument = ACadSharp.CadDocument;
 using CadLine = ACadSharp.Entities.Line;
 using CadSpline = ACadSharp.Entities.Spline;
 using CadText = ACadSharp.Entities.TextEntity;
+using CadTextStyle = ACadSharp.Tables.TextStyle;
 using Insert = ACadSharp.Entities.Insert;
 using BlockRecord = ACadSharp.Tables.BlockRecord;
 using XYZ = CSMath.XYZ;
@@ -159,6 +160,60 @@ public class DxfFileTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ReportsMissingFontsOfUsedTextStyles()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"bk-fonts-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "LocalTestFont.ttf"), "test font");
+            File.WriteAllText(Path.Combine(dir, "LocalShape.shx"), "shape font");
+            var doc = new CadDocument();
+            var missing = new CadTextStyle("Title")
+            {
+                Filename = "BkCadMissingFont.ttf",
+                BigFontFilename = "BkCadMissingBig.shx",
+            };
+            var local = new CadTextStyle("Local") { Filename = "LocalTestFont.ttf" };
+            var shape = new CadTextStyle("Shape") { Filename = "LocalShape.shx" };
+            var unused = new CadTextStyle("Unused") { Filename = "BkCadUnusedFont.ttf" };
+            doc.TextStyles.Add(missing);
+            doc.TextStyles.Add(local);
+            doc.TextStyles.Add(shape);
+            doc.TextStyles.Add(unused);
+            doc.Entities.Add(new CadText
+            {
+                InsertPoint = new XYZ(0, 0, 0), Height = 2.5, Value = "A", Style = missing, Layer = doc.Layers["0"],
+            });
+            doc.Entities.Add(new CadText
+            {
+                InsertPoint = new XYZ(0, 10, 0), Height = 2.5, Value = "B", Style = local, Layer = doc.Layers["0"],
+            });
+            doc.Entities.Add(new CadText
+            {
+                InsertPoint = new XYZ(0, 20, 0), Height = 2.5, Value = "C", Style = shape, Layer = doc.Layers["0"],
+            });
+
+            var path = Path.Combine(dir, "Fonts.dxf");
+            using (var writer = new ACadSharp.IO.DxfWriter(path, doc)) writer.Write();
+            var report = new ImportReport();
+            var r = Dxf.ImportFile(path, report);
+
+            Assert.Equal(3, r.Entities.OfType<TextEntity>().Count());
+            Assert.Equal(3, report.MissingFonts.Count);
+            Assert.Contains("BkCadMissingFont.ttf", report.MissingFonts);
+            Assert.Contains("BkCadMissingBig.shx", report.MissingFonts);
+            Assert.Contains("LocalShape.shx", report.MissingFonts);
+            Assert.DoesNotContain("LocalTestFont.ttf", report.MissingFonts);
+            Assert.DoesNotContain("BkCadUnusedFont.ttf", report.MissingFonts);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
         }
     }
 

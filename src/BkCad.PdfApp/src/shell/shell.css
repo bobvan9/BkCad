@@ -1,7 +1,7 @@
 /*
- * The desktop PDF editor shell: a title bar with the menus and the open document, a bar of
- * tool sets and file commands, the tools pane on the left, the document with floating quick
- * tools and page controls, and navigation panels beside a rail on the right.
+ * The desktop PDF editor shell: a title bar with the menus and the open document, the ribbon
+ * of tools, and the work area: a rail of navigation tabs on the left with its panel beside it,
+ * then the document with floating quick tools and page controls.
  * Loaded after style.css; its rules refine the older single-toolbar layout.
  */
 :root {
@@ -233,53 +233,35 @@
   display: none;
 }
 
-/* The work area: tools pane, document, navigation panel, rail. */
+/* The work area: the rail of tabs, its panel, the document. */
 .editor .editor-main {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   background: var(--doc-bg);
 }
-.tools-pane {
-  grid-column: 1;
-  grid-row: 1;
-  width: 268px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-right: 1px solid var(--chrome-line);
-}
-.editor.hide-tools .tools-pane {
-  display: none;
-}
+/* Selection settings float over the document instead of taking a column, so selecting
+   something never changes the page's width. They clear the rail, and the open panel. */
 .editor .properties-sidebar {
-  grid-column: 1;
-  grid-row: 2;
-  width: 268px;
-  max-height: min(48dvh, 420px);
-  border-left: 0;
-  border-right: 1px solid var(--chrome-line);
-  border-top: 1px solid var(--chrome-line);
-}
-.editor .properties-sidebar.is-empty:not(.is-switching) {
-  display: none;
-}
-/* Without the tools pane, selection settings float over the document instead of taking a
-   column, so selecting something never changes the page's width. */
-.editor.hide-tools .properties-sidebar {
   position: absolute;
   z-index: 8;
   top: 12px;
   left: 64px;
+  width: 268px;
   max-height: calc(100% - 24px);
   border: 0;
   border-radius: 10px;
   box-shadow: var(--float-shadow);
   overflow: hidden;
 }
+.editor:not(.hide-pages) .properties-sidebar {
+  left: 324px;
+}
+.editor .properties-sidebar.is-empty:not(.is-switching) {
+  display: none;
+}
 .document-area {
-  grid-column: 2;
+  grid-column: 3;
   grid-row: 1 / -1;
   position: relative;
   min-width: 0;
@@ -287,24 +269,8 @@
   display: flex;
   flex-direction: column;
 }
-.editor .page-sidebar {
-  grid-column: 3;
-  grid-row: 1 / -1;
-  width: 260px;
-  min-width: 0;
-  border-right: 0;
-  border-left: 1px solid var(--chrome-line);
-}
-.editor .sidebar-head {
-  height: 48px;
-  padding: 8px 10px 8px 16px;
-}
-.editor .sidebar-head h2 {
-  font-size: 14px;
-  font-weight: 600;
-}
-.right-rail {
-  grid-column: 4;
+.panel-rail {
+  grid-column: 1;
   grid-row: 1 / -1;
   width: 48px;
   display: flex;
@@ -313,177 +279,55 @@
   gap: 6px;
   padding: 10px 0;
   background: var(--surface);
-  border-left: 1px solid var(--chrome-line);
+  border-right: 1px solid var(--chrome-line);
 }
-.right-rail .sidebar-tabs {
+.panel-rail .sidebar-tabs {
   flex-direction: column;
   gap: 6px;
   margin: 0;
 }
-.right-rail .sidebar-tab {
+.panel-rail .sidebar-tab {
   width: 34px;
   min-height: 34px;
   border-radius: 7px;
   color: var(--ink);
 }
-.right-rail .sidebar-tab:hover {
+.panel-rail .sidebar-tab:hover {
   background: var(--surface-2);
 }
-.right-rail .sidebar-tab[aria-selected='true'] {
+.panel-rail .sidebar-tab[aria-selected='true'] {
   color: var(--ink);
   background: transparent;
 }
-.editor:not(.hide-pages) .right-rail .sidebar-tab[aria-selected='true'] {
+.editor:not(.hide-pages) .panel-rail .sidebar-tab[aria-selected='true'] {
   background: var(--rail-active);
   color: var(--rail-active-ink);
 }
-.right-rail .tab-count {
+.panel-rail .tab-count {
   top: -3px;
   right: -5px;
 }
-.right-rail > .icon-btn {
+.panel-rail > .icon-btn {
   margin-top: auto;
   width: 34px;
   min-width: 34px;
   min-height: 34px;
 }
-
-/* Tools pane */
-.tools-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-.tools-panel-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 52px;
-  padding: 10px 10px 8px 18px;
-}
-.tools-panel[data-tool]:not([data-tool='all']) .tools-panel-head {
-  padding-left: 8px;
-}
-.tools-panel-title {
-  flex: 1;
+.editor .page-sidebar {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  width: 260px;
   min-width: 0;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-left: 0;
+  border-right: 1px solid var(--chrome-line);
 }
-.tools-head-icon {
-  display: inline-flex;
+.editor .sidebar-head {
+  height: 48px;
+  padding: 8px 10px 8px 16px;
 }
-.tools-panel .icon-btn {
-  width: 30px;
-  min-width: 30px;
-  min-height: 30px;
-}
-.tools-panel-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 8px 20px;
-}
-.tool-list {
-  display: flex;
-  flex-direction: column;
-}
-.tool-row,
-.tool-command {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 38px;
-  padding: 6px 10px;
-  border-radius: 6px;
-  text-align: left;
-  font-size: 13px;
-  color: var(--ink);
-}
-.tool-row:hover:not(:disabled),
-.tool-command:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-.tool-row .tool-icon,
-.tool-command .tool-icon {
-  flex: none;
-}
-/* Inside the row: the list scrolls, and so clipped the top of the first row's ring. */
-.tool-row:focus-visible,
-.tool-command:focus-visible {
-  outline-offset: -2px;
-}
-.tool-row-label,
-.tool-command-text {
-  flex: 1;
-  min-width: 0;
-}
-.tool-command-text {
-  display: flex;
-  flex-direction: column;
-}
-.tool-command-hint {
-  font-size: 11px;
-  color: var(--muted);
-}
-.tool-command-key {
-  font: inherit;
-  font-size: 11px;
-  color: var(--muted);
-}
-.tool-command[aria-pressed='true'] {
-  background: var(--select-wash);
-  box-shadow: inset 3px 0 0 var(--select);
-}
-.tool-command.danger {
-  color: var(--danger);
-}
-.tool-command > svg:not(.tool-icon, .ico) {
-  margin: 0 1px;
-  color: var(--muted);
-}
-/* An 18px line icon takes the room of a 20px tool icon, so every label in a list starts at the
-   same place. */
-.tool-command > svg.ico:not(.tool-icon) {
-  margin: 0 1px;
-}
-.tools-more {
-  margin: 6px 10px;
-  padding: 2px 0;
-  font-size: 13px;
-  color: var(--select);
-}
-.tools-more:hover {
-  text-decoration: underline;
-}
-.tool-group-title,
-.tool-section-title {
-  margin: 16px 10px 6px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.tool-group-block:first-child .tool-group-title {
-  margin-top: 4px;
-}
-.tool-description {
-  margin: 0 10px 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-.tool-section + .tool-section {
-  border-top: 1px solid var(--border);
-  margin-top: 8px;
+.editor .sidebar-head h2 {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 /* Document area */
@@ -686,14 +530,14 @@
   font-size: 12px;
 }
 
-/* Narrower windows: the tools pane overlays the document and selection settings dock below. */
+/* Narrower windows: selection settings dock below the work area. */
 @media (max-width: 1000px) {
   .editor .editor-main {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: auto auto minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
   .document-area {
-    grid-column: 1;
+    grid-column: 3;
     grid-row: 1;
   }
   .editor .page-sidebar {
@@ -701,20 +545,11 @@
     grid-row: 1;
     width: 190px;
   }
-  .right-rail {
-    grid-column: 3;
+  .panel-rail {
+    grid-column: 1;
     grid-row: 1;
   }
-  .tools-pane {
-    position: absolute;
-    z-index: 12;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    box-shadow: 4px 0 16px #0000002e;
-  }
-  .editor .properties-sidebar,
-  .editor.hide-tools .properties-sidebar {
+  .editor .properties-sidebar {
     position: static;
     grid-column: 1 / -1;
     grid-row: 2;
@@ -765,29 +600,29 @@
     padding: 5px 10px;
     font-size: 12px;
   }
-  /* The panel overlays the right of the page (not the tool rows above it), above the docked
+  /* The panel overlays the left of the page (not the bars above it), above the docked
      selection settings. */
   .editor .page-sidebar {
     position: relative;
-    grid-column: 1;
+    grid-column: 3;
     grid-row: 1;
-    justify-self: end;
+    justify-self: start;
     margin-top: var(--document-bars, 0px);
     z-index: 11;
     width: 170px;
-    box-shadow: -4px 0 16px #0000002e;
+    box-shadow: 4px 0 16px #0000002e;
   }
-  .right-rail {
+  .panel-rail {
     width: 40px;
     gap: 4px;
   }
-  .right-rail .sidebar-tab,
-  .right-rail > .icon-btn {
+  .panel-rail .sidebar-tab,
+  .panel-rail > .icon-btn {
     width: 32px;
     min-width: 32px;
   }
   /* The narrower rail leaves 4 px beside a tab: the comments count stood past the screen's edge. */
-  .right-rail .tab-count {
+  .panel-rail .tab-count {
     right: -3px;
   }
   .editor .quick-tools {
@@ -958,8 +793,7 @@
 }
 @media (forced-colors: active) {
   .editor .quick-tools .tool-btn[aria-pressed='true'],
-  .top-tab[aria-pressed='true'],
-  .tool-command[aria-pressed='true'] {
+  .top-tab[aria-pressed='true'] {
     border: 2px solid Highlight;
   }
   /* Forced colors drop the shadow that marks a page's edge, and a white page on a light
@@ -975,8 +809,7 @@
   }
 }
 @media print {
-  .tools-pane,
-  .right-rail,
+  .panel-rail,
   .appbar {
     display: none !important;
   }
@@ -1065,10 +898,9 @@
 }
 
 /* Read mode and full screen keep only the pages and their controls. */
-.editor.read-mode .tools-pane,
 .editor.read-mode .properties-sidebar,
 .editor.read-mode .page-sidebar,
-.editor.read-mode .right-rail,
+.editor.read-mode .panel-rail,
 .editor.read-mode .quick-tools,
 .editor.read-mode .contextbar,
 .editor.read-mode .appbar {
@@ -1466,8 +1298,7 @@
 
 /* The browser's own print command prints the current page alone, as before the page stack. */
 @media print {
-  .tools-pane,
-  .right-rail,
+  .panel-rail,
   .appbar,
   .quick-tools,
   .page-controls,
@@ -1729,6 +1560,40 @@
 }
 .redact-results:empty {
   display: none;
+}
+/* The marks waiting to be applied, listed in the Apply redactions dialog. */
+.redact-marks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 8px 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.redact-marks-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.redact-mark-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.redact-mark-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.redact-mark-row .icon-btn {
+  flex: none;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
 }
 
 /* Batch process */

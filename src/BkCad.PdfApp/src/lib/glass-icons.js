@@ -310,7 +310,7 @@ export const GLASS_ICONS = {
   Italic: SHARED.italic,
   Underline: SHARED.underline,
   Strikethrough: SHARED.strike,
-  /* Commands named by what they do (menu items and tools-pane commands) */
+  /* Commands named by what they do (menu items and find-box suggestions) */
   find: SHARED.find,
   eraser: SHARED.eraser,
   sanitize: SHARED.eraser,

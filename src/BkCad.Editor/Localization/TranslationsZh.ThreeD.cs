@@ -450,5 +450,10 @@ public static partial class TranslationsZh
         m["{0} subassembly"] = "{0} 个子装配";
         m["{0} subassemblies"] = "{0} 个子装配";
         m["{0} hidden"] = "已隐藏 {0}";
+        m["Position"] = "位置";
+        m["Analysis"] = "分析";
+        m["Components"] = "组件";
+        m["Structure"] = "结构";
+        m["3D tools"] = "3D 工具";
     }
 }

@@ -19,7 +19,7 @@ internal static class Dwg12
     static Dwg12() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
     /// <summary>Imports a file when it is an R12 drawing; returns false for other files.</summary>
-    public static bool TryImportFile(string path, out Drawing? drawing)
+    public static bool TryImportFile(string path, out Drawing? drawing, ImportReport? report = null)
     {
         drawing = null;
         using (var stream = File.OpenRead(path))
@@ -29,7 +29,7 @@ internal static class Dwg12
                 !signature.SequenceEqual(Encoding.ASCII.GetBytes(Signature)))
                 return false;
         }
-        drawing = new Reader(File.ReadAllBytes(path)).Read();
+        drawing = new Reader(File.ReadAllBytes(path)).Read(report, Path.GetDirectoryName(Path.GetFullPath(path)));
         return true;
     }
 
@@ -82,7 +82,7 @@ internal static class Dwg12
 
         public Reader(byte[] data) => _data = data;
 
-        public Drawing Read()
+        public Drawing Read(ImportReport? report = null, string? drawingDirectory = null)
         {
             ReadFileHeader();
             ReadHeaderVariables();
@@ -93,7 +93,11 @@ internal static class Dwg12
             ReadBlockRecords();
             ReadBlocks();
             ReadModelEntities();
-            return BuildDrawing();
+            var d = BuildDrawing();
+            if (report != null)
+                ImportFonts.ReportMissingFonts(report, d, drawingDirectory,
+                    _styles.Where(s => s != null).Select(s => (s!.Name, s.SourceFont, s.SourceBigFont)));
+            return d;
         }
 
         // File and header ----------------------------------------------------
@@ -366,7 +370,7 @@ internal static class Dwg12
                 ReadByte(); // mirror flag
                 ReadDouble(); // last height
                 var filename = ReadFixedText(64);
-                ReadFixedText(64); // big font
+                var bigFont = ReadFixedText(64);
                 if (IsDeletedOrUnnamed(flags, name))
                 {
                     _styles.Add(null);
@@ -379,6 +383,8 @@ internal static class Dwg12
                     Height = height,
                     WidthFactor = width != 0 ? width : 1,
                     Oblique = oblique,
+                    SourceFont = filename,
+                    SourceBigFont = bigFont,
                 });
             });
         }
@@ -1097,6 +1103,8 @@ internal static class Dwg12
         public double Height { get; init; }
         public double WidthFactor { get; init; } = 1;
         public double Oblique { get; init; }
+        public string? SourceFont { get; init; }
+        public string? SourceBigFont { get; init; }
     }
 
     private sealed class DimStyleEntry : ITableEntryName

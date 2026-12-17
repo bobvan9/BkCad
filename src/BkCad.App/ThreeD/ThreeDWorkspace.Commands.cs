@@ -387,7 +387,6 @@ internal sealed partial class ThreeDWorkspace
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
         Cmd("about", "About 3D", ShowAbout, "info");
-        _ribbonLayout = null;
     }
 
     // ---- shared plane helpers ----

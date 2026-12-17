@@ -19,7 +19,9 @@ public class R12DwgTests
         {
             var path = Path.Combine(dir, "Sample.DWG");
             File.WriteAllBytes(path, BuildR12Dwg());
-            var d = Dxf.ImportFile(path);
+            var report = new ImportReport();
+            var d = Dxf.ImportFile(path, report);
+            Assert.Contains("txt.shx", report.MissingFonts);
 
             Assert.Equal("레이어", d.Header.Clayer);
             Assert.Equal(5, d.Header.Ccolor);
