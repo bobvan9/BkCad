@@ -8,7 +8,7 @@ CAD 内核（模型、几何、渲染、编辑引擎、文件格式）与平台�
 
 ## 下载
 
-Windows x64 安装包见 [Releases](https://github.com/bobvan9/BkCad/releases)：下载 `BkCad-<版本>-win-x64-setup.msi` 后双击运行安装（自带 .NET 运行时）。公司网络无法访问 GitHub 的电脑可改用镜像下载页 <https://app.bkerp.cn/bkcad/>（同一安装包，应用内更新检查也走该地址）。安装包按计算机（perMachine）安装，需要管理员权限：默认安装到 `C:\Program Files\BkCad`，安装向导中可以选择其他安装目录（例如 `D:\BkCad`），会在所有用户的“开始”菜单和桌面创建 BkCad 快捷方式；卸载可在 Windows“设置 → 应用”中完成。安装包还会注册 `.pdf`、`.dwg`/`.dxf`/`.cad` 以及 `.step`/`.stp`/`.igs`/`.iges`/`.sldprt`/`.x_t`/`.stl`/`.bk3d` 文件关联（每种关联文件显示各自的文件图标）：双击文件或用 `BkCad.App.exe "<文件路径>"` 启动时会跳过选择器，直接进入对应工作区。Windows 不会强制覆盖已有的默认应用（例如 Edge 打开 PDF），可在文件的“打开方式 → 选择其他应用”中选用 BkCad 并设为始终使用。安装新版本时会自动卸载已安装的旧版本，安装路径默认沿用上次选择的目录（例如 `D:\Program Files\BkCad`）。
+Windows x64 安装包见 [Releases](https://github.com/bobvan9/BkCad/releases)：下载 `BkCad-<版本>-win-x64-setup.msi` 后双击运行安装（自带 .NET 运行时）。公司网络无法访问 GitHub 的电脑可改用镜像下载页 <https://app.bkerp.cn/bkcad/>（同一安装包，应用内更新检查也走该地址）。安装包按计算机（perMachine）安装，需要管理员权限：默认安装到 `C:\Program Files\BkCad`，安装向导中可以选择其他安装目录（例如 `D:\BkCad`），会在所有用户的“开始”菜单和桌面创建 BkCad 快捷方式；卸载可在 Windows“设置 → 应用”中完成。安装包只为 `.pdf`、`.dwg`/`.dxf`/`.cad` 以及 `.step`/`.stp`/`.igs`/`.iges`/`.sldprt`/`.x_t`/`.stl`/`.bk3d` 登记“打开方式”入口（各自的程序标识和文件图标），不会把这些类型设为默认打开程序：默认打开方式需在文件的“打开方式 → 选择其他应用”或“设置 → 默认应用”中手工选择 BkCad 并设为始终使用。在“打开方式”中选定 BkCad 后双击文件，或用 `BkCad.App.exe "<文件路径>"` 启动时会跳过选择器，直接进入对应工作区。安装新版本时会自动卸载已安装的旧版本，安装路径默认沿用上次选择的目录（例如 `D:\Program Files\BkCad`）。
 
 PDF 工作区需要 Microsoft Edge WebView2 运行时（Windows 11 已自带）。
 
