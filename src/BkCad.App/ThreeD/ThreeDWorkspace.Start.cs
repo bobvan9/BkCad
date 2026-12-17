@@ -192,10 +192,7 @@ internal sealed partial class ThreeDWorkspace
             // Primary actions.
             var actions = new (string Icon, string Title, string Desc, Action Run)[]
             {
-                (ThreeDIcon("open"), "Open",
-                    "Open a part saved on this computer",
-                    () => { HideCard(); _ = _ws.OpenAsync(); }),
-                (ThreeDIcon("upload"), "Open from device", "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file",
+                (ThreeDIcon("open"), "Open", "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file",
                     () => { HideCard(); _ = _ws.OpenFromDeviceAsync(); }),
             };
             y = LayoutActions(g, x, y, innerW, actions, paint, D) + 18;

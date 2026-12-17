@@ -1121,53 +1121,6 @@ internal sealed partial class ThreeDWorkspace : Control
         return _openRequest.Token;
     }
 
-    /// <summary>open: lists the saved parts in the Open dialog and opens the chosen one.</summary>
-    private async Task OpenAsync()
-    {
-        var signal = BeginOpen();
-        var listTask = Files.ListParts();
-        List<FileEntry> entries;
-        ThreeDToast? slowToast = null;
-        if (await Task.WhenAny(listTask, Task.Delay(400)) != listTask)
-        {
-            slowToast = AddToast("info", null, "Loading your parts...", null, 0);
-            try
-            {
-                entries = await listTask;
-            }
-            catch (Exception e)
-            {
-                Debug.WriteLine(e);
-                entries = new List<FileEntry>();
-            }
-            RemoveToast(slowToast);
-        }
-        else
-        {
-            try
-            {
-                entries = await listTask;
-            }
-            catch (Exception e)
-            {
-                Debug.WriteLine(e);
-                entries = new List<FileEntry>();
-            }
-        }
-        if (signal.IsCancellationRequested) return;
-        var result = ThreeDOpenDialog.Show(_host, entries, ex => AddToast("error", "Could not delete the part", ex.Message));
-        if (signal.IsCancellationRequested || result == null) return;
-        var (action, entry) = result.Value;
-        if (action == "open" && entry != null)
-        {
-            await OpenLocationAsync(entry.Location, entry.Name, entry.Size, signal);
-        }
-        else if (action == "device")
-        {
-            await OpenFromDeviceAsync(signal);
-        }
-    }
-
     /// <summary>
     /// The file a STEP import may be read in place from, or null when it may not.
     /// Text that decodes without a replacement character and without a byte-order

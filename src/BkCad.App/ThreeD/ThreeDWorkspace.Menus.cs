@@ -41,7 +41,7 @@ internal sealed partial class ThreeDWorkspace
         {
             ("File", () =>
             {
-                var items = new List<MenuItem> { M("open"), M("openDevice"), M("closePart") };
+                var items = new List<MenuItem> { M("open"), M("closePart") };
                 items.AddRange(new[]
                 {
                     new MenuItem { Label = "Recent", Icon = MenuIcon.FromName(ThreeDIcon("files")), Submenu = RecentMenuItems() },

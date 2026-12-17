@@ -11,7 +11,6 @@ public static partial class TranslationsZh
         // Command labels.
         m["Close Part"] = "关闭";
         m["Close the current part and return to the start screen."] = "关闭当前零件并返回起始页。";
-        m["Open from Device..."] = "从设备打开...";
         m["Save As..."] = "另存为...";
         m["Download Part File"] = "下载零件文件";
         m["Export STEP..."] = "输出 STEP...";
@@ -70,8 +69,6 @@ public static partial class TranslationsZh
         m["About 3D"] = "关于 3D";
 
         // Command descriptions (tooltips and search).
-        m["Open a saved part."] = "打开已保存的零件。";
-        m["Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file, from this device."] = "从本设备打开零件文件，或 STEP、IGES、SolidWorks、Parasolid、STL 文件。";
         m["Save the part."] = "保存零件。";
         m["Download the part file to this device."] = "将零件文件下载到本设备。";
         m["Export the solid as a STEP file."] = "将实体输出为 STEP 文件。";
@@ -166,8 +163,6 @@ public static partial class TranslationsZh
         m["Part properties"] = "零件属性";
         m["Appearance"] = "外观";
         m["Could not open the part"] = "无法打开零件";
-        m["Loading your parts..."] = "正在加载零件...";
-        m["Could not delete the part"] = "无法删除零件";
         m["Could not open the file"] = "无法打开文件";
         m["Opening \"{0}\"..."] = "正在打开“{0}”...";
         m["The part"] = "该零件";
@@ -217,10 +212,6 @@ public static partial class TranslationsZh
         m[" To work on a part file, open it with Open."] = " 要编辑零件文件，请使用“打开”命令。";
         m["Imported {0}"] = "已输入 {0}";
         m["{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl)."] = "{0} 不是 3D 可打开的文件。请选择零件 ({1})、STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges)、SolidWorks 零件 (.sldprt)、Parasolid 文本文件 (.x_t) 或 STL 文件 (.stl)。";
-        m["From device..."] = "从设备...";
-        m["No parts saved on this computer yet."] = "此电脑上还没有已保存的零件。";
-        m["Delete part"] = "删除零件";
-        m["Delete \"{0}\"? This cannot be undone."] = "删除“{0}”？此操作无法撤销。";
 
         // File dialog filters.
         m["Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
@@ -232,8 +223,6 @@ public static partial class TranslationsZh
 
         // Start card.
         m["Import, view, measure and export 3D parts."] = "输入、查看、测量和输出三维零件。";
-        m["Open a part saved on this computer"] = "打开保存在此电脑上的零件";
-        m["Open from device"] = "从设备打开";
         m["Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file"] = "打开零件文件，或 STEP、IGES、SolidWorks、Parasolid、STL 文件";
         m["Parts you save stay on this computer."] = "保存的零件仅存放在此电脑上。";
         m["Not saved"] = "未保存";

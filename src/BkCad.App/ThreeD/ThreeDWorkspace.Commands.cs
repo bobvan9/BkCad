@@ -240,9 +240,9 @@ internal sealed partial class ThreeDWorkspace
         }
 
         // ---- file ----
-        Cmd("open", "Open", () => { _ = OpenAsync(); }, "open", "Ctrl+O", "Open a saved part.");
-        Cmd("openDevice", "Open from Device...", () => { _ = OpenFromDeviceAsync(); }, "upload", null,
-            "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file, from this device.");
+        Cmd("open", "Open", () => { _ = OpenFromDeviceAsync(); }, "open", "Ctrl+O",
+            "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file",
+            "file step stp igs iges sldprt solidworks x_t parasolid stl");
         Cmd("closePart", "Close Part", ClosePart, "close", null,
             "Close the current part and return to the start screen.", "close file part",
             enabled: () => !_start.Visible);
