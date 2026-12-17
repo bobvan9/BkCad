@@ -111,6 +111,11 @@ export function hostTitle(name, dirty, canUndo = false, canRedo = false) {
   notify('title', { name, dirty, canUndo: !!canUndo, canRedo: !!canRedo });
 }
 
+/** Tell the host's title bar whether the PDF is showing its pure viewing page. */
+export function hostViewMode(viewing) {
+  notify('view-mode', { viewing: !!viewing });
+}
+
 /** Ask the host for files to open; resolves `[{ path, name, size }]`, empty when cancelled. */
 export async function hostOpenDialog({ multi = true } = {}) {
   return (await request('open-dialog', { multi })) || [];

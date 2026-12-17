@@ -421,6 +421,8 @@ async function openDocument(readBytes, name, path = null, { signal: sourceSignal
       name: safeName(name),
       path,
       blank: readBytes === newBlankPdf,
+      // A PDF opened from disk or the browser opens as a pure viewing page, until Edit.
+      viewOnly: readBytes !== newBlankPdf && !unsaved,
       protection,
       settings,
       shortcuts,

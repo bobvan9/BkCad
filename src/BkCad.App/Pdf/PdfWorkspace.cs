@@ -49,6 +49,9 @@ internal sealed class PdfWorkspace : Panel
     /// <summary>The PDF app reports the open document's name and unsaved state.</summary>
     public event Action<string, bool>? TitleChanged;
 
+    /// <summary>The PDF app entered or left its pure viewing page (no ribbon or edit menu).</summary>
+    public event Action? ViewingChanged;
+
     /// <summary>The file the workspace is showing, when it came from or was saved to a file.</summary>
     public string? CurrentPath { get; private set; }
 
@@ -79,6 +82,12 @@ internal sealed class PdfWorkspace : Panel
 
     /// <summary>Whether the PDF app has an edit it can redo (its Redo button is on).</summary>
     public bool CanRedo { get; private set; }
+
+    /// <summary>
+    /// Whether the PDF app shows its pure viewing page: the host title bar then leaves out
+    /// the Edit menu and the Save/Undo/Redo tools until the user chooses Edit in the page.
+    /// </summary>
+    public bool Viewing { get; private set; }
 
     /// <summary>Shows and focuses the PDF workspace, starting the web app on first use.</summary>
     public void Activate()
@@ -126,6 +135,11 @@ internal sealed class PdfWorkspace : Panel
     public void RequestClose()
     {
         CurrentPath = null;
+        if (Viewing)
+        {
+            Viewing = false;
+            ViewingChanged?.Invoke();
+        }
         SendOrQueue("close");
     }
 
@@ -315,6 +329,13 @@ internal sealed class PdfWorkspace : Panel
             CanUndo = ReadBool(message, "canUndo");
             CanRedo = ReadBool(message, "canRedo");
             TitleChanged?.Invoke(name.Length > 0 ? name : Loc.T("Untitled.pdf"), dirty);
+        }
+        else if (type == "view-mode")
+        {
+            var viewing = ReadBool(message, "viewing");
+            if (Viewing == viewing) return;
+            Viewing = viewing;
+            ViewingChanged?.Invoke();
         }
         else if (type == "save-done")
         {

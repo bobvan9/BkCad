@@ -189,9 +189,17 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_title);
         _pdf = new PdfWorkspace { Visible = false };
         _pdf.TitleChanged += SetPdfTitle;
+        _pdf.ViewingChanged += () =>
+        {
+            if (_pdfMode) _title.Invalidate();
+        };
         Controls.Add(_pdf);
         _paint = new PaintWorkspace { Visible = false };
         _paint.TitleChanged += SetPaintTitle;
+        _paint.ViewingChanged += () =>
+        {
+            if (_paintMode) _title.Invalidate();
+        };
         Controls.Add(_paint);
 
         _refreshTimer.Tick += (_, _) =>

@@ -18,7 +18,6 @@ import { createPropertiesPanel } from './properties-panel.js';
 import { toolIcon } from './shell/icons.js';
 import { createRibbon } from './shell/ribbon.js';
 import { createPageStack } from './page-stack.js';
-import { createOrganizeView } from './organize-view.js';
 import { inspectImages, editImage, imagePreview, replaceImage } from './core/image-edit.js';
 import { inspectPaths, editPath, pathPreview } from './core/path-edit.js';
 import { selectedTextQuads, alignTextLayer, pageTextRange } from './text-selection.js';
@@ -49,6 +48,11 @@ import {
   readPdfaClaim,
   writeInitialView,
 } from './core/initial-view.js';
+import {
+  findFontInfo,
+  fontInfoByKey,
+  resolveFontSubstitution,
+} from './core/font-substitution.js';
 import { createAccessibilityReport } from './accessibility-report.js';
 import { createFormDesigner, fieldTypeLabel } from './form-designer.js';
 import {
@@ -133,7 +137,13 @@ import {
   contrastInk,
   fieldEditingKey,
 } from './lib/ui.js';
-import { hostTitle, hostAvailable, hostSaveFile, hostRenameFile } from './lib/host.js';
+import {
+  hostTitle,
+  hostViewMode,
+  hostAvailable,
+  hostSaveFile,
+  hostRenameFile,
+} from './lib/host.js';
 import { t } from './lib/i18n.js';
 import { waitFor } from './lib/abort.js';
 import {
@@ -223,6 +233,8 @@ export function createEditor({
   path,
   // The new, empty PDF the app opens with (or New blank PDF), rather than a file.
   blank = false,
+  // A PDF opened from disk starts as a viewing page; Edit shows the tools again.
+  viewOnly = false,
   settings,
   onOpen,
   onNew,
@@ -268,6 +280,7 @@ export function createEditor({
     zoom = 1;
   let pagePixelRatio = 1;
   let shownTitle = null; // the document's own title, when it asks to be shown by it
+  let reportedViewing = null; // last viewing state told to the host's title bar
   let pdfaClaim = null; // the PDF/A level the file claims, read when it opens or is converted
   // The pages' own labels (front matter in roman numerals, an appendix as A-1, A-2), when the
   // PDF gives any that differ from the page numbers; read with each document, as edits move them.
@@ -918,8 +931,6 @@ export function createEditor({
       await renderPage();
       stack.invalidate();
       renderThumbnails();
-      // The Layers panel stays at hand beside Organize pages, whose tiles follow it too.
-      organizer.refresh();
     }),
   });
   layers.el.id = 'sidebar-panel-layers';
@@ -953,17 +964,20 @@ export function createEditor({
     missingFontsText,
     button('Close', null, () => { missingFontsBar.hidden = true; }, 'text-btn'),
   );
+  let missingFonts = [];
+  const missingFontKeys = new Map();
+  const missingFontSubstitutions = new Map();
+  let missingFontLookup = 0;
   let sidebarTab = 'pages';
-  // The panel is narrow: the tabs are icons and the heading names the one that is open.
+  // The side panel's tabs run across its top, drawn like the 3D ribbon's tabs.
   const SIDEBAR_TABS = [
-    ['pages', 'Pages', 'LayoutGrid'],
-    ['outline', 'Outline', 'ListTree'],
-    ['comments', 'Comments', 'MessageSquareText'],
-    ['attachments', 'Attachments', 'Paperclip'],
-    ['layers', 'Layers', 'Layers'],
-    ['accessibility', 'Accessibility check', 'Accessibility'],
+    ['pages', 'Pages'],
+    ['outline', 'Outline'],
+    ['comments', 'Comments'],
+    ['attachments', 'Attachments'],
+    ['layers', 'Layers'],
+    ['accessibility', 'Accessibility check'],
   ];
-  const sidebarTitle = el('h2', {}, 'Pages');
   const commentsBadge = el('span', { class: 'tab-count', hidden: true });
   const visibleTabs = () =>
     [...sidebarTabs.querySelectorAll('[role="tab"]')].filter((tab) => !tab.hidden);
@@ -973,9 +987,9 @@ export function createEditor({
       class: 'sidebar-tabs',
       role: 'tablist',
       'aria-label': 'Side panel',
-      'aria-orientation': 'vertical',
+      'aria-orientation': 'horizontal',
     },
-    ...SIDEBAR_TABS.map(([id, label, glyph]) =>
+    ...SIDEBAR_TABS.map(([id, label]) =>
       el(
         'button',
         {
@@ -989,15 +1003,11 @@ export function createEditor({
           'aria-selected': String(id === sidebarTab),
           'aria-controls': `sidebar-panel-${id}`,
           tabindex: id === sidebarTab ? 0 : -1,
-          // A tab in the rail opens its panel; the panel's own Close button hides it again.
-          onclick: safe(async () => {
-            showSidebarTab(id);
-            if (editorRoot.classList.contains('hide-pages')) await toggleSidebar(true);
-          }),
-          // Up/Down (and Left/Right) step through the tabs, Home and End jump to the ends, as
-          // the tabs pattern expects; the panel follows the focused tab.
+          onclick: () => showSidebarTab(id),
+          // Left/Right step through the tabs and Home/End jump to the ends, as the tabs pattern
+          // expects; the panel follows the focused tab.
           onkeydown: (e) => {
-            const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+            const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
             if (!keys.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
             // Home and End belong to the tabs, not to the document's first and last page.
             e.preventDefault();
@@ -1009,22 +1019,13 @@ export function createEditor({
                 ? tabs[0]
                 : e.key === 'End'
                   ? tabs.at(-1)
-                  : tabs[
-                      (at +
-                        (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) +
-                        tabs.length) %
-                        tabs.length
-                    ];
+                  : tabs[(at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
             if (!next) return;
-            // With the panel closed the keys only move between the tabs: a tab chosen there
-            // showed nothing, and was taken as open. Enter or Space opens the one with the focus.
-            if (editorRoot.classList.contains('hide-pages')) {
-              for (const tab of tabs) tab.tabIndex = tab === next ? 0 : -1;
-            } else showSidebarTab(next.dataset.tab);
+            showSidebarTab(next.dataset.tab);
             next.focus();
           },
         },
-        icon(glyph, 16),
+        label,
         id === 'comments' ? commentsBadge : null,
       ),
     ),
@@ -1038,7 +1039,6 @@ export function createEditor({
     layers.el.hidden = id !== 'layers';
     accessibilityReport.el.hidden = id !== 'accessibility';
     const title = t(SIDEBAR_TABS.find(([tab]) => tab === id)[1]);
-    sidebarTitle.textContent = title;
     // One landmark holds all three panels, so its name follows the tab that is open.
     sidebar.setAttribute('aria-label', `${title}面板`);
     const close = `关闭${title}面板`;
@@ -1126,12 +1126,12 @@ export function createEditor({
           ?.focus({ preventScroll: true });
     }
   }
-  // The navigation panels open beside the left-hand rail, as in desktop PDF editors.
+  // The navigation panels share the page's side panel, with their tabs across its top.
   const sidebarClose = iconButton('Close pages panel', 'X', () => toggleSidebar(false));
   const sidebar = el(
     'aside',
     { id: 'page-sidebar', class: 'page-sidebar', 'aria-label': 'Pages panel' },
-    el('div', { class: 'sidebar-head' }, sidebarTitle, sidebarClose),
+    el('div', { class: 'sidebar-head' }, sidebarTabs, sidebarClose),
     thumbnails,
     outline.el,
     comments.el,
@@ -1411,24 +1411,120 @@ export function createEditor({
       !paper.contains(document.activeElement),
     onScrollPage: (index) => navigate(index, null, { scroll: false }),
   });
-  // Organize pages: a grid of every page that stands in for the document while it is open.
-  // Its commands report their own failures, as the menus' commands do.
+  // The Page tab's Organize panel acts on the pages chosen in the Pages panel, and on the
+  // current page when none is chosen. Choices follow their pages through edits by page identity.
+  let selectedPages = new Set();
+  let selectedAnchor = null;
+  let selectionRevision = null;
+  const chosenPages = () => {
+    const list = [...selectedPages]
+      .filter((i) => pdf && i >= 0 && i < pdf.numPages)
+      .sort((a, b) => a - b);
+    return list.length ? list : [pageIndex];
+  };
+  const chosenAfter = () => chosenPages().at(-1);
+  function updateThumbnailSelection() {
+    thumbnails.querySelectorAll('.thumbnail').forEach((node, i) => {
+      const on = String(selectedPages.has(i));
+      if (node.getAttribute('aria-pressed') !== on) node.setAttribute('aria-pressed', on);
+    });
+    ribbon.refresh();
+  }
+  /** Move the choice and its Shift anchor along with the pages of an edit or history step. */
+  function followSelectedPages() {
+    const revision = session.revision;
+    const known = pdf && session.pagesAt(revision);
+    const ids = known?.length === pdf.numPages ? known : null;
+    const before = selectionRevision == null ? null : session.pagesAt(selectionRevision);
+    selectionRevision = revision;
+    if (!ids || !before || ids === before) return;
+    const where = new Map(ids.map((id, i) => [id, i]));
+    const follow = (index) => (index == null ? index : where.get(before[index]));
+    const old = new Set(before);
+    const added = ids.flatMap((id, i) => (old.has(id) ? [] : [i]));
+    if (added.length && ids.length > before.length) {
+      // Pages added become the choice, as in desktop editors.
+      selectedPages = new Set(added);
+      selectedAnchor = added[0];
+    } else {
+      selectedPages = new Set([...selectedPages].map(follow).filter((i) => i != null));
+      selectedAnchor = follow(selectedAnchor) ?? null;
+    }
+  }
+  /** Choose a thumbnail: a plain click picks it (and then turns to it), Ctrl/Cmd toggles it,
+   *  Shift takes the range from the last one picked. */
+  function selectThumbnailPages(i, e = {}) {
+    if (!pdf || i < 0 || i >= pdf.numPages) return;
+    const count = pdf.numPages;
+    if (e.shiftKey) {
+      const anchor = Math.max(0, Math.min(count - 1, selectedAnchor ?? pageIndex));
+      const [a, b] = anchor <= i ? [anchor, i] : [i, anchor];
+      if (!(e.ctrlKey || e.metaKey)) selectedPages.clear();
+      for (let k = a; k <= b; k++) selectedPages.add(k);
+    } else if (e.ctrlKey || e.metaKey) {
+      if (selectedPages.has(i)) selectedPages.delete(i);
+      else selectedPages.add(i);
+      selectedAnchor = i;
+    } else {
+      selectedPages = new Set([i]);
+      selectedAnchor = i;
+    }
+    selectionRevision = session.revision;
+    updateThumbnailSelection();
+  }
+  /** A single choice is simply the page on view; it follows when the reader turns the page. */
+  function syncSingleSelection() {
+    if (!pdf || selectedPages.size !== 1 || selectedPages.has(pageIndex)) return;
+    selectedPages = new Set([pageIndex]);
+    selectedAnchor = pageIndex;
+    selectionRevision = session.revision;
+    updateThumbnailSelection();
+  }
+  /** The page order with each chosen page one place earlier (-1) or later (1), past the next
+   *  page that was not chosen; chosen pages already at that end stay. */
+  function nudgedPages(list, delta) {
+    const chosen = new Set(list);
+    const order = [...Array(pdf?.numPages || 0).keys()];
+    for (let n = 0; n < order.length - 1; n++) {
+      const k = delta < 0 ? n + 1 : order.length - 2 - n;
+      if (chosen.has(order[k]) && !chosen.has(order[k + delta]))
+        [order[k], order[k + delta]] = [order[k + delta], order[k]];
+    }
+    return order;
+  }
+  const canMoveChosen = (delta) =>
+    !!pdf && nudgedPages(chosenPages(), delta).some((page, k) => page !== k);
+  const canDeleteChosen = () =>
+    !!pdf && pdf.numPages > 1 && chosenPages().length < pdf.numPages;
+  // The Organize panel's commands make one undoable change; the thumbnails and ribbon follow it.
   const organizeActions = {
     rotate: safe((indices, delta) =>
       mutate((doc) => rotatePages(doc, indices, delta), null, 'assemble'),
     ),
     remove: safe((indices) => deletePages(indices)),
     extract: safe((indices) => extractToDownload(indices)),
-    duplicate: safe((indices) =>
-      mutate(
+    duplicate: safe(async (indices) => {
+      const list = [...new Set(indices)].sort((a, b) => a - b);
+      const revision = session.revision;
+      const from = selectedAnchor;
+      // Each copy lands right after its page, pushing later chosen pages along; keep the view
+      // and the choice on the pages that were chosen rather than on the copies.
+      const moved = (i) => i + list.filter((k) => k < i).length;
+      const current = pageIndex;
+      await mutate(
         async (doc) => {
-          await duplicatePages(doc, indices);
-          for (const i of new Set(indices)) if (i < pageIndex) pageIndex++;
+          await duplicatePages(doc, list);
+          pageIndex = moved(current);
         },
-        indices.length === 1 ? 'Page duplicated.' : `${indices.length} pages duplicated.`,
+        list.length === 1 ? 'Page duplicated.' : `${list.length} pages duplicated.`,
         'assemble',
-      ),
-    ),
+      );
+      if (session.revision === revision || destroyed) return;
+      selectedPages = new Set(list.map(moved));
+      if (from != null) selectedAnchor = moved(from);
+      selectionRevision = session.revision;
+      updateThumbnailSelection();
+    }),
     insertBlank: safe((after) =>
       mutate(
         (doc) => {
@@ -1441,44 +1537,14 @@ export function createEditor({
     ),
     insertFile: (after) => pageDialog((version) => mergeDialog(after, version))(),
     insertPictures: (after) => pageAction(() => insertPicturePages(after))(),
-    move: safe((indices, to) => movePages(indices, to)),
     reorder: safe((order, moved) => reorderTo(order, moved)),
-    open: (index) => {
-      closeOrganizer();
-      navigate(index);
-    },
-    close: () => closeOrganizer(),
   };
-  const organizer = createOrganizeView({
-    getPdf: () => pdf,
-    getRevision: () => session.revision,
-    getPageIds: (revision) => session.pagesAt(revision),
-    getPageLabel: (i) => pageLabel(i),
-    getLayers: () => documentLayers || undefined,
-    currentIndex: () => pageIndex,
-    can: (permission) => !!access()[permission],
-    isBusy: () => busy,
-    actions: organizeActions,
-  });
-  function openOrganizer() {
+  function moveChosen(delta) {
     if (!pdf) return;
-    safe(async () => {
-      await finishDrafts();
-      // Compare files fills the same place; the grid would open hidden underneath it.
-      closeComparison();
-      editorRoot.classList.add('organizing');
-      organizer.show();
-    })();
-  }
-  function closeOrganizer() {
-    if (!organizer.visible) return;
-    const hadFocus = organizer.root.contains(document.activeElement);
-    organizer.hide();
-    editorRoot.classList.remove('organizing');
-    stack.scrollTo(pageIndex);
-    stack.refresh();
-    if (hadFocus) workspace.focus({ preventScroll: true });
-    setTimeout(refitPage, 0);
+    const list = chosenPages();
+    const order = nudgedPages(list, delta);
+    if (order.every((page, k) => page === k)) return;
+    return organizeActions.reorder(order, list.length);
   }
   // A press on another page makes it the current page before anything is done there.
   pageStackElement.addEventListener(
@@ -2085,13 +2151,10 @@ export function createEditor({
   /** Whether this PDF allows the tool: every permission it asks for is granted. */
   const allowsTool = (entry) =>
     !entry.permission || [entry.permission].flat().every((permission) => !!access()[permission]);
-  /**
-   * Run a tool chosen in the find box: a one-step tool runs at once, Organize pages opens its
-   * grid, and a tool that is a ribbon tab selects the tab that holds its commands.
-   */
+  /** Run a tool chosen in the find box: a one-step tool runs at once, and a tool that is a
+   *  ribbon tab selects the tab that holds its commands. */
   function runCatalogTool(entry) {
     if (entry.run && !entry.sections) return entry.run();
-    if (entry.id === 'organize') return openOrganizer();
     if (entry.tab) ribbon.select(entry.tab, { expand: true });
   }
   function suggestTools() {
@@ -2229,6 +2292,7 @@ export function createEditor({
   );
   const statusPage = el('span');
   const pagesButton = iconButton('Toggle pages panel', 'PanelLeft', () => toggleSidebar(), {
+    class: 'rb-tool',
     'aria-controls': 'page-sidebar',
     'aria-expanded': 'true',
   });
@@ -2255,6 +2319,7 @@ export function createEditor({
     end: [
       docChip,
       el('span', { class: 'rb-sep', 'aria-hidden': 'true' }),
+      pagesButton,
       ribbonFindButton,
       ribbonSettingsButton,
     ],
@@ -2923,12 +2988,49 @@ export function createEditor({
             title: 'Organize',
             items: [
               {
-                id: 'organize-pages',
-                label: 'Organize pages',
-                icon: 'organize',
-                pressed: () => organizer.visible,
-                disabled: () => busy || !pdf,
-                run: () => (organizer.visible ? closeOrganizer() : openOrganizer()),
+                col: [
+                  {
+                    id: 'organize-insert',
+                    label: 'Insert',
+                    icon: 'FilePlus2',
+                    disabled: () => busy || !pdf || !access().assemble,
+                    menu: () => {
+                      const after = chosenAfter();
+                      return [
+                        { header: `After page ${after + 1}` },
+                        {
+                          label: 'Blank page',
+                          icon: 'FilePlus2',
+                          onSelect: () => pageAction(() => organizeActions.insertBlank(after))(),
+                        },
+                        {
+                          label: 'From PDF file…',
+                          icon: 'Plus',
+                          onSelect: () => organizeActions.insertFile(after),
+                        },
+                        {
+                          label: 'Pictures…',
+                          icon: 'Images',
+                          onSelect: () => organizeActions.insertPictures(after),
+                        },
+                      ];
+                    },
+                  },
+                  {
+                    id: 'organize-duplicate',
+                    label: 'Duplicate pages',
+                    icon: 'Copy',
+                    disabled: () => busy || !pdf || !access().assemble,
+                    run: () => pageAction(() => organizeActions.duplicate(chosenPages()))(),
+                  },
+                  {
+                    id: 'organize-extract',
+                    label: 'Extract pages',
+                    icon: 'Scissors',
+                    disabled: () => busy || !pdf || !access().copy,
+                    run: () => pageAction(() => organizeActions.extract(chosenPages()))(),
+                  },
+                ],
               },
               {
                 col: [
@@ -2937,28 +3039,23 @@ export function createEditor({
                     label: 'Rotate clockwise',
                     icon: 'RotateCw',
                     disabled: () => busy || !pdf || !access().assemble,
-                    run: () =>
-                      pageAction(() =>
-                        mutate((doc) => rotatePage(doc, pageIndex), null, 'assemble'),
-                      )(),
+                    run: () => pageAction(() => organizeActions.rotate(chosenPages(), 90))(),
                   },
                   {
                     id: 'rotate-ccw',
                     label: 'Rotate counterclockwise',
                     icon: 'RotateCcw',
                     disabled: () => busy || !pdf || !access().assemble,
-                    run: () =>
-                      pageAction(() =>
-                        mutate((doc) => rotatePage(doc, pageIndex, -90), null, 'assemble'),
-                      )(),
+                    run: () => pageAction(() => organizeActions.rotate(chosenPages(), -90))(),
                   },
                   {
                     id: 'delete-page',
-                    label: 'Delete page',
+                    label: 'Delete pages',
                     icon: 'Trash2',
                     danger: true,
-                    disabled: () => busy || !pdf || pdf.numPages <= 1 || !access().assemble,
-                    run: () => pageDialog(() => deletePageAt(pageIndex))(),
+                    disabled: () =>
+                      busy || !pdf || !access().assemble || !canDeleteChosen(),
+                    run: () => pageDialog(() => organizeActions.remove(chosenPages()))(),
                   },
                 ],
               },
@@ -2966,18 +3063,17 @@ export function createEditor({
                 col: [
                   {
                     id: 'move-earlier',
-                    label: 'Move page earlier',
+                    label: 'Move pages earlier',
                     icon: 'ArrowUp',
-                    disabled: () => busy || !pdf || pageIndex === 0 || !access().assemble,
-                    run: () => pageAction(() => movePageTo(pageIndex, pageIndex - 1))(),
+                    disabled: () => busy || !pdf || !access().assemble || !canMoveChosen(-1),
+                    run: () => pageAction(() => moveChosen(-1))(),
                   },
                   {
                     id: 'move-later',
-                    label: 'Move page later',
+                    label: 'Move pages later',
                     icon: 'ArrowDown',
-                    disabled: () =>
-                      busy || !pdf || pageIndex >= (pdf?.numPages || 1) - 1 || !access().assemble,
-                    run: () => pageAction(() => movePageTo(pageIndex, pageIndex + 1))(),
+                    disabled: () => busy || !pdf || !access().assemble || !canMoveChosen(1),
+                    run: () => pageAction(() => moveChosen(1))(),
                   },
                 ],
               },
@@ -3232,8 +3328,8 @@ export function createEditor({
                 id: 'read-mode',
                 label: 'Read mode',
                 icon: 'BookOpen',
-                pressed: () => editorRoot.classList.contains('read-mode'),
-                run: () => setReadMode(!editorRoot.classList.contains('read-mode')),
+                pressed: () => viewing(),
+                run: () => setReadMode(!viewing()),
               },
               {
                 id: 'fullscreen',
@@ -3620,17 +3716,31 @@ export function createEditor({
   redoButton.addEventListener('pointerdown', (e) => {
     if (e.button === 0) holdNudges();
   });
+  const editButton = button(
+    'Edit',
+    'Pencil',
+    safe(async () => {
+      await setReadMode(false);
+      if (!destroyed && !viewing()) workspace.focus({ preventScroll: true });
+    }),
+    'btn primary viewer-edit',
+    { title: 'Edit PDF', 'aria-label': 'Edit PDF' },
+  );
   const editorRoot = el(
     'div',
-    { class: darkPages ? 'editor dark-pages' : 'editor', 'data-tool': tool },
+    {
+      class: ['editor', darkPages ? 'dark-pages' : '', viewOnly ? 'read-mode' : '']
+        .filter(Boolean)
+        .join(' '),
+      'data-tool': tool,
+    },
     // One banner over the page: the ribbon across the top and the find bar beneath it. Kept
     // together so no control sits outside a landmark for anyone browsing by region.
     el('header', { class: 'editor-header' }, ribbon.root, pageForms.error),
     el(
       'main',
       { id: 'main', class: 'editor-main', tabindex: '-1' },
-      // The rail comes first in the keyboard order, so a tab leads straight into its panel.
-      el('nav', { class: 'panel-rail', 'aria-label': 'Panels' }, sidebarTabs, pagesButton),
+      // The panel's tabs come first in the keyboard order, so a tab leads straight into its panel.
       sidebar,
       properties.root,
       el(
@@ -3644,7 +3754,7 @@ export function createEditor({
           'div',
           { class: 'document-view' },
           workspace,
-          organizer.root,
+          editButton,
           el(
             'div',
             { class: 'page-controls statusbar' },
@@ -3662,6 +3772,8 @@ export function createEditor({
       accessibleText,
     ),
   );
+  /** Reading mode is the pure viewing page: hides the tools and makes pages read-only. */
+  const viewing = () => editorRoot.classList.contains('read-mode');
   ribbon.refresh();
   root.replaceChildren(editorRoot);
   const printNotice = el('p', { class: 'print-permissions-message' });
@@ -3723,7 +3835,9 @@ export function createEditor({
     const refreshing = !initializing && (busy || !pageReady);
     if (refreshing !== editorRoot.classList.contains('refreshing')) {
       editorRoot
-        .querySelectorAll('.editor-header button, .statusbar button, .panel-rail button')
+        .querySelectorAll(
+          '.editor-header button, .statusbar button, .sidebar-tab, .sidebar-head button',
+        )
         .forEach((button) => {
           button.classList.toggle(
             'busy-enabled',
@@ -3759,6 +3873,11 @@ export function createEditor({
     // The host window shows the file, marked while it has unsaved changes;
     // its title bar undo and redo buttons follow the same state.
     hostTitle(name, unsaved, !undoOff, !redoOff);
+    const readOnlyView = viewing();
+    if (reportedViewing !== readOnlyView) {
+      reportedViewing = readOnlyView;
+      hostViewMode(readOnlyView);
+    }
     protectionBadge.hidden = !protection;
     if (tool === 'select' && !access().owner)
       setText(
@@ -3818,9 +3937,6 @@ export function createEditor({
     setStepOff(prevButton, !pageCount || turn(destination) === 0);
     setStepOff(nextButton, !pageCount || turn(destination) >= turn(pageCount - 1));
     editorRoot.setAttribute('aria-busy', String(busy));
-    // A page chosen elsewhere while organizing (a thumbnail, a find result) moves the grid's mark.
-    if (organizer.visible && (organizer.busy !== busy || organizer.current !== pageIndex))
-      organizer.updateState();
   }
   async function reload(retainedScale = null) {
     if (destroyed) return;
@@ -3913,7 +4029,6 @@ export function createEditor({
         refitPage();
       });
       renderThumbnails();
-      organizer.refresh();
       refreshRedactionMarks().catch(() => {});
       const isCurrent = () => !destroyed && pdf === next;
       outline.load(next, { isCurrent }).then((hasOutline) => {
@@ -4046,6 +4161,9 @@ export function createEditor({
       });
       await renderTask.promise;
       if (token !== pageRenderGeneration || destroyed) return;
+      if (!missingFontsBar.hidden && missingFonts.some((name) => !missingFontSubstitutions.has(name))) {
+        void refreshMissingFontSubstitutions();
+      }
       const [content, annotations, layerConfig] = await Promise.all([
         page.getTextContent(),
         page.getAnnotations({ intent: 'display' }).catch(() => []),
@@ -4150,7 +4268,12 @@ export function createEditor({
       await textLayer.render();
       if (token !== pageRenderGeneration || destroyed) return;
       alignTextLayer(textLayer, content, viewport);
-      if (['text', 'select'].includes(tool) && access().edit && !(await indexTextRuns(page, token)))
+      if (
+        !viewing() &&
+        ['text', 'select'].includes(tool) &&
+        access().edit &&
+        !(await indexTextRuns(page, token))
+      )
         return;
       textRuns = textRunCache.get(pageIndex) || [];
       renderTextTargets();
@@ -4239,7 +4362,7 @@ export function createEditor({
         structureOrder,
       );
       pageForms.setBusy(busy || !pageReady, { locked: !access().fill });
-      pageForms.setEnabled(tool === 'select' && !preparing);
+      pageForms.setEnabled(tool === 'select' && !preparing && !viewing());
       highlights = [];
       if (
         visibleAnnotations.some((a) => ['Highlight', 'Underline', 'StrikeOut'].includes(a.subtype))
@@ -4277,15 +4400,19 @@ export function createEditor({
         }
       }
       annotationLayer.render(annotationEntries, viewport);
-      annotationLayer.setEnabled(tool === 'select');
-      if (tool === 'select' && !(await indexPageObjects(token))) return;
-      pageImages.render(
-        imageRunCache.get(pageIndex) || [],
-        viewport,
-        `${session.revision}:${pageIndex}`,
-        pageIndex,
-      );
-      pageImages.setEnabled(tool === 'select' && access().edit);
+      annotationLayer.setEnabled(tool === 'select' && !viewing());
+      if (!viewing() && tool === 'select' && !(await indexPageObjects(token))) return;
+      if (!viewing()) {
+        pageImages.render(
+          imageRunCache.get(pageIndex) || [],
+          viewport,
+          `${session.revision}:${pageIndex}`,
+          pageIndex,
+        );
+        pageImages.setEnabled(tool === 'select' && access().edit);
+      } else {
+        pageImages.setEnabled(false);
+      }
       pageReady = true;
       // Words as Read aloud speaks them: a word split between fonts ("Im" in bold, "portant")
       // or hyphenated at a line end is one word, not two.
@@ -4410,6 +4537,13 @@ export function createEditor({
     revealedThumbnail = pageIndex;
   }
   function renderThumbnails() {
+    if (pdf) {
+      followSelectedPages();
+      if (selectedAnchor != null && (selectedAnchor < 0 || selectedAnchor >= pdf.numPages))
+        selectedAnchor = null;
+      for (const i of selectedPages)
+        if (i < 0 || i >= pdf.numPages) selectedPages.delete(i);
+    }
     // Rebuilding the list would drop the focus a thumbnail's menu returned there, so the same
     // page's button (or menu button) gets it back once the list exists again.
     const focused = document.activeElement;
@@ -4502,8 +4636,12 @@ export function createEditor({
             ? `Go to page ${i + 1} (${pageLabel(i)})`
             : `Go to page ${i + 1}`,
           'aria-current': i === pageIndex ? 'page' : 'false',
+          'aria-pressed': String(selectedPages.has(i)),
           tabindex: i === stop && !restore?.menu ? 0 : -1,
-          onclick: () => {
+          onclick: (e) => {
+            selectThumbnailPages(i, e);
+            // A modified click only changes which pages are chosen; it does not turn to the page.
+            if (e.shiftKey || e.ctrlKey || e.metaKey) return;
             // On narrow screens the panel overlays the page, so choosing a page dismisses it.
             if (window.matchMedia('(max-width: 760px)').matches) hideSidebar();
             navigate(i);
@@ -4564,6 +4702,7 @@ export function createEditor({
         ?.querySelector(restore.menu ? '.thumb-menu' : '.thumbnail')
         ?.focus({ preventScroll: true });
     }
+    ribbon.refresh();
   }
   /**
    * The pages are one tab stop, however many there are: Up and Down move between them, Home
@@ -4579,7 +4718,7 @@ export function createEditor({
   );
   thumbnails.addEventListener('keydown', (e) => {
     const target = e.target.closest?.('.thumbnail, .thumb-menu');
-    if (!target || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!target || e.altKey) return;
     const item = target.closest('.thumb-item'),
       items = thumbnails.children,
       index = Number(item.dataset.index),
@@ -4599,7 +4738,41 @@ export function createEditor({
       });
       return;
     }
-    if (e.shiftKey) return;
+    // Ctrl/Cmd+A chooses every page; Ctrl/Cmd+Space toggles the focused one.
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'a' && pdf) {
+      e.preventDefault();
+      selectedPages = new Set([...Array(pdf.numPages).keys()]);
+      selectedAnchor = clampPageIndex(pageIndex);
+      selectionRevision = session.revision;
+      updateThumbnailSelection();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === ' ' && !menu && pdf) {
+      e.preventDefault();
+      selectThumbnailPages(index, { ctrlKey: true });
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) return;
+    if (e.shiftKey) {
+      // Shift with the movement keys extends the choice from the last page picked.
+      if (menu || !pdf) return;
+      let to =
+        e.key === 'ArrowDown'
+          ? index + 1
+          : e.key === 'ArrowUp'
+            ? index - 1
+            : e.key === 'Home'
+              ? 0
+              : e.key === 'End'
+                ? items.length - 1
+                : null;
+      if (to == null) return;
+      e.preventDefault();
+      if (to < 0 || to >= items.length) return;
+      items[to]?.querySelector('.thumbnail')?.focus();
+      selectThumbnailPages(to, { shiftKey: true });
+      return;
+    }
     let next;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp')
       next = items[index + (e.key === 'ArrowDown' ? 1 : -1)]?.querySelector(
@@ -4660,6 +4833,7 @@ export function createEditor({
       }
       // A page operation or undo may have changed the count while navigation waited.
       pageIndex = clampPageIndex(request.index);
+      syncSingleSelection();
       // A page chosen from the controls comes to the top; one reached by scrolling stays put.
       if (scroll) stack.scrollTo(pageIndex);
       updateStatus();
@@ -4793,18 +4967,56 @@ export function createEditor({
   } catch {
     /* The preference is optional. */
   }
-  /** Read mode keeps only the pages and their controls on screen. */
-  function setReadMode(on) {
-    editorRoot.classList.toggle('read-mode', on);
-    ribbon.refresh();
-    if (on)
-      toast(
-        // A touch screen usually has no Escape key.
-        touchScreen?.matches
-          ? 'Read mode. Turn it off in the View tab to show the tools again.'
-          : 'Read mode. Press Escape to show the tools again.',
-      );
-    setTimeout(refitPage, 0);
+  /** Reading mode is the pure viewing page: only the pages, their controls and Edit. */
+  let readModeWork = Promise.resolve();
+  function setReadMode(on, { quiet = false } = {}) {
+    const apply = async () => {
+      if (destroyed) return;
+      const next = !!on;
+      if (viewing() === next) return;
+      if (next) {
+        // Finish whatever was being typed before the tools go away.
+        await finishDrafts();
+        if (destroyed || viewing()) return;
+        if (tool !== 'select') await setTool('select');
+        if (destroyed) return;
+        editorRoot.classList.toggle('read-mode', true);
+        selectedHighlight = null;
+        gesture = null;
+        clearOverlay();
+        overlay.classList.remove('active', 'tap-to-place');
+        overlay.tabIndex = -1;
+        toolOptions.hidden = true;
+        pageForms.setEnabled(false);
+        pageImages.setEnabled(false);
+        annotationLayer.setEnabled(false);
+        textTargets.hidden = true;
+        textTargets.replaceChildren();
+        textTargets.classList.remove('select-text-objects');
+        highlightTargets.hidden = true;
+        highlightTargets.replaceChildren();
+        noteTargets.hidden = true;
+        noteTargets.replaceChildren();
+        renderLinkTargets();
+        if (!quiet)
+          toast(
+            // A touch screen usually has no Escape key.
+            touchScreen?.matches
+              ? 'Read mode. Choose Edit to show the tools again.'
+              : 'Read mode. Press Escape or choose Edit to show the tools again.',
+          );
+      } else {
+        editorRoot.classList.toggle('read-mode', false);
+        // Reopening the tools follows the current tool, bringing back its targets and layers.
+        await setTool(tool);
+        if (destroyed) return;
+      }
+      ribbon.refresh();
+      updateStatus();
+      setTimeout(refitPage, 0);
+    };
+    readModeWork = readModeWork.catch(() => {}).then(apply);
+    return readModeWork;
   }
   function toggleFullScreen() {
     const area = editorRoot.querySelector('.document-area');
@@ -4932,7 +5144,6 @@ export function createEditor({
     } finally {
       busy = false;
       updateStatus();
-      organizer.updateState();
     }
   }
   /** Keep a dialog edit local until it succeeds; closing the dialog abandons pending work. */
@@ -5095,6 +5306,8 @@ export function createEditor({
     }
   }
   async function setTool(next) {
+    // Reading mode stays on the page selection; Edit leaves it and restores the tools.
+    if (viewing() && next !== 'select') return;
     const permission = toolPermission(next);
     if (permission) requireAccess(permission);
     cancelTextSelection();
@@ -5108,18 +5321,19 @@ export function createEditor({
     clearOverlay();
     ribbon.refresh();
     const passive = tool === 'select' || tool === 'hand';
-    overlay.classList.toggle('active', !passive);
-    overlay.classList.toggle('tap-to-place', tool === 'text' || tool === 'note');
-    overlay.tabIndex = passive ? -1 : 0;
-    textTargets.hidden = !['text', 'select'].includes(tool);
-    textTargets.classList.toggle('select-text-objects', tool === 'select');
-    pageForms.setEnabled(tool === 'select' && !preparing);
-    pageImages.setEnabled(tool === 'select' && access().edit);
+    const readOnlyView = viewing();
+    overlay.classList.toggle('active', !passive && !readOnlyView);
+    overlay.classList.toggle('tap-to-place', !readOnlyView && (tool === 'text' || tool === 'note'));
+    overlay.tabIndex = passive || readOnlyView ? -1 : 0;
+    textTargets.hidden = readOnlyView || !['text', 'select'].includes(tool);
+    textTargets.classList.toggle('select-text-objects', tool === 'select' && !readOnlyView);
+    pageForms.setEnabled(tool === 'select' && !preparing && !readOnlyView);
+    pageImages.setEnabled(tool === 'select' && access().edit && !readOnlyView);
     renderHighlightTargets();
     renderNoteTargets();
     renderLinkTargets();
-    annotationLayer.setEnabled(tool === 'select');
-    toolOptions.hidden = tool === 'select' || tool === 'hand';
+    annotationLayer.setEnabled(tool === 'select' && !readOnlyView);
+    toolOptions.hidden = readOnlyView || tool === 'select' || tool === 'hand';
     widthInput.hidden = !['shape', 'ink', 'cshape', 'pencil'].includes(tool);
     shapeSelect.hidden = tool !== 'shape';
     commentShape.hidden = tool !== 'cshape';
@@ -5169,8 +5383,8 @@ export function createEditor({
     if (tool === 'highlight') updateHighlightMode();
     else clearHighlightSelection();
     const unindexed =
-      (['text', 'select'].includes(tool) && access().edit && !textRunCache.has(pageIndex)) ||
-      (tool === 'select' && !imageRunCache.has(pageIndex));
+      (!viewing() && ['text', 'select'].includes(tool) && access().edit && !textRunCache.has(pageIndex)) ||
+      (!viewing() && tool === 'select' && !imageRunCache.has(pageIndex));
     if (!pageReady || !currentPage) {
       // A render in flight reads the tool once it reaches indexing; restart it as before.
       if (unindexed) await renderPage();
@@ -5179,11 +5393,11 @@ export function createEditor({
     }
     // The rendered page stays in place: indexing needs the PDF, not another canvas paint.
     const token = pageRenderGeneration;
-    if (['text', 'select'].includes(tool) && access().edit) {
+    if (!viewing() && ['text', 'select'].includes(tool) && access().edit) {
       if (!(await indexTextRuns(currentPage, token))) return;
       textRuns = textRunCache.get(pageIndex) || [];
     }
-    if (tool === 'select' && !imageRunCache.has(pageIndex)) {
+    if (!viewing() && tool === 'select' && !imageRunCache.has(pageIndex)) {
       if (!(await indexPageObjects(token))) return;
       pageImages.render(
         imageRunCache.get(pageIndex) || [],
@@ -5333,10 +5547,10 @@ export function createEditor({
     safe(() => deleteHighlight(entry, control))();
   };
   function renderHighlightTargets() {
-    highlightTargets.hidden = tool !== 'select';
+    highlightTargets.hidden = viewing() || tool !== 'select';
     highlightTargets.replaceChildren();
     properties.clear('highlight');
-    if (tool !== 'select' || !viewport) return;
+    if (viewing() || tool !== 'select' || !viewport) return;
     for (const entry of highlights) {
       const label = MARKUP_KINDS[entry.kind].label;
       // A locked or read-only markup opens to be read, with its thread, as a locked note does.
@@ -5690,11 +5904,19 @@ export function createEditor({
   overlay.addEventListener('click', () => {
     const tap = placeTap;
     placeTap = null;
-    if (tap) placeOnPress[tool]?.(tap);
+    if (tap && !viewing()) placeOnPress[tool]?.(tap);
   });
   overlay.addEventListener('pointerdown', (e) => {
     textTouch = placeTap = null;
-    if (busy || !pageReady || gesture || !e.isPrimary || tool === 'select' || e.button !== 0)
+    if (
+      viewing() ||
+      busy ||
+      !pageReady ||
+      gesture ||
+      !e.isPrimary ||
+      tool === 'select' ||
+      e.button !== 0
+    )
       return;
     if (placeOnPress[tool] && e.pointerType === 'touch') {
       textTouch = e;
@@ -6014,7 +6236,7 @@ export function createEditor({
   }
   const canEditLink = (link) => access().annotate && !link.readOnly && !link.locked;
   function linkMenuItems(link) {
-    return [
+    const items = [
       {
         permission: 'annotate',
         label: 'Edit link…',
@@ -6049,6 +6271,8 @@ export function createEditor({
         ),
       },
     ].filter(Boolean);
+    // Viewing links open on a click; the menu keeps only the reading choices.
+    return viewing() ? items.filter((item) => !item.permission && !item.separator) : items;
   }
   /** Where a named page action ("NextPage" and the like) goes, in words. */
   const NAMED_PAGES = {
@@ -6065,8 +6289,10 @@ export function createEditor({
     if (!linkPages.pages.has(key)) linkPages.pages.set(key, destinationPage(pdf, dest));
     return linkPages.pages.get(key);
   }
-  /** Link targets edit on activation; following a destination is always an explicit action. */
+  /** Link targets edit on activation; following a destination is always an explicit action.
+   *  In viewing mode a link opens its destination directly, like any PDF reader's link. */
   function renderLinkTargets() {
+    const reading = viewing();
     linkTargets.replaceChildren();
     linkTargets.hidden = tool !== 'select';
     if (!viewport) return;
@@ -6080,7 +6306,15 @@ export function createEditor({
       const target = el('button', {
         type: 'button',
         class: 'link-target',
-        title: canEditLink(link) ? 'Edit link' : 'Link options',
+        title: reading
+          ? link.blocked || link.readOnly
+            ? 'Link options'
+            : link.url
+              ? 'Open link'
+              : 'Go to linked page'
+          : canEditLink(link)
+            ? 'Edit link'
+            : 'Link options',
         'aria-label': link.url
           ? `Link to ${linkLabel(link.url)}`
           : link.blocked
@@ -6090,9 +6324,10 @@ export function createEditor({
             : link.action
               ? `Link to ${NAMED_PAGES[link.action]}`
               : 'Link to another page',
-        'aria-haspopup': canEditLink(link) ? 'dialog' : 'menu',
+        ...(reading ? {} : { 'aria-haspopup': canEditLink(link) ? 'dialog' : 'menu' }),
         onclick: safe(() => {
           if (busy) return;
+          if (reading) return followLink(link);
           if (canEditLink(link)) return editLink(link);
           openMenu({ anchor: target, items: linkMenuItems(link), label: 'Link' });
         }),
@@ -6113,9 +6348,11 @@ export function createEditor({
         });
       target.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        const items = linkMenuItems(link);
+        if (!items.length) return;
         openMenu({
           anchor: target,
-          items: linkMenuItems(link),
+          items,
           label: 'Link',
           x: e.clientX,
           y: e.clientY,
@@ -6879,9 +7116,10 @@ export function createEditor({
     textTargets.replaceChildren();
     textTargetOf = new WeakMap();
     movableTextTarget = null;
-    textTargets.hidden = !['text', 'select'].includes(tool) || !access().edit;
-    textTargets.classList.toggle('select-text-objects', tool === 'select');
-    if (!access().edit) return;
+    const hidden = viewing() || !['text', 'select'].includes(tool) || !access().edit;
+    textTargets.hidden = hidden;
+    textTargets.classList.toggle('select-text-objects', tool === 'select' && !viewing());
+    if (hidden) return;
     for (const run of textRuns) {
       if (!run.text.trim() || !run.editable) continue;
       const box = textBox(run);
@@ -7966,8 +8204,8 @@ export function createEditor({
     noteDrag?.stop();
     noteDrag = null;
     noteTargets.replaceChildren();
-    noteTargets.hidden = !['select', 'note'].includes(tool);
-    if (!viewport) return;
+    noteTargets.hidden = viewing() || !['select', 'note'].includes(tool);
+    if (viewing() || !viewport) return;
     for (const entry of notes) {
       const corners = [
         viewport.convertToViewportPoint(entry.x, entry.y),
@@ -9020,16 +9258,16 @@ export function createEditor({
       {
         id: 'organize',
         label: 'Organize pages',
+        tab: 'page',
         keywords:
           'rotate delete remove move reorder rearrange insert extract duplicate split pages',
         description:
-          'Select pages in the grid, then rotate, move, insert, extract, or delete them. Drag pages to reorder.',
-        // The commands act on the pages selected in the grid, or the current page.
+          'Choose pages in the Pages panel, then rotate, move, insert, extract, or delete them. Drag pages in the panel to reorder.',
+        // The commands act on the pages chosen in the Pages panel, or the current page.
         sections: () => {
-          const chosen =
-            organizer.visible && organizer.selection.length ? organizer.selection : [pageIndex];
+          const chosen = chosenPages();
           const label = chosen.length === 1 ? `Page ${chosen[0] + 1}` : `${chosen.length} pages`;
-          const after = chosen.at(-1);
+          const after = chosenAfter();
           const run = (fn) => () => safe(fn)();
           return [
             {
@@ -9063,18 +9301,15 @@ export function createEditor({
                         : '后移所选页面',
                   glyph,
                   permission: 'assemble',
-                  disabled: busy || !organizer.canMove(delta),
-                  onSelect: () => organizer.move(delta),
+                  disabled: busy || !canMoveChosen(delta),
+                  onSelect: run(() => moveChosen(delta)),
                 })),
                 {
                   label: chosen.length === 1 ? 'Duplicate page' : 'Duplicate pages',
                   glyph: 'Copy',
                   permission: 'assemble',
                   disabled: busy,
-                  onSelect: run(() =>
-                    // The grid keeps its choice on the pages that were duplicated.
-                    organizer.visible ? organizer.duplicate() : organizeActions.duplicate(chosen),
-                  ),
+                  onSelect: run(() => organizeActions.duplicate(chosen)),
                 },
                 {
                   label: chosen.length === 1 ? 'Extract page' : 'Extract pages',
@@ -9089,9 +9324,7 @@ export function createEditor({
                   danger: true,
                   permission: 'assemble',
                   disabled: busy || !pdf || chosen.length >= pdf.numPages,
-                  onSelect: run(() =>
-                    organizer.visible ? organizer.remove() : organizeActions.remove(chosen),
-                  ),
+                  onSelect: run(() => organizeActions.remove(chosen)),
                 },
               ],
             },
@@ -9925,8 +10158,8 @@ export function createEditor({
       {
         label: 'Read mode',
         icon: 'BookOpen',
-        checked: editorRoot.classList.contains('read-mode'),
-        onSelect: () => setReadMode(!editorRoot.classList.contains('read-mode')),
+        checked: viewing(),
+        onSelect: () => setReadMode(!viewing()),
       },
       {
         label: 'Full screen mode',
@@ -10329,14 +10562,6 @@ export function createEditor({
       `${list.length} 页已删除。`,
       'assemble',
     );
-  }
-  /** Move a set of pages, in their order, so the first lands at `to` among the others. */
-  function movePages(indices, to) {
-    const moving = [...new Set(indices)].sort((a, b) => a - b);
-    const count = pdf.numPages;
-    const rest = [...Array(count).keys()].filter((i) => !moving.includes(i));
-    const order = [...rest.slice(0, to), ...moving, ...rest.slice(to)];
-    return reorderTo(order, moving.length);
   }
   /** Put the pages in `order`, having moved `moved` of them. */
   function reorderTo(order, moved) {
@@ -12042,7 +12267,7 @@ export function createEditor({
       drawMeasurePath(screenPoint(e));
   });
   overlay.addEventListener('dblclick', () => {
-    if (tool === 'measure' && measurePath.length) safe(finishMeasure)();
+    if (!viewing() && tool === 'measure' && measurePath.length) safe(finishMeasure)();
   });
   /** Turn the clicked corners into a measured comment: a path or an area with its label. */
   async function finishMeasure() {
@@ -12816,9 +13041,10 @@ export function createEditor({
     designer.setEnabled(true);
   }
   function setPreparing(on) {
+    if (viewing()) on = false;
     preparing = on;
     designer.setEnabled(on);
-    pageForms.setEnabled(tool === 'select' && !preparing);
+    pageForms.setEnabled(tool === 'select' && !preparing && !viewing());
     if (tool === 'select' && access().owner) hint.textContent = t(forPointer(selectHint()));
     if (on) refreshDesigner().catch(() => {});
   }
@@ -13419,21 +13645,76 @@ export function createEditor({
     if (pdfaClaim)
       standardsText.textContent = t(`This file claims compliance with PDF/A-${pdfaClaim.part}${pdfaClaim.conformance}. Edits keep that claim only if the result still complies.`);
   }
-  function showMissingFontsNotice(doc) {
-    let missing = [];
-    try {
-      missing = [...new Set(listFonts(doc).filter((font) => !font.embedded).map((font) => font.name))];
-    } catch {
-      missing = [];
-    }
-    missingFontsBar.hidden = missing.length === 0;
-    if (!missing.length) return;
-    const shown = missing.slice(0, 6);
-    const more = missing.length - shown.length;
-    const names = shown.join(', ') + (more > 0 ? ` (+${more})` : '');
+  function substitutionLabel(desc) {
+    if (desc.kind === 'bundled') return t(`${desc.name} (built-in)`);
+    if (desc.kind === 'generic') return t(`${desc.name} (system fallback)`);
+    return desc.name;
+  }
+  function renderMissingFontsNotice() {
+    const shown = missingFonts.slice(0, 6);
+    const more = missingFonts.length - shown.length;
+    const names =
+      shown
+        .map((name) => {
+          const substitute = missingFontSubstitutions.get(name);
+          return substitute ? `${name} → ${substitute}` : name;
+        })
+        .join(', ') + (more > 0 ? ` (+${more})` : '');
     missingFontsText.textContent = t(
-      `This PDF uses fonts that are not embedded: ${names}. They are shown with fonts installed on this computer or with substitute fonts; the appearance may differ.`,
+      `This PDF uses fonts that are not embedded; they are shown with substitute fonts: ${names}. The appearance may differ.`,
     );
+  }
+  async function refreshMissingFontSubstitutions() {
+    if (destroyed || !pdf || !missingFonts.length) return;
+    const token = ++missingFontLookup;
+    let infos = new Map();
+    try {
+      const page = await pdf.getPage(pageIndex + 1);
+      infos = fontInfoByKey(page.commonObjs);
+    } catch {
+      infos = new Map();
+    }
+    if (destroyed || token !== missingFontLookup) return;
+    const pending = missingFonts
+      .filter((name) => !missingFontSubstitutions.has(name))
+      .map(async (name) => {
+        const info = findFontInfo(infos, missingFontKeys.get(name) || [name]);
+        if (!info) return;
+        const desc = await resolveFontSubstitution(info).catch(() => null);
+        if (!desc || destroyed || token !== missingFontLookup) return;
+        missingFontSubstitutions.set(name, substitutionLabel(desc));
+      });
+    await Promise.all(pending);
+    if (destroyed || token !== missingFontLookup) return;
+    renderMissingFontsNotice();
+  }
+  async function showMissingFontsNotice(doc) {
+    let fonts = [];
+    try {
+      fonts = listFonts(doc).filter((font) => !font.embedded);
+    } catch {
+      fonts = [];
+    }
+    const missing = [...new Set(fonts.map((font) => font.name))];
+    missingFonts = missing;
+    missingFontKeys.clear();
+    for (const name of missing) {
+      const keys = new Set([name]);
+      for (const font of fonts) {
+        if (font.name !== name) continue;
+        if (font.descriptorName) keys.add(font.descriptorName);
+      }
+      missingFontKeys.set(name, [...keys]);
+    }
+    missingFontSubstitutions.clear();
+    missingFontLookup++;
+    missingFontsBar.hidden = missing.length === 0;
+    if (!missing.length) {
+      missingFontsText.textContent = '';
+      return;
+    }
+    renderMissingFontsNotice();
+    await refreshMissingFontSubstitutions();
   }
   /** Check against a PDF/A level, or convert to it, and show what is left to fix. */
   async function pdfaDialog(mode = 'check') {
@@ -13667,8 +13948,6 @@ export function createEditor({
         onClose: () => closeComparison(),
       });
       comparison = { view, tasks };
-      // The comparison takes the page area, as Organize pages does; one of them at a time.
-      closeOrganizer();
       editorRoot.querySelector('.document-view').append(view.root);
       editorRoot.classList.add('comparing');
       view.focus();
@@ -14561,11 +14840,10 @@ export function createEditor({
     );
   }
   function openSearch() {
-    // The Find bar belongs to the page view, which Organize pages and Compare files stand in
-    // for; opened under either, it could not be seen, and took the typing out of sight. A
-    // comparison, which may have taken a while, is closed only by asking for Find in so many
-    // words, and says so.
-    closeOrganizer();
+    // The Find bar belongs to the page view, which Compare files stands in for; opened under
+    // a comparison, it could not be seen, and took the typing out of sight. A comparison,
+    // which may have taken a while, is closed only by asking for Find in so many words, and
+    // says so.
     const compared = !!comparison;
     closeComparison();
     searchBar.hidden = false;
@@ -14940,6 +15218,7 @@ export function createEditor({
         ));
     if (modifier && key === 's') {
       e.preventDefault();
+      if (viewing()) return;
       if (e.shiftKey) safe(saveAs)();
       else safe(() => save())();
     } else if (modifier && key === 'f') {
@@ -14977,18 +15256,18 @@ export function createEditor({
       if (!busy) pageDialog(detailsDialog)();
     } else if (modifier && e.shiftKey && !e.altKey && key === 'r' && !typing) {
       e.preventDefault();
-      if (!busy && access().assemble)
+      if (!viewing() && !busy && access().assemble)
         pageAction(() => mutate((doc) => rotatePage(doc, pageIndex), null, 'assemble'))();
     } else if (modifier && e.shiftKey && !e.altKey && key === 'd' && !typing) {
       e.preventDefault();
-      if (!busy && access().assemble && pdf?.numPages > 1)
+      if (!viewing() && !busy && access().assemble && pdf?.numPages > 1)
         pageDialog(() => deletePageAt(pageIndex))();
     } else if (modifier && !e.shiftKey && !e.altKey && key === 'l') {
       e.preventDefault();
       toggleFullScreen();
     } else if (e.key === 'F4' && !modifier && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      safe(() => toggleSidebar())();
+      if (!viewing()) safe(() => toggleSidebar())();
     } else if (
       !modifier &&
       !e.altKey &&
@@ -14996,7 +15275,6 @@ export function createEditor({
       !claimed &&
       pdf &&
       !stack.continuous &&
-      !organizer.visible &&
       (e.key === 'PageDown' || e.key === 'PageUp') &&
       !e.target.closest?.('.page-sidebar, .menu, .compare-view')
     ) {
@@ -15031,20 +15309,20 @@ export function createEditor({
     ) {
       // Single-key tool shortcuts: V for Select, H for Hand.
       e.preventDefault();
-      safe(() => setTool(key === 'v' ? 'select' : 'hand'))();
-    } else if (e.key === 'Escape' && editorRoot.classList.contains('read-mode')) {
+      if (!viewing()) safe(() => setTool(key === 'v' ? 'select' : 'hand'))();
+    } else if (e.key === 'Escape' && viewing()) {
       e.preventDefault();
-      setReadMode(false);
+      safe(() => setReadMode(false))();
     } else if (modifier && !e.altKey && !e.shiftKey && key === 'a' && !typing) {
       // Select All belongs to the page's words; a field with the focus keeps its own.
       if (selectPageText()) e.preventDefault();
     } else if (modifier && key === 'z' && !textEntry) {
       e.preventDefault();
-      safe(() => history(e.shiftKey ? 'redo' : 'undo'))();
+      if (!viewing()) safe(() => history(e.shiftKey ? 'redo' : 'undo'))();
     } else if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === 'y' && !textEntry) {
       // Ctrl Y is the Windows and Linux redo convention alongside Ctrl Shift Z.
       e.preventDefault();
-      safe(() => history('redo'))();
+      if (!viewing()) safe(() => history('redo'))();
     } else if (e.altKey && !typing && !claimed && e.key === 'ArrowRight') {
       // Alt/Option + Arrow moves the caret by word inside fields; only navigate outside them.
       e.preventDefault();
@@ -15065,10 +15343,10 @@ export function createEditor({
     if (
       !editorRoot.classList.contains('hide-pages') &&
       window.matchMedia('(max-width: 760px)').matches &&
-      (sidebar.contains(target) || sidebarTabs.contains(target))
+      sidebar.contains(target)
     ) {
       hideSidebar();
-      sidebarTabs.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+      pagesButton.focus({ preventScroll: true });
       return true;
     }
     return false;
@@ -15271,7 +15549,7 @@ export function createEditor({
     const view = readInitialView(doc);
     pdfaClaim = readPdfaClaim(doc);
     showStandardsBar();
-    showMissingFontsNotice(doc);
+    await showMissingFontsNotice(doc).catch(() => {});
     if (view.displayTitle) {
       const title = doc.getTitle?.()?.trim();
       if (title) shownTitle = title;
@@ -15285,7 +15563,7 @@ export function createEditor({
       attachments: 'attachments',
       layers: 'layers',
     }[view.panel];
-    if (panel && !sidebarTabs.querySelector(`[data-tab="${panel}"]`)?.hidden) {
+    if (!viewing() && panel && !sidebarTabs.querySelector(`[data-tab="${panel}"]`)?.hidden) {
       showSidebarTab(panel);
       if (editorRoot.classList.contains('hide-pages')) await toggleSidebar(true);
     }

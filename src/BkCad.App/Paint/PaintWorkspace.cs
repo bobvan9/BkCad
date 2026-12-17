@@ -59,10 +59,16 @@ internal sealed class PaintWorkspace : Panel
     private float _strokeWidth = 3f;
     private bool _fillShapes;
     private string _pointerText = "";
+    private bool _viewing;
 
     public event Action<string, bool>? TitleChanged;
 
+    /// <summary>Raised when the workspace switches between the pure viewing page and editing.</summary>
+    public event Action? ViewingChanged;
+
     public PaintCanvas Canvas => _canvas;
+    /// <summary>A picture opened from disk shows a pure viewing page until Edit brings the tools.</summary>
+    public bool Viewing => _viewing;
     public PaintState? State => _history?.Current;
     public bool HasDocument => _history != null;
     public bool Dirty => _history != null && !ReferenceEquals(_history.Current, _savedState);
@@ -113,11 +119,11 @@ internal sealed class PaintWorkspace : Panel
             _canvas.SetBounds(0, 0, w, h);
             return;
         }
-        var tbH = (int)MathF.Ceiling(_ribbon.HeightCss * s);
+        var tbH = _viewing ? 0 : (int)MathF.Ceiling(_ribbon.HeightCss * s);
         var stH = (int)MathF.Ceiling(StatusH * s);
-        _ribbon.Visible = true;
+        _ribbon.Visible = !_viewing;
         _status.Visible = true;
-        _ribbon.SetBounds(0, 0, w, tbH);
+        if (!_viewing) _ribbon.SetBounds(0, 0, w, tbH);
         _status.SetBounds(0, h - stH, w, stH);
         _canvas.SetBounds(0, tbH, w, Math.Max(10, h - tbH - stH));
     }
@@ -146,7 +152,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void SetPointer(SKPoint? point)
     {
-        var text = point is { } q ? Loc.F("{0}, {1} px", (int)q.X, (int)q.Y) : "";
+        var text = point is { } q && !_viewing ? Loc.F("{0}, {1} px", (int)q.X, (int)q.Y) : "";
         if (text == _pointerText) return;
         _pointerText = text;
         _status.RefreshState();
@@ -169,8 +175,11 @@ internal sealed class PaintWorkspace : Panel
 
     // Documents -------------------------------------------------------------
 
-    public void LoadDocument(PaintState state, string title, string? path, ImageFormat? format, bool dirty = false)
+    public void LoadDocument(PaintState state, string title, string? path, ImageFormat? format, bool dirty = false,
+        bool viewOnly = false)
     {
+        var viewingChanged = _viewing != (viewOnly && !dirty);
+        _viewing = viewOnly && !dirty;
         _history = new PaintHistory(state);
         _savedState = dirty ? null : state;
         _path = path;
@@ -182,12 +191,34 @@ internal sealed class PaintWorkspace : Panel
         LayoutChrome();
         RefreshStatus();
         NotifyTitle();
+        if (viewingChanged) ViewingChanged?.Invoke();
+    }
+
+    /// <summary>Switches between the pure viewing page and the editing tools.</summary>
+    public void SetViewing(bool on)
+    {
+        if (_history == null || _viewing == on) return;
+        _viewing = on;
+        _pointerText = "";
+        if (on)
+        {
+            _canvas.CancelDraft();
+            _tool = PaintTool.Pen;
+        }
+        _canvas.OnViewingChanged();
+        LayoutChrome();
+        RefreshStatus();
+        _canvas.Invalidate();
+        if (!on) _canvas.Focus();
+        ViewingChanged?.Invoke();
     }
 
     /// <summary>Closes the open picture and returns to the start screen.</summary>
     public void CloseDocument()
     {
         if (_history == null) return;
+        var viewingChanged = _viewing;
+        _viewing = false;
         _canvas.CancelDraft();
         _history = null;
         _savedState = null;
@@ -200,6 +231,7 @@ internal sealed class PaintWorkspace : Panel
         RefreshStatus();
         NotifyTitle();
         _canvas.Invalidate();
+        if (viewingChanged) ViewingChanged?.Invoke();
     }
 
     public void NewBlank(int width, int height, SKColor background)
@@ -221,7 +253,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void NewPicture()
     {
-        if (!ConfirmDiscard()) return;
+        if (_viewing || !ConfirmDiscard()) return;
         (int Width, int Height, SKColor Background)? picked;
         using (var dlg = new PaintNewDialog())
         {
@@ -248,7 +280,8 @@ internal sealed class PaintWorkspace : Panel
         try
         {
             var bitmap = ImageCodec.Decode(path);
-            LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path));
+            // A picture opened from disk or the shell starts as a pure viewing page, until Edit.
+            LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
@@ -259,14 +292,14 @@ internal sealed class PaintWorkspace : Panel
 
     public bool Save()
     {
-        if (State == null) return false;
+        if (State == null || _viewing) return false;
         if (_path == null || _format == null) return SaveAs();
         return SaveTo(_path, _format.Value, DefaultQuality);
     }
 
     public bool SaveAs()
     {
-        if (State == null) return false;
+        if (State == null || _viewing) return false;
         var format = _format ?? GuessFormat(_path ?? _title);
         using var dlg = new SaveFileDialog
         {
@@ -364,7 +397,7 @@ internal sealed class PaintWorkspace : Panel
     public void ExportPicture()
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         using var flat = PaintRenderer.Flatten(state);
         ExportOptions? picked;
         using (var dlg = new PaintExportDialog(state.Width, state.Height, _format ?? ImageFormat.Png, 0,
@@ -465,7 +498,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void RotateByAngle()
     {
-        if (State == null) return;
+        if (State == null || _viewing) return;
         float? angle;
         using (var dlg = new PaintRotateDialog())
         {
@@ -479,7 +512,7 @@ internal sealed class PaintWorkspace : Panel
     public void ResizePicture()
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         (int Width, int Height)? size;
         using (var dlg = new PaintResizeDialog(state.Width, state.Height))
         {
@@ -493,12 +526,13 @@ internal sealed class PaintWorkspace : Panel
     private void PushTransform(Func<SKBitmap, SKBitmap> transform)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         PushState(PaintOps.Transform(state, transform), imageChanged: true);
     }
 
     public void MergePictures()
     {
+        if (_viewing) return;
         var state = State;
         MergeRequest? request;
         using (var dlg = new PaintMergeDialog(_title, state?.Width ?? 0, state?.Height ?? 0, state != null))
@@ -533,7 +567,7 @@ internal sealed class PaintWorkspace : Panel
 
     private void PushState(PaintState next, bool imageChanged = false)
     {
-        if (_history == null) return;
+        if (_history == null || _viewing) return;
         _history.Push(next);
         _canvas.CancelDraft();
         if (imageChanged)
@@ -557,7 +591,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void CommitErase(SKBitmap working)
     {
-        if (_history == null)
+        if (_history == null || _viewing)
         {
             working.Dispose();
             return;
@@ -568,7 +602,7 @@ internal sealed class PaintWorkspace : Panel
     public void CommitCrop(SKRectI rect)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         if (rect.Width <= 0 || rect.Height <= 0) return;
         if (rect.Left == 0 && rect.Top == 0 && rect.Width == state.Width && rect.Height == state.Height) return;
         PushState(PaintOps.Transform(state, b => ImageTransforms.Crop(b, rect)), imageChanged: true);
@@ -577,7 +611,7 @@ internal sealed class PaintWorkspace : Panel
     public void FillAt(SKPoint point)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         var x = (int)MathF.Floor(point.X);
         var y = (int)MathF.Floor(point.Y);
         if (x < 0 || y < 0 || x >= state.Width || y >= state.Height) return;
@@ -588,7 +622,7 @@ internal sealed class PaintWorkspace : Panel
     public void PickAt(SKPoint point)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         var x = (int)MathF.Floor(point.X);
         var y = (int)MathF.Floor(point.Y);
         if (x < 0 || y < 0 || x >= state.Width || y >= state.Height) return;
@@ -601,7 +635,7 @@ internal sealed class PaintWorkspace : Panel
     public void AddTextAt(SKPoint position)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         var defaultSize = Math.Clamp(MathF.Round(MathF.Min(state.Width, state.Height) * 0.04f), 14f, 96f);
         (string Text, float FontSize, bool Bold)? result;
         using (var dlg = new PaintTextDialog(defaultSize))
@@ -616,7 +650,7 @@ internal sealed class PaintWorkspace : Panel
     public void AddNumberAt(SKPoint position)
     {
         var state = State;
-        if (state == null) return;
+        if (state == null || _viewing) return;
         var radius = Math.Clamp(MathF.Round(MathF.Min(state.Width, state.Height) * 0.025f), 12f, 40f);
         var number = _nextNumber++;
         CommitAnnotation(new NumberAnnotation(position, number, radius, _color));
@@ -624,14 +658,14 @@ internal sealed class PaintWorkspace : Panel
 
     public void Undo()
     {
-        if (_history == null || !_history.Undo()) return;
+        if (_history == null || _viewing || !_history.Undo()) return;
         _canvas.AfterImageChanged();
         NotifyTitle();
     }
 
     public void Redo()
     {
-        if (_history == null || !_history.Redo()) return;
+        if (_history == null || _viewing || !_history.Redo()) return;
         _canvas.AfterImageChanged();
         NotifyTitle();
     }
@@ -640,7 +674,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void SetTool(PaintTool tool)
     {
-        if (_tool == tool) return;
+        if (_viewing || _tool == tool) return;
         _tool = tool;
         _canvas.CancelDraft();
         _canvas.OnToolChanged();
@@ -650,7 +684,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void SetColor(SKColor color)
     {
-        if (color.Alpha == 0) return;
+        if (color.Alpha == 0 || _viewing) return;
         _color = new SKColor(color.Red, color.Green, color.Blue, 255);
         _ribbon.RefreshState();
         _canvas.Invalidate();
@@ -658,12 +692,14 @@ internal sealed class PaintWorkspace : Panel
 
     public void SetStrokeWidth(float width)
     {
+        if (_viewing) return;
         _strokeWidth = Math.Clamp(width, 1f, 64f);
         _ribbon.RefreshState();
     }
 
     public void ToggleFillShapes()
     {
+        if (_viewing) return;
         _fillShapes = !_fillShapes;
         _ribbon.RefreshState();
         _canvas.Invalidate();
@@ -694,6 +730,7 @@ internal sealed class PaintWorkspace : Panel
 
     public void PasteFromClipboard()
     {
+        if (_viewing) return;
         try
         {
             if (!Clipboard.ContainsImage()) return;
@@ -789,6 +826,11 @@ internal sealed class PaintWorkspace : Panel
         var key = keyData & Keys.KeyCode;
         if (key == Keys.Escape)
         {
+            if (_viewing)
+            {
+                SetViewing(false);
+                return true;
+            }
             _canvas.CancelDraft();
             _canvas.Invalidate();
             return true;
@@ -800,20 +842,20 @@ internal sealed class PaintWorkspace : Panel
             {
                 if (key == Keys.S)
                 {
-                    SaveAs();
+                    if (!_viewing) SaveAs();
                     return true;
                 }
                 return false;
             }
             switch (key)
             {
-                case Keys.Z: Undo(); return true;
-                case Keys.Y: Redo(); return true;
-                case Keys.S: Save(); return true;
+                case Keys.Z: if (!_viewing) Undo(); return true;
+                case Keys.Y: if (!_viewing) Redo(); return true;
+                case Keys.S: if (!_viewing) Save(); return true;
                 case Keys.O: OpenPicture(); return true;
-                case Keys.N: NewPicture(); return true;
+                case Keys.N: if (!_viewing) NewPicture(); return true;
                 case Keys.C: CopyToClipboard(); return true;
-                case Keys.V: PasteFromClipboard(); return true;
+                case Keys.V: if (!_viewing) PasteFromClipboard(); return true;
                 case Keys.Add:
                 case Keys.Oemplus: ZoomIn(); return true;
                 case Keys.Subtract:
@@ -827,6 +869,19 @@ internal sealed class PaintWorkspace : Panel
         }
         if (shift) return false;
         if (State == null) return false;
+        if (_viewing)
+        {
+            // The pure viewing page keeps only scrolling, zooming and the zoom shortcuts.
+            switch (key)
+            {
+                case Keys.F: FitToWindow(); return true;
+                case Keys.Add:
+                case Keys.Oemplus: ZoomIn(); return true;
+                case Keys.Subtract:
+                case Keys.OemMinus: ZoomOut(); return true;
+            }
+            return false;
+        }
         switch (key)
         {
             case Keys.B: SetTool(PaintTool.Pen); return true;

@@ -2853,7 +2853,8 @@ kbd {
   .tool-btn[aria-pressed='true'] {
     border: 2px solid Highlight;
   }
-  .thumbnail[aria-current='page'] {
+  .thumbnail[aria-current='page'],
+  .thumbnail[aria-pressed='true'] {
     outline: 2px solid Highlight;
   }
   .paper {
