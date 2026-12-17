@@ -10,6 +10,7 @@ public static partial class TranslationsZh
         // Title bar and startup chooser.
         m["Paint Editor"] = "图片编辑";
         m["Switch to Paint"] = "切换到画图";
+        m["Switch to PIC"] = "切换到 PIC";
         m["Paint"] = "画图";
         m["Create a PDF, a drawing or a picture, or open an existing file."] =
             "新建 PDF、图形或图片，或打开已有文件。";

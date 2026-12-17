@@ -1165,7 +1165,7 @@ internal sealed class RibbonControl : Control
 
     private void Run(string cmd, object? args) => _host.RunCommand(cmd, args);
 
-    private static string? Shortcut(string cmd) => cmd switch
+    internal static string? Shortcut(string cmd) => cmd switch
     {
         "UNDO" => "Ctrl+Z",
         "REDO" => "Ctrl+Y",

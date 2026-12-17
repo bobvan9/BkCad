@@ -3747,10 +3747,18 @@ export function createEditor({
     const pendingText =
       pendingTextEdit() || pendingNoteEdit() || pageForms.draft.dirty || pageImages.dirty;
     const unsaved = session.dirty || pendingText || protectionDirty;
+    const undoOff = busy || (!session.past.length && !pendingText && !pageForms.draft.past.length);
+    const redoOff =
+      busy ||
+      pendingTextEdit() ||
+      pendingNoteEdit() ||
+      pageImages.dirty ||
+      (!pageForms.draft.future.length && (pageForms.draft.dirty || !session.future.length));
     const title = `${unsaved ? '* ' : ''}${shownTitle || name} · ${t('PDF Editor')}`;
     if (document.title !== title) document.title = title;
-    // The host window shows the file, marked while it has unsaved changes.
-    hostTitle(name, unsaved);
+    // The host window shows the file, marked while it has unsaved changes;
+    // its title bar undo and redo buttons follow the same state.
+    hostTitle(name, unsaved, !undoOff, !redoOff);
     protectionBadge.hidden = !protection;
     if (tool === 'select' && !access().owner)
       setText(
@@ -3796,18 +3804,8 @@ export function createEditor({
     };
     highlightTargets.querySelectorAll('button').forEach(setMarkupDisabled);
     properties.root.querySelectorAll('[data-markup-mutation]').forEach(setMarkupDisabled);
-    setStepOff(
-      undoButton,
-      busy || (!session.past.length && !pendingText && !pageForms.draft.past.length),
-    );
-    setStepOff(
-      redoButton,
-      busy ||
-        pendingTextEdit() ||
-        pendingNoteEdit() ||
-        pageImages.dirty ||
-        (!pageForms.draft.future.length && (pageForms.draft.dirty || !session.future.length)),
-    );
+    setStepOff(undoButton, undoOff);
+    setStepOff(redoButton, redoOff);
     if (pdf) {
       if (!pageInputDirty) pageInput.value = String(pageIndex + 1);
       pageInput.max = String(pdf.numPages);
@@ -15319,6 +15317,14 @@ export function createEditor({
     },
     get name() {
       return name;
+    },
+    // A ribbon command by id, for the host's title bar menus and shortcut search.
+    runCommand: (id) => {
+      if (id === 'find') {
+        openSearch();
+        return true;
+      }
+      return ribbon.run(id);
     },
     // Leaving asks to save; one already under way is awaited, and its own caller reports a
     // failure. The caller then checks `dirty` to see whether the PDF was saved.

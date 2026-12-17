@@ -35,7 +35,7 @@ public static class CommandRegistry
         App("LAYER", "Layer properties", "layer-props", "toggleLayers", ["LA", "LAYERS"]),
         App("PROPERTIES", "Properties", "sliders", "toggleProperties", ["PR", "PROPS", "CH"]),
         App("UNITS", "Drawing units", "units", "unitsDialog", ["UN"]),
-        App("OPTIONS", "Settings", "settings", "settingsDialog", ["OP", "SETTINGS"], needsDoc: false),
+        App("OPTIONS", "Options...", "settings", "settingsDialog", ["OP", "SETTINGS"], needsDoc: false),
         App("DSETTINGS", "Drafting settings", "osnap", "draftingDialog", ["DS", "OSNAP", "SE"]),
         App("STYLE", "Text styles", "text-style", "textStylesDialog", ["ST"]),
         App("DIMSTYLE", "Dimension styles", "dim-style", "dimStylesDialog", ["D", "DST"]),

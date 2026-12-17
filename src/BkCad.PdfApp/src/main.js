@@ -26,6 +26,7 @@ import {
   onSaveRequested,
   onOpenRequested,
   onCloseRequested,
+  onCommandRequested,
 } from './lib/host.js';
 import { safeName, MAX_FILE_SIZE, MAX_IMAGE_SIZE } from './core/file-limits.js';
 
@@ -560,6 +561,12 @@ onCloseRequested(() => {
     editor?.destroy();
     editor = null;
     await openDocument(newBlankPdf, '未命名.pdf');
+  })();
+});
+// The host's title bar menus and shortcut search run ribbon commands by id.
+onCommandRequested((command) => {
+  void run(async () => {
+    editor?.runCommand?.(command);
   })();
 });
 // The app opens straight into a blank PDF; a file the host launched with follows right after
