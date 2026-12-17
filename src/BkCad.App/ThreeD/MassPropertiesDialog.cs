@@ -120,7 +120,7 @@ internal sealed class MassPropertiesDialog : ThreeDFormDialog
         Relayout();
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var y = 0f;
         var bold = ChromeStyle.Ui(12, bold: true);
@@ -165,7 +165,7 @@ internal sealed class MassPropertiesDialog : ThreeDFormDialog
         ContentH = y + errH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         var bold = ChromeStyle.Ui(12, bold: true);
         var mono = ChromeStyle.Ui(12, mono: true);

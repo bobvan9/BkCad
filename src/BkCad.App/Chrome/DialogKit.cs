@@ -253,7 +253,7 @@ internal abstract class ShellDialog : Form
 
         _footer = new FlowLayoutPanel
         {
-            FlowDirection = FlowDirection.RightToLeft,
+            FlowDirection = System.Windows.Forms.FlowDirection.RightToLeft,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,

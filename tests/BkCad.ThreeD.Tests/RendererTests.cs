@@ -617,6 +617,32 @@ public class RendererTests
     }
 
     [Fact]
+    public void RasterizerGestureDownscaleStartsAboveThePixelBudget()
+    {
+        var r = new Renderer(TestTheme()) { Backend = BackendMode.Cpu };
+        r.SuperSample = 2;
+        r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Front], true));
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.Shaded;
+
+        // 1200 × 800 is under the 2 MP gesture budget: the rasterizer keeps every pixel.
+        r.SetInteractive(true);
+        r.Resize(1200, 800, 1);
+        Assert.Equal(1200, r.Width);
+        Assert.Equal(800, r.Height);
+
+        // 2000 × 1000 CSS px at dpr 2 is 8 MP of output: scale 0.5, the full budget.
+        r.Resize(2000, 1000, 2);
+        Assert.Equal(2000, r.Width);
+        Assert.Equal(1000, r.Height);
+
+        // 12.8 MP would ask for scale 0.395; the floor keeps half size (still above the old cap).
+        r.Resize(2000, 1600, 2);
+        Assert.Equal(2000, r.Width);
+        Assert.Equal(1600, r.Height);
+    }
+
+    [Fact]
     public void SuperSampleParallelBandsMatchSequentialPixels()
     {
         if (!Renderer.ParallelDefault) return;

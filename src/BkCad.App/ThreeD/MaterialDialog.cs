@@ -206,7 +206,7 @@ internal sealed class MaterialDialog : ThreeDFormDialog
         return true;
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         _pH = WrappedTextH(g, Intro, 13, contentW);
         _pRect = new RectangleF(0, 0, contentW, _pH);
@@ -254,7 +254,7 @@ internal sealed class MaterialDialog : ThreeDFormDialog
         ContentH = y + _errH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         PaintWrapped(g, Intro, 13, "--text-2", _pRect);
         PaintSelectBox(g, _selectRect, SelectLabel());

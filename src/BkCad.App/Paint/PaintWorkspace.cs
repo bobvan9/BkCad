@@ -790,7 +790,7 @@ internal sealed class PaintWorkspace : Panel
         int w = img.Width, h = img.Height;
         if (w <= 0 || h <= 0 || (long)w * h > ImageCodec.MaxPixels) return null;
         using var argb = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(argb)) g.DrawImageUnscaled(img, 0, 0);
+        using (var g = System.Drawing.Graphics.FromImage(argb)) g.DrawImageUnscaled(img, 0, 0);
         var dst = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul));
         var data = argb.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         unsafe

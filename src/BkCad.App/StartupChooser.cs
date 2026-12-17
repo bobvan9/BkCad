@@ -177,7 +177,7 @@ internal sealed class StartupChooserForm : Form
             new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
     }
 
-    private void PaintButton(Graphics g, UiTheme theme, RectangleF box, string label, string icon, bool primary, int idx)
+    private void PaintButton(UiGraphics g, UiTheme theme, RectangleF box, string label, string icon, bool primary, int idx)
     {
         var hot = _hover == idx;
         var down = _pressed == idx;
@@ -208,7 +208,7 @@ internal sealed class StartupChooserForm : Form
             ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), large ? 10 : 8, theme.Focus, 2);
     }
 
-    private void PaintToolButton(Graphics g, UiTheme theme, RectangleF box, string label, string icon, int idx)
+    private void PaintToolButton(UiGraphics g, UiTheme theme, RectangleF box, string label, string icon, int idx)
     {
         var hot = _hover == idx;
         var down = _pressed == idx;

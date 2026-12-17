@@ -210,8 +210,26 @@ public sealed partial class Renderer
         if (Backend == BackendMode.Cpu) return false;
         if (Backend == BackendMode.Gpu) return GpuEligible();
         if (_gpuFaster is not null) return _gpuFaster.Value && GpuEligible();
-        // Undecided: an interactive frame is downscaled, so it cannot say anything about idle ones.
+        // Undecided: an undecided interactive frame is downscaled, so it cannot say anything about idle ones.
         return !_interactive && _trialStage == 1 && GpuEligible();
+    }
+
+    /// <summary>Whether the GPU pass will draw the coming interactive frame, so that it can keep its
+    /// full output size. Unlike <see cref="GpuEligible"/> this is safe to ask from the host thread: it
+    /// does not claim the device thread latch.</summary>
+    private bool GpuDrawsInteractive()
+    {
+        if (Backend == BackendMode.Cpu) return false;
+        if (Backend == BackendMode.Gpu ? _gpuFaster == false : _gpuFaster != true) return false;
+        if (Lost || _bandActive || HasPreviewBody) return false;
+        if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
+        if (Backend != BackendMode.Auto) return true;
+        // The trial's cost floor is measured on idle frames; the interactive output size is what the
+        // software fallback would have shrunk, so the floor is checked against that.
+        var m = _modelMesh;
+        if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return false;
+        var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
+        return m.Indices.Length / 3 >= GpuMinTris && fullPixels >= GpuMinPixels;
     }
 
     private bool GpuEligible()

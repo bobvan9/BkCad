@@ -221,7 +221,7 @@ internal sealed partial class ThreeDWorkspace
         return 0;
     }
 
-    private void PaintConfirmCorner(Graphics g, float w)
+    private void PaintConfirmCorner(UiGraphics g, float w)
     {
         if (_panel?.Confirm != true) return;
         for (var slot = 1; slot <= 2; slot++)

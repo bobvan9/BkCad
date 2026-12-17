@@ -57,7 +57,7 @@ internal sealed class UpdateDialog : ThreeDFormDialog
             detail,
             new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true));
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         _paras.Clear();
         _iconRect = new RectangleF(0, 0, 52, 52);
@@ -67,7 +67,6 @@ internal sealed class UpdateDialog : ThreeDFormDialog
         if (_body.Length > 0)
         {
             var font = ChromeStyle.Ui(13);
-            using var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = 0 };
             foreach (var raw in _body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 var text = raw.TrimEnd();
@@ -76,15 +75,15 @@ internal sealed class UpdateDialog : ThreeDFormDialog
                     y += 8;
                     continue;
                 }
-                var size = g.MeasureString(text, font, (int)Math.Max(1, Math.Floor(contentW)), sf);
-                _paras.Add((text, new RectangleF(0, y, contentW, size.Height + 1)));
-                y += size.Height + 1;
+                var h = (float)Math.Ceiling(WpfText.WrappedHeight(text, font, Math.Max(1, Math.Floor(contentW))));
+                _paras.Add((text, new RectangleF(0, y, contentW, h + 1)));
+                y += h + 1;
             }
         }
         ContentH = y;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_iconRect));
         ChromeStyle.Text(g, _heading, ChromeStyle.Ui(15, bold: true), ThreeDTheme.Color("--text"),
@@ -93,12 +92,11 @@ internal sealed class UpdateDialog : ThreeDFormDialog
             ViewRect(_subRect), StringAlignment.Near, ellipsis: false);
         if (_paras.Count == 0) return;
         var font = ChromeStyle.Ui(13);
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = 0 };
-        using var brush = new SolidBrush(ThreeDTheme.Color("--text-2"));
         foreach (var (text, rect) in _paras)
         {
             var r = ViewRect(rect);
-            g.DrawString(text, font, brush, new RectangleF(r.X, r.Y, r.Width, r.Height + 6), sf);
+            ChromeStyle.Text(g, text, font, ThreeDTheme.Color("--text-2"),
+                new RectangleF(r.X, r.Y, r.Width, r.Height + 6), StringAlignment.Near, wrap: true, ellipsis: false);
         }
     }
 }

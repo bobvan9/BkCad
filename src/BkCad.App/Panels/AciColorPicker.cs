@@ -169,7 +169,7 @@ public sealed class AciColorPicker : Form
         if (_ok != null) _ok.Enabled = _selected != null;
     }
 
-    private void PaintPreview(Control box, Graphics g)
+    private void PaintPreview(Control box, UiGraphics g)
     {
         var rect = box.ClientRectangle;
         var bg = _selected switch

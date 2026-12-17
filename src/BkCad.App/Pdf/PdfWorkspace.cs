@@ -9,7 +9,6 @@ using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace BkCad.App.Pdf;
 
@@ -30,7 +29,7 @@ internal sealed class PdfWorkspace : Panel
         public required FileStream Stream;
     }
 
-    private readonly WebView2 _webView;
+    private readonly PdfWebView _webView;
     private readonly Label _fallback;
     private readonly Dictionary<string, PendingSave> _saves = new();
     private readonly Queue<string> _pendingCommands = new();
@@ -58,7 +57,7 @@ internal sealed class PdfWorkspace : Panel
     public PdfWorkspace()
     {
         BackColor = ThemeManager.Active.BgApp;
-        _webView = new WebView2
+        _webView = new PdfWebView
         {
             Dock = DockStyle.Fill,
             DefaultBackgroundColor = ThemeManager.Active.BgApp,

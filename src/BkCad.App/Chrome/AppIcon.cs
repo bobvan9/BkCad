@@ -49,7 +49,7 @@ internal static class AppIcon
         }
     }
 
-    public static bool Draw(Graphics g, RectangleF box)
+    public static bool Draw(UiGraphics g, RectangleF box)
     {
         var bmp = Logo;
         if (bmp == null) return false;

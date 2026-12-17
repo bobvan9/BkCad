@@ -52,7 +52,7 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
         Add("Close the panel", "Enter");
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         const float colGap = 16f;
         var mono = ChromeStyle.Ui(12, mono: true);
@@ -88,7 +88,7 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
         ContentH = y;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         var bold = ChromeStyle.Ui(12, bold: true);
         var font = ChromeStyle.Ui(13);

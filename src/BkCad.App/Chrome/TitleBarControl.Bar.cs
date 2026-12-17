@@ -100,12 +100,8 @@ internal sealed partial class TitleBarControl
         return new RectangleF(right - sw, 6, sw, 28);
     }
 
-    private static float SearchBadgeReserve()
-    {
-        using var bmp = new Bitmap(1, 1);
-        using var g = Graphics.FromImage(bmp);
-        return ChromeStyle.Measure(g, "Ctrl K", ChromeStyle.Ui(11, mono: true)).Width + 12 + 6;
-    }
+    private static float SearchBadgeReserve() =>
+        ChromeStyle.Measure(null, "Ctrl K", ChromeStyle.Ui(11, mono: true)).Width + 12 + 6;
 
     private void PlaceSearchBox()
     {
@@ -145,7 +141,7 @@ internal sealed partial class TitleBarControl
 
     // ---- paint ----
 
-    private void PaintBar(Graphics g, float w)
+    private void PaintBar(UiGraphics g, float w)
     {
         _regions.Clear();
         var fg = ThreeDTheme.Color("--text");

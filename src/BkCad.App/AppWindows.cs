@@ -8,8 +8,9 @@ using BkCad.Editor;
 
 namespace BkCad.App;
 
-internal sealed class AppWindows : ApplicationContext
+internal sealed class AppWindows : IDisposable
 {
+    private readonly System.Windows.Application _app;
     private readonly Control _marshal;
     private readonly TrayIcon _tray;
     private readonly List<MainForm> _forms = new();
@@ -17,9 +18,11 @@ internal sealed class AppWindows : ApplicationContext
     private StartupChooserForm? _chooser;
     private bool _hintShown;
     private bool _exiting;
+    private bool _disposed;
 
-    public AppWindows()
+    public AppWindows(System.Windows.Application app)
     {
+        _app = app;
         // Language must be applied before the tray menu is built: its labels
         // are read once at construction.
         Loc.Set(AppStore.LoadLanguage());
@@ -27,7 +30,6 @@ internal sealed class AppWindows : ApplicationContext
         // A window-less control that lives as long as the process: the pipe
         // listener marshals second launches onto the UI thread through it.
         _marshal = new Control();
-        _ = _marshal.Handle;
         _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
     }
 
@@ -114,14 +116,15 @@ internal sealed class AppWindows : ApplicationContext
     public MainForm OpenWindow(StartupChoice choice)
     {
         var form = new MainForm(choice);
+        form.WindowState = FormWindowState.Maximized;
         if (_lastActive is { Visible: true } anchor)
         {
             var step = anchor.LogicalToDeviceUnits(30);
             var wa = Screen.FromControl(anchor).WorkingArea;
             form.StartPosition = FormStartPosition.Manual;
             form.Location = new Point(
-                Math.Max(wa.Left, Math.Min(anchor.Left + step, wa.Right - form.Width)),
-                Math.Max(wa.Top, Math.Min(anchor.Top + step, wa.Bottom - form.Height)));
+                (int)Math.Max(wa.Left, Math.Min(anchor.Left + step, wa.Right - form.Width)),
+                (int)Math.Max(wa.Top, Math.Min(anchor.Top + step, wa.Bottom - form.Height)));
         }
         form.FormClosed += (_, _) => Forget(form);
         form.Activated += (_, _) => _lastActive = form;
@@ -137,6 +140,8 @@ internal sealed class AppWindows : ApplicationContext
         if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
         if (_forms.Count == 0) ExitThread();
     }
+
+    private void ExitThread() => _app.Shutdown();
 
     private StartupChoice? PickStartup()
     {
@@ -201,14 +206,12 @@ internal sealed class AppWindows : ApplicationContext
         }
     }
 
-    protected override void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (disposing)
-        {
-            if (ReferenceEquals(Current, this)) Current = null;
-            _tray.Dispose();
-            _marshal.Dispose();
-        }
-        base.Dispose(disposing);
+        if (_disposed) return;
+        _disposed = true;
+        if (ReferenceEquals(Current, this)) Current = null;
+        _tray.Dispose();
+        _marshal.Dispose();
     }
 }

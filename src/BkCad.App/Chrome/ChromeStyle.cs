@@ -1,4 +1,4 @@
-// Shared drawing helpers for the custom chrome: CSS-pixel layout, Segoe UI
+// Shared drawing helpers for the custom chrome: DIP layout units, Segoe UI
 // and Cascadia Mono text, rounded boxes, tooltips.
 
 using System.Drawing.Drawing2D;
@@ -12,17 +12,16 @@ internal static class ChromeStyle
     private static readonly Dictionary<(float, bool, bool, bool), Font> Fonts = new();
     private static readonly Dictionary<(string, Font), SizeF> MeasureCache = new();
 
-    public static float Scale(Control c) => c.DeviceDpi / 96f;
+    /// <summary>Layout scale: WPF chrome already works in device-independent pixels.</summary>
+    public static float Scale(object? c) => 1f;
 
-    /// <summary>Begin a paint pass in CSS pixels (the reference layout unit).</summary>
-    public static float BeginScale(Graphics g, Control c)
+    /// <summary>Begin a paint pass in layout units (WPF DIPs, already DPI-scaled by the compositor).</summary>
+    public static float BeginScale(UiGraphics g, object? c)
     {
-        var s = Scale(c);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.ScaleTransform(s, s);
-        return s;
+        return 1f;
     }
 
     public static Font Ui(float px, bool bold = false, bool mono = false)
@@ -52,35 +51,46 @@ internal static class ChromeStyle
         return "Consolas";
     }
 
-    public static SizeF Measure(Graphics g, string text, Font font)
+    public static SizeF Measure(UiGraphics? g, string text, Font font)
     {
         text = Loc.T(text);
         var key = (text, font);
         if (MeasureCache.TryGetValue(key, out var size)) return size;
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap };
-        size = g.MeasureString(text, font, int.MaxValue, sf);
+        var ft = WpfText.Make(text, font, Color.Black, 1.0, false, false, 0);
+        size = new SizeF((float)Math.Ceiling(ft.WidthIncludingTrailingWhitespace), (float)Math.Ceiling(ft.Height));
         if (MeasureCache.Count > 4000) MeasureCache.Clear();
         MeasureCache[key] = size;
         return size;
     }
 
-    public static void Text(Graphics g, string text, Font font, Color color, RectangleF r,
+    public static SizeF Measure(string text, Font font) => Measure(null, text, font);
+
+    public static void Text(UiGraphics g, string text, Font font, Color color, RectangleF r,
         StringAlignment align = StringAlignment.Near, bool wrap = false, bool ellipsis = true)
     {
         text = Loc.T(text);
         if (string.IsNullOrEmpty(text) || r.Width <= 0) return;
-        // Match Measure's GenericTypographic metrics so rects sized from a
-        // measurement never ellipsize.
-        using var sf = new StringFormat(StringFormat.GenericTypographic)
-        {
-            Alignment = align,
-            LineAlignment = StringAlignment.Center,
-            Trimming = ellipsis ? StringTrimming.EllipsisCharacter : StringTrimming.None,
-        };
-        if (wrap) sf.FormatFlags = 0;
-        using var brush = new SolidBrush(color);
-        g.DrawString(text, font, brush, r, sf);
+        var maxW = wrap ? (double)r.Width : ellipsis ? (double)r.Width : 0;
+        var ft = WpfText.Make(text, font, color, g.PixelsPerDip, wrap, ellipsis, maxW);
+        double x = r.X;
+        if (align == StringAlignment.Center) x = r.X + Math.Max(0, (r.Width - ft.Width) / 2);
+        else if (align == StringAlignment.Far) x = r.X + Math.Max(0, r.Width - ft.Width);
+        double y = wrap ? r.Y + Math.Max(0, (r.Height - ft.Height) / 2) : r.Y + (r.Height - ft.Height) / 2;
+        g.DrawText(ft, x, y);
     }
+
+    public static void Text(UiGraphics g, string text, Font font, Color color, RectangleF r,
+        ContentAlignment align, bool wrap = false, bool ellipsis = true)
+    {
+        Text(g, text, font, color, r, ToAlignment(align), wrap, ellipsis);
+    }
+
+    private static StringAlignment ToAlignment(ContentAlignment align) => align switch
+    {
+        ContentAlignment.TopCenter or ContentAlignment.MiddleCenter or ContentAlignment.BottomCenter => StringAlignment.Center,
+        ContentAlignment.TopRight or ContentAlignment.MiddleRight or ContentAlignment.BottomRight => StringAlignment.Far,
+        _ => StringAlignment.Near,
+    };
 
     public static GraphicsPath Round(RectangleF r, float radius)
     {
@@ -99,14 +109,20 @@ internal static class ChromeStyle
         return path;
     }
 
-    public static void Fill(Graphics g, RectangleF r, float radius, Color color)
+    public static void Fill(UiGraphics g, RectangleF r, float radius, Color color)
     {
         using var path = Round(r, radius);
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
     }
 
-    public static void Stroke(Graphics g, RectangleF r, float radius, Color color, float width = 1)
+    public static void Fill(UiGraphics g, RectangleF r, float radius, System.Drawing.Brush brush)
+    {
+        using var path = Round(r, radius);
+        g.FillPath(brush, path);
+    }
+
+    public static void Stroke(UiGraphics g, RectangleF r, float radius, Color color, float width = 1)
     {
         var inset = width / 2;
         var rr = RectangleF.Inflate(r, -inset, -inset);
@@ -115,13 +131,13 @@ internal static class ChromeStyle
         g.DrawPath(pen, path);
     }
 
-    public static void Box(Graphics g, RectangleF r, float radius, Color fill, Color border, float width = 1)
+    public static void Box(UiGraphics g, RectangleF r, float radius, Color fill, Color border, float width = 1)
     {
         Fill(g, r, radius, fill);
         Stroke(g, r, radius, border, width);
     }
 
-    public static void Icon(Graphics g, string name, RectangleF box, Color color) =>
+    public static void Icon(UiGraphics g, string name, RectangleF box, Color color) =>
         SvgIcons.Draw(g, name, box, color);
 
     public static RectangleF Center(RectangleF host, float w, float h) =>
@@ -137,29 +153,16 @@ internal static class ChromeStyle
 
 internal sealed record TipSpec(string Title, string? Desc = null, string? Keys = null);
 
-/// <summary>Themed scrollbars for autoscroll panels (uxtheme dark-mode subclass).</summary>
+/// <summary>Themed system chrome for WPF windows (dark title bar via DWMWA_USE_IMMERSIVE_DARK_MODE).</summary>
 internal static class NativeTheme
 {
-    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern int SetWindowTheme(IntPtr hwnd, string? subApp, string? subId);
-
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    public static void Scrollbars(Control c, bool dark)
-    {
-        if (!c.IsHandleCreated) return;
-        try
-        {
-            SetWindowTheme(c.Handle, dark ? "DarkMode_Explorer" : "Explorer", null);
-        }
-        catch
-        {
-            // Styling is cosmetic only.
-        }
-    }
+    /// <summary>No-op: panel scrollbars are custom-drawn (AutoScrollBar).</summary>
+    public static void Scrollbars(Control c, bool dark) { }
 
-    /// <summary>Dark OS title bar for a native window frame (DWMWA_USE_IMMERSIVE_DARK_MODE).</summary>
+    /// <summary>Dark OS title bar for a native window frame.</summary>
     public static void TitleBar(IntPtr hwnd, bool dark)
     {
         var v = dark ? 1 : 0;
@@ -178,7 +181,7 @@ internal static class NativeTheme
 internal static class Tooltips
 {
     private static TooltipForm? _form;
-    private static Control? _host;
+    private static object? _host;
     private static TipSpec? _tip;
     private static Point _anchor;
     private static readonly System.Windows.Forms.Timer Delay = new() { Interval = 550 };
@@ -193,7 +196,12 @@ internal static class Tooltips
     }
 
     /// <summary>Called on mouse move over a chrome hotspot.</summary>
-    public static void Hover(Control host, TipSpec? tip, Point screenPoint)
+    public static void Hover(Control host, TipSpec? tip, Point screenPoint) => HoverCore(host, tip, screenPoint);
+
+    /// <summary>Called on mouse move over a chrome hotspot hosted by a dialog.</summary>
+    public static void Hover(Form host, TipSpec? tip, Point screenPoint) => HoverCore(host, tip, screenPoint);
+
+    private static void HoverCore(object host, TipSpec? tip, Point screenPoint)
     {
         if (tip == null)
         {
@@ -201,7 +209,7 @@ internal static class Tooltips
             return;
         }
         _anchor = screenPoint;
-        if (_host == host && _tip != null && _tip.Title == tip.Title && _tip.Desc == tip.Desc && _tip.Keys == tip.Keys && _form != null)
+        if (ReferenceEquals(_host, host) && _tip != null && _tip.Title == tip.Title && _tip.Desc == tip.Desc && _tip.Keys == tip.Keys && _form != null)
         {
             _form.Place(_anchor);
             return;
@@ -215,14 +223,30 @@ internal static class Tooltips
         Delay.Start();
     }
 
+    private static bool HostDisposed(object host) => host switch
+    {
+        Form f => f.IsDisposed,
+        Control c => c.IsDisposed,
+        _ => true,
+    };
+
+    private static System.Windows.Window? HostWindow(object host) => host switch
+    {
+        Form f => f,
+        Control c => System.Windows.Window.GetWindow(c),
+        _ => null,
+    };
+
     private static void ShowNow()
     {
-        if (_tip == null || _host == null || _host.IsDisposed) return;
+        if (_tip == null || _host == null || HostDisposed(_host)) return;
         var theme = ThemeManager.Active;
         if (_form == null)
         {
             _form = new TooltipForm();
-            _form.Show(_host.FindForm());
+            var owner = HostWindow(_host);
+            if (owner != null) _form.Show(owner);
+            else _form.Show();
         }
         _form.SetContent(_tip, theme);
         _form.Place(_anchor);
@@ -259,73 +283,59 @@ internal sealed class TooltipForm : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
-            cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
-            return cp;
-        }
-    }
-
     public void SetContent(TipSpec tip, UiTheme theme)
     {
         _tip = tip;
         _theme = theme;
-        using var g = CreateGraphics();
-        var s = DeviceDpi / 96f;
-        g.ScaleTransform(s, s);
         var titleFont = ChromeStyle.Ui(12, bold: true);
         var descFont = ChromeStyle.Ui(12);
-        var titleW = ChromeStyle.Measure(g, tip.Title, titleFont).Width;
-        var keyW = tip.Keys == null ? 0 : ChromeStyle.Measure(g, tip.Keys, ChromeStyle.Ui(11, mono: true)).Width + 14;
-        var descW = tip.Desc == null ? 0 : ChromeStyle.Measure(g, tip.Desc, descFont).Width;
+        var titleW = ChromeStyle.Measure(null, tip.Title, titleFont).Width;
+        var keyW = tip.Keys == null ? 0 : ChromeStyle.Measure(null, tip.Keys, ChromeStyle.Ui(11, mono: true)).Width + 14;
+        var descW = tip.Desc == null ? 0 : ChromeStyle.Measure(null, tip.Desc, descFont).Width;
         var content = Math.Max(titleW + (tip.Keys == null ? 0 : keyW + 8), descW);
         var width = Math.Clamp((int)Math.Ceiling(content) + 18, 60, 280);
         var height = 12 + 17 + (tip.Desc == null ? 0 : 17);
-        Size = new Size((int)(width * s), (int)(height * s));
+        Size = new Size(width, height);
         BackColor = theme.TooltipBg;
         Invalidate();
     }
 
     public void Place(Point anchor)
     {
-        var s = DeviceDpi / 96f;
-        var x = anchor.X - (int)(10 * s);
-        var y = anchor.Y + (int)(18 * s);
+        var w = Width;
+        var h = Height;
+        var x = anchor.X - 10;
+        var y = anchor.Y + 18;
         var screen = Screen.FromPoint(anchor).WorkingArea;
-        if (x + Width > screen.Right - 4) x = screen.Right - 4 - Width;
+        if (x + w > screen.Right - 4) x = screen.Right - 4 - w;
         if (x < screen.Left + 4) x = screen.Left + 4;
-        if (y + Height > screen.Bottom - 4) y = anchor.Y - Height - (int)(10 * s);
+        if (y + h > screen.Bottom - 4) y = anchor.Y - h - 10;
         Location = new Point(x, y);
         if (!Visible) Show();
-        BringToFront();
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaint(UiGraphics e)
     {
         if (_tip == null) return;
-        var s = ChromeStyle.BeginScale(e.Graphics, this);
-        var r = new RectangleF(0, 0, Width / s, Height / s);
-        ChromeStyle.Fill(e.Graphics, r, 6, _theme.TooltipBg);
+        var s = ChromeStyle.BeginScale(e, this);
+        var r = new RectangleF(0, 0, (float)(Width / s), (float)(Height / s));
+        ChromeStyle.Fill(e, r, 6, _theme.TooltipBg);
         var titleFont = ChromeStyle.Ui(12, bold: true);
-        var titleW = ChromeStyle.Measure(e.Graphics, _tip.Title, titleFont).Width;
-        ChromeStyle.Text(e.Graphics, _tip.Title, titleFont, _theme.TooltipFg, new RectangleF(9, 6, titleW + 2, 17));
+        var titleW = ChromeStyle.Measure(e, _tip.Title, titleFont).Width;
+        ChromeStyle.Text(e, _tip.Title, titleFont, _theme.TooltipFg, new RectangleF(9, 6, titleW + 2, 17));
         if (_tip.Keys != null)
         {
             var kf = ChromeStyle.Ui(11, mono: true);
-            var kw = ChromeStyle.Measure(e.Graphics, _tip.Keys, kf).Width + 10;
+            var kw = ChromeStyle.Measure(e, _tip.Keys, kf).Width + 10;
             var kr = new RectangleF(9 + titleW + 8, 7, kw, 15);
-            ChromeStyle.Stroke(e.Graphics, kr, 4, Color.FromArgb(140, _theme.TooltipFg.R, _theme.TooltipFg.G, _theme.TooltipFg.B));
-            ChromeStyle.Text(e.Graphics, _tip.Keys, kf,
+            ChromeStyle.Stroke(e, kr, 4, Color.FromArgb(140, _theme.TooltipFg.R, _theme.TooltipFg.G, _theme.TooltipFg.B));
+            ChromeStyle.Text(e, _tip.Keys, kf,
                 Color.FromArgb(200, _theme.TooltipFg.R, _theme.TooltipFg.G, _theme.TooltipFg.B),
                 new RectangleF(kr.X + 5, kr.Y, kw, kr.Height));
         }
         if (_tip.Desc != null)
-            ChromeStyle.Text(e.Graphics, _tip.Desc, ChromeStyle.Ui(12),
+            ChromeStyle.Text(e, _tip.Desc, ChromeStyle.Ui(12),
                 Color.FromArgb(205, _theme.TooltipFg.R, _theme.TooltipFg.G, _theme.TooltipFg.B),
-                new RectangleF(9, 23, Width / s - 18, 17));
+                new RectangleF(9, 23, (float)(Width / s) - 18, 17));
     }
 }

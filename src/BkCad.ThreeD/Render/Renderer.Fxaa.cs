@@ -1,9 +1,9 @@
 namespace BkCad.ThreeD.Render;
 
-// Interactive frames are rasterised at a reduced size without supersampling;
-// a light single-pass FXAA on the output buffer takes the staircase off their
-// silhouettes while the view moves. Idle frames are supersampled instead and
-// skip this pass.
+// Interactive frames skip supersampling (the software rasterizer may also draw them at a
+// reduced size, while the GPU pass keeps the full output size); a light single-pass FXAA on
+// the output buffer takes the staircase off their silhouettes while the view moves. Idle
+// frames are supersampled instead and skip this pass.
 public sealed partial class Renderer
 {
     private bool _fxaaInteractive;

@@ -74,10 +74,9 @@ public sealed class PictureViewTests
         Assert.True(status.Visible);
         Assert.Equal(0, canvas.Top);
         Assert.Equal(((Control)paint).ClientSize.Height - status.Height, canvas.Bottom);
-        var scale = canvas.DeviceDpi / 96f;
         var editRect = (RectangleF)canvas.GetType().GetField("_editRect", AnyInstance)!.GetValue(canvas)!;
         Assert.True(editRect.Width > 40 && editRect.Height > 20, $"Edit button was not painted: {editRect}");
-        Assert.True(editRect.X > canvas.Width / scale * 0.6f && editRect.Y < 40,
+        Assert.True(editRect.X > canvas.Width * 0.6f && editRect.Y < 40,
             $"Edit button is not in the top-right corner: {editRect}");
 
         // The host title bar drops the editing menus and quick tools while viewing.
@@ -113,15 +112,15 @@ public sealed class PictureViewTests
         SendMouse(canvas, "OnMouseMove", MouseButtons.Left, up);
         SendMouse(canvas, "OnMouseUp", MouseButtons.Left, up);
         var offsetAfter = (SKPoint)offsetField.GetValue(canvas)!;
-        Assert.InRange(Math.Abs(offsetAfter.X - offsetBefore.X - (up.X - down.X) / scale), 0f, 3f);
-        Assert.InRange(Math.Abs(offsetAfter.Y - offsetBefore.Y - (up.Y - down.Y) / scale), 0f, 3f);
+        Assert.InRange(Math.Abs(offsetAfter.X - offsetBefore.X - (up.X - down.X)), 0f, 3f);
+        Assert.InRange(Math.Abs(offsetAfter.Y - offsetBefore.Y - (up.Y - down.Y)), 0f, 3f);
         Assert.Same(stateBefore, stateProp.GetValue(paint));
         Assert.False((bool)dirtyProp.GetValue(paint)!);
 
         // Hovering the Edit button highlights it; clicking it brings the tools back.
         var editCenter = new Point(
-            (int)MathF.Round((editRect.X + editRect.Width / 2) * scale),
-            (int)MathF.Round((editRect.Y + editRect.Height / 2) * scale));
+            (int)MathF.Round(editRect.X + editRect.Width / 2),
+            (int)MathF.Round(editRect.Y + editRect.Height / 2));
         SendMouse(canvas, "OnMouseMove", MouseButtons.None, editCenter);
         Assert.True((bool)canvas.GetType().GetField("_editHover", AnyInstance)!.GetValue(canvas)!);
         Assert.Same(Cursors.Hand, canvas.Cursor);
@@ -231,48 +230,35 @@ public sealed class PictureViewTests
 
     private static void SendMouse(Control target, string method, MouseButtons button, Point p)
     {
-        var m = target.GetType().GetMethod(method, AnyInstance)!;
+        var m = target.GetType().GetMethod(method, AnyInstance, null, new[] { typeof(MouseEventArgs) }, null)!;
         var clicks = method == "OnMouseMove" ? 0 : 1;
         m.Invoke(target, new object[] { new MouseEventArgs(button, clicks, p.X, p.Y, 0) });
     }
 
     private static void RunOnSta(Func<MainForm> createForm, Action<MainForm> scenario)
     {
-        Exception? error = null;
-        var thread = new Thread(() =>
+        UiHost.Run(() =>
         {
-            try
+            Exception? error = null;
+            using var form = createForm();
+            form.Shown += (_, _) =>
             {
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                using var form = createForm();
-                form.Shown += (_, _) =>
+                try
                 {
-                    try
-                    {
-                        scenario(form);
-                    }
-                    catch (Exception ex)
-                    {
-                        error = ex;
-                    }
-                    finally
-                    {
-                        try { if (!form.IsDisposed) form.Close(); } catch { }
-                    }
-                };
-                Application.Run(form);
-            }
-            catch (Exception ex)
-            {
-                error ??= ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Picture viewing scenario timed out");
-        if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+                    scenario(form);
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+                finally
+                {
+                    try { if (!form.IsDisposed) form.Close(); } catch { }
+                }
+            };
+            Application.Run(form);
+            if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+        }, TimeSpan.FromSeconds(60));
     }
 
     private static void Pump()

@@ -52,7 +52,7 @@ internal sealed class ThreeDViewport : Control
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly List<PlaneVis> planes = new();
     private readonly List<CameraState> history = new();
-    private Bitmap? buffer;
+    private System.Windows.Media.Imaging.WriteableBitmap? buffer;
     private int bufW, bufH;
 
     private GestureKind kind = GestureKind.None;
@@ -84,7 +84,7 @@ internal sealed class ThreeDViewport : Control
     public Func<BasePlane, bool>? BasePlaneVisibleOf;
 
     /// <summary>Paints the HUD, triad and start card over the 3D view, in CSS pixels.</summary>
-    public Action<Graphics, float, float>? PaintOverlay;
+    public Action<UiGraphics, float, float>? PaintOverlay;
     /// <summary>Pointer events over the overlay (CSS pixels); true when the overlay consumed them.</summary>
     public Func<float, float, bool>? OverlayDown;
     public Func<float, float, bool>? OverlayMove;
@@ -176,6 +176,8 @@ internal sealed class ThreeDViewport : Control
 
     private void BeginInteraction()
     {
+        // Once the user moves the camera, a later build result keeps their view instead of refitting.
+        session.FitPending = false;
         renderer.SetInteractive(true);
         settle.Stop();
         settle.Start();
@@ -219,7 +221,11 @@ internal sealed class ThreeDViewport : Control
         renderer.RequestRender();
     }
 
-    public void SyncModel()
+    public void SyncModel() => SyncModel(settleFit: true);
+
+    /// <summary>Syncs the model; with settleFit false (a build still in progress) the view fits the parts
+    /// finished so far but the pending fit stays pending for the final result.</summary>
+    public void SyncModel(bool settleFit)
     {
         renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count);
         var b = session.Bbox;
@@ -230,7 +236,7 @@ internal sealed class ThreeDViewport : Control
         ApplyModelColor();
         if (session.FitPending && renderer.Camera.Width > 1 && renderer.Camera.Height > 1)
         {
-            session.FitPending = false;
+            if (settleFit) session.FitPending = false;
             if (session.Bbox != null || renderer.Camera.SceneBounds != null) ZoomToFit(false, false);
         }
         RefreshStates();
@@ -927,7 +933,8 @@ internal sealed class ThreeDViewport : Control
     {
         if (ClientSize.Width < 1 || ClientSize.Height < 1) return;
         var s = ChromeStyle.Scale(this);
-        renderer.Resize(ClientSize.Width / s, ClientSize.Height / s, s);
+        var dpr = s * DeviceDpi / 96.0;
+        renderer.Resize(ClientSize.Width / s, ClientSize.Height / s, dpr);
         if (session.FitPending && renderer.Camera.Width > 1 && renderer.Camera.Height > 1)
         {
             session.FitPending = false;
@@ -952,37 +959,41 @@ internal sealed class ThreeDViewport : Control
         }
         if (buffer == null || bufW != w || bufH != h)
         {
-            buffer?.Dispose();
-            buffer = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            buffer = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96,
+                System.Windows.Media.PixelFormats.Pbgra32, null);
             bufW = w;
             bufH = h;
         }
-        var data = buffer.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-        unsafe
+        var bmp = buffer;
+        bmp.Lock();
+        try
         {
-            var dst = new Span<uint>((uint*)data.Scan0, (bufH - 1) * (data.Stride / 4) + bufW);
-            if (!renderer.CopyPublished(dst, data.Stride / 4)) renderer.RequestRender();
+            var stride = bmp.BackBufferStride / 4;
+            var ok = false;
+            unsafe
+            {
+                var dst = new Span<uint>((uint*)bmp.BackBuffer, (bufH - 1) * stride + bufW);
+                ok = renderer.CopyPublished(dst, stride);
+            }
+            if (!ok)
+            {
+                renderer.RequestRender();
+            }
+            else
+            {
+                bmp.AddDirtyRect(new System.Windows.Int32Rect(0, 0, w, h));
+            }
         }
-        buffer.UnlockBits(data);
-        if (w == ClientSize.Width && h == ClientSize.Height)
+        finally
         {
-            e.Graphics.DrawImageUnscaled(buffer, 0, 0);
+            bmp.Unlock();
         }
-        else if (renderer.Interactive)
-        {
-            // Interactive frames render at a smaller size; nearest-neighbour scaling
-            // is an order of magnitude faster than GDI+ bilinear for this upscale.
-            var cm = e.Graphics.CompositingMode;
-            e.Graphics.CompositingMode = CompositingMode.SourceCopy;
-            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            e.Graphics.DrawImage(buffer, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
-            e.Graphics.CompositingMode = cm;
-        }
-        else
-        {
-            e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
-            e.Graphics.DrawImage(buffer, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
-        }
+        // The renderer's frame is in device pixels; stretch it over the whole client area
+        // (CSS/DIP rect), which maps 1:1 at full resolution and upscales the reduced
+        // interactive frames.
+        var cssW = ClientSize.Width;
+        var cssH = ClientSize.Height;
+        e.Graphics.DrawImage(bmp, new RectangleF(0, 0, cssW, cssH));
         if (PaintOverlay != null)
         {
             var s = ChromeStyle.Scale(this);
@@ -1006,7 +1017,7 @@ internal sealed class ThreeDViewport : Control
             loop.Dispose();
             rehover.Dispose();
             settle.Dispose();
-            buffer?.Dispose();
+            buffer = null;
             renderer.Dispose();
         }
         base.Dispose(disposing);

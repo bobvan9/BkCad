@@ -118,6 +118,26 @@ public class GpuResolveTests
         r.Dispose();
     }
 
+    [Fact]
+    public void AGestureFrameKeepsItsFullOutputSizeOnTheGpu()
+    {
+        // The rasterizer shrinks a gesture frame on a large viewport; the GPU pass draws it at the full
+        // output size, so the host no longer stretches a reduced frame while the part turns.
+        var r = new Renderer(new RenderTheme()) { Backend = BackendMode.Gpu, GpuTierOverride = GpuTier.Warp };
+        r.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
+        var mesh = GpuBackendTests.CubeWithEdges();
+        r.SetModel(mesh, 6, mesh.EdgeIds.Length / 2);
+        r.FxaaInteractive = true;
+        r.SuperSample = 2;
+        r.SetInteractive(true);
+        r.Resize(1000, 800, 2); // 2000 × 1600 = 3.2 MP, above the rasterizer's 2 MP gesture budget
+        Assert.Equal(2000, r.Width);
+        Assert.Equal(1600, r.Height);
+        Assert.Equal(2000 * 1600, r.Pixels.Length);
+        Assert.True(r.GpuComposited, "the gesture frame came back through the rasterizer");
+        r.Dispose();
+    }
+
     [Theory]
     [InlineData("warp")]
     [InlineData("hardware")]

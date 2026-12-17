@@ -18,7 +18,7 @@ internal abstract class PaintDialogBase : ThreeDFormDialog
 {
     protected PaintDialogBase(string title, bool wide, params FootSpec[] foot) : base(title, wide, foot) { }
 
-    protected static float LabelWidth(Graphics g, params string[] labels)
+    protected static float LabelWidth(UiGraphics g, params string[] labels)
     {
         var font = ChromeStyle.Ui(12);
         var w = 0f;
@@ -26,10 +26,10 @@ internal abstract class PaintDialogBase : ThreeDFormDialog
         return w;
     }
 
-    protected void PaintLabel(Graphics g, string text, RectangleF contentRect) =>
+    protected void PaintLabel(UiGraphics g, string text, RectangleF contentRect) =>
         ChromeStyle.Text(g, text, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"), ViewRect(contentRect), StringAlignment.Near);
 
-    protected void PaintCheck(Graphics g, RectangleF contentRect, bool on)
+    protected void PaintCheck(UiGraphics g, RectangleF contentRect, bool on)
     {
         var r = ViewRect(contentRect);
         var box = new RectangleF(r.X + 1, r.Y + (r.Height - 16) / 2, 16, 16);
@@ -117,7 +117,7 @@ internal sealed class PaintNewDialog : PaintDialogBase
 
     protected override void OnDialogShown() => FocusInput(_wBox);
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var labelW = LabelWidth(g, Labels);
         var gridX = labelW + 12;
@@ -135,7 +135,7 @@ internal sealed class PaintNewDialog : PaintDialogBase
         ContentH = y + _errH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         for (var i = 0; i < 3; i++) PaintLabel(g, Labels[i], _labelRects[i]);
         PaintInputBox(g, _wRect, _wBox);
@@ -220,7 +220,7 @@ internal sealed class PaintResizeDialog : PaintDialogBase
 
     protected override void OnDialogShown() => FocusInput(_wBox);
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var labelW = LabelWidth(g, Labels);
         var gridX = labelW + 12;
@@ -242,7 +242,7 @@ internal sealed class PaintResizeDialog : PaintDialogBase
         ContentH = y + _hintH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         for (var i = 0; i < 2; i++) PaintLabel(g, Labels[i], _labelRects[i]);
         PaintInputBox(g, _wRect, _wBox);
@@ -292,7 +292,7 @@ internal sealed class PaintRotateDialog : PaintDialogBase
 
     protected override void OnDialogShown() => FocusInput(_angle);
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var labelW = LabelWidth(g, AngleLabel);
         var gridX = labelW + 12;
@@ -308,7 +308,7 @@ internal sealed class PaintRotateDialog : PaintDialogBase
         ContentH = y + _hintH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         PaintLabel(g, AngleLabel, _labelRect);
         PaintInputBox(g, _angleRect, _angle);
@@ -382,7 +382,7 @@ internal sealed class PaintTextDialog : PaintDialogBase
 
     protected override void OnDialogShown() => FocusInput(_text);
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         _textLabelRect = new RectangleF(0, 0, contentW, 18);
         _textRect = new RectangleF(0, 22, contentW, 116);
@@ -400,7 +400,7 @@ internal sealed class PaintTextDialog : PaintDialogBase
         ContentH = y + _errH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         PaintLabel(g, TextLabel, _textLabelRect);
         PaintInputBox(g, _textRect, _text);
@@ -561,7 +561,7 @@ internal sealed class PaintExportDialog : PaintDialogBase
         FocusInput(_format == ImageFormat.Png ? _edge : _quality);
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var labelW = LabelWidth(g, Labels);
         var gridX = labelW + 12;
@@ -592,7 +592,7 @@ internal sealed class PaintExportDialog : PaintDialogBase
         ContentH = y + _infoH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         PaintLabel(g, Labels[0], _labelRects[0]);
         if (_labelRects[1].Height > 0) PaintLabel(g, Labels[1], _labelRects[1]);
@@ -752,7 +752,7 @@ internal sealed class PaintMergeDialog : PaintDialogBase
         return true;
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var y = 0f;
         _curRect = RectangleF.Empty;
@@ -815,7 +815,7 @@ internal sealed class PaintMergeDialog : PaintDialogBase
         ContentH = y + _hintH;
     }
 
-    private void PaintListButton(Graphics g, RectangleF contentRect, string iconName, string label)
+    private void PaintListButton(UiGraphics g, RectangleF contentRect, string iconName, string label)
     {
         var r = ViewRect(contentRect);
         ChromeStyle.Box(g, r, 5, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
@@ -827,7 +827,7 @@ internal sealed class PaintMergeDialog : PaintDialogBase
         ChromeStyle.Text(g, label, font, ThreeDTheme.Color("--text"), new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         if (_hasCurrent)
         {

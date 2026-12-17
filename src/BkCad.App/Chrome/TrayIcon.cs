@@ -2,19 +2,95 @@
 // the context menu lists the open windows, opens a new one, launches the
 // Windows accessory tools and exits the application.
 
+using System.Runtime.InteropServices;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
 
 internal sealed class TrayIcon : IDisposable
 {
-    private readonly NotifyIcon _icon;
-    private readonly ContextMenuStrip _menu;
-    private readonly ToolStripMenuItem _show, _newWindow, _shot, _notepad, _calc, _exit;
-    private readonly ToolStripSeparator _windowSep;
-    private readonly List<ToolStripItem> _windowItems = new();
+    private const int WM_APP = 0x8000;
+    private const int CallbackMessage = WM_APP + 0x51;
+    private const int NIM_ADD = 0x0;
+    private const int NIM_MODIFY = 0x1;
+    private const int NIM_DELETE = 0x2;
+    private const int NIF_MESSAGE = 0x1;
+    private const int NIF_ICON = 0x2;
+    private const int NIF_TIP = 0x4;
+    private const int NIF_INFO = 0x10;
+    private const int NIIF_INFO = 0x1;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_RBUTTONUP = 0x0205;
+    private const int WM_CONTEXTMENU = 0x007B;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONDATA
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public int uID;
+        public int uFlags;
+        public int uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+        public int dwState;
+        public int dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+        public int uVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+        public int dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")]
+    private static extern bool Shell_NotifyIcon(int message, ref NOTIFYICONDATA data);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private sealed class TrayWindow : Form
+    {
+        public Action? LeftClick;
+        public Action? RightClick;
+
+        public TrayWindow()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-32000, -32000);
+            Size = new Size(1, 1);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == CallbackMessage)
+            {
+                var ev = (int)((long)m.LParam & 0xFFFF);
+                if (ev == WM_LBUTTONUP) LeftClick?.Invoke();
+                else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    private readonly TrayWindow _window;
     private readonly Action _onShow, _onNewWindow, _onExit;
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
+    private IntPtr _hIcon;
 
     public TrayIcon(Action onShow, Action onNewWindow, Action onExit,
         Func<IReadOnlyList<(string Label, Action Run)>> windows)
@@ -23,92 +99,87 @@ internal sealed class TrayIcon : IDisposable
         _onNewWindow = onNewWindow;
         _onExit = onExit;
         _windows = windows;
-        _menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
-        _show = Item();
-        _windowSep = new ToolStripSeparator { Visible = false };
-        _newWindow = Item();
-        _shot = Item();
-        _notepad = Item();
-        _calc = Item();
-        _exit = Item();
-        _show.Click += (_, _) => _onShow();
-        _newWindow.Click += (_, _) => _onNewWindow();
-        _shot.Click += (_, _) => QuickTools.Screenshot();
-        _notepad.Click += (_, _) => QuickTools.Notepad();
-        _calc.Click += (_, _) => QuickTools.Calculator();
-        _exit.Click += (_, _) => _onExit();
-        _menu.Items.AddRange(new ToolStripItem[]
-        {
-            _show,
-            _windowSep,
-            _newWindow,
-            new ToolStripSeparator(),
-            _shot, _notepad, _calc,
-            new ToolStripSeparator(),
-            _exit,
-        });
-        _menu.Opening += (_, _) => FillWindows();
-        _icon = new NotifyIcon
-        {
-            Icon = AppIcon.Small ?? SystemIcons.Application,
-            Text = "BkCad",
-            ContextMenuStrip = _menu,
-            Visible = true,
-        };
-        _icon.MouseClick += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left) _onShow();
-        };
-        ApplyLanguage();
-        _show.Font = new Font(_menu.Font, FontStyle.Bold);
+        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu };
+        _window.Show();
+        var icon = AppIcon.Small ?? SystemIcons.Application;
+        _hIcon = icon.Handle;
+        var data = NewData();
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uCallbackMessage = CallbackMessage;
+        data.hIcon = _hIcon;
+        data.szTip = "BkCad";
+        Shell_NotifyIcon(NIM_ADD, ref data);
     }
 
-    /// <summary>Lists the open windows above "New window..." while there is more than one.</summary>
-    private void FillWindows()
+    private NOTIFYICONDATA NewData() => new()
     {
-        foreach (var item in _windowItems)
+        cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
+        hWnd = _window.Handle,
+        uID = 1,
+        szTip = "",
+        szInfo = "",
+        szInfoTitle = "",
+    };
+
+    private void ShowMenu()
+    {
+        var items = new List<MenuItem>
         {
-            _menu.Items.Remove(item);
-            item.Dispose();
-        }
-        _windowItems.Clear();
+            new() { Label = Loc.T("Show main window"), Action = _onShow },
+        };
         var list = _windows();
-        _windowSep.Visible = list.Count > 1;
-        if (list.Count < 2) return;
-        var at = _menu.Items.IndexOf(_windowSep) + 1;
-        foreach (var (label, run) in list)
+        if (list.Count > 1)
         {
-            var item = new ToolStripMenuItem(label);
-            item.Click += (_, _) => run();
-            _windowItems.Add(item);
-            _menu.Items.Insert(at++, item);
+            items.Add(new MenuItem { Separator = true });
+            foreach (var (label, run) in list)
+                items.Add(new MenuItem { Label = label, Action = run });
         }
+        items.Add(new MenuItem { Separator = true });
+        items.Add(new MenuItem { Label = Loc.T("New window..."), Action = _onNewWindow });
+        items.Add(new MenuItem { Separator = true });
+        items.Add(new MenuItem { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot });
+        items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
+        items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
+        items.Add(new MenuItem { Separator = true });
+        items.Add(new MenuItem { Label = Loc.T("Exit"), Action = _onExit });
+        var pt = Cursor.Position;
+        if (pt.X < -10000 || pt.Y < -10000)
+        {
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            pt = new Point(wa.Right - 16, wa.Bottom - 16);
+        }
+        MenuPopup.ShowMenu(_window, items, new Rectangle(pt.X, pt.Y, 0, 0));
     }
 
-    /// <summary>Refreshes the menu labels for the current UI language.</summary>
+    /// <summary>Refreshes the menu labels for the current UI language (the menu is built on demand).</summary>
     public void ApplyLanguage()
     {
-        _show.Text = Loc.T("Show main window");
-        _newWindow.Text = Loc.T("New window...");
-        _shot.Text = Loc.T("Screenshot");
-        _notepad.Text = Loc.T("Notepad");
-        _calc.Text = Loc.T("Calculator");
-        _exit.Text = Loc.T("Exit");
     }
 
     public void ShowHint()
     {
-        _icon.ShowBalloonTip(2500, "BkCad",
-            Loc.T("BkCad is still running in the notification area. Right-click the tray icon to exit."),
-            ToolTipIcon.Info);
+        var data = NewData();
+        data.uFlags = NIF_INFO;
+        data.szInfoTitle = "BkCad";
+        data.szInfo = Loc.T("BkCad is still running in the notification area. Right-click the tray icon to exit.");
+        data.dwInfoFlags = NIIF_INFO;
+        data.uVersion = 0;
+        if (data.szInfo.Length >= 250) data.szInfo = data.szInfo[..250];
+        Shell_NotifyIcon(NIM_MODIFY, ref data);
     }
-
-    private static ToolStripMenuItem Item() => new();
 
     public void Dispose()
     {
-        _icon.Visible = false;
-        _icon.Dispose();
-        _menu.Dispose();
+        var data = NewData();
+        Shell_NotifyIcon(NIM_DELETE, ref data);
+        try
+        {
+            if (!_window.IsDisposed) _window.Dispose();
+        }
+        catch
+        {
+            // ignore
+        }
+        _hIcon = IntPtr.Zero;
     }
 }

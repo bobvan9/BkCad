@@ -128,8 +128,8 @@ internal abstract class ThreeDFormDialog : Form
         Relayout();
     }
 
-    protected virtual void LayoutBody(Graphics g, float contentWidth) { }
-    protected virtual void PaintBody(Graphics g) { }
+    protected virtual void LayoutBody(UiGraphics g, float contentWidth) { }
+    protected virtual void PaintBody(UiGraphics g) { }
     protected virtual bool OnAction(string value) => true;
     protected virtual void OnHit(string id) { }
     protected virtual void OnDialogShown() { }
@@ -139,10 +139,10 @@ internal abstract class ThreeDFormDialog : Form
     {
         if (!IsHandleCreated) return;
         var s = ChromeStyle.Scale(this);
-        using var g = CreateGraphics();
+        UiGraphics? g = null;
         var titleH = ChromeStyle.Measure(g, _title, ChromeStyle.Ui(16, bold: true)).Height;
         _headH = 12 + Math.Max(28, (float)Math.Ceiling(titleH)) + 10;
-        var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var screen = Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
         _w = Math.Min(_maxW, Math.Max(200f, screen.Width / s - 32f));
         _hits.Clear();
         foreach (var spec in _inputs) spec.Placed = false;
@@ -199,7 +199,7 @@ internal abstract class ThreeDFormDialog : Form
     private void Place()
     {
         var s = ChromeStyle.Scale(this);
-        var anchor = Owner?.Bounds ?? Screen.FromPoint(Cursor.Position).WorkingArea;
+        var anchor = Owner?.Bounds ?? Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
         var x = anchor.X + (int)Math.Round((anchor.Width / s - _w) / 2 * s);
         var y = anchor.Y + (int)Math.Round((anchor.Height / s - (_headH + _bodyH + FootPadTop + BtnH + FootPadBottom)) / 2 * s);
         var wa = Screen.FromPoint(new Point(anchor.X + anchor.Width / 2, anchor.Y + anchor.Height / 2)).WorkingArea;
@@ -208,16 +208,14 @@ internal abstract class ThreeDFormDialog : Form
         Location = new Point(x, y);
     }
 
-    protected static float WrappedTextH(Graphics g, string text, float fontPx, float width, bool bold = false)
+    protected static float WrappedTextH(UiGraphics? g, string text, float fontPx, float width, bool bold = false)
     {
         text = Loc.T(text);
         if (string.IsNullOrEmpty(text)) return 0;
         var font = ChromeStyle.Ui(fontPx, bold);
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
-        sf.FormatFlags = 0;
-        var measured = g.MeasureString(text, font, (int)Math.Max(1, Math.Floor(width)), sf);
-        var lineH = font.GetHeight(g);
-        var lines = Math.Max(1, (int)Math.Round(measured.Height / Math.Max(1f, lineH)));
+        var measuredH = WpfText.WrappedHeight(text, font, Math.Max(1, Math.Floor(width)));
+        var lineH = WpfText.PxSize(font) * 1.33;
+        var lines = Math.Max(1, (int)Math.Round(measuredH / Math.Max(1, lineH)));
         return lines * fontPx * 1.4f;
     }
 
@@ -239,7 +237,7 @@ internal abstract class ThreeDFormDialog : Form
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN;
     }
 
-    protected static float MaxMeasure(Graphics g, IEnumerable<string> texts, Font font)
+    protected static float MaxMeasure(UiGraphics g, IEnumerable<string> texts, Font font)
     {
         var max = 0f;
         foreach (var t in texts)
@@ -442,20 +440,20 @@ internal abstract class ThreeDFormDialog : Form
         MenuPopup.ShowMenu(this, items, new Rectangle(pt.X, pt.Y, (int)Math.Round(r.Width * s), 0), theme: ThreeDTheme.Ui());
     }
 
-    protected void PaintWrapped(Graphics g, string text, float fontPx, string color, RectangleF contentRect, bool bold = false)
+    protected void PaintWrapped(UiGraphics g, string text, float fontPx, string color, RectangleF contentRect, bool bold = false)
     {
         if (string.IsNullOrEmpty(text)) return;
         ChromeStyle.Text(g, text, ChromeStyle.Ui(fontPx, bold), ThreeDTheme.Color(color), ViewRect(contentRect), StringAlignment.Near, wrap: true, ellipsis: false);
     }
 
-    protected void Rule(Graphics g, float contentY)
+    protected void Rule(UiGraphics g, float contentY)
     {
         using var pen = new Pen(ThreeDTheme.Color("--border"));
         var y = ViewY(contentY) - 0.5f;
         g.DrawLine(pen, ViewX(0), y, ViewX(ContentW), y);
     }
 
-    protected void PaintInputBox(Graphics g, RectangleF contentRect, TextBox box)
+    protected void PaintInputBox(UiGraphics g, RectangleF contentRect, TextBox box)
     {
         if (!_inputByBox.TryGetValue(box, out var spec) || spec.Hidden || !spec.Placed) return;
         var invalid = spec.Invalid;
@@ -464,7 +462,7 @@ internal abstract class ThreeDFormDialog : Form
         ChromeStyle.Box(g, ViewRect(contentRect), 3, fill, border);
     }
 
-    protected void PaintSelectBox(Graphics g, RectangleF contentRect, string label)
+    protected void PaintSelectBox(UiGraphics g, RectangleF contentRect, string label)
     {
         var r = ViewRect(contentRect);
         ChromeStyle.Box(g, r, 3, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
@@ -473,7 +471,7 @@ internal abstract class ThreeDFormDialog : Form
         ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("chevronDown"), new RectangleF(r.Right - 22, r.Y + (r.Height - 16) / 2, 16, 16), ThreeDTheme.Color("--text-2"));
     }
 
-    protected void PaintSmallButton(Graphics g, RectangleF contentRect, string iconName, string label, bool hot)
+    protected void PaintSmallButton(UiGraphics g, RectangleF contentRect, string iconName, string label, bool hot)
     {
         var r = ViewRect(contentRect);
         ChromeStyle.Box(g, r, 5, ThreeDTheme.Color(hot ? "--hover" : "--panel"), ThreeDTheme.Color("--border-strong"));
@@ -485,7 +483,7 @@ internal abstract class ThreeDFormDialog : Form
         ChromeStyle.Text(g, label, font, ThreeDTheme.Color("--text"), new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
     }
 
-    private static void PaintFootButton(Graphics g, RectangleF r, FootSpec b, bool hot)
+    private static void PaintFootButton(UiGraphics g, RectangleF r, FootSpec b, bool hot)
     {
         Color fill, border, fg;
         if (b.Primary)
@@ -558,7 +556,7 @@ internal abstract class ThreeDFormDialog : Form
             PaintFootButton(g, rect, _foot[index], index == _hoverFoot || index == _pressFoot);
     }
 
-    private static PointF Css(Control c, MouseEventArgs e)
+    private static PointF Css(object c, MouseEventArgs e)
     {
         var s = ChromeStyle.Scale(c);
         return new PointF(e.X / s, e.Y / s);

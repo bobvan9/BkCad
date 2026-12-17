@@ -28,11 +28,11 @@ static class Program
             SingleInstance.Forward(args);
             return;
         }
-        ApplicationConfiguration.Initialize();
-        using var windows = new AppWindows();
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        using var windows = new AppWindows(app);
         guard.Listen(windows.OnSecondLaunch);
         windows.Start(args);
-        if (windows.WindowCount > 0) Application.Run(windows);
+        if (windows.WindowCount > 0) app.Run();
     }
 
     internal static StartupChoice? ResolveStartup(string[] args)

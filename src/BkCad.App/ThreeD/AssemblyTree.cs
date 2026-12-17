@@ -404,7 +404,7 @@ internal sealed class AssemblyTreeControl : Control
         PaintFooter(g, w, h);
     }
 
-    private void PaintFooter(Graphics g, float w, float h)
+    private void PaintFooter(UiGraphics g, float w, float h)
     {
         if (_model == null) return;
         var top = h - FooterH;
@@ -434,7 +434,7 @@ internal sealed class AssemblyTreeControl : Control
         return n;
     }
 
-    private void DrawRow(Graphics g, Row row, float y, float w)
+    private void DrawRow(UiGraphics g, Row row, float y, float w)
     {
         var node = row.Node;
         var geo = LayoutRow(row, y, w);
@@ -462,7 +462,7 @@ internal sealed class AssemblyTreeControl : Control
         ChromeStyle.Text(g, node.Name, font, color, textRect, StringAlignment.Near, wrap: false, ellipsis: true);
     }
 
-    private static void PaintCheckBox(Graphics g, RectangleF box, CheckState state)
+    private static void PaintCheckBox(UiGraphics g, RectangleF box, CheckState state)
     {
         if (state != CheckState.Mixed)
         {
@@ -474,7 +474,7 @@ internal sealed class AssemblyTreeControl : Control
         ChromeStyle.Icon(g, ThreeDIcon("minus"), RectangleF.Inflate(box, -2.5f, -2.5f), ThreeDTheme.Color("--accent-text"));
     }
 
-    private void PaintBack(Graphics g, float w)
+    private void PaintBack(UiGraphics g, float w)
     {
         var left = 14f;
         var width = Math.Max(40f, w - left * 2);
