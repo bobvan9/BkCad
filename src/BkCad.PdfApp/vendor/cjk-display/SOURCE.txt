@@ -1,0 +1,22 @@
+Noto Sans SC display fallback font (NotoSansSC-Regular.ttf)
+
+PDF.js substitutes the CJK standard font names (SimSun, 宋体, SimHei, 黑体, KaiTi, FangSong,
+STSong-Light, STHeiti-Regular, MSung-Light, MHei-Medium, HeiseiMin-W3, HeiseiKakuGo-W5,
+HYSMyeongJo-Medium, HYGoThic-Medium and their aliases) with local fonts, and when the reader's
+machine has none of them, with this bundled face instead of the browser's generic family.
+
+It is a static TrueType font assembled from the Noto Sans CJK Sans2.004 slices the app already
+ships in public/fonts/cjk (wght=400, Simplified Chinese region; upstream sources and checksums
+in public/fonts/NotoSansCJK-SOURCE.txt). The character set covers ASCII, Latin-1, punctuation,
+symbols, kana, the GBK zone and the Big5 zone. Bold text is synthesized by the browser from
+this single face. Hangul is not included.
+
+Generated from the repository root with: node scripts/cjk-display.mjs
+The build copies this directory to pdfjs/standard_fonts/cjk/ (see vite.config.js).
+
+SHA-256:
+40651dcf34594b96af730c9c7adaf83987d0680e4721662d1ebac719466f2a6f  NotoSansSC-Regular.ttf
+
+License: SIL Open Font License 1.1 (OFL.txt, the same license text as
+public/fonts/NotoSansCJK-OFL.txt).
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.

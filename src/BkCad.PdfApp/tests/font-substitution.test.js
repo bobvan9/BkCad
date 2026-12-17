@@ -45,6 +45,18 @@ describe('font substitution', () => {
     expect(genericFallback('"X",y,sans-serif')).toBe('sans-serif');
   });
 
+  it('names the bundled Noto Sans SC when a CJK standard font has no local face', async () => {
+    const info = {
+      css: '"STSong-Light",g_d0_f1,serif',
+      src: 'local(STSong),local(SimSun),url(https://pdf.bkcad.local/pdfjs/standard_fonts/cjk/NotoSansSC-Regular.ttf)',
+    };
+    expect(await resolveFontSubstitution(info, async () => false)).toEqual({
+      kind: 'bundled',
+      name: 'Noto Sans SC',
+    });
+    expect(bundledFontName('url(https://x/pdfjs/standard_fonts/cjk/NotoSansSC-Regular.ttf)')).toBe('Noto Sans SC');
+  });
+
   it('matches a font by its descriptor name when PDF.js names it differently', () => {
     const song = { baseFontName: 'STSongStd-Light', src: 'local(STSong)' };
     const infos = fontInfoByKey([
