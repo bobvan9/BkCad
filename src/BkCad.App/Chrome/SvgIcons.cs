@@ -34,7 +34,7 @@ internal static partial class SvgIcons
         : IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
             || ThreeD.ThreeDIcons.TryGet(name, out _);
 
-    public static void Draw(Graphics g, string name, RectangleF box, Color color)
+    public static void Draw(UiGraphics g, string name, RectangleF box, Color color)
     {
         var (shapes, width, viewBox) = Get(name);
         if (shapes.Count == 0) return;

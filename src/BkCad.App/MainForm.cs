@@ -1,6 +1,7 @@
-// The application shell: WinForms around the editor, assembled like the
-// reference app.js/shell.js chrome (titlebar, ribbon, doc tabs, floating
-// command line, view nav, status bar, dock) with the Skia canvas in between.
+// The application shell: a WPF window around the editor (the WinForms-shaped
+// controls live in Ui/), assembled like the reference app.js/shell.js chrome
+// (titlebar, ribbon, doc tabs, floating command line, view nav, status bar,
+// dock) with the Skia canvas in between.
 //
 // Canvas coordinates: the camera works in CSS pixels (like the reference's
 // viewport), the Skia surface is device pixels, and chrome is painted through
@@ -76,7 +77,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private readonly CadCanvas _canvas;
     private readonly DockHost _dock;
     private readonly CommandLine _cmdLine;
-    private ThemeMode _themePref = ThemeMode.System;
+    private BkCad.App.Chrome.ThemeMode _themePref = BkCad.App.Chrome.ThemeMode.System;
     private bool _clean;
     private bool _panning;
     private bool _cmdlineDown;
@@ -122,7 +123,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private TaskCompletionSource<string?>? _textTcs;
     private bool _finishingText;
 
-    private Bitmap? _bitmap;
+    private System.Windows.Media.Imaging.WriteableBitmap? _bitmap;
     private SKSurface? _surface;
 
     public MainForm(Drawing drawing, string name) : this(drawing, name, null) { }
@@ -1226,32 +1227,29 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     // files handed to the app from outside. Every control takes the drop, so
     // the cursor anywhere over the window offers copy; dialogs are windows of
     // their own and take no drops, so a drop cannot land behind one that is open.
-    private void EnableFileDrop(Control root)
+    private void EnableFileDrop(System.Windows.UIElement root)
     {
-        if (!root.AllowDrop)
-        {
-            root.AllowDrop = true;
-            root.DragEnter += DragFilesOver;
-            root.DragOver += DragFilesOver;
-            root.DragDrop += DropFilesOnto;
-        }
-        root.ControlAdded += (_, e) =>
-        {
-            if (e.Control != null) EnableFileDrop(e.Control);
-        };
-        foreach (Control child in root.Controls) EnableFileDrop(child);
+        if (root.AllowDrop) return;
+        root.AllowDrop = true;
+        root.PreviewDragEnter += DragFilesOver;
+        root.PreviewDragOver += DragFilesOver;
+        root.PreviewDrop += DropFilesOnto;
     }
 
-    private static bool HasDroppedFiles(DragEventArgs e) => e.Data?.GetDataPresent(DataFormats.FileDrop) == true;
+    private static bool HasDroppedFiles(System.Windows.DragEventArgs e) =>
+        e.Data?.GetDataPresent(System.Windows.DataFormats.FileDrop) == true;
 
-    private static void DragFilesOver(object? sender, DragEventArgs e)
+    private static void DragFilesOver(object sender, System.Windows.DragEventArgs e)
     {
-        if (HasDroppedFiles(e)) e.Effect = DragDropEffects.Copy;
+        if (!HasDroppedFiles(e)) return;
+        e.Effects = System.Windows.DragDropEffects.Copy;
+        e.Handled = true;
     }
 
-    private void DropFilesOnto(object? sender, DragEventArgs e)
+    private void DropFilesOnto(object sender, System.Windows.DragEventArgs e)
     {
-        if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files) return;
+        if (e.Data?.GetData(System.Windows.DataFormats.FileDrop) is not string[] files) return;
+        e.Handled = true;
         foreach (var path in files)
         {
             if (AppWindows.Current is { } windows && windows.OpenFileFromShell(path)) continue;
@@ -1642,9 +1640,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     // Theme ------------------------------------------------------------------
 
-    public ThemeMode ThemePreference => _themePref;
+    public BkCad.App.Chrome.ThemeMode ThemePreference => _themePref;
 
-    public void SetThemeMode(ThemeMode mode)
+    public void SetThemeMode(BkCad.App.Chrome.ThemeMode mode)
     {
         _themePref = mode;
         ThemeManager.Set(mode);
@@ -1864,15 +1862,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         _surface?.Dispose();
         _surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
-        _bitmap ??= new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-        if (_bitmap.Width != w || _bitmap.Height != h)
-        {
-            _bitmap.Dispose();
-            _bitmap = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-        }
+        if (_bitmap == null || _bitmap.PixelWidth != w || _bitmap.PixelHeight != h)
+            _bitmap = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96,
+                System.Windows.Media.PixelFormats.Pbgra32, null);
     }
 
-    internal void PaintCanvas(Graphics g, Size size)
+    internal void PaintCanvas(UiGraphics g, Size size)
     {
         var w = size.Width;
         var h = size.Height;
@@ -1889,22 +1884,32 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         else
         {
-            EnsureSurface(w, h);
+            var dpr = s * _canvas.DeviceDpi / 96.0;
+            var wPx = Math.Max(1, (int)Math.Round(wCss * dpr));
+            var hPx = Math.Max(1, (int)Math.Round(hCss * dpr));
+            EnsureSurface(wPx, hPx);
             _painter.Options.Grid = _editor.Settings.Grid;
             _painter.Options.GridSpacing = _editor.Settings.GridSpacing;
             _painter.Options.LwDisplay = _editor.Settings.LwDisplay;
-            _painter.Draw(_surface!.Canvas, _doc.Drawing, s, _renderer.Selection, _renderer.Hover,
+            _painter.Draw(_surface!.Canvas, _doc.Drawing, dpr, _renderer.Selection, _renderer.Hover,
                 DrawPreviews, _renderer.DragMatrix, _renderer.Hidden);
             _editor.DrawOverlay(now: true);
-            _overlay.Render(_surface.Canvas, wCss, hCss, s);
+            _overlay.Render(_surface.Canvas, wCss, hCss, dpr);
             _surface.Canvas.Flush();
             using var image = _surface.Snapshot();
-            var data = _bitmap!.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly,
-                PixelFormat.Format32bppPArgb);
-            image.ReadPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul),
-                data.Scan0, data.Stride, 0, 0);
-            _bitmap.UnlockBits(data);
-            g.DrawImageUnscaled(_bitmap, 0, 0);
+            var bmp = _bitmap!;
+            bmp.Lock();
+            try
+            {
+                image.ReadPixels(new SKImageInfo(wPx, hPx, SKColorType.Bgra8888, SKAlphaType.Premul),
+                    bmp.BackBuffer, bmp.BackBufferStride, 0, 0);
+                bmp.AddDirtyRect(new System.Windows.Int32Rect(0, 0, wPx, hPx));
+            }
+            finally
+            {
+                bmp.Unlock();
+            }
+            g.DrawImage(bmp, new RectangleF(0, 0, wCss, hCss));
         }
         _cmdLine.Paint(g, size);
         PaintToasts(g, wCss, s);
@@ -1930,7 +1935,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
     }
 
-    private void PaintStartScreen(Graphics g, float cw, float ch, float s)
+    private void PaintStartScreen(UiGraphics g, float cw, float ch, float s)
     {
         var theme = ThemeManager.Active;
         var st = g.Save();
@@ -1972,7 +1977,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         g.Restore(st);
     }
 
-    private void PaintToasts(Graphics g, float cw, float s)
+    private void PaintToasts(UiGraphics g, float cw, float s)
     {
         if (_toasts.Count == 0) return;
         var theme = ThemeManager.Active;
@@ -3147,7 +3152,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _viewTimer.Dispose();
         _toastTimer.Dispose();
         _surface?.Dispose();
-        _bitmap?.Dispose();
+        _bitmap = null;
+        _propsPalette.Dispose();
+        _layerManager.Dispose();
+        _blockLib.Dispose();
         base.OnFormClosed(e);
     }
 

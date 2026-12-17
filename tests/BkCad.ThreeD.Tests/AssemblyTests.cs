@@ -57,6 +57,64 @@ public class AssemblyTests
     }
 
     [Fact]
+    public void ReportsProgressAndPublishesPartialResultsWhileBuilding()
+    {
+        var assembly = Sample();
+        var progress = new List<(int Done, int Total, string Name)>();
+        var partials = new List<BuildResult>();
+        var res = new ModelBuilder().BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1",
+            (done, total, name) =>
+            {
+                progress.Add((done, total, name));
+                // Let the partial throttle (about a second) elapse before the second component.
+                if (done == 2) Thread.Sleep(950);
+            },
+            p => partials.Add(p));
+
+        Assert.Equal(new[] { (1, 3, "A"), (2, 3, "B"), (3, 3, "C") }, progress);
+        Assert.Equal(2, partials.Count);
+        Assert.Equal(6, partials[0].Faces.Count);
+        Assert.Equal(12, partials[0].Edges.Count);
+        Assert.Equal(12, partials[1].Faces.Count);
+        Assert.Equal(24, partials[1].Edges.Count);
+        foreach (var p in partials)
+        {
+            Assert.Empty(p.Status);
+            Assert.NotNull(p.Mesh);
+            Assert.NotNull(p.Bbox);
+            Assert.True(p.Mesh!.VertexFace.All(f => f >= 0 && f < p.Faces.Count));
+            Assert.True(p.Mesh.EdgeIds.All(id => id >= 0 && id < p.Edges.Count));
+            Assert.True(p.Mesh.Indices.All(i => i < p.Mesh.Positions.Length / 3));
+        }
+        H.CloseTo(10, partials[0].Bbox!.Max.X, 6);
+        H.CloseTo(110, partials[1].Bbox!.Max.X, 6);
+        Assert.Equal(18, res.Faces.Count);
+        Assert.Equal(36, res.Edges.Count);
+        H.CloseTo(0, res.Bbox!.Min.X, 6);
+        H.CloseTo(110, res.Bbox.Max.X, 6);
+    }
+
+    [Fact]
+    public void ProgressReportsOnlyVisibleComponents()
+    {
+        var assembly = Sample();
+        var progress = new List<(int Done, int Total, string Name)>();
+        var partials = new List<BuildResult>();
+        new ModelBuilder().BuildAssembly(assembly, leaf => leaf.Id != "0/2/1", 0, Quat.Identity, Vec3.Zero, "f1",
+            (done, total, name) => progress.Add((done, total, name)),
+            p => partials.Add(p));
+        Assert.Equal(new[] { (1, 2, "A"), (2, 2, "C") }, progress);
+
+        progress.Clear();
+        partials.Clear();
+        new ModelBuilder().BuildAssembly(assembly, _ => false, 0, Quat.Identity, Vec3.Zero, "f1",
+            (done, total, name) => progress.Add((done, total, name)),
+            p => partials.Add(p));
+        Assert.Empty(progress);
+        Assert.Empty(partials);
+    }
+
+    [Fact]
     public void HidingComponentsRebuildsFromVisibleLeavesOnly()
     {
         var assembly = Sample();

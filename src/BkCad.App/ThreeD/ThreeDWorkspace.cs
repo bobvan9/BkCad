@@ -337,10 +337,11 @@ internal sealed partial class ThreeDWorkspace : Control
         _returnAssembly = null;
         _location = loc;
         ResetMeshDetail();
-        // Worth a second build only for an imported body, where tessellation is the
-        // cost; a feature tree spends its time in booleans, which no quality level
-        // can defer.
-        _coarseFirst = _settings.Quality > 0 && doc.Features.Any(f => f is ImportFeature);
+        // Worth a second build only for a single imported body, where tessellation is
+        // the cost; a feature tree spends its time in booleans and an assembly in
+        // naming each leaf's faces and edges, neither of which a quality level can
+        // defer (an assembly's coarse pass measured slower than its normal one).
+        _coarseFirst = assembly == null && _settings.Quality > 0 && doc.Features.Any(f => f is ImportFeature);
         _loading = true;
         try
         {
@@ -458,12 +459,15 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (IsDisposed) return;
                 var seq = _rebuildRequest;
                 var input = _session.CaptureBuild(AdaptiveQuality());
+                var shown = _session.CaptureShown();
                 ShowRebuilding();
                 BuildResult? res = null;
                 Exception? error = null;
                 try
                 {
-                    res = await Task.Run(() => _session.RunBuild(input));
+                    res = await Task.Run(() => _session.RunBuild(input,
+                        (done, total, name) => PostBuildProgress(seq, done, total, name),
+                        partial => PostBuildPartial(seq, partial)));
                 }
                 catch (Exception e)
                 {
@@ -475,6 +479,8 @@ internal sealed partial class ThreeDWorkspace : Control
                 {
                     BlockFineMesh();
                     Debug.WriteLine(error);
+                    _session.RestoreShown(shown);
+                    _viewport.SyncModel(settleFit: false);
                     _rebuildText = _rebuildLast;
                     Invalidate();
                     break;
@@ -497,6 +503,41 @@ internal sealed partial class ThreeDWorkspace : Control
         _rebuildText = Loc.T("Rebuilding...");
         _viewport.SetLoading(true);
         Invalidate();
+    }
+
+    // Progress and partial results come from the worker building thread; both are
+    // handed to the UI thread, which drops them once their request is no longer current.
+    private void PostBuildProgress(int seq, int done, int total, string name)
+    {
+        if (IsDisposed || seq != _rebuildRequest) return;
+        Post(() =>
+        {
+            if (IsDisposed || seq != _rebuildRequest) return;
+            _rebuildText = name.Length > 0 ? Loc.F("Rebuilding {0}/{1} · {2}", done, total, name) : Loc.F("Rebuilding {0}/{1}", done, total);
+            Invalidate();
+        });
+    }
+
+    private void PostBuildPartial(int seq, BuildResult partial)
+    {
+        if (IsDisposed || seq != _rebuildRequest) return;
+        Post(() =>
+        {
+            if (IsDisposed || seq != _rebuildRequest) return;
+            _session.ApplyPartial(partial);
+            _viewport.SyncModel(settleFit: false);
+        });
+    }
+
+    private void Post(Action action)
+    {
+        try
+        {
+            BeginInvoke(action);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
+        {
+        }
     }
 
     private void AfterRebuild(BuildResult res)
@@ -660,10 +701,10 @@ internal sealed partial class ThreeDWorkspace : Control
         PaintStatus(g, w, h, bodyH);
     }
 
-    private void PaintPm(Graphics g, float innerW, float bodyH) =>
+    private void PaintPm(UiGraphics g, float innerW, float bodyH) =>
         PaintPaneHint(g, innerW, "Start a command to see its properties here.");
 
-    private void PaintPaneHint(Graphics g, float innerW, string text)
+    private void PaintPaneHint(UiGraphics g, float innerW, string text)
     {
         var th = (float)Math.Ceiling(WrapHeight(g, text, ChromeStyle.Ui(12), innerW - 24 - 22));
         var r = new RectangleF(12, 12, innerW - 24, th + 18);
@@ -672,15 +713,13 @@ internal sealed partial class ThreeDWorkspace : Control
             new RectangleF(r.X + 11, r.Y + 9, r.Width - 22, r.Height - 18), StringAlignment.Near, wrap: true, ellipsis: false);
     }
 
-    private static float WrapHeight(Graphics g, string text, Font font, float width)
+    private static float WrapHeight(UiGraphics? g, string text, Font font, float width)
     {
         text = Loc.T(text);
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
-        sf.FormatFlags = 0;
-        return g.MeasureString(text, font, (int)Math.Max(1, Math.Floor(width)), sf).Height;
+        return (float)WpfText.WrappedHeight(text, font, Math.Max(1, Math.Floor(width)));
     }
 
-    private void PaintStatus(Graphics g, float w, float h, float bodyH)
+    private void PaintStatus(UiGraphics g, float w, float h, float bodyH)
     {
         using (var bg = new SolidBrush(ThreeDTheme.Color("--chrome"))) g.FillRectangle(bg, 0, bodyH, w, StatusH);
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
@@ -691,6 +730,7 @@ internal sealed partial class ThreeDWorkspace : Control
         var uW = (float)Math.Ceiling(ChromeStyle.Measure(g, units, font).Width) + 20;
         _unitsRect = new RectangleF(w - 6 - uW, cellY, uW, 18);
         var rW = (float)Math.Ceiling(ChromeStyle.Measure(g, _rebuildText, font).Width) + 20;
+        rW = Math.Min(rW, Math.Max(120, w * 0.5f));
         _rebuildRect = new RectangleF(_unitsRect.X - rW, cellY, rW, 18);
 
         ChromeStyle.Text(g, _statusText, font, ThreeDTheme.Color("--text-2"),

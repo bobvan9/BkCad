@@ -123,6 +123,8 @@ public static partial class TranslationsZh
         m["Rebuild error in {0}: {1}"] = "重建 {0} 出错：{1}";
         m["Rebuild took {0} ms ({0} ms including transfer)"] = "重建耗时 {0} 毫秒（含传输共 {0} 毫秒）";
         m["Rebuilding..."] = "正在重建...";
+        m["Rebuilding {0}/{1}"] = "正在重建 {0}/{1}";
+        m["Rebuilding {0}/{1} · {2}"] = "正在重建 {0}/{1} · {2}";
         m["a feature"] = "特征";
         m["the part"] = "零件";
 

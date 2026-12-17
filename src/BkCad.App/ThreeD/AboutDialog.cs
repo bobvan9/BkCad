@@ -27,7 +27,7 @@ internal sealed class AboutDialog : ThreeDFormDialog
         if (id == "link:notices") _onNotices();
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         _logoRect = new RectangleF(0, 0, 44, 44);
         _nameRect = new RectangleF(56, 1, contentW - 56, 22);
@@ -47,7 +47,7 @@ internal sealed class AboutDialog : ThreeDFormDialog
         ContentH = y + LineH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_logoRect));
         ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(15, bold: true), ThreeDTheme.Color("--text"), ViewRect(_nameRect));

@@ -26,7 +26,7 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
         else if (id == "link:notices") AppInfo.OpenNotices();
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         _logoRect = new RectangleF(0, 0, 48, 48);
         _nameRect = new RectangleF(60, 3, contentW - 60, 24);
@@ -44,7 +44,7 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
         ContentH = y + LineH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_logoRect));
         ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(16, bold: true), ThreeDTheme.Color("--text"), ViewRect(_nameRect));
@@ -56,7 +56,7 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
         PaintLink(g, Notices, font, link, _noticesRect, "link:notices");
     }
 
-    private void PaintLink(Graphics g, string text, Font font, Color color, RectangleF contentRect, string id)
+    private void PaintLink(UiGraphics g, string text, Font font, Color color, RectangleF contentRect, string id)
     {
         var r = ViewRect(contentRect);
         var hover = IsHover(id);

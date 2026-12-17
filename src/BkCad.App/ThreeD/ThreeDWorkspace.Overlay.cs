@@ -125,7 +125,7 @@ internal sealed partial class ThreeDWorkspace
         }
     }
 
-    private void PaintViewportOverlay(Graphics g, float w, float h)
+    private void PaintViewportOverlay(UiGraphics g, float w, float h)
     {
         LayoutHud(w);
         PaintHud(g);
@@ -133,7 +133,7 @@ internal sealed partial class ThreeDWorkspace
         PaintToasts(g, w, h);
     }
 
-    private void PaintHud(Graphics g)
+    private void PaintHud(UiGraphics g)
     {
         var r = _hudRect;
         ChromeStyle.Fill(g, r, 5, ThreeDTheme.Color("--panel", 224));
@@ -160,7 +160,7 @@ internal sealed partial class ThreeDWorkspace
         }
     }
 
-    private void PaintToasts(Graphics g, float w, float h)
+    private void PaintToasts(UiGraphics g, float w, float h)
     {
         _toastLayout.Clear();
         if (_toasts.Count == 0) return;

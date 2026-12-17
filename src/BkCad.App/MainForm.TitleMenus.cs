@@ -137,9 +137,9 @@ public sealed partial class MainForm
                 Label = "Theme", Icon = MenuIcon.FromName("monitor"),
                 Submenu = new List<MenuItem>
                 {
-                    new() { Label = "System", Icon = MenuIcon.FromName("monitor"), Radio = true, Checked = _themePref == ThemeMode.System, Action = () => SetThemeMode(ThemeMode.System) },
-                    new() { Label = "Light", Icon = MenuIcon.FromName("sun"), Radio = true, Checked = _themePref == ThemeMode.Light, Action = () => SetThemeMode(ThemeMode.Light) },
-                    new() { Label = "Dark", Icon = MenuIcon.FromName("moon"), Radio = true, Checked = _themePref == ThemeMode.Dark, Action = () => SetThemeMode(ThemeMode.Dark) },
+                    new() { Label = "System", Icon = MenuIcon.FromName("monitor"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.System, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.System) },
+                    new() { Label = "Light", Icon = MenuIcon.FromName("sun"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.Light, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.Light) },
+                    new() { Label = "Dark", Icon = MenuIcon.FromName("moon"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.Dark, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.Dark) },
                 },
             },
         }),

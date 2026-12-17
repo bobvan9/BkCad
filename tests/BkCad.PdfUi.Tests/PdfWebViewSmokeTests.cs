@@ -3,9 +3,10 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using BkCad.App;
+using BkCad.App.Pdf;
 using BkCad.Core;
+using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -52,49 +53,37 @@ public sealed class PdfWebViewSmokeTests
 
     private static Task RunFormScenarioAsync(
         Func<MainForm> createForm,
-        Func<MainForm, Control, WebView2, Task> scenario)
+        Func<MainForm, Control, PdfWebView, Task> scenario)
     {
-        var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
+        return UiHost.RunAsync(async () =>
         {
-            try
+            var form = createForm();
+            var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            form.Shown += async (_, _) =>
             {
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                var form = createForm();
-                form.Shown += async (_, _) =>
+                var pdf = (Control)typeof(MainForm)
+                    .GetField("_pdf", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(form)!;
+                var webView = (PdfWebView)pdf.GetType()
+                    .GetField("_webView", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(pdf)!;
+                try
                 {
-                    var pdf = (Control)typeof(MainForm)
-                        .GetField("_pdf", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .GetValue(form)!;
-                    var webView = (WebView2)pdf.GetType()
-                        .GetField("_webView", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .GetValue(pdf)!;
-                    try
-                    {
-                        await scenario(form, pdf, webView);
-                        tcs.TrySetResult(null);
-                    }
-                    catch (Exception ex)
-                    {
-                        tcs.TrySetException(ex);
-                    }
-                    finally
-                    {
-                        CloseWithoutPrompt(form, pdf);
-                    }
-                };
-                Application.Run(form);
-            }
-            catch (Exception ex)
-            {
-                tcs.TrySetException(ex);
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        return tcs.Task;
+                    await scenario(form, pdf, webView);
+                    tcs.TrySetResult(null);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+                finally
+                {
+                    CloseWithoutPrompt(form, pdf);
+                }
+            };
+            form.Show();
+            await tcs.Task;
+        }, TimeSpan.FromSeconds(180));
     }
 
     private static void CloseWithoutPrompt(MainForm form, Control pdf)
@@ -121,10 +110,11 @@ public sealed class PdfWebViewSmokeTests
     private static async Task RunPdfScenarioAsync(
         MainForm form,
         Control pdf,
-        WebView2 webView,
+        PdfWebView webView,
         string workDir,
         string samplePath)
     {
+        form.SetLanguage(Lang.Zh);
         form.SetPdfMode(true);
         CoreWebView2? core = null;
         for (var i = 0; i < 80 && core == null; i++)

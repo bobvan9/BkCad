@@ -95,21 +95,16 @@ internal sealed partial class TitleBarControl : Control
         PaintBar(e.Graphics, Width / s);
     }
 
-    private static float ModeSwitchWidth(Graphics g)
+    private static float ModeSwitchWidth(UiGraphics? g)
     {
         var font = ChromeStyle.Ui(11, bold: true);
         return ChromeStyle.Measure(g, "PDF", font).Width + ChromeStyle.Measure(g, "2D", font).Width +
                ChromeStyle.Measure(g, "3D", font).Width + ChromeStyle.Measure(g, "PIC", font).Width + 76;
     }
 
-    private static float ModeSwitchWidth()
-    {
-        using var bmp = new Bitmap(1, 1);
-        using var g = Graphics.FromImage(bmp);
-        return ModeSwitchWidth(g);
-    }
+    private static float ModeSwitchWidth() => ModeSwitchWidth(null);
 
-    private float ModeSwitch(Graphics g, UiTheme theme, float x)
+    private float ModeSwitch(UiGraphics g, UiTheme theme, float x)
     {
         var font = ChromeStyle.Ui(11, bold: true);
         var pdfW = ChromeStyle.Measure(g, "PDF", font).Width + 18;

@@ -313,7 +313,7 @@ internal sealed class CommandLine
 
     // Painting --------------------------------------------------------------
 
-    public void Paint(Graphics g, Size canvasPx)
+    public void Paint(UiGraphics g, Size canvasPx)
     {
         var s = ChromeStyle.Scale(_host.InputParent);
         _canvasW = canvasPx.Width / s;
@@ -489,14 +489,13 @@ internal sealed class CommandLine
         _ => theme.FgMuted,
     };
 
-    private (float H, string Lines) WrapLog(Graphics g, string text, Font font, float width)
+    private (float H, string Lines) WrapLog(UiGraphics? g, string text, Font font, float width)
     {
-        var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = 0 };
-        var size = g.MeasureString(text, font, (int)Math.Max(40, width), sf);
-        return (Math.Max(18, (float)Math.Ceiling(size.Height)), text);
+        var h = WpfText.WrappedHeight(Loc.T(text), font, Math.Max(40, width));
+        return (Math.Max(18, (float)Math.Ceiling(h)), text);
     }
 
-    private (float ContentH, List<float> Heights, List<string> Texts) MeasureHistory(Graphics g, Font font, float width)
+    private (float ContentH, List<float> Heights, List<string> Texts) MeasureHistory(UiGraphics g, Font font, float width)
     {
         var heights = new List<float>();
         var texts = new List<string>();
@@ -517,19 +516,13 @@ internal sealed class CommandLine
         return i < 0 ? text : text[..i];
     }
 
-    private void DrawLogLine(Graphics g, LogEntry entry, Font font, string text, RectangleF rect, bool expanded)
+    private void DrawLogLine(UiGraphics g, LogEntry entry, Font font, string text, RectangleF rect, bool expanded)
     {
         var theme = ThemeManager.Active;
         var color = LogColor(theme, entry.Kind);
         text = Loc.T(text);
-        using var brush = new SolidBrush(color);
-        using var sf = new StringFormat(StringFormat.GenericTypographic)
-        {
-            FormatFlags = 0,
-            Trimming = expanded ? StringTrimming.None : StringTrimming.EllipsisCharacter,
-        };
         if (entry.Kind == "command") font = ChromeStyle.Ui(12, bold: true, mono: true);
-        g.DrawString(text, font, brush, rect, sf);
+        ChromeStyle.Text(g, text, font, color, rect, StringAlignment.Near, wrap: true, ellipsis: !expanded);
     }
 
     // Input ----------------------------------------------------------------

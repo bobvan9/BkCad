@@ -45,10 +45,16 @@ public sealed partial class ModelBuilder
     }
 
     /// <summary>Builds the visible components of an assembly as one body.</summary>
-    public BuildResult BuildAssembly(AssemblyModel assembly, Func<AssemblyNode, bool> visible, double quality, Quat rotation, Vec3 offset, string featureId)
+    /// <param name="progress">Called on the building thread before each component: its 1-based position, the component count and its name.</param>
+    /// <param name="partial">Called on the building thread with the components finished so far, at most about once a second.</param>
+    public BuildResult BuildAssembly(AssemblyModel assembly, Func<AssemblyNode, bool> visible, double quality, Quat rotation, Vec3 offset, string featureId,
+        Action<int, int, string>? progress = null, Action<BuildResult>? partial = null)
     {
         var t0 = Stopwatch.GetTimestamp();
         EnsureAssemblyCache(assembly, quality, rotation, offset);
+        var leaves = new List<AssemblyNode>();
+        foreach (var leaf in assembly.Leaves)
+            if (visible(leaf) && leaf.WorldShape is { } world && !world.IsNull()) leaves.Add(leaf);
         var faces = new List<NamedFace>();
         var edges = new List<NamedEdge>();
         var bodies = new List<Sh>();
@@ -65,12 +71,37 @@ public sealed partial class ModelBuilder
         Vec3? min = null, max = null;
         var chordTolerance = 0.0;
 
-        foreach (var leaf in assembly.Leaves)
+        BuildResult Snapshot(List<FeatureStatus> status) => new()
         {
-            if (!visible(leaf) || leaf.WorldShape is not { } world || world.IsNull()) continue;
+            Mesh = bodies.Count == 0 ? null : new MeshData
+            {
+                Positions = positions.ToArray(),
+                Normals = normals.ToArray(),
+                Indices = indices.ToArray(),
+                VertexFace = vertexFaces.ToArray(),
+                EdgePositions = edgePositions.ToArray(),
+                EdgeIds = edgeIds.ToArray(),
+                Vertices = vertices.ToArray(),
+                ChordTolerance = chordTolerance,
+                EdgePull = edgePull.ToArray(),
+            },
+            Faces = new List<FaceInfo>(faceInfos),
+            Edges = new List<EdgeInfo>(edgeInfos),
+            Status = status,
+            Bbox = min is { } mn && max is { } mx ? new BBox { Min = mn, Max = mx } : null,
+            Ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency,
+        };
+
+        const double PartialIntervalMs = 800;
+        var total = leaves.Count;
+        var done = 0;
+        var lastPartial = 0L;
+        foreach (var leaf in leaves)
+        {
+            progress?.Invoke(done + 1, total, leaf.Name);
             if (!assemblyLeaves.TryGetValue(leaf.Id, out var built))
             {
-                var shape = Occ.Transform(world, rotation, offset);
+                var shape = Occ.Transform(leaf.WorldShape!, rotation, offset);
                 var named = NameTool(featureId, shape, (_, k, _) => $"{leaf.Id}:f{k}");
                 var st = new BuildState { Body = shape, Faces = named };
                 EdgesOf(st);
@@ -128,6 +159,16 @@ public sealed partial class ModelBuilder
                     max = new Vec3(Math.Max(max!.Value.X, built.Box.Max.X), Math.Max(max.Value.Y, built.Box.Max.Y), Math.Max(max.Value.Z, built.Box.Max.Z));
                 }
             }
+            done++;
+            if (partial != null && done < total)
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (lastPartial == 0 || (now - lastPartial) * 1000.0 / Stopwatch.Frequency >= PartialIntervalMs)
+                {
+                    lastPartial = now;
+                    partial(Snapshot(new List<FeatureStatus>()));
+                }
+            }
         }
 
         var body = bodies.Count == 0 ? null : bodies.Count == 1 ? bodies[0] : Occ.Compound(bodies);
@@ -136,25 +177,6 @@ public sealed partial class ModelBuilder
         meshCache = null;
         var status = new List<FeatureStatus>();
         if (!string.IsNullOrEmpty(featureId)) status.Add(new FeatureStatus { Id = featureId, Ok = true });
-        return new BuildResult
-        {
-            Mesh = body == null ? null : new MeshData
-            {
-                Positions = positions.ToArray(),
-                Normals = normals.ToArray(),
-                Indices = indices.ToArray(),
-                VertexFace = vertexFaces.ToArray(),
-                EdgePositions = edgePositions.ToArray(),
-                EdgeIds = edgeIds.ToArray(),
-                Vertices = vertices.ToArray(),
-                ChordTolerance = chordTolerance,
-                EdgePull = edgePull.ToArray(),
-            },
-            Faces = faceInfos,
-            Edges = edgeInfos,
-            Status = status,
-            Bbox = min is { } mn && max is { } mx ? new BBox { Min = mn, Max = mx } : null,
-            Ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency,
-        };
+        return Snapshot(status);
     }
 }

@@ -76,7 +76,7 @@ internal sealed class PropertiesDialog : ThreeDFormDialog
 
     protected override void OnDialogShown() => FocusInput(_name);
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var labelFont = ChromeStyle.Ui(12);
         var labelW = 0f;
@@ -99,7 +99,7 @@ internal sealed class PropertiesDialog : ThreeDFormDialog
         ContentH = y + _hintH;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         var labelFont = ChromeStyle.Ui(12);
         for (var i = 0; i < 3; i++)

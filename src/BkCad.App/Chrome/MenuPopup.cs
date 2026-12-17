@@ -48,7 +48,6 @@ internal sealed class MenuItem
 internal sealed class MenuPopup : Form
 {
     private static readonly List<MenuPopup> Open = new();
-    private static Graphics? _measure;
     private static bool _bulkClosing;
 
     private readonly List<MenuItem> _items;
@@ -76,8 +75,6 @@ internal sealed class MenuPopup : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         Padding = new Padding(0);
     }
-
-    private static Graphics MeasureG => _measure ??= Graphics.FromImage(new Bitmap(1, 1));
 
     protected override CreateParams CreateParams
     {
@@ -164,12 +161,12 @@ internal sealed class MenuPopup : Form
             if (it.Separator) continue;
             if (it.Header != null)
             {
-                max = Math.Max(max, ChromeStyle.Measure(MeasureG, it.Header, headerFont).Width + 16);
+                max = Math.Max(max, ChromeStyle.Measure(null, it.Header, headerFont).Width + 16);
                 continue;
             }
             var w = 4f + 14 + 8 + 16 + 8;
-            w += ChromeStyle.Measure(MeasureG, it.Label ?? "", labelFont).Width;
-            if (it.Shortcut != null) w += 8 + ChromeStyle.Measure(MeasureG, it.Shortcut, kbdFont).Width;
+            w += ChromeStyle.Measure(null, it.Label ?? "", labelFont).Width;
+            if (it.Shortcut != null) w += 8 + ChromeStyle.Measure(null, it.Shortcut, kbdFont).Width;
             if (it.Submenu != null) w += 8 + 14;
             w += 8;
             max = Math.Max(max, w);
@@ -191,13 +188,14 @@ internal sealed class MenuPopup : Form
     {
         var s = DeviceDpi / 96f;
         var w = Width;
+        var h = Height;
         var x = alignRight ? anchor.Right - w : anchor.Left;
         var y = anchor.Bottom + (int)(2 * s);
         var screen = Screen.FromPoint(anchor.Location).WorkingArea;
-        if (y + Height > screen.Bottom - 8 && anchor.Top - Height - (int)(2 * s) > screen.Top + 8)
-            y = anchor.Top - Height - (int)(2 * s);
+        if (y + h > screen.Bottom - 8 && anchor.Top - h - (int)(2 * s) > screen.Top + 8)
+            y = anchor.Top - h - (int)(2 * s);
         x = Math.Max(screen.Left + 8, Math.Min(x, screen.Right - w - 8));
-        y = Math.Max(screen.Top + 8, Math.Min(y, screen.Bottom - Height - 8));
+        y = Math.Max(screen.Top + 8, Math.Min(y, screen.Bottom - h - 8));
         Location = new Point(x, y);
     }
 
@@ -301,7 +299,7 @@ internal sealed class MenuPopup : Form
         }
     }
 
-    private void DrawIcon(Graphics g, MenuIcon? icon, RectangleF box, float itemY)
+    private void DrawIcon(UiGraphics g, MenuIcon? icon, RectangleF box, float itemY)
     {
         if (icon == null) return;
         switch (icon.Kind)

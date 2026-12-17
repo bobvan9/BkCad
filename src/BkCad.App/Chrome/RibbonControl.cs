@@ -188,7 +188,7 @@ internal sealed class RibbonControl : Control
         }
     }
 
-    private void DrawTabs(Graphics g, UiTheme theme, float w)
+    private void DrawTabs(UiGraphics g, UiTheme theme, float w)
     {
         g.FillRectangle(new SolidBrush(theme.BgApp), 0, 0, w, TabbarH);
         using var borderPen = new Pen(theme.Border);
@@ -236,7 +236,7 @@ internal sealed class RibbonControl : Control
         });
     }
 
-    private static void FillTab(Graphics g, RectangleF r, Color fill, Color? border, bool contextual)
+    private static void FillTab(UiGraphics g, RectangleF r, Color fill, Color? border, bool contextual)
     {
         var path = new GraphicsPath();
         const float rad = 6;
@@ -260,7 +260,7 @@ internal sealed class RibbonControl : Control
         }
     }
 
-    private void DrawBody(Graphics g, UiTheme theme, float w, float y)
+    private void DrawBody(UiGraphics g, UiTheme theme, float w, float y)
     {
         g.FillRectangle(new SolidBrush(theme.BgChrome), 0, y, w, BodyH);
         var tab = ActiveTab();
@@ -301,7 +301,7 @@ internal sealed class RibbonControl : Control
         g.DrawLine(border, 0, y + BodyH - 0.5f, w, y + BodyH - 0.5f);
     }
 
-    private void ScrollArrow(Graphics g, UiTheme theme, float y, int dir)
+    private void ScrollArrow(UiGraphics g, UiTheme theme, float y, int dir)
     {
         var w = Width / ChromeStyle.Scale(this);
         var r = new RectangleF(dir < 0 ? 0 : w - 22, y, 22, BodyH);
@@ -350,7 +350,7 @@ internal sealed class RibbonControl : Control
         public List<Block> Blocks = new();
     }
 
-    private static float SmallWidth(Graphics g, RibbonCmd cmd, bool compact, CommandDef? def)
+    private static float SmallWidth(UiGraphics g, RibbonCmd cmd, bool compact, CommandDef? def)
     {
         if (compact || cmd.IconOnly) return 24;
         var label = cmd.Label ?? def?.Label ?? cmd.Cmd;
@@ -358,13 +358,13 @@ internal sealed class RibbonControl : Control
         return 4 + 16 + 6 + ChromeStyle.Measure(g, label, ChromeStyle.Ui(12)).Width + 6 + arrow;
     }
 
-    private static float ToggleWidth(Graphics g, RibbonToggle t, bool compact)
+    private static float ToggleWidth(UiGraphics g, RibbonToggle t, bool compact)
     {
         if (compact) return 24;
         return 4 + 16 + 6 + ChromeStyle.Measure(g, t.Label, ChromeStyle.Ui(12)).Width + 6;
     }
 
-    private float LargeWidth(Graphics g, RibbonCmd cmd, CommandDef? def)
+    private float LargeWidth(UiGraphics g, RibbonCmd cmd, CommandDef? def)
     {
         var label = cmd.Label ?? def?.Label ?? cmd.Cmd;
         var font = ChromeStyle.Ui(11);
@@ -373,7 +373,7 @@ internal sealed class RibbonControl : Control
         return Math.Clamp(widest + 10, 52, 84);
     }
 
-    private static List<string> WrapLines(Graphics g, string text, Font font, float max)
+    private static List<string> WrapLines(UiGraphics g, string text, Font font, float max)
     {
         text = Loc.T(text);
         if (Loc.IsZh)
@@ -419,7 +419,7 @@ internal sealed class RibbonControl : Control
         return lines;
     }
 
-    private float ThemeWidth(Graphics g)
+    private float ThemeWidth(UiGraphics g)
     {
         var font = ChromeStyle.Ui(12);
         var w = 0f;
@@ -436,7 +436,7 @@ internal sealed class RibbonControl : Control
         public float Height;
     }
 
-    private List<GroupSpec> GroupItems(Graphics g, RibbonPanel p, bool compact)
+    private List<GroupSpec> GroupItems(UiGraphics g, RibbonPanel p, bool compact)
     {
         var groups = new List<GroupSpec>();
         List<RibbonItem>? col = null;
@@ -524,7 +524,7 @@ internal sealed class RibbonControl : Control
         return groups;
     }
 
-    private void Layout(Graphics g, RibbonTab tab, bool compact, out float total, out List<PanelLayout> panels)
+    private void Layout(UiGraphics g, RibbonTab tab, bool compact, out float total, out List<PanelLayout> panels)
     {
         panels = new List<PanelLayout>();
         var x = 0f;
@@ -598,7 +598,7 @@ internal sealed class RibbonControl : Control
         LastTotalWidth = total;
     }
 
-    private void DrawPanel(Graphics g, UiTheme theme, PanelLayout p, float x, float y)
+    private void DrawPanel(UiGraphics g, UiTheme theme, PanelLayout p, float x, float y)
     {
         using (var brush = new SolidBrush(theme.BgChrome)) g.FillRectangle(brush, x, y, p.Width, BodyH);
         using (var pen = new Pen(theme.Border)) g.DrawLine(pen, x + p.Width - 0.5f, y, x + p.Width - 0.5f, y + BodyH);
@@ -627,7 +627,7 @@ internal sealed class RibbonControl : Control
         }
     }
 
-    private void DrawBlock(Graphics g, UiTheme theme, RibbonPanel panel, Block b, float px, float py)
+    private void DrawBlock(UiGraphics g, UiTheme theme, RibbonPanel panel, Block b, float px, float py)
     {
         var x = px + b.X;
         var y = py + b.Y;
@@ -690,7 +690,7 @@ internal sealed class RibbonControl : Control
         return (v.Cmd ?? cmd.Cmd, v.Args, cmd.Label, v.Icon, v.Label);
     }
 
-    private void DrawCmd(Graphics g, UiTheme theme, Block b, float x, float y)
+    private void DrawCmd(UiGraphics g, UiTheme theme, Block b, float x, float y)
     {
         var cmd = b.Cmd!;
         var cur = Current(cmd);
@@ -737,7 +737,7 @@ internal sealed class RibbonControl : Control
         _regions.Add(region);
     }
 
-    private void DrawToggle(Graphics g, UiTheme theme, RibbonToggle t, float x, float y)
+    private void DrawToggle(UiGraphics g, UiTheme theme, RibbonToggle t, float x, float y)
     {
         var on = _host.GetToggle(t.Setting);
         var w = _compact ? 24f : ToggleWidth(g, t, false);
@@ -758,7 +758,7 @@ internal sealed class RibbonControl : Control
         });
     }
 
-    private void DrawThemeSwitch(Graphics g, UiTheme theme, float x, float y)
+    private void DrawThemeSwitch(UiGraphics g, UiTheme theme, float x, float y)
     {
         var font = ChromeStyle.Ui(12);
         var options = new[] { ("System", "monitor", ThemeMode.System), ("Light", "sun", ThemeMode.Light), ("Dark", "moon", ThemeMode.Dark) };
@@ -829,7 +829,7 @@ internal sealed class RibbonControl : Control
         return (true, false, v);
     }
 
-    private void DrawCombo(Graphics g, UiTheme theme, RibbonCombo combo, RectangleF r)
+    private void DrawCombo(UiGraphics g, UiTheme theme, RibbonCombo combo, RectangleF r)
     {
         var d = _host.ActiveDrawing;
         if (d == null) return;
@@ -973,7 +973,7 @@ internal sealed class RibbonControl : Control
         return Color.FromArgb(rgb.R, rgb.G, rgb.B);
     }
 
-    private static void DrawLtSample(Graphics g, UiTheme theme, RectangleF r, IReadOnlyList<double> pattern)
+    private static void DrawLtSample(UiGraphics g, UiTheme theme, RectangleF r, IReadOnlyList<double> pattern)
     {
         using var pen = new Pen(theme.FgMuted, 1.5f);
         if (pattern.Count == 0)
@@ -1190,7 +1190,7 @@ internal sealed class RibbonControl : Control
 
     // Hatch tab -------------------------------------------------------------
 
-    private void DrawHatch(Graphics g, UiTheme theme, float w, float y)
+    private void DrawHatch(UiGraphics g, UiTheme theme, float w, float y)
     {
         var st = _hatch!;
         var x = 0f;
@@ -1205,7 +1205,7 @@ internal sealed class RibbonControl : Control
         PositionHatchEditors();
     }
 
-    private float HatchPanelBase(Graphics g, UiTheme theme, float x, float y, string title, float width, Action<Graphics, float, float> draw)
+    private float HatchPanelBase(UiGraphics g, UiTheme theme, float x, float y, string title, float width, Action<UiGraphics, float, float> draw)
     {
         using (var brush = new SolidBrush(theme.BgChrome)) g.FillRectangle(brush, x, y, width, BodyH);
         using (var pen = new Pen(theme.Border)) g.DrawLine(pen, x + width - 0.5f, y, x + width - 0.5f, y + BodyH);
@@ -1217,7 +1217,7 @@ internal sealed class RibbonControl : Control
         return x + width;
     }
 
-    private float HatchBoundaries(Graphics g, UiTheme theme, float x, float y)
+    private float HatchBoundaries(UiGraphics g, UiTheme theme, float x, float y)
     {
         var buttons = new (string Label, string Icon, Action Act)[]
         {
@@ -1242,7 +1242,7 @@ internal sealed class RibbonControl : Control
         });
     }
 
-    private float HatchPatternPanel(Graphics g, UiTheme theme, float x, float y)
+    private float HatchPatternPanel(UiGraphics g, UiTheme theme, float x, float y)
     {
         var patterns = HatchPattern.Patterns;
         var cols = (patterns.Length + 1) / 2;
@@ -1287,7 +1287,7 @@ internal sealed class RibbonControl : Control
         });
     }
 
-    private static void DrawHatchSwatch(Graphics g, UiTheme theme, RectangleF r, HatchPattern p)
+    private static void DrawHatchSwatch(UiGraphics g, UiTheme theme, RectangleF r, HatchPattern p)
     {
         if (p.Name == "SOLID")
         {
@@ -1340,7 +1340,7 @@ internal sealed class RibbonControl : Control
         g.Restore(state);
     }
 
-    private float HatchProperties(Graphics g, UiTheme theme, float x, float y)
+    private float HatchProperties(UiGraphics g, UiTheme theme, float x, float y)
     {
         var width = 158f;
         return HatchPanelBase(g, theme, x, y, "Properties", width, (gg, px, py) =>
@@ -1352,7 +1352,7 @@ internal sealed class RibbonControl : Control
         });
     }
 
-    private float HatchClose(Graphics g, UiTheme theme, float x, float y)
+    private float HatchClose(UiGraphics g, UiTheme theme, float x, float y)
     {
         var width = 82f;
         return HatchPanelBase(g, theme, x, y, "Close", width, (gg, px, py) =>
@@ -1565,7 +1565,7 @@ internal sealed class RibbonControl : Control
         _flyout.Show(_host.HostForm);
     }
 
-    internal void PaintFlyout(Graphics g, int width, int height)
+    internal void PaintFlyout(UiGraphics g, int width, int height)
     {
         var s = g.DpiX / 96f;
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1788,7 +1788,7 @@ internal sealed class LayerMenuPopup : Form
         g.DrawLine(sep, 6, by - 5, Width / s - 6, by - 5);
     }
 
-    private void ToggleIcon(Graphics g, string name, bool off, float x, float y, string layer, string prop, bool value)
+    private void ToggleIcon(UiGraphics g, string name, bool off, float x, float y, string layer, string prop, bool value)
     {
         var icon = name switch
         {

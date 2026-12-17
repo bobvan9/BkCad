@@ -586,7 +586,7 @@ public sealed class LayerManagerControl : UserControl
     private static Bitmap Swatch(Color color)
     {
         var bmp = new Bitmap(14, 14);
-        using var g = Graphics.FromImage(bmp);
+        using var g = System.Drawing.Graphics.FromImage(bmp);
         using var brush = new SolidBrush(color);
         g.FillRectangle(brush, 0, 0, 13, 13);
         g.DrawRectangle(Pens.Gray, 0, 0, 13, 13);

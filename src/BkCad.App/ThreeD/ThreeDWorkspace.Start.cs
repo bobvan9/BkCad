@@ -129,9 +129,8 @@ internal sealed partial class ThreeDWorkspace
 
         private void EnsureLayout()
         {
-            using var g = CreateGraphics();
             var s = ChromeStyle.Scale(this);
-            LayoutBuild(g, ClientSize.Width / s, ClientSize.Height / s, false);
+            LayoutBuild(null, ClientSize.Width / s, ClientSize.Height / s, false);
         }
 
         private int HitIndexAt(PointF p)
@@ -151,11 +150,11 @@ internal sealed partial class ThreeDWorkspace
             LayoutBuild(g, w, h, true);
         }
 
-        private void LayoutBuild(Graphics g, float w, float h, bool paint)
+        private void LayoutBuild(UiGraphics? g, float w, float h, bool paint)
         {
             _hits.Clear();
-            var draws = paint ? new List<Action<Graphics>>() : null;
-            void D(Action<Graphics> draw) => draws?.Add(draw);
+            var draws = paint ? new List<Action<UiGraphics>>() : null;
+            void D(Action<UiGraphics> draw) => draws?.Add(draw);
 
             const float pad = 20f;
             const float innerPad = 22f;
@@ -281,7 +280,7 @@ internal sealed partial class ThreeDWorkspace
             g.Restore(state);
         }
 
-        private static float LayoutSectionHeading(float x, float y, float innerW, string text, Action<Action<Graphics>>? D)
+        private static float LayoutSectionHeading(float x, float y, float innerW, string text, Action<Action<UiGraphics>>? D)
         {
             const float hh = 17f;
             var ry = y;
@@ -290,8 +289,8 @@ internal sealed partial class ThreeDWorkspace
             return y + hh + 8;
         }
 
-        private float LayoutActions(Graphics g, float x, float y, float innerW,
-            (string Icon, string Title, string Desc, Action Run)[] items, bool paint, Action<Action<Graphics>>? D)
+        private float LayoutActions(UiGraphics? g, float x, float y, float innerW,
+            (string Icon, string Title, string Desc, Action Run)[] items, bool paint, Action<Action<UiGraphics>>? D)
         {
             if (items.Length == 0) return y;
             var tracks = Math.Max(1, (int)Math.Floor((innerW + 10.0) / 160.0));

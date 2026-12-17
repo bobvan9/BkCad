@@ -129,7 +129,7 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         }
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         var y = 0f;
         _themeLabelRect = new RectangleF(0, y, contentW, 16.8f);
@@ -166,7 +166,7 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         ContentH = y;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         var labelFont = ChromeStyle.Ui(12);
         var font = ChromeStyle.Ui(13);
@@ -212,7 +212,7 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         PaintCheck(g, _zoomBoxRect, _zoomRowRect, "Reverse mouse wheel zoom direction", _zoom);
     }
 
-    private void PaintCheck(Graphics g, RectangleF boxRect, RectangleF rowRect, string label, bool on)
+    private void PaintCheck(UiGraphics g, RectangleF boxRect, RectangleF rowRect, string label, bool on)
     {
         var b = ViewRect(boxRect);
         if (on)

@@ -26,9 +26,9 @@ internal sealed class SettingsDialog : ShellDialog
         _setTheme = setTheme;
         _setLanguage = setLanguage;
 
-        _system = Dlg.Radio("System", theme == ThemeMode.System);
-        _light = Dlg.Radio("Light", theme == ThemeMode.Light);
-        _dark = Dlg.Radio("Dark", theme == ThemeMode.Dark);
+        _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
+        _light = Dlg.Radio("Light", theme == BkCad.App.Chrome.ThemeMode.Light);
+        _dark = Dlg.Radio("Dark", theme == BkCad.App.Chrome.ThemeMode.Dark);
         var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
         var hint = Dlg.Label("System follows the device setting.", muted: true);
@@ -74,7 +74,7 @@ internal sealed class SettingsDialog : ShellDialog
     private bool Apply()
     {
         _setLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
-        _setTheme(_system.Checked ? ThemeMode.System : _light.Checked ? ThemeMode.Light : ThemeMode.Dark);
+        _setTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);
         if (_set == null || _trackpad == null || _selPrev == null || _ucs == null || _cmd == null || _grip == null)
             return true;
         _set("trackpadPan", _trackpad.Checked);

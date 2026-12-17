@@ -102,16 +102,40 @@ internal sealed class ThreeDSession
     }
 
     /// <summary>Builds the geometry for the given input; safe to call on a worker thread.</summary>
-    public BuildResult RunBuild(BuildInput input)
+    public BuildResult RunBuild(BuildInput input, Action<int, int, string>? progress = null, Action<BuildResult>? partial = null)
     {
         if (input.Assembly is { } assembly)
-            return builder.BuildAssembly(assembly, leaf => input.Visible?.Invoke(leaf) ?? true, input.Quality, input.Rotation, input.Offset, input.FeatureId);
+            return builder.BuildAssembly(assembly, leaf => input.Visible?.Invoke(leaf) ?? true, input.Quality, input.Rotation, input.Offset, input.FeatureId, progress, partial);
         return builder.Build(new BuildRequest
         {
             Features = input.Features,
             Blobs = input.Blobs,
             Quality = input.Quality,
         });
+    }
+
+    /// <summary>Shows the components finished so far while the rest of the build is still running.</summary>
+    public void ApplyPartial(BuildResult res)
+    {
+        Faces = res.Faces;
+        Edges = res.Edges;
+        Bbox = res.Bbox;
+        Mesh = res.Mesh;
+        MeshOnly = res.MeshOnly;
+    }
+
+    /// <summary>What the view is showing, kept so a failed build can put it back after partial results.</summary>
+    public sealed record ShownGeometry(MeshData? Mesh, List<FaceInfo> Faces, List<EdgeInfo> Edges, BBox? Bbox, bool MeshOnly);
+
+    public ShownGeometry CaptureShown() => new(Mesh, Faces, Edges, Bbox, MeshOnly);
+
+    public void RestoreShown(ShownGeometry shown)
+    {
+        Mesh = shown.Mesh;
+        Faces = shown.Faces;
+        Edges = shown.Edges;
+        Bbox = shown.Bbox;
+        MeshOnly = shown.MeshOnly;
     }
 
     /// <summary>Publishes a finished build as the session's current geometry (UI thread).</summary>

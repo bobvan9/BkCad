@@ -21,7 +21,7 @@ internal sealed class PaintCanvas : Control
 
     private readonly PaintWorkspace _ws;
     private SKSurface? _surface;
-    private Bitmap? _bitmap;
+    private System.Windows.Media.Imaging.WriteableBitmap? _bitmap;
     private float _zoom = 1f;
     private SKPoint _offset;
     private bool _fitMode = true;
@@ -218,7 +218,6 @@ internal sealed class PaintCanvas : Control
         base.OnDpiChangedAfterParent(e);
         _surface?.Dispose();
         _surface = null;
-        _bitmap?.Dispose();
         _bitmap = null;
         if (_fitMode) FitCore();
         Invalidate();
@@ -228,11 +227,11 @@ internal sealed class PaintCanvas : Control
 
     private bool EnsureSurface(int w, int h)
     {
-        if (_surface != null && _bitmap != null && _bitmap.Width == w && _bitmap.Height == h) return true;
+        if (_surface != null && _bitmap != null && _bitmap.PixelWidth == w && _bitmap.PixelHeight == h) return true;
         _surface?.Dispose();
-        _bitmap?.Dispose();
         _surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
-        _bitmap = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        _bitmap = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96,
+            System.Windows.Media.PixelFormats.Pbgra32, null);
         return _surface != null;
     }
 
@@ -253,18 +252,22 @@ internal sealed class PaintCanvas : Control
             PaintStartScreen(g, w / s, h / s, theme);
             return;
         }
-        if (!EnsureSurface(w, h)) return;
+        var ds = (float)(DeviceDpi / 96.0);
+        var sc = s * ds;
+        var wPx = Math.Max(1, (int)Math.Round(w * ds));
+        var hPx = Math.Max(1, (int)Math.Round(h * ds));
+        if (!EnsureSurface(wPx, hPx)) return;
         var canvas = _surface!.Canvas;
         canvas.Clear(ToSk(theme.BgCanvas));
 
-        var sx = _offset.X * s;
-        var sy = _offset.Y * s;
-        var scaleDev = _zoom * s;
+        var sx = _offset.X * sc;
+        var sy = _offset.Y * sc;
+        var scaleDev = _zoom * sc;
         var imgDev = new SKRect(sx, sy, sx + state.Width * scaleDev, sy + state.Height * scaleDev);
         var light = theme.BgCanvas.R + theme.BgCanvas.G + theme.BgCanvas.B > 380;
         var c1 = light ? new SKColor(255, 255, 255) : new SKColor(0x3B, 0x3F, 0x46);
         var c2 = light ? new SKColor(0xE4, 0xE4, 0xE4) : new SKColor(0x46, 0x4B, 0x54);
-        DrawCheckerboard(canvas, SKRect.Intersect(imgDev, new SKRect(0, 0, w, h)), sx, sy, CheckerCss * s, c1, c2);
+        DrawCheckerboard(canvas, SKRect.Intersect(imgDev, new SKRect(0, 0, wPx, hPx)), sx, sy, CheckerCss * sc, c1, c2);
 
         canvas.Save();
         canvas.Translate(sx, sy);
@@ -283,21 +286,30 @@ internal sealed class PaintCanvas : Control
         }
         canvas.Restore();
 
-        if (_drag == DragKind.Crop) DrawCropOverlay(canvas, state, s);
+        if (_drag == DragKind.Crop) DrawCropOverlay(canvas, state, sc, wPx, hPx, ds);
         canvas.Flush();
 
         using (var image = _surface.Snapshot())
         {
-            var data = _bitmap!.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-            image.ReadPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), data.Scan0, data.Stride, 0, 0);
-            _bitmap.UnlockBits(data);
+            var bmp = _bitmap!;
+            bmp.Lock();
+            try
+            {
+                image.ReadPixels(new SKImageInfo(wPx, hPx, SKColorType.Bgra8888, SKAlphaType.Premul),
+                    bmp.BackBuffer, bmp.BackBufferStride, 0, 0);
+                bmp.AddDirtyRect(new System.Windows.Int32Rect(0, 0, wPx, hPx));
+            }
+            finally
+            {
+                bmp.Unlock();
+            }
         }
-        g.DrawImageUnscaled(_bitmap, 0, 0);
+        g.DrawImage(_bitmap!, new RectangleF(0, 0, w, h));
         if (_ws.Viewing) DrawEditButton(g, w / s, theme);
         else _editRect = RectangleF.Empty;
     }
 
-    private void DrawEditButton(Graphics g, float wCss, UiTheme theme)
+    private void DrawEditButton(UiGraphics g, float wCss, UiTheme theme)
     {
         var font = ChromeStyle.Ui(13, bold: true);
         ChromeStyle.BeginScale(g, this);
@@ -332,28 +344,28 @@ internal sealed class PaintCanvas : Control
         }
     }
 
-    private void DrawCropOverlay(SKCanvas canvas, PaintState state, float s)
+    private void DrawCropOverlay(SKCanvas canvas, PaintState state, float sc, float wPx, float hPx, float ds)
     {
         var r = ShapeRect(_dragStart, _dragCur, false);
         var crop = SKRect.Intersect(r, new SKRect(0, 0, state.Width, state.Height));
         if (crop.Width < 0.5f || crop.Height < 0.5f) return;
-        var scaleDev = _zoom * s;
-        var dev = new SKRect(_offset.X * s + crop.Left * scaleDev, _offset.Y * s + crop.Top * scaleDev,
-            _offset.X * s + crop.Right * scaleDev, _offset.Y * s + crop.Bottom * scaleDev);
-        float w = Width, h = Height;
+        var scaleDev = _zoom * sc;
+        var dev = new SKRect(_offset.X * sc + crop.Left * scaleDev, _offset.Y * sc + crop.Top * scaleDev,
+            _offset.X * sc + crop.Right * scaleDev, _offset.Y * sc + crop.Bottom * scaleDev);
+        float w = wPx, h = hPx;
         using var dim = new SKPaint { Color = new SKColor(0, 0, 0, 110), Style = SKPaintStyle.Fill };
         canvas.DrawRect(new SKRect(0, 0, w, MathF.Max(0, dev.Top)), dim);
         canvas.DrawRect(new SKRect(0, MathF.Min(h, dev.Bottom), w, h), dim);
         canvas.DrawRect(new SKRect(0, MathF.Max(0, dev.Top), MathF.Max(0, dev.Left), MathF.Min(h, dev.Bottom)), dim);
         canvas.DrawRect(new SKRect(MathF.Min(w, dev.Right), MathF.Max(0, dev.Top), w, MathF.Min(h, dev.Bottom)), dim);
-        using var frame = new SKPaint { Color = SKColors.White, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
+        using var frame = new SKPaint { Color = SKColors.White, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f * ds, IsAntialias = true };
         canvas.DrawRect(dev, frame);
-        using var effect = SKPathEffect.CreateDash(new float[] { 6, 4 }, 0);
-        using var dash = new SKPaint { Color = new SKColor(0x1E, 0x88, 0xE5), Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true, PathEffect = effect };
+        using var effect = SKPathEffect.CreateDash(new float[] { 6 * ds, 4 * ds }, 0);
+        using var dash = new SKPaint { Color = new SKColor(0x1E, 0x88, 0xE5), Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f * ds, IsAntialias = true, PathEffect = effect };
         canvas.DrawRect(dev, dash);
     }
 
-    private void PaintStartScreen(Graphics g, float wCss, float hCss, UiTheme theme)
+    private void PaintStartScreen(UiGraphics g, float wCss, float hCss, UiTheme theme)
     {
         _startRects.Clear();
         var title = "No picture open";
@@ -375,7 +387,7 @@ internal sealed class PaintCanvas : Control
             new RectangleF(0, by + bh + 18, wCss, 20), StringAlignment.Center, ellipsis: false);
     }
 
-    private static void PaintStartButton(Graphics g, UiTheme theme, RectangleF r, string label, string icon, bool primary, bool hot)
+    private static void PaintStartButton(UiGraphics g, UiTheme theme, RectangleF r, string label, string icon, bool primary, bool hot)
     {
         Color fill, border, fg;
         if (primary)

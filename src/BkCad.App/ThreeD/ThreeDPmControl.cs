@@ -48,12 +48,12 @@ internal abstract class PmNode
     public bool Grow { get; set; }
     public virtual bool Visible => !hidden;
 
-    internal abstract void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w);
-    internal abstract void Paint(Graphics g, ThreeDPmControl host);
+    internal abstract void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w);
+    internal abstract void Paint(UiGraphics g, ThreeDPmControl host);
     internal virtual PmHit? Hit(PointF p) => null;
     internal virtual TipSpec? TipAt(PointF p) => null;
     internal virtual string? HoverAt(PointF p) => null;
-    internal virtual float PreferredWidth(Graphics g, ThreeDPmControl host) => 0f;
+    internal virtual float PreferredWidth(UiGraphics g, ThreeDPmControl host) => 0f;
 
     internal virtual void Translate(float dx, float dy)
     {
@@ -73,14 +73,14 @@ internal sealed class PmMsgNode : PmNode
         Text = text;
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var innerW = Math.Max(1, w - 20 - 22);
         var th = (float)Math.Ceiling(ThreeDPmControl.WrapHeight(g, Text, ChromeStyle.Ui(12), innerW));
         Rect = new RectangleF(x + 10, y + 8, Math.Max(0, w - 20), th + 18);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host) => ThreeDPmControl.PaintMessage(g, Rect, Kind, Text);
+    internal override void Paint(UiGraphics g, ThreeDPmControl host) => ThreeDPmControl.PaintMessage(g, Rect, Kind, Text);
 }
 
 internal sealed class PmHelpNode : PmNode
@@ -89,14 +89,14 @@ internal sealed class PmHelpNode : PmNode
 
     public PmHelpNode(string text) { this.text = text; }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var innerW = Math.Max(1, w - 20 - 22);
         var th = (float)Math.Ceiling(ThreeDPmControl.WrapHeight(g, text, ChromeStyle.Ui(12), innerW));
         Rect = new RectangleF(x + 10, y + 10, Math.Max(0, w - 20), th + 18);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host) => ThreeDPmControl.PaintMessage(g, Rect, "", text);
+    internal override void Paint(UiGraphics g, ThreeDPmControl host) => ThreeDPmControl.PaintMessage(g, Rect, "", text);
 }
 
 internal sealed class PmStack : PmNode
@@ -114,7 +114,7 @@ internal sealed class PmStack : PmNode
         Children = children.Where(c => c != null).Cast<PmNode>().ToList();
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var cy = y + padTop;
         var innerW = Math.Max(1, w - padLeft - padRight);
@@ -130,7 +130,7 @@ internal sealed class PmStack : PmNode
         Rect = new RectangleF(x, y, w, cy + padBottom - y);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         foreach (var c in Children)
             if (c.Visible) c.Paint(g, host);
@@ -180,7 +180,7 @@ internal sealed class PmRow : PmNode
 
     public PmRow(params PmNode?[] children) => Children = children.Where(c => c != null).Cast<PmNode>().ToList();
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var vis = Children.Where(c => c.Visible).ToList();
         if (vis.Count == 0)
@@ -211,7 +211,7 @@ internal sealed class PmRow : PmNode
         Rect = new RectangleF(x, y, w, rowH);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         foreach (var c in Children)
             if (c.Visible) c.Paint(g, host);
@@ -260,16 +260,16 @@ internal sealed class PmLabelNode : PmNode
 
     public PmLabelNode(string text) { this.text = text; }
 
-    internal override float PreferredWidth(Graphics g, ThreeDPmControl host) =>
+    internal override float PreferredWidth(UiGraphics g, ThreeDPmControl host) =>
         (float)Math.Ceiling(ChromeStyle.Measure(g, text, ChromeStyle.Ui(12)).Width);
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var th = (float)Math.Ceiling(ChromeStyle.Measure(g, text, ChromeStyle.Ui(12)).Height);
         Rect = new RectangleF(x, y, w, th);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host) =>
+    internal override void Paint(UiGraphics g, ThreeDPmControl host) =>
         ChromeStyle.Text(g, text, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"), Rect);
 }
 
@@ -280,13 +280,13 @@ internal sealed class PmParaNode : PmNode
 
     public PmParaNode(string text) { this.text = text; }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var th = (float)Math.Ceiling(ThreeDPmControl.WrapHeight(g, text, ChromeStyle.Ui(12), Math.Max(1, w)));
         Rect = new RectangleF(x, y, w, th + 2);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host) =>
+    internal override void Paint(UiGraphics g, ThreeDPmControl host) =>
         ChromeStyle.Text(g, text, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"), Rect,
             StringAlignment.Near, wrap: true, ellipsis: false);
 }
@@ -302,14 +302,14 @@ internal sealed class PmItemListNode : PmNode
 
     public PmItemListNode(List<string> items) { this.items = items; }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var contentH = items.Count == 0 ? 0f : items.Count * ItemH + (items.Count - 1) * Gap;
         var h = Math.Clamp(contentH + Pad * 2 + 2, 54f, 140f);
         Rect = new RectangleF(x, y, w, h);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         ChromeStyle.Box(g, Rect, 3, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
         var saved = g.Save();
@@ -340,14 +340,14 @@ internal sealed class PmSegNode : PmNode
         for (var i = 0; i < this.options.Count; i++) segRects.Add(default);
     }
 
-    private static float SegW(Graphics g, (string Value, string Label, string? Icon) o)
+    private static float SegW(UiGraphics g, (string Value, string Label, string? Icon) o)
     {
         var w = (o.Icon != null ? 16f + 5f : 0f)
             + (float)Math.Ceiling(ChromeStyle.Measure(g, o.Label, ChromeStyle.Ui(12, bold: true)).Width);
         return 20f + w;
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         if (options.Count == 0)
         {
@@ -365,7 +365,7 @@ internal sealed class PmSegNode : PmNode
         }
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         if (options.Count == 0) return;
         ChromeStyle.Fill(g, Rect, 3, ThreeDTheme.Color("--panel"));
@@ -437,7 +437,7 @@ internal sealed class PmTableNode : PmNode
         Host?.Invalidate();
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         metrics.Clear();
         if (rows.Count == 0)
@@ -466,7 +466,7 @@ internal sealed class PmTableNode : PmNode
         Rect = new RectangleF(x, y, w, total);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         if (rows.Count == 0)
         {
@@ -505,13 +505,13 @@ internal sealed class PmBodySectionNode : PmNode
         body = new PmStack(2, 10, 10, 10, 8, children);
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         body.Layout(g, host, x, y, w);
         Rect = new RectangleF(x, y, w, body.Rect.Height + 1);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         body.Paint(g, host);
         using var pen = new Pen(ThreeDTheme.Color("--border"));
@@ -557,7 +557,7 @@ internal sealed class PmRelBtnNode : PmNode
         this.danger = danger;
     }
 
-    private float ActionWidth(Graphics g)
+    private float ActionWidth(UiGraphics g)
     {
         if (actionIcon != null) return 20f;
         if (actionLabel != null)
@@ -565,7 +565,7 @@ internal sealed class PmRelBtnNode : PmNode
         return 0f;
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var th = (float)Math.Ceiling(ChromeStyle.Measure(g, label, ChromeStyle.Ui(12)).Height);
         var rowH = Math.Max(20f, th) + 8f;
@@ -588,7 +588,7 @@ internal sealed class PmRelBtnNode : PmNode
 
     private static RectangleF Shift(RectangleF r, float dx, float dy) => new(r.X + dx, r.Y + dy, r.Width, r.Height);
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         if (onClick != null && host.HoverKey == "rb:" + NodeId && host.PressKey != "rb:" + NodeId)
             ChromeStyle.Fill(g, Rect, 4, ThreeDTheme.Color("--hover"));
@@ -649,13 +649,13 @@ internal sealed class PmCheckNode : PmNode
         checkedState = isChecked;
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var th = Math.Max(15f, (float)Math.Ceiling(ChromeStyle.Measure(g, label, ChromeStyle.Ui(13)).Height));
         Rect = new RectangleF(x, y, w, th);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var box = new RectangleF(Rect.X, Rect.Y + (Rect.Height - 15) / 2f, 15, 15);
         ThreeDPmControl.PaintCheck(g, box, checkedState);
@@ -686,14 +686,14 @@ internal sealed class PmFlipNode : PmNode
         pressed = isPressed;
     }
 
-    internal override float PreferredWidth(Graphics g, ThreeDPmControl host) => 28f;
+    internal override float PreferredWidth(UiGraphics g, ThreeDPmControl host) => 28f;
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         Rect = new RectangleF(x, y, 28, 28);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var hot = host.HoverKey == "flip:" + NodeId;
         Color fg;
@@ -742,10 +742,10 @@ internal sealed class PmSelectNode : PmNode
         this.onChange = onChange;
     }
 
-    private float LabelHeight(Graphics g) =>
+    private float LabelHeight(UiGraphics g) =>
         icon == null ? (float)Math.Ceiling(ChromeStyle.Measure(g, label, ChromeStyle.Ui(12)).Height) : 0f;
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var labelH = LabelHeight(g);
         var boxX = x + (icon != null ? 24 : 0);
@@ -766,7 +766,7 @@ internal sealed class PmSelectNode : PmNode
 
     private static RectangleF Shift(RectangleF r, float dx, float dy) => new(r.X + dx, r.Y + dy, r.Width, r.Height);
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         if (icon != null)
             ChromeStyle.Icon(g, ThreeDIcon(icon), iconRect, ThreeDTheme.Color("--text-2"));
@@ -1000,14 +1000,14 @@ internal sealed class PmNumberNode : PmNode
         Input.SelectAll();
     }
 
-    private string InputDisplayText(Graphics g)
+    private string InputDisplayText(UiGraphics g)
     {
         var suffix = Pm.UnitSuffix(kind, ctx);
         var l = Loc.T(label);
         return suffix.Length > 0 ? $"{l} ({suffix})" : l;
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var suffix = Pm.UnitSuffix(kind, ctx);
         var labelH = 0f;
@@ -1045,7 +1045,7 @@ internal sealed class PmNumberNode : PmNode
 
     private static RectangleF Shift(RectangleF r, float dx, float dy) => new(r.X + dx, r.Y + dy, r.Width, r.Height);
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         if (icon == null)
         {
@@ -1146,7 +1146,7 @@ internal sealed class PmSelBoxNode : PmNode
         if (Host != null) Host.Relayout();
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var f12 = ChromeStyle.Ui(12);
         headH = box.IconName != null ? 18f : (float)Math.Ceiling(ChromeStyle.Measure(g, box.Label, f12).Height);
@@ -1200,7 +1200,7 @@ internal sealed class PmSelBoxNode : PmNode
         return ir.Bottom > listRect.Y + 1 && ir.Y < listRect.Bottom - 1;
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var f12 = ChromeStyle.Ui(12);
         if (box.IconName != null)
@@ -1322,7 +1322,7 @@ internal sealed class PmSectionNode : PmNode
         Body = new PmStack(2, 10, 10, 10, 8, children.ToArray());
     }
 
-    internal override void Layout(Graphics g, ThreeDPmControl host, float x, float y, float w)
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var th = (float)Math.Ceiling(ChromeStyle.Measure(g, title, ChromeStyle.Ui(12, true)).Height);
         var contentH = Math.Max(Math.Max(th, 14f), Math.Max(hasCheck ? 14f : 0f, icon != null ? 16f : 0f));
@@ -1338,7 +1338,7 @@ internal sealed class PmSectionNode : PmNode
         Rect = new RectangleF(x, y, w, bottom - y + 1);
     }
 
-    internal override void Paint(Graphics g, ThreeDPmControl host)
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var cy = headRect.Y + headRect.Height / 2f;
         float titleX;
@@ -1513,8 +1513,8 @@ internal sealed class ThreeDPmControl : Control
     internal void Relayout()
     {
         if (mounting || !IsHandleCreated) return;
-        using (var g = CreateGraphics())
         {
+            UiGraphics? g = null;
             var s = ChromeStyle.Scale(this);
             cssW = Math.Max(1f, ClientSize.Width / s);
             cssH = Math.Max(1f, ClientSize.Height / s);
@@ -1562,7 +1562,7 @@ internal sealed class ThreeDPmControl : Control
         }
     }
 
-    private void LayoutChrome(Graphics g, float w)
+    private void LayoutChrome(UiGraphics g, float w)
     {
         var titleH = panel != null ? (float)Math.Ceiling(ChromeStyle.Measure(g, panel.Title, ChromeStyle.Ui(14, true)).Height) : 0f;
         headH = 8 + Math.Max(18f, titleH) + 6 + 1;
@@ -1998,7 +1998,7 @@ internal sealed class ThreeDPmControl : Control
         }
     }
 
-    private static void PaintIconButton(Graphics g, RectangleF r, string icon, float size, Color color, bool hover)
+    private static void PaintIconButton(UiGraphics g, RectangleF r, string icon, float size, Color color, bool hover)
     {
         if (hover) ChromeStyle.Fill(g, r, 3, ThreeDTheme.Color("--hover"));
         ChromeStyle.Icon(g, ThreeDIcon(icon), ChromeStyle.Center(r, size, size), color);
@@ -2031,15 +2031,13 @@ internal sealed class ThreeDPmControl : Control
 
     // ---- shared drawing helpers ----
 
-    internal static float WrapHeight(Graphics g, string text, Font font, float width)
+    internal static float WrapHeight(UiGraphics? g, string text, Font font, float width)
     {
         text = Loc.T(text);
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
-        sf.FormatFlags = 0;
-        return g.MeasureString(text, font, (int)Math.Max(1, Math.Floor(width)), sf).Height;
+        return (float)WpfText.WrappedHeight(text, font, Math.Max(1, Math.Floor(width)));
     }
 
-    internal static void PaintMessage(Graphics g, RectangleF r, string kind, string text)
+    internal static void PaintMessage(UiGraphics g, RectangleF r, string kind, string text)
     {
         Color fill, border, fg;
         switch (kind)
@@ -2071,7 +2069,7 @@ internal sealed class ThreeDPmControl : Control
             StringAlignment.Near, wrap: true, ellipsis: false);
     }
 
-    internal static void PaintCheck(Graphics g, RectangleF box, bool on)
+    internal static void PaintCheck(UiGraphics g, RectangleF box, bool on)
     {
         if (on)
         {
@@ -2085,7 +2083,7 @@ internal sealed class ThreeDPmControl : Control
         }
     }
 
-    internal static void PaintChevron(Graphics g, RectangleF box, bool collapsed)
+    internal static void PaintChevron(UiGraphics g, RectangleF box, bool collapsed)
     {
         var color = ThreeDTheme.Color("--text-3");
         if (!collapsed)
@@ -2126,7 +2124,7 @@ internal sealed class ThreeDPmControl : Control
         return p;
     }
 
-    internal static void FillSide(Graphics g, RectangleF r, Color color, float tl, float tr, float br, float bl)
+    internal static void FillSide(UiGraphics g, RectangleF r, Color color, float tl, float tr, float br, float bl)
     {
         if (r.Width <= 0 || r.Height <= 0) return;
         using var path = SidePath(r, tl, tr, br, bl);
@@ -2134,7 +2132,7 @@ internal sealed class ThreeDPmControl : Control
         g.FillPath(brush, path);
     }
 
-    internal static void StrokeSpinFrame(Graphics g, RectangleF r, Color color)
+    internal static void StrokeSpinFrame(UiGraphics g, RectangleF r, Color color)
     {
         var inset = RectangleF.Inflate(r, -0.5f, -0.5f);
         using var path = SidePath(inset, 2.5f, 2.5f, 2.5f, 2.5f);

@@ -2,7 +2,8 @@ namespace BkCad.ThreeD.Render;
 
 // Idle-frame supersampling: a settled frame is rasterised at SuperSample× the
 // output size and box-filtered down into the output buffer, which is what the
-// host presents. Interactive frames stay at 1× (they are already downscaled).
+// host presents. Interactive frames stay at 1×: they are smoothed by FXAA and, on the
+// software rasterizer, may be drawn at a reduced size (Renderer.SetInteractive).
 public sealed partial class Renderer
 {
     // Largest raster target the supersampled idle frame may use (colour + depth +

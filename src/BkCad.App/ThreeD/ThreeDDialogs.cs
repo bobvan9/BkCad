@@ -137,18 +137,16 @@ internal sealed class ThreeDDialog : Form
     private Color InputBack() =>
         ThreeDTheme.Color(_error != null ? "--danger-weak" : "--panel");
 
-    private static float WrappedHeight(Graphics g, string text, Font font, float width)
+    private static float WrappedHeight(UiGraphics? g, string text, Font font, float width)
     {
         text = Loc.T(text);
-        using var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.None };
-        sf.FormatFlags = 0;
-        return g.MeasureString(text, font, (int)Math.Max(1, Math.Floor(width)), sf).Height;
+        return (float)WpfText.WrappedHeight(text, font, Math.Max(1, Math.Floor(width)));
     }
 
     private void Relayout()
     {
         var s = ChromeStyle.Scale(this);
-        using var g = CreateGraphics();
+        UiGraphics? g = null;
         _w = DialogW;
         var titleH = ChromeStyle.Measure(g, _title, ChromeStyle.Ui(16, bold: true)).Height;
         _headH = 12 + Math.Max(28, (float)Math.Ceiling(titleH)) + 10;
@@ -202,7 +200,7 @@ internal sealed class ThreeDDialog : Form
 
     private void Place()
     {
-        var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var screen = Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
         var b = Owner != null ? Owner.Bounds : screen;
         var x = b.X + (b.Width - Width) / 2;
         var y = b.Y + (b.Height - Height) / 2;
@@ -256,7 +254,7 @@ internal sealed class ThreeDDialog : Form
         Finish(b.Value);
     }
 
-    private void ComputeButtonRects(Graphics g, float h)
+    private void ComputeButtonRects(UiGraphics g, float h)
     {
         _btnRects.Clear();
         var font = ChromeStyle.Ui(13);
@@ -336,7 +334,7 @@ internal sealed class ThreeDDialog : Form
             PaintButton(g, rect, _buttons[index], index == _hoverBtn);
     }
 
-    private static void PaintButton(Graphics g, RectangleF r, ThreeDDialogButton b, bool hover)
+    private static void PaintButton(UiGraphics g, RectangleF r, ThreeDDialogButton b, bool hover)
     {
         Color fill, border, fg;
         if (b.Primary)
@@ -362,7 +360,7 @@ internal sealed class ThreeDDialog : Form
         return -1;
     }
 
-    private static PointF Css(Control c, MouseEventArgs e)
+    private static PointF Css(object c, MouseEventArgs e)
     {
         var s = ChromeStyle.Scale(c);
         return new PointF(e.X / s, e.Y / s);

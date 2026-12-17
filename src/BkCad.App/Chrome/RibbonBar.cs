@@ -244,7 +244,7 @@ internal sealed class RibbonBar : Control
         }
     }
 
-    private void DrawTabs(Graphics g, UiTheme theme, float w)
+    private void DrawTabs(UiGraphics g, UiTheme theme, float w)
     {
         using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, TabbarH);
         using var borderPen = new Pen(theme.Border);
@@ -303,7 +303,7 @@ internal sealed class RibbonBar : Control
         if (_collapsed) ShowFlyout();
     }
 
-    private static void FillTab(Graphics g, RectangleF r, Color fill, Color? border)
+    private static void FillTab(UiGraphics g, RectangleF r, Color fill, Color? border)
     {
         using var path = new GraphicsPath();
         const float rad = 6;
@@ -329,7 +329,7 @@ internal sealed class RibbonBar : Control
         return _tabs.Count > 0 ? _tabs[0] : null;
     }
 
-    private void DrawBody(Graphics g, UiTheme theme, float w, float y)
+    private void DrawBody(UiGraphics g, UiTheme theme, float w, float y)
     {
         using (var bg = new SolidBrush(theme.BgChrome)) g.FillRectangle(bg, 0, y, w, BodyH);
         var tab = ActiveTab();
@@ -366,7 +366,7 @@ internal sealed class RibbonBar : Control
         g.DrawLine(border, 0, y + BodyH - 0.5f, w, y + BodyH - 0.5f);
     }
 
-    private void ScrollArrow(Graphics g, UiTheme theme, float w, float y, int dir)
+    private void ScrollArrow(UiGraphics g, UiTheme theme, float w, float y, int dir)
     {
         var r = new RectangleF(dir < 0 ? 0 : w - ScrollW, y, ScrollW, BodyH);
         using (var b = new SolidBrush(theme.BgChrome)) g.FillRectangle(b, r);
@@ -402,7 +402,7 @@ internal sealed class RibbonBar : Control
     private static string ItemLabel(RibbonBarItem item) =>
         item.LabelOf != null ? item.LabelOf() : item.Label ?? item.Id;
 
-    private static float SmallWidth(Graphics g, RibbonBarItem item, bool compact)
+    private static float SmallWidth(UiGraphics g, RibbonBarItem item, bool compact)
     {
         if (compact || item.IconOnly) return 24;
         var w = 4 + 16 + 6 + ChromeStyle.Measure(g, ItemLabel(item), ChromeStyle.Ui(12)).Width + 6;
@@ -410,7 +410,7 @@ internal sealed class RibbonBar : Control
         return w;
     }
 
-    private static float LargeWidth(Graphics g, RibbonBarItem item)
+    private static float LargeWidth(UiGraphics g, RibbonBarItem item)
     {
         var label = ItemLabel(item);
         var font = ChromeStyle.Ui(11);
@@ -419,7 +419,7 @@ internal sealed class RibbonBar : Control
         return Math.Clamp(widest + 10, 52, 84);
     }
 
-    private static List<string> WrapLines(Graphics g, string text, Font font, float max)
+    private static List<string> WrapLines(UiGraphics g, string text, Font font, float max)
     {
         text = Loc.T(text);
         if (Loc.IsZh)
@@ -465,7 +465,7 @@ internal sealed class RibbonBar : Control
         return lines;
     }
 
-    private static List<GroupLayout> GroupItems(Graphics g, RibbonBarPanel panel, bool compact)
+    private static List<GroupLayout> GroupItems(UiGraphics g, RibbonBarPanel panel, bool compact)
     {
         var groups = new List<GroupLayout>();
         GroupLayout? col = null;
@@ -501,7 +501,7 @@ internal sealed class RibbonBar : Control
         return groups;
     }
 
-    private void Layout(Graphics g, RibbonBarTab tab, bool compact, out float total, out List<PanelLayout> panels)
+    private void Layout(UiGraphics g, RibbonBarTab tab, bool compact, out float total, out List<PanelLayout> panels)
     {
         panels = new List<PanelLayout>();
         var x = 0f;
@@ -542,7 +542,7 @@ internal sealed class RibbonBar : Control
         _totalWidth = total;
     }
 
-    private void DrawPanel(Graphics g, UiTheme theme, PanelLayout p, float x, float y)
+    private void DrawPanel(UiGraphics g, UiTheme theme, PanelLayout p, float x, float y)
     {
         using (var brush = new SolidBrush(theme.BgChrome)) g.FillRectangle(brush, x, y, p.Width, BodyH);
         using (var pen = new Pen(theme.Border)) g.DrawLine(pen, x + p.Width - 0.5f, y, x + p.Width - 0.5f, y + BodyH);
@@ -555,7 +555,7 @@ internal sealed class RibbonBar : Control
             new RectangleF(tr.X + (tr.Width - tw) / 2, tr.Y, tw, TitleH), StringAlignment.Center);
     }
 
-    private void DrawBlock(Graphics g, UiTheme theme, Block b, float px, float py)
+    private void DrawBlock(UiGraphics g, UiTheme theme, Block b, float px, float py)
     {
         var x = px + b.X;
         var y = py + b.Y;
@@ -570,7 +570,7 @@ internal sealed class RibbonBar : Control
 
     private static Color Dim(Color c, Color bg) => ChromeStyle.Mixed(c, bg, 0.58f);
 
-    private void DrawItem(Graphics g, UiTheme theme, RibbonBarItem item, Block b, float x, float y)
+    private void DrawItem(UiGraphics g, UiTheme theme, RibbonBarItem item, Block b, float x, float y)
     {
         var big = !item.Small;
         var compact = _compact;
@@ -816,7 +816,7 @@ internal sealed class RibbonBar : Control
         _flyout.Show(host);
     }
 
-    internal void PaintFlyout(Graphics g, int width, int height)
+    internal void PaintFlyout(UiGraphics g, int width, int height)
     {
         var s = g.DpiX / 96f;
         g.SmoothingMode = SmoothingMode.AntiAlias;

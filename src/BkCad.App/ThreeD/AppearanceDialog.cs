@@ -39,7 +39,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
             (int)Math.Round(Math.Clamp(c[2], 0, 1) * 255));
     }
 
-    protected override void LayoutBody(Graphics g, float contentW)
+    protected override void LayoutBody(UiGraphics g, float contentW)
     {
         const float gap = 6f;
         var labelH = (float)Math.Ceiling(ChromeStyle.Measure(g, "Part colour", ChromeStyle.Ui(12)).Height);
@@ -64,7 +64,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
         ContentH = y;
     }
 
-    protected override void PaintBody(Graphics g)
+    protected override void PaintBody(UiGraphics g)
     {
         var cur = _app.Store.Doc.Color;
         var f12 = ChromeStyle.Ui(12);

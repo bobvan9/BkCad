@@ -355,24 +355,31 @@ public sealed partial class Renderer
         _cssW = cssW;
         _cssH = cssH;
         _baseDpr = Math.Min(dpr, 2);
+        if (_interactive) _renderScale = InteractiveScale();
         ApplySize();
     }
 
-    // While the user orbits or zooms, the software rasterizer renders fewer pixels
-    // and the host scales the frame up; the full resolution returns when idle.
+    // While the user orbits or zooms, interactive frames skip supersampling and get a single-pass
+    // FXAA instead (Renderer.Fxaa.cs). A frame the GPU pass draws keeps its full output size: it is
+    // a few milliseconds there already. Only the software rasterizer draws fewer pixels and lets the
+    // host scale the frame up, once the viewport exceeds this gesture budget.
+    private const double InteractiveCpuPixels = 2_000_000;
+    private const double InteractiveMinScale = 0.5;
+
     public void SetInteractive(bool interactive)
     {
         if (_interactive == interactive) return;
         _interactive = interactive;
-        var scale = 1.0;
-        if (interactive)
-        {
-            var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
-            if (fullPixels > 700_000) scale = Math.Max(0.3, Math.Sqrt(700_000 / fullPixels));
-        }
-        _renderScale = scale;
-        // Idle frames supersample; interactive ones are already downscaled.
+        _renderScale = interactive ? InteractiveScale() : 1.0;
         ApplySize();
+    }
+
+    private double InteractiveScale()
+    {
+        if (GpuDrawsInteractive()) return 1.0;
+        var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
+        if (fullPixels <= InteractiveCpuPixels) return 1.0;
+        return Math.Max(InteractiveMinScale, Math.Sqrt(InteractiveCpuPixels / fullPixels));
     }
 
     private void ApplyRenderSize()

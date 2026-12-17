@@ -659,6 +659,36 @@ public class GpuBackendTests
         Assert.True(bad <= Math.Max(2, n / 200), $"{bad} of {n} pixels differ by more than 16, worst {worst}");
     }
 
+    [Fact]
+    public void AutoGestureKeepsFullSizeOnlyWhenTheGpuWon()
+    {
+        if (GpuDevice.TryCreate(8, 8) is null) return;
+        var mesh = BandSphere(120, 60, 6);
+        var auto = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto };
+        auto.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
+        auto.Resize(700, 500, 1);
+        auto.DisplayStyle = DisplayStyles.ShadedEdges;
+        auto.SetModel(mesh, 6, 0);
+        for (var i = 0; i < 10; i++) auto.Draw();
+        Assert.NotNull(auto.GpuFaster);
+
+        auto.SetInteractive(true);
+        auto.Resize(1000, 800, 2); // 3.2 MP of output, above the rasterizer's gesture budget
+        if (auto.GpuFaster == true)
+        {
+            Assert.Equal(2000, auto.Width);
+            Assert.Equal(1600, auto.Height);
+            auto.Draw();
+            Assert.Equal(2000 * 1600, auto.Pixels.Length);
+        }
+        else
+        {
+            Assert.True(auto.Width < 2000, "the rasterizer gesture budget did not shrink the frame");
+            Assert.True((long)auto.Width * auto.Height <= 2_005_000, "the gesture frame exceeded the pixel budget");
+        }
+        auto.Dispose();
+    }
+
     private static (int worst, int bad, int n) CompareAt(uint[] a, uint[] b, int w, int h)
     {
         static int Ch(uint p, int shift) => (int)((p >> shift) & 255);
