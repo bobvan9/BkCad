@@ -1,0 +1,721 @@
+// The picture viewport: zoom/pan, checkerboard for transparency, live preview of the
+// dragged tool, the crop marquee and the start screen shown when no picture is open.
+// Pixels go through a BGRA8888 SKSurface copied into a 32bppPArgb bitmap (MainForm pattern).
+
+using System.Drawing.Imaging;
+using BkCad.App.Chrome;
+using BkCad.Editor;
+using BkCad.Imaging;
+using SkiaSharp;
+
+namespace BkCad.App.Paint;
+
+internal sealed class PaintCanvas : Control
+{
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop }
+
+    private const float FitPad = 24f;
+    private const float MinZoom = 0.02f;
+    private const float MaxZoom = 32f;
+    private const float CheckerCss = 10f;
+
+    private readonly PaintWorkspace _ws;
+    private SKSurface? _surface;
+    private Bitmap? _bitmap;
+    private float _zoom = 1f;
+    private SKPoint _offset;
+    private bool _fitMode = true;
+
+    private DragKind _drag = DragKind.None;
+    private SKPoint _dragStart;
+    private SKPoint _dragCur;
+    private PointF _panLastCss;
+    private List<SKPoint>? _stroke;
+    private Annotation? _draft;
+    private SKBitmap? _eraseBitmap;
+    private SKPoint _eraseLast;
+    private bool _space;
+    private bool _rightDown;
+    private PointF _rightStartCss;
+    private SKPoint? _hoverImg;
+    private readonly List<(RectangleF Rect, int Action)> _startRects = new();
+    private int _startHot = -1;
+
+    public PaintCanvas(PaintWorkspace ws)
+    {
+        _ws = ws;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        AccessibleName = Loc.T("Picture canvas");
+    }
+
+    public float Zoom => _zoom;
+
+    private SKPoint ToImage(PointF css) => new((css.X - _offset.X) / _zoom, (css.Y - _offset.Y) / _zoom);
+
+    private static bool InsideImage(PaintState state, SKPoint p) =>
+        p.X >= 0 && p.Y >= 0 && p.X < state.Width && p.Y < state.Height;
+
+    private static SKPoint ClampToImage(PaintState state, SKPoint p) =>
+        new(Math.Clamp(p.X, 0, state.Width), Math.Clamp(p.Y, 0, state.Height));
+
+    private static float Dist(SKPoint a, SKPoint b)
+    {
+        float dx = a.X - b.X, dy = a.Y - b.Y;
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static float Dist(PointF a, PointF b)
+    {
+        float dx = a.X - b.X, dy = a.Y - b.Y;
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static SKColor ToSk(Color c) => new(c.R, c.G, c.B, c.A);
+
+    // View ------------------------------------------------------------------
+
+    public void FitToWindow()
+    {
+        _fitMode = true;
+        FitCore();
+        Invalidate();
+        _ws.RefreshStatus();
+    }
+
+    private void FitCore()
+    {
+        var state = _ws.State;
+        if (state == null)
+        {
+            _zoom = 1f;
+            _offset = default;
+            return;
+        }
+        var s = ChromeStyle.Scale(this);
+        var cw = Width / s;
+        var ch = Height / s;
+        var z = cw > 1 && ch > 1
+            ? MathF.Min(1f, MathF.Min((cw - FitPad * 2) / state.Width, (ch - FitPad * 2) / state.Height))
+            : 1f;
+        if (!float.IsFinite(z) || z <= 0) z = 1f;
+        _zoom = Math.Clamp(z, MinZoom, MaxZoom);
+        _offset = new SKPoint((cw - state.Width * _zoom) / 2, (ch - state.Height * _zoom) / 2);
+    }
+
+    public void ZoomBy(float factor, PointF? anchorCss = null)
+    {
+        var state = _ws.State;
+        if (state == null) return;
+        var s = ChromeStyle.Scale(this);
+        var anchor = anchorCss ?? new PointF(Width / s / 2, Height / s / 2);
+        var z = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
+        var img = ToImage(anchor);
+        _zoom = z;
+        _offset = new SKPoint(anchor.X - img.X * _zoom, anchor.Y - img.Y * _zoom);
+        _fitMode = false;
+        Invalidate();
+        _ws.RefreshStatus();
+    }
+
+    public void ZoomTo(float zoom)
+    {
+        if (_ws.State == null) return;
+        var s = ChromeStyle.Scale(this);
+        var anchor = new PointF(Width / s / 2, Height / s / 2);
+        var img = ToImage(anchor);
+        _zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        _offset = new SKPoint(anchor.X - img.X * _zoom, anchor.Y - img.Y * _zoom);
+        _fitMode = false;
+        Invalidate();
+        _ws.RefreshStatus();
+    }
+
+    public void OnDocumentLoaded()
+    {
+        CancelDraft();
+        _fitMode = true;
+        _hoverImg = null;
+        FitCore();
+        UpdateCursor();
+        Invalidate();
+    }
+
+    public void AfterImageChanged()
+    {
+        CancelDraft();
+        if (_fitMode) FitCore();
+        UpdateCursor();
+        Invalidate();
+        _ws.RefreshStatus();
+    }
+
+    public void OnToolChanged() => UpdateCursor();
+
+    public void CancelDraft()
+    {
+        _drag = DragKind.None;
+        _draft = null;
+        _stroke = null;
+        _eraseBitmap?.Dispose();
+        _eraseBitmap = null;
+        _rightDown = false;
+        if (Capture) Capture = false;
+    }
+
+    private void UpdateCursor()
+    {
+        if (_ws.State == null)
+        {
+            Cursor = Cursors.Default;
+            return;
+        }
+        if (_space || _drag == DragKind.Pan)
+        {
+            Cursor = Cursors.SizeAll;
+            return;
+        }
+        Cursor = _ws.Tool switch
+        {
+            PaintTool.Text => Cursors.IBeam,
+            PaintTool.Pen or PaintTool.Eraser or PaintTool.Fill or PaintTool.Picker => Cursors.Cross,
+            _ => Cursors.Cross,
+        };
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (_fitMode) FitCore();
+        Invalidate();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        _surface?.Dispose();
+        _surface = null;
+        _bitmap?.Dispose();
+        _bitmap = null;
+        if (_fitMode) FitCore();
+        Invalidate();
+    }
+
+    // Painting --------------------------------------------------------------
+
+    private bool EnsureSurface(int w, int h)
+    {
+        if (_surface != null && _bitmap != null && _bitmap.Width == w && _bitmap.Height == h) return true;
+        _surface?.Dispose();
+        _bitmap?.Dispose();
+        _surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        _bitmap = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        return _surface != null;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var w = Width;
+        var h = Height;
+        if (w <= 0 || h <= 0) return;
+        var theme = ThemeManager.Active;
+        var s = ChromeStyle.Scale(this);
+        using (var bg = new SolidBrush(theme.BgCanvas)) g.FillRectangle(bg, 0, 0, w, h);
+        var state = _ws.State;
+        if (state == null)
+        {
+            ChromeStyle.BeginScale(g, this);
+            PaintStartScreen(g, w / s, h / s, theme);
+            return;
+        }
+        if (!EnsureSurface(w, h)) return;
+        var canvas = _surface!.Canvas;
+        canvas.Clear(ToSk(theme.BgCanvas));
+
+        var sx = _offset.X * s;
+        var sy = _offset.Y * s;
+        var scaleDev = _zoom * s;
+        var imgDev = new SKRect(sx, sy, sx + state.Width * scaleDev, sy + state.Height * scaleDev);
+        var light = theme.BgCanvas.R + theme.BgCanvas.G + theme.BgCanvas.B > 380;
+        var c1 = light ? new SKColor(255, 255, 255) : new SKColor(0x3B, 0x3F, 0x46);
+        var c2 = light ? new SKColor(0xE4, 0xE4, 0xE4) : new SKColor(0x46, 0x4B, 0x54);
+        DrawCheckerboard(canvas, SKRect.Intersect(imgDev, new SKRect(0, 0, w, h)), sx, sy, CheckerCss * s, c1, c2);
+
+        canvas.Save();
+        canvas.Translate(sx, sy);
+        canvas.Scale(scaleDev, scaleDev);
+        canvas.ClipRect(new SKRect(0, 0, state.Width, state.Height));
+        var sampling = new SKSamplingOptions(scaleDev >= 1f ? SKFilterMode.Nearest : SKFilterMode.Linear);
+        if (_eraseBitmap != null)
+        {
+            var full = new SKRect(0, 0, state.Width, state.Height);
+            canvas.DrawBitmap(_eraseBitmap, full, full, sampling, null);
+        }
+        else
+        {
+            PaintRenderer.Draw(canvas, state, sampling);
+            if (_draft != null) AnnotationPainter.Draw(canvas, _draft, state.Base);
+        }
+        canvas.Restore();
+
+        if (_drag == DragKind.Crop) DrawCropOverlay(canvas, state, s);
+        canvas.Flush();
+
+        using (var image = _surface.Snapshot())
+        {
+            var data = _bitmap!.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            image.ReadPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), data.Scan0, data.Stride, 0, 0);
+            _bitmap.UnlockBits(data);
+        }
+        g.DrawImageUnscaled(_bitmap, 0, 0);
+    }
+
+    private static void DrawCheckerboard(SKCanvas canvas, SKRect visible, float originX, float originY, float cell, SKColor c1, SKColor c2)
+    {
+        if (visible.Width <= 0 || visible.Height <= 0 || cell <= 0) return;
+        var ix0 = (int)MathF.Floor((visible.Left - originX) / cell);
+        var iy0 = (int)MathF.Floor((visible.Top - originY) / cell);
+        var ix1 = (int)MathF.Ceiling((visible.Right - originX) / cell);
+        var iy1 = (int)MathF.Ceiling((visible.Bottom - originY) / cell);
+        using var p1 = new SKPaint { Color = c1, Style = SKPaintStyle.Fill };
+        using var p2 = new SKPaint { Color = c2, Style = SKPaintStyle.Fill };
+        for (var iy = iy0; iy < iy1; iy++)
+        for (var ix = ix0; ix < ix1; ix++)
+        {
+            var r = SKRect.Intersect(new SKRect(originX + ix * cell, originY + iy * cell, originX + (ix + 1) * cell, originY + (iy + 1) * cell), visible);
+            if (r.Width <= 0 || r.Height <= 0) continue;
+            canvas.DrawRect(r, ((ix + iy) & 1) == 0 ? p1 : p2);
+        }
+    }
+
+    private void DrawCropOverlay(SKCanvas canvas, PaintState state, float s)
+    {
+        var r = ShapeRect(_dragStart, _dragCur, false);
+        var crop = SKRect.Intersect(r, new SKRect(0, 0, state.Width, state.Height));
+        if (crop.Width < 0.5f || crop.Height < 0.5f) return;
+        var scaleDev = _zoom * s;
+        var dev = new SKRect(_offset.X * s + crop.Left * scaleDev, _offset.Y * s + crop.Top * scaleDev,
+            _offset.X * s + crop.Right * scaleDev, _offset.Y * s + crop.Bottom * scaleDev);
+        float w = Width, h = Height;
+        using var dim = new SKPaint { Color = new SKColor(0, 0, 0, 110), Style = SKPaintStyle.Fill };
+        canvas.DrawRect(new SKRect(0, 0, w, MathF.Max(0, dev.Top)), dim);
+        canvas.DrawRect(new SKRect(0, MathF.Min(h, dev.Bottom), w, h), dim);
+        canvas.DrawRect(new SKRect(0, MathF.Max(0, dev.Top), MathF.Max(0, dev.Left), MathF.Min(h, dev.Bottom)), dim);
+        canvas.DrawRect(new SKRect(MathF.Min(w, dev.Right), MathF.Max(0, dev.Top), w, MathF.Min(h, dev.Bottom)), dim);
+        using var frame = new SKPaint { Color = SKColors.White, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
+        canvas.DrawRect(dev, frame);
+        using var effect = SKPathEffect.CreateDash(new float[] { 6, 4 }, 0);
+        using var dash = new SKPaint { Color = new SKColor(0x1E, 0x88, 0xE5), Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true, PathEffect = effect };
+        canvas.DrawRect(dev, dash);
+    }
+
+    private void PaintStartScreen(Graphics g, float wCss, float hCss, UiTheme theme)
+    {
+        _startRects.Clear();
+        var title = "No picture open";
+        var titleFont = ChromeStyle.Ui(18, bold: true);
+        var cy = MathF.Max(36, hCss / 2 - 82);
+        ChromeStyle.Text(g, title, titleFont, theme.Fg, new RectangleF(0, cy, wCss, 30), StringAlignment.Center, ellipsis: false);
+        ChromeStyle.Text(g, "Create a new picture or open an image file to start painting.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+            new RectangleF(0, cy + 32, wCss, 22), StringAlignment.Center, ellipsis: false);
+        const float bw = 172, bh = 40, gap = 14;
+        var bx = (wCss - (bw * 2 + gap)) / 2;
+        var by = cy + 74;
+        var newR = new RectangleF(bx, by, bw, bh);
+        var openR = new RectangleF(bx + bw + gap, by, bw, bh);
+        _startRects.Add((newR, 0));
+        _startRects.Add((openR, 1));
+        PaintStartButton(g, theme, newR, "New picture", "file-plus", true, _startHot == 0);
+        PaintStartButton(g, theme, openR, "Open picture...", "folder-open", false, _startHot == 1);
+        ChromeStyle.Text(g, "Supported: PNG, JPG, BMP, GIF and WebP.", ChromeStyle.Ui(11.5f), theme.FgFaint,
+            new RectangleF(0, by + bh + 18, wCss, 20), StringAlignment.Center, ellipsis: false);
+    }
+
+    private static void PaintStartButton(Graphics g, UiTheme theme, RectangleF r, string label, string icon, bool primary, bool hot)
+    {
+        Color fill, border, fg;
+        if (primary)
+        {
+            fill = hot ? theme.AccentStrong : theme.Accent;
+            border = fill;
+            fg = theme.AccentFg;
+        }
+        else
+        {
+            fill = hot ? theme.BgHover : theme.BgPanel;
+            border = theme.BorderStrong;
+            fg = theme.Fg;
+        }
+        ChromeStyle.Box(g, r, 6, fill, border);
+        var font = ChromeStyle.Ui(13, bold: true);
+        var tw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
+        const float iconSz = 16, gap = 8;
+        var x = r.X + (r.Width - (iconSz + gap + tw)) / 2;
+        ChromeStyle.Icon(g, icon, new RectangleF(x, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz), fg);
+        ChromeStyle.Text(g, label, font, fg, new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
+    }
+
+    private int StartHit(PointF css)
+    {
+        for (var i = 0; i < _startRects.Count; i++)
+            if (_startRects[i].Rect.Contains(css)) return _startRects[i].Action;
+        return -1;
+    }
+
+    // Input -----------------------------------------------------------------
+
+    private float EraserWidth() => MathF.Max(10f, _ws.StrokeWidth * 4f);
+
+    private bool ShiftDown => (ModifierKeys & Keys.Shift) != 0;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        var s = ChromeStyle.Scale(this);
+        var css = new PointF(e.X / s, e.Y / s);
+        var state = _ws.State;
+        if (state == null) return;
+        if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && _space))
+        {
+            _drag = DragKind.Pan;
+            _panLastCss = css;
+            Capture = true;
+            UpdateCursor();
+            return;
+        }
+        if (e.Button == MouseButtons.Right)
+        {
+            _rightDown = true;
+            _rightStartCss = css;
+            return;
+        }
+        if (e.Button != MouseButtons.Left) return;
+        var p = ToImage(css);
+        _dragStart = p;
+        _dragCur = p;
+        switch (_ws.Tool)
+        {
+            case PaintTool.Pen:
+                _drag = DragKind.Pen;
+                _stroke = new List<SKPoint> { p };
+                _draft = new PenAnnotation(new List<SKPoint>(_stroke), _ws.Color, _ws.StrokeWidth);
+                Capture = true;
+                Invalidate();
+                break;
+            case PaintTool.Eraser:
+                _drag = DragKind.Erase;
+                _eraseBitmap = PaintRenderer.Render(state);
+                _eraseLast = p;
+                PixelTools.StrokePath(_eraseBitmap, new[] { p }, SKColors.Transparent, EraserWidth(), erase: true);
+                Capture = true;
+                Invalidate();
+                break;
+            case PaintTool.Fill:
+                if (InsideImage(state, p)) _ws.FillAt(p);
+                break;
+            case PaintTool.Picker:
+                if (InsideImage(state, p)) _ws.PickAt(p);
+                break;
+            case PaintTool.Text:
+                if (InsideImage(state, p)) _ws.AddTextAt(ClampToImage(state, p));
+                break;
+            case PaintTool.Number:
+                if (InsideImage(state, p)) _ws.AddNumberAt(ClampToImage(state, p));
+                break;
+            case PaintTool.Crop:
+                _drag = DragKind.Crop;
+                Capture = true;
+                Invalidate();
+                break;
+            default:
+                _drag = DragKind.Shape;
+                _draft = BuildDraft(p, p, false);
+                Capture = true;
+                Invalidate();
+                break;
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var s = ChromeStyle.Scale(this);
+        var css = new PointF(e.X / s, e.Y / s);
+        var state = _ws.State;
+        if (state == null)
+        {
+            var hit = StartHit(css);
+            if (hit != _startHot)
+            {
+                _startHot = hit;
+                Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+            return;
+        }
+        var p = ToImage(css);
+        if (InsideImage(state, p))
+        {
+            var ip = new SKPoint(MathF.Floor(p.X), MathF.Floor(p.Y));
+            if (_hoverImg != ip)
+            {
+                _hoverImg = ip;
+                _ws.SetPointer(ip);
+            }
+        }
+        else if (_hoverImg != null)
+        {
+            _hoverImg = null;
+            _ws.SetPointer(null);
+        }
+        switch (_drag)
+        {
+            case DragKind.Pan:
+                _offset = new SKPoint(_offset.X + (css.X - _panLastCss.X), _offset.Y + (css.Y - _panLastCss.Y));
+                _panLastCss = css;
+                _fitMode = false;
+                Invalidate();
+                break;
+            case DragKind.Pen:
+                if (_stroke != null && Dist(_stroke[^1], p) >= MathF.Max(0.05f, 0.6f / _zoom))
+                {
+                    _stroke.Add(p);
+                    _draft = new PenAnnotation(_stroke.ToArray(), _ws.Color, _ws.StrokeWidth);
+                    Invalidate();
+                }
+                break;
+            case DragKind.Erase:
+                if (_eraseBitmap != null)
+                {
+                    PixelTools.StrokeLine(_eraseBitmap, _eraseLast, p, SKColors.Transparent, EraserWidth(), erase: true);
+                    _eraseLast = p;
+                    Invalidate();
+                }
+                break;
+            case DragKind.Shape:
+                _dragCur = p;
+                _draft = BuildDraft(_dragStart, p, ShiftDown);
+                Invalidate();
+                break;
+            case DragKind.Crop:
+                _dragCur = p;
+                Invalidate();
+                break;
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        var s = ChromeStyle.Scale(this);
+        var css = new PointF(e.X / s, e.Y / s);
+        var state = _ws.State;
+        if (state == null)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                var hit = StartHit(css);
+                _startHot = -1;
+                if (hit == 0) _ws.NewPicture();
+                else if (hit == 1) _ws.OpenPicture();
+            }
+            return;
+        }
+        if (e.Button == MouseButtons.Right)
+        {
+            if (_rightDown)
+            {
+                _rightDown = false;
+                if (Dist(css, _rightStartCss) < 4f)
+                {
+                    var rp = ToImage(css);
+                    if (InsideImage(state, rp)) _ws.PickAt(rp);
+                }
+            }
+            return;
+        }
+        if (e.Button != MouseButtons.Left || _drag == DragKind.None) return;
+        var kind = _drag;
+        var up = ToImage(css);
+        if (Capture) Capture = false;
+        switch (kind)
+        {
+            case DragKind.Pan:
+                _drag = DragKind.None;
+                UpdateCursor();
+                break;
+            case DragKind.Pen:
+            {
+                var pts = _stroke?.ToArray() ?? Array.Empty<SKPoint>();
+                _stroke = null;
+                _draft = null;
+                _drag = DragKind.None;
+                Invalidate();
+                if (pts.Length > 0) _ws.CommitAnnotation(new PenAnnotation(pts, _ws.Color, _ws.StrokeWidth));
+                break;
+            }
+            case DragKind.Erase:
+            {
+                var bmp = _eraseBitmap;
+                _eraseBitmap = null;
+                _drag = DragKind.None;
+                Invalidate();
+                if (bmp != null) _ws.CommitErase(bmp);
+                break;
+            }
+            case DragKind.Shape:
+            {
+                var d = _draft;
+                _draft = null;
+                _drag = DragKind.None;
+                Invalidate();
+                if (d != null && ShapeBigEnough(d)) _ws.CommitAnnotation(d);
+                break;
+            }
+            case DragKind.Crop:
+            {
+                _dragCur = up;
+                _drag = DragKind.None;
+                Invalidate();
+                var r = ShapeRect(_dragStart, _dragCur, false);
+                var left = (int)MathF.Floor(Math.Max(0, r.Left));
+                var top = (int)MathF.Floor(Math.Max(0, r.Top));
+                var right = (int)MathF.Ceiling(Math.Min(state.Width, r.Right));
+                var bottom = (int)MathF.Ceiling(Math.Min(state.Height, r.Bottom));
+                if (right - left >= 2 && bottom - top >= 2 &&
+                    !(left == 0 && top == 0 && right == state.Width && bottom == state.Height))
+                    _ws.CommitCrop(new SKRectI(left, top, right, bottom));
+                break;
+            }
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (_ws.State == null) return;
+        var s = ChromeStyle.Scale(this);
+        ZoomBy(e.Delta > 0 ? 1.15f : 1f / 1.15f, new PointF(e.X / s, e.Y / s));
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (_startHot >= 0)
+        {
+            _startHot = -1;
+            Invalidate();
+        }
+        if (_hoverImg != null)
+        {
+            _hoverImg = null;
+            _ws.SetPointer(null);
+        }
+        base.OnMouseLeave(e);
+    }
+
+    protected override bool IsInputKey(Keys keyData) => keyData == Keys.Space || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space)
+        {
+            if (!_space)
+            {
+                _space = true;
+                UpdateCursor();
+            }
+            e.Handled = true;
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space)
+        {
+            if (_space)
+            {
+                _space = false;
+                UpdateCursor();
+            }
+            e.Handled = true;
+            return;
+        }
+        base.OnKeyUp(e);
+    }
+
+    // Drafts ----------------------------------------------------------------
+
+    private Annotation? BuildDraft(SKPoint a, SKPoint b, bool constrain)
+    {
+        var state = _ws.State;
+        if (state == null) return null;
+        var color = _ws.Color;
+        var width = _ws.StrokeWidth;
+        SKColor? fill = _ws.FillShapes ? color : null;
+        switch (_ws.Tool)
+        {
+            case PaintTool.Line:
+                return new LineAnnotation(a, ConstrainLine(a, b, constrain), color, width);
+            case PaintTool.Arrow:
+                return new ArrowAnnotation(a, ConstrainLine(a, b, constrain), color, width);
+            case PaintTool.Rect:
+                return new RectAnnotation(ShapeRect(a, b, constrain), color, width, fill);
+            case PaintTool.Ellipse:
+                return new EllipseAnnotation(ShapeRect(a, b, constrain), color, width, fill);
+            case PaintTool.Highlight:
+                return new HighlightAnnotation(ShapeRect(a, b, false), PaintWorkspace.HighlightColor);
+            case PaintTool.Mosaic:
+            {
+                var block = Math.Clamp((int)MathF.Round(MathF.Min(state.Width, state.Height) / 14f), 3, 96);
+                return new MosaicAnnotation(ShapeRect(a, b, false), block);
+            }
+            case PaintTool.Blur:
+            {
+                var sigma = Math.Clamp(MathF.Min(state.Width, state.Height) / 18f, 2f, 40f);
+                return new BlurAnnotation(ShapeRect(a, b, false), sigma);
+            }
+        }
+        return null;
+    }
+
+    private static SKPoint ConstrainLine(SKPoint a, SKPoint b, bool constrain)
+    {
+        if (!constrain) return b;
+        float dx = b.X - a.X, dy = b.Y - a.Y;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len < 0.001f) return b;
+        var step = MathF.PI / 4f;
+        var angle = MathF.Round(MathF.Atan2(dy, dx) / step) * step;
+        return new SKPoint(a.X + MathF.Cos(angle) * len, a.Y + MathF.Sin(angle) * len);
+    }
+
+    private static SKRect ShapeRect(SKPoint a, SKPoint b, bool square)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        if (square)
+        {
+            var side = MathF.Max(MathF.Abs(dx), MathF.Abs(dy));
+            dx = MathF.CopySign(side, dx == 0 ? 1 : dx);
+            dy = MathF.CopySign(side, dy == 0 ? 1 : dy);
+        }
+        var x0 = MathF.Min(a.X, a.X + dx);
+        var y0 = MathF.Min(a.Y, a.Y + dy);
+        return new SKRect(x0, y0, x0 + MathF.Abs(dx), y0 + MathF.Abs(dy));
+    }
+
+    private static bool ShapeBigEnough(Annotation a) => a switch
+    {
+        LineAnnotation l => Dist(l.Start, l.End) >= 2f,
+        ArrowAnnotation ar => Dist(ar.Start, ar.End) >= 2f,
+        RectAnnotation r => r.Rect.Width >= 2f && r.Rect.Height >= 2f,
+        EllipseAnnotation e => e.Rect.Width >= 2f && e.Rect.Height >= 2f,
+        HighlightAnnotation h => h.Rect.Width >= 2f && h.Rect.Height >= 2f,
+        MosaicAnnotation m => m.Rect.Width >= 6f && m.Rect.Height >= 6f,
+        BlurAnnotation b => b.Rect.Width >= 6f && b.Rect.Height >= 6f,
+        _ => true,
+    };
+}

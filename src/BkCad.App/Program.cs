@@ -47,6 +47,7 @@ static class Program
             ".pdf" => StartupKind.OpenPdf,
             ".dwg" or ".dxf" or ".cad" => StartupKind.Open2D,
             ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" or ".json" => StartupKind.Open3D,
+            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" => StartupKind.OpenPaint,
             _ => null,
         };
 

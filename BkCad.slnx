@@ -7,8 +7,10 @@
     <Project Path="src/BkCad.Io/BkCad.Io.csproj" />
     <Project Path="src/BkCad.ThreeD/BkCad.ThreeD.csproj" />
     <Project Path="src/BkCad.Rendering/BkCad.Rendering.csproj" />
+    <Project Path="src/BkCad.Imaging/BkCad.Imaging.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BkCad.Imaging.Tests/BkCad.Imaging.Tests.csproj" />
     <Project Path="tests/BkCad.PdfUi.Tests/BkCad.PdfUi.Tests.csproj" />
     <Project Path="tests/BkCad.ThreeD.Tests/BkCad.ThreeD.Tests.csproj" />
     <Project Path="tests/BkCad.Tests/BkCad.Tests.csproj" />

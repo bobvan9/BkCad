@@ -21,6 +21,8 @@ internal interface ITitleHost
     ThreeDWorkspace ThreeD { get; }
     bool PdfMode { get; }
     void SetPdfMode(bool pdf);
+    bool PaintMode { get; }
+    void SetPaintMode(bool paint);
 }
 
 internal sealed partial class TitleBarControl : Control
@@ -74,6 +76,11 @@ internal sealed partial class TitleBarControl : Control
         if (_host.PdfMode)
         {
             PaintPdf(e.Graphics, w);
+            return;
+        }
+        if (_host.PaintMode)
+        {
+            PaintPaint(e.Graphics, w);
             return;
         }
         if (_host.ThreeDMode && _host.ThreeD.Ready)
@@ -234,11 +241,64 @@ internal sealed partial class TitleBarControl : Control
         }
     }
 
+    private void PaintPaint(Graphics g, float w)
+    {
+        var theme = ThemeManager.Active;
+        using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, H);
+        using (var pen = new Pen(theme.Border)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
+        _regions.Clear();
+
+        // Left brand: the Paint workspace badge and name.
+        var brand = new RectangleF(12, 8, 40, 24);
+        ChromeStyle.Fill(g, brand, 5, theme.AccentStrong);
+        ChromeStyle.Text(g, "Paint", ChromeStyle.Ui(10, bold: true), Color.White, brand, StringAlignment.Center, ellipsis: false);
+        var brandText = new RectangleF(brand.Right + 8, 0, 100, H);
+        ChromeStyle.Text(g, Loc.T("Paint Editor"), ChromeStyle.Ui(13, bold: true), theme.Fg, brandText);
+
+        // Right side: theme, then the PDF | 2D | 3D | Paint switch at the far right.
+        var right = w - 6;
+        var switchW = ModeSwitchWidth(g);
+        ModeSwitch(g, theme, right - switchW);
+        right -= switchW + 6;
+        var themeIcon = _host.ThemePreference switch
+        {
+            ThemeMode.Light => "sun",
+            ThemeMode.Dark => "moon",
+            _ => "monitor",
+        };
+        var themeRect = new RectangleF(right - 30, 5, 30, 30);
+        if (_hot == "theme") ChromeStyle.Fill(g, themeRect, 4, theme.BgHover);
+        ChromeStyle.Icon(g, themeIcon, new RectangleF(themeRect.X + 6, 11, 18, 18), theme.FgMuted);
+        _regions.Add(new Region
+        {
+            Rect = themeRect, Tag = "theme",
+            Tip = new TipSpec(Loc.F("Theme: {0}", Loc.T(_host.ThemePreference.ToString()))),
+            Click = ShowThemeMenu,
+        });
+
+        // Centered document name with its Edited pill.
+        var nameFont = ChromeStyle.Ui(12, bold: true);
+        var nameW = ChromeStyle.Measure(g, _title, nameFont).Width;
+        var pillW = _edited ? 11 + ChromeStyle.Measure(g, "Edited", ChromeStyle.Ui(11)).Width + 12 + 8 : 0;
+        var total = nameW + pillW;
+        var minX = brandText.Right + 8;
+        var maxRight = themeRect.X - 8;
+        var cx = Math.Max(minX, (w - total) / 2);
+        if (cx + total > maxRight) cx = Math.Max(minX, maxRight - total);
+        ChromeStyle.Text(g, _title, nameFont, theme.Fg, new RectangleF(cx, 0, nameW + 1, H));
+        if (_edited)
+        {
+            var pr = new RectangleF(cx + nameW + 8, (H - 19) / 2, pillW - 8, 19);
+            ChromeStyle.Stroke(g, pr, 9.5f, theme.Border);
+            ChromeStyle.Text(g, "Edited", ChromeStyle.Ui(11), theme.FgMuted, pr, StringAlignment.Center);
+        }
+    }
+
     private static float ModeSwitchWidth(Graphics g)
     {
         var font = ChromeStyle.Ui(11, bold: true);
         return ChromeStyle.Measure(g, "PDF", font).Width + ChromeStyle.Measure(g, "2D", font).Width +
-               ChromeStyle.Measure(g, "3D", font).Width + 58;
+               ChromeStyle.Measure(g, "3D", font).Width + ChromeStyle.Measure(g, "Paint", font).Width + 76;
     }
 
     private static float ModeSwitchWidth()
@@ -254,7 +314,8 @@ internal sealed partial class TitleBarControl : Control
         var pdfW = ChromeStyle.Measure(g, "PDF", font).Width + 18;
         var twoDW = ChromeStyle.Measure(g, "2D", font).Width + 18;
         var threeDW = ChromeStyle.Measure(g, "3D", font).Width + 18;
-        var box = new RectangleF(x, 6, pdfW + twoDW + threeDW + 4, 28);
+        var paintW = ChromeStyle.Measure(g, "Paint", font).Width + 18;
+        var box = new RectangleF(x, 6, pdfW + twoDW + threeDW + paintW + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
         void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
@@ -268,11 +329,14 @@ internal sealed partial class TitleBarControl : Control
 
         var pdfMode = _host.PdfMode;
         var threeD = _host.ThreeDMode;
+        var paint = _host.PaintMode;
         Seg("PDF", x + 2, pdfW, pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true));
-        Seg("2D", x + 2 + pdfW, twoDW, !pdfMode && !threeD, "mode:2d", "Switch to 2D",
-            () => { if (pdfMode) _host.SetPdfMode(false); else _host.SetThreeDMode(false); });
+        Seg("2D", x + 2 + pdfW, twoDW, !pdfMode && !threeD && !paint, "mode:2d", "Switch to 2D",
+            () => { if (pdfMode) _host.SetPdfMode(false); else if (paint) _host.SetPaintMode(false); else _host.SetThreeDMode(false); });
         Seg("3D", x + 2 + pdfW + twoDW, threeDW, threeD, "mode:3d", "Switch to 3D",
             () => _host.SetThreeDMode(true));
+        Seg("Paint", x + 2 + pdfW + twoDW + threeDW, paintW, paint, "mode:paint", "Switch to Paint",
+            () => _host.SetPaintMode(true));
         return box.Right;
     }
 
