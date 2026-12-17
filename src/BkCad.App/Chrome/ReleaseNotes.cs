@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.3.0":
+                return Loc.IsZh ? Zh_1_0_3_0 : En_1_0_3_0;
             case "1.0.2.0":
                 return Loc.IsZh ? Zh_1_0_2_0 : En_1_0_2_0;
             case "1.0.1.0":
@@ -31,6 +33,24 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_3_0 =
+        "• 3D：显示 STEP / IGES 装配体文件中定义的零件和面颜色，每个部件按文件中的原有颜色着色。\n" +
+        "• 3D：改进着色效果：新增环境反射（曲面高光和掠射角反光），降低环境光、提高明暗对比，视口背景改为纵向渐变（亮色与暗色主题均适用）。\n" +
+        "• 3D：打开装配体时逐步显示重建进度（“正在重建 n/总数 · 部件名”）并先绘制已完成的部件，大装配体打开后不再长时间空白。\n" +
+        "• 3D：在左侧装配树中点击部件，右侧视口同步高亮该部件；交互时 GPU 渲染保持全分辨率。\n" +
+        "• PDF：内置 Noto Sans SC 作为中文标准字体的备用字体，未嵌入字体的中文 PDF 在没有对应系统字体的电脑上不再缺字。\n" +
+        "• 安装程序不再强制把 BkCad 设为文件类型的默认打开程序，只注册到“打开方式”和默认应用列表，由用户按需选择。\n" +
+        "• 从启动页、文件或再次启动打开的窗口默认最大化显示。";
+
+    private const string En_1_0_3_0 =
+        "• 3D: parts and faces now show the colors defined in STEP / IGES assembly files.\n" +
+        "• 3D: improved shading — environment reflection (sheen on curved surfaces and grazing angles), lower ambient light with stronger contrast, and a vertical gradient viewport background in both light and dark themes.\n" +
+        "• 3D: opening an assembly reports rebuild progress (\"Rebuilding n/total · component\") and draws components as they finish, so large assemblies no longer start with a long blank viewport.\n" +
+        "• 3D: clicking a component in the left assembly tree highlights it in the viewport; interactive frames stay at full resolution on the GPU renderer.\n" +
+        "• PDF: a built-in Noto Sans SC fallback for standard CJK fonts, so Chinese PDFs without embedded fonts no longer show missing glyphs on PCs without a matching system font.\n" +
+        "• The installer no longer forces BkCad as the default opener for file types; it registers under Open with and Default apps so you choose when to make it the default.\n" +
+        "• Windows opened from the start page, a file or a second launch start maximized.";
 
     private const string Zh_1_0_2_0 =
         "• 启动页重新布局：“打开”按钮放大放在最左侧；新建 PDF、新建 DWG、新建图片竖排在其右侧；截图、记事本、计算器竖排在最右侧。\n" +

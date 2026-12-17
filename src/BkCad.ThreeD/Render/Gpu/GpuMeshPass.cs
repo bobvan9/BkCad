@@ -46,6 +46,9 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float4 uK1;        // ambient, hemi, key, fill
             float4 uK2;        // contour, fresnel0, sheen, glint
             float4 uK3;        // tint sheen, rim
+            float4 uK4;        // env: sun lobe, hot lobe, scale
+            float4 uK5;        // env sky radiance
+            float4 uK6;        // env ground radiance
         };
 
         // Renderer.Mul(m, w) for a matrix handed as its column groups, i.e. element (row, col) is
@@ -151,12 +154,26 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float spec = (uK2.y + (1.0 - uK2.y) * u5) * (uK2.z * sheen + uK2.w * glint) + uK3.y * u2;
             float gloss = shade + uK3.x * sheen;
 
+            // Renderer.Material.ShadeSurface's environment reflection: mirror direction, sky by
+            // elevation, key-light softbox lobes, all through the Schlick term.
+            float3 r = 2.0 * ndv * n - v;
+            float ek = saturate(r.y * 0.5 + 0.5);
+            float sd = max(dot(r, uL1Ortho.xyz), 0.0);
+            float sd2 = sd * sd;
+            float sd4 = sd2 * sd2;
+            float sd8 = sd4 * sd4;
+            float sd16 = sd8 * sd8;
+            float sd32 = sd16 * sd16;
+            float sun = uK4.x * sd8 + uK4.y * sd32;
+            float envK = uK4.z * (uK2.y + (1.0 - uK2.y) * u5);
+            float3 env = envK * (lerp(uK6.rgb, uK5.rgb, ek) + sun);
+
             float4 base0 = uFaces[i.f * 2];
             // Renderer.DrawMesh skips a STATE_HIDDEN face, so it must neither shade nor write depth
             // here; the face record's alpha is how the pass is told about it.
             if (base0.a < 0.5) discard;
             float4 tint = uFaces[i.f * 2 + 1];
-            float3 c = base0.rgb * gloss + spec;
+            float3 c = base0.rgb * gloss + spec + env;
             c += (tint.rgb - c) * tint.w;
             return float4(Enc(c.r), Enc(c.g), Enc(c.b), 1.0);
         }

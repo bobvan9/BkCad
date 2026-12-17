@@ -28,6 +28,8 @@ internal static class ThreeDTheme
     public static RenderTheme Build() => new()
     {
         Background = Theme.CssColor("--viewport"),
+        BackgroundTop = Theme.CssColor("--viewport-top"),
+        BackgroundBottom = Theme.CssColor("--viewport-bottom"),
         Model = Theme.CssColor("--model"),
         Edge = Theme.CssColor("--edge"),
         Wire = Theme.CssColor("--wire"),

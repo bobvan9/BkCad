@@ -84,6 +84,9 @@ public sealed class TriBatch
 public sealed class RenderTheme
 {
     public double[] Background { get; set; } = { 0.906, 0.918, 0.933 };
+    /// <summary>Vertical viewport gradient (sRGB 0..1): the first and last raster rows. Both null draws the flat <see cref="Background"/>.</summary>
+    public double[]? BackgroundTop { get; set; }
+    public double[]? BackgroundBottom { get; set; }
     public double[] Model { get; set; } = { 0.725, 0.765, 0.812 };
     public double[] Edge { get; set; } = { 0.106, 0.122, 0.141 };
     public double[] Wire { get; set; } = { 0.106, 0.122, 0.141 };
@@ -589,7 +592,7 @@ public sealed partial class Renderer
         // The GPU pass already filled the colour and depth arrays, including the background.
         if (!_facesOnGpu)
         {
-            Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1), clearFrom, clearLen);
+            FillBackground(clearFrom, clearLen);
             Array.Fill(_depth, 1f, clearFrom, clearLen);
         }
         Array.Fill(_stencil, (byte)0, clearFrom, clearLen);
@@ -700,6 +703,35 @@ public sealed partial class Renderer
         foreach (var b in Ordered(_points, "always")) DrawPointBatch(t, b, vp, null);
         _blend = false;
         _depthTest = true;
+    }
+
+    /// <summary>Clears the colour rows of [clearFrom, clearFrom + clearLen): the flat background, or the
+    /// theme's vertical gradient (sRGB top row to bottom row across the whole frame), so a band worker
+    /// clears its own rows with the same values the single-threaded path writes.</summary>
+    private void FillBackground(int clearFrom, int clearLen)
+    {
+        if (clearLen <= 0) return;
+        var w = _width;
+        if (Theme.BackgroundTop is not { } top || Theme.BackgroundBottom is not { } bottom)
+        {
+            var bg = Srgb.ToLinear(Theme.Background);
+            Array.Fill(_pixels, Pack(bg[0], bg[1], bg[2], 1), clearFrom, clearLen);
+            return;
+        }
+        var firstRow = clearFrom / w;
+        var rows = clearLen / w;
+        var span = Math.Max(_height - 1, 1);
+        for (var r = 0; r < rows; r++)
+        {
+            var t = (double)(firstRow + r) / span;
+            uint Ch(double a, double b)
+            {
+                var v = a + (b - a) * t;
+                return v <= 0 ? 0u : v >= 1 ? 255u : (uint)(v * 255 + 0.5);
+            }
+            var word = 0xFF000000u | (Ch(top[0], bottom[0]) << 16) | (Ch(top[1], bottom[1]) << 8) | Ch(top[2], bottom[2]);
+            Array.Fill(_pixels, word, clearFrom + r * w, w);
+        }
     }
 
     private bool FaceStateAny()

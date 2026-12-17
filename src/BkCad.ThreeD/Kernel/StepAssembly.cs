@@ -3,10 +3,12 @@
 
 using System.Text;
 using OCC.Core.IFSelect;
+using OCC.Core.Quantity;
 using OCC.Core.STEPCAFControl;
 using OCC.Core.TDataStd;
 using OCC.Core.TDF;
 using OCC.Core.TDocStd;
+using OCC.Core.TopAbs;
 using OCC.Core.TopLoc;
 using OCC.Core.XCAFApp;
 using OCC.Core.XCAFDoc;
@@ -26,6 +28,8 @@ public sealed class AssemblyNode
     /// <summary>The component shape placed in assembly coordinates.</summary>
     public Sh? WorldShape { get; init; }
     public bool HasGeometry { get; init; }
+    /// <summary>Per-face sRGB colors (RGBA, alpha 0 = no color) in the leaf's local face order; null when the file has none.</summary>
+    public byte[]? FaceColors { get; init; }
     public bool IsLeaf => Children.Count == 0;
 
     public IEnumerable<AssemblyNode> LeafNodes()
@@ -101,19 +105,20 @@ public sealed class AssemblyModel
             if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
             if (!reader.Transfer(doc)) return null;
             var shapeTool = XCAFDoc_DocumentTool.ShapeTool(doc.Main());
+            var colorTool = XCAFDoc_DocumentTool.ColorTool(doc.Main());
             var free = new TDF_LabelSequence();
             shapeTool.GetFreeShapes(free);
             if (free.Count == 0) return null;
             if (free.Count == 1)
             {
-                var root = BuildNode(free.Value(1), new TopLoc_Location(), "0", null, 0);
+                var root = BuildNode(free.Value(1), colorTool, new TopLoc_Location(), "0", null, 0);
                 if (root == null || root.Children.Count == 0) return null;
                 return new AssemblyModel(root);
             }
             var group = new AssemblyNode { Id = "", Name = "", IsAssembly = true };
             for (var i = 1; i <= free.Count; i++)
             {
-                var child = BuildNode(free.Value(i), new TopLoc_Location(), i.ToString(), null, 1);
+                var child = BuildNode(free.Value(i), colorTool, new TopLoc_Location(), i.ToString(), null, 1);
                 if (child != null)
                 {
                     child.Parent = group;
@@ -131,7 +136,7 @@ public sealed class AssemblyModel
         }
     }
 
-    private static AssemblyNode? BuildNode(TDF_Label label, TopLoc_Location world, string path, string? occurrenceName, int depth)
+    private static AssemblyNode? BuildNode(TDF_Label label, XCAFDoc_ColorTool colorTool, TopLoc_Location world, string path, string? occurrenceName, int depth)
     {
         if (depth > 64) return null;
         var name = CleanName(NameOf(label));
@@ -152,6 +157,7 @@ public sealed class AssemblyModel
                 LocalShape = shape,
                 WorldShape = worldShape,
                 HasGeometry = true,
+                FaceColors = ReadFaceColors(colorTool, label, shape, worldShape),
             };
         }
         var node = new AssemblyNode { Id = path, Name = name, IsAssembly = true };
@@ -167,13 +173,86 @@ public sealed class AssemblyModel
                 var refLabel = new TDF_Label();
                 if (XCAFDoc_ShapeTool.GetReferredShape(comp, refLabel)) referred = refLabel;
             }
-            var child = BuildNode(referred, childWorld, path + "/" + i, occName, depth + 1);
+            var child = BuildNode(referred, colorTool, childWorld, path + "/" + i, occName, depth + 1);
             if (child == null) continue;
             child.Parent = node;
             node.Children.Add(child);
         }
         return node.Children.Count > 0 ? node : null;
     }
+
+    /// <summary>
+    /// The part's color (label or instance, general then surface) for every face, with per-face
+    /// sub-shape colors laid over it. Skips the work when the label carries no colors.
+    /// </summary>
+    private static byte[]? ReadFaceColors(XCAFDoc_ColorTool colorTool, TDF_Label label, Sh localShape, Sh worldShape)
+    {
+        var subs = new TDF_LabelSequence();
+        var hasSubs = XCAFDoc_ShapeTool.GetSubShapes(label, subs) && subs.Count > 0;
+        var hasPartColor = TryLabelColor(label, out var partColor) || TryShapeColor(colorTool, worldShape, out partColor);
+        if (!hasPartColor && !hasSubs) return null;
+        var faces = Occ.SubShapes(localShape, TopoKind.face);
+        if (faces.Count == 0) return null;
+        byte[]? colors = null;
+        if (hasPartColor)
+        {
+            colors = new byte[faces.Count * 4];
+            var rgb = ToSrgb(partColor);
+            for (var k = 0; k < faces.Count; k++)
+            {
+                colors[k * 4] = rgb[0];
+                colors[k * 4 + 1] = rgb[1];
+                colors[k * 4 + 2] = rgb[2];
+                colors[k * 4 + 3] = 255;
+            }
+        }
+        if (hasSubs)
+        {
+            var index = new Occ.ShapeIndex(faces);
+            for (var i = 1; i <= subs.Count; i++)
+            {
+                var subLabel = subs.Value(i);
+                var subShape = XCAFDoc_ShapeTool.GetShape(subLabel);
+                if (subShape == null || subShape.IsNull() || subShape.ShapeType() != TopAbs_ShapeEnum.TopAbs_FACE) continue;
+                if (!TryLabelColor(subLabel, out var subColor)) continue;
+                var fi = index.Find(subShape);
+                if (fi < 0) continue;
+                colors ??= new byte[faces.Count * 4];
+                var rgb = ToSrgb(subColor);
+                colors[fi * 4] = rgb[0];
+                colors[fi * 4 + 1] = rgb[1];
+                colors[fi * 4 + 2] = rgb[2];
+                colors[fi * 4 + 3] = 255;
+            }
+        }
+        return colors;
+    }
+
+    private static bool TryLabelColor(TDF_Label label, out Quantity_Color color)
+    {
+        color = new Quantity_Color();
+        if (XCAFDoc_ColorTool.GetColor(label, XCAFDoc_ColorType.XCAFDoc_ColorGen, ref color)) return true;
+        color = new Quantity_Color();
+        return XCAFDoc_ColorTool.GetColor(label, XCAFDoc_ColorType.XCAFDoc_ColorSurf, ref color);
+    }
+
+    private static bool TryShapeColor(XCAFDoc_ColorTool colorTool, Sh shape, out Quantity_Color color)
+    {
+        color = new Quantity_Color();
+        if (colorTool.GetInstanceColor(shape, XCAFDoc_ColorType.XCAFDoc_ColorGen, ref color)) return true;
+        color = new Quantity_Color();
+        return colorTool.GetInstanceColor(shape, XCAFDoc_ColorType.XCAFDoc_ColorSurf, ref color);
+    }
+
+    // Quantity_Color reports linear RGB; the renderer's override bytes are sRGB.
+    private static byte[] ToSrgb(Quantity_Color color)
+    {
+        double r = 0, g = 0, b = 0;
+        color.Values(ref r, ref g, ref b, Quantity_TypeOfColor.Quantity_TOC_sRGB);
+        return new[] { Byte(r), Byte(g), Byte(b) };
+    }
+
+    private static byte Byte(double v) => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255);
 
     private static string NameOf(TDF_Label label)
     {

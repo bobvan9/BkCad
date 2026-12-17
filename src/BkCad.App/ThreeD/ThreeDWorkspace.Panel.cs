@@ -54,7 +54,7 @@ internal sealed partial class ThreeDWorkspace
         Controls.Add(_pm);
         _pm.BringToFront();
         _viewport.FilterOf = PickFilterNow;
-        _viewport.ExtraHighlightsOf = PanelExtraHighlights;
+        _viewport.ExtraHighlightsOf = ViewportExtraHighlights;
     }
 
     private PickFilter PickFilterNow()
@@ -87,6 +87,18 @@ internal sealed partial class ThreeDWorkspace
             }
         }
         return output;
+    }
+
+    /// <summary>What the view highlights besides its own selection: the panel's referenced entities
+    /// and the component picked in the assembly tree.</summary>
+    private List<SelItem>? ViewportExtraHighlights()
+    {
+        var panel = PanelExtraHighlights();
+        var tree = AssemblyHighlightItems();
+        if (tree == null || tree.Count == 0) return panel;
+        if (panel == null) return tree;
+        panel.AddRange(tree);
+        return panel;
     }
 
     // ---- panel lifecycle (app.ts openPanel / closePanel / exitModes) ----
