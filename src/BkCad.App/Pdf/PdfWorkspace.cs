@@ -32,8 +32,7 @@ internal sealed class PdfWorkspace : Panel
     private readonly PdfWebView _webView;
     private readonly Label _fallback;
     private readonly Dictionary<string, PendingSave> _saves = new();
-    private readonly Queue<string> _pendingCommands = new();
-    private string? _pendingPath;
+    private readonly Queue<object> _pendingPosts = new();
     private string _lastDir = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _ready;
@@ -56,6 +55,7 @@ internal sealed class PdfWorkspace : Panel
 
     public PdfWorkspace()
     {
+        Title = Loc.T("Untitled.pdf");
         BackColor = ThemeManager.Active.BgApp;
         _webView = new PdfWebView
         {
@@ -88,6 +88,15 @@ internal sealed class PdfWorkspace : Panel
     /// </summary>
     public bool Viewing { get; private set; }
 
+    /// <summary>The open document's name as its window tab shows it.</summary>
+    public string Title { get; private set; } = "Untitled.pdf";
+
+    /// <summary>Whether the window still holds only its starting blank document.</summary>
+    public bool IsBlank => CurrentPath == null && !Dirty;
+
+    /// <summary>Lets the module show its own Open dialog and hand the picks out to its windows.</summary>
+    internal Func<bool, object?>? OpenDialogRequested;
+
     /// <summary>Shows and focuses the PDF workspace, starting the web app on first use.</summary>
     public void Activate()
     {
@@ -99,9 +108,15 @@ internal sealed class PdfWorkspace : Panel
     /// <summary>Queues a file for the PDF app to open; it opens once the app is up.</summary>
     public void OpenPath(string path)
     {
-        _pendingPath = path;
         CurrentPath = path;
-        FlushPending();
+        Send(new { type = "open-path", path });
+    }
+
+    /// <summary>Hands files picked in the Open dialog (pictures) to the PDF app to turn into a PDF.</summary>
+    public void OpenItems(IReadOnlyList<Dictionary<string, object>> items)
+    {
+        if (items.Count == 0) return;
+        Send(new { type = "open-paths", items });
     }
 
     /// <summary>
@@ -127,9 +142,6 @@ internal sealed class PdfWorkspace : Panel
         return await wait.Task;
     }
 
-    /// <summary>Asks the PDF app to show its Open dialog, as its own Open command does.</summary>
-    public void RequestOpen() => SendOrQueue("open");
-
     /// <summary>Asks the PDF app to close its document and show a blank one.</summary>
     public void RequestClose()
     {
@@ -139,24 +151,19 @@ internal sealed class PdfWorkspace : Panel
             Viewing = false;
             ViewingChanged?.Invoke();
         }
-        SendOrQueue("close");
+        Send(new { type = "close" });
     }
 
-    // A command that arrives while the page is still starting is sent once it reports ready.
-    private void SendOrQueue(string command)
+    // A message that arrives while the page is still starting is sent once it reports ready.
+    private void Send(object payload)
     {
         EnsureStarted();
-        if (_ready) Post(new { type = command });
-        else _pendingCommands.Enqueue(command);
+        if (_ready) Post(payload);
+        else _pendingPosts.Enqueue(payload);
     }
 
     /// <summary>Runs a command of the PDF app by ribbon id, as its own ribbon buttons do.</summary>
-    public void RunCommand(string command)
-    {
-        EnsureStarted();
-        if (_ready) Post(new { type = "command", command });
-        else _pendingCommands.Enqueue("command:" + command);
-    }
+    public void RunCommand(string command) => Send(new { type = "command", command });
 
     // WebView2 refuses a second environment with different options for one data
     // folder, so every window of the process shares a single one.
@@ -173,7 +180,7 @@ internal sealed class PdfWorkspace : Panel
         }
     }
 
-    private static bool SamePath(string? a, string? b)
+    internal static bool SamePath(string? a, string? b)
     {
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
         try
@@ -274,13 +281,6 @@ internal sealed class PdfWorkspace : Panel
 
     private void PostRaw(string json) => _webView.CoreWebView2?.PostWebMessageAsJson(json);
 
-    private void FlushPending()
-    {
-        if (!_ready || _pendingPath is not { Length: > 0 } path) return;
-        _pendingPath = null;
-        Post(new { type = "open-path", path });
-    }
-
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         JsonElement root;
@@ -309,15 +309,7 @@ internal sealed class PdfWorkspace : Panel
         if (type == "ready")
         {
             _ready = true;
-            FlushPending();
-            while (_pendingCommands.Count > 0)
-            {
-                var queued = _pendingCommands.Dequeue();
-                if (queued.StartsWith("command:", StringComparison.Ordinal))
-                    Post(new { type = "command", command = queued[8..] });
-                else
-                    Post(new { type = queued });
-            }
+            while (_pendingPosts.Count > 0) Post(_pendingPosts.Dequeue());
             if (_wantFocus && Visible) _webView.Focus();
         }
         else if (type == "title")
@@ -327,7 +319,8 @@ internal sealed class PdfWorkspace : Panel
             Dirty = dirty;
             CanUndo = ReadBool(message, "canUndo");
             CanRedo = ReadBool(message, "canRedo");
-            TitleChanged?.Invoke(name.Length > 0 ? name : Loc.T("Untitled.pdf"), dirty);
+            Title = name.Length > 0 ? name : Loc.T("Untitled.pdf");
+            TitleChanged?.Invoke(Title, dirty);
         }
         else if (type == "view-mode")
         {
@@ -354,7 +347,8 @@ internal sealed class PdfWorkspace : Panel
                 {
                     // A modal dialog must not run inside WebMessageReceived itself.
                     await Task.Yield();
-                    ReplyOk(idRaw, ShowOpenDialog(ReadBool(p, "multi", true)));
+                    var multi = ReadBool(p, "multi", true);
+                    ReplyOk(idRaw, OpenDialogRequested is { } pick ? pick(multi) : ShowOpenDialog(multi));
                     break;
                 }
                 case "read-chunk":
@@ -427,7 +421,11 @@ internal sealed class PdfWorkspace : Panel
 
     // File requests ----------------------------------------------------------
 
-    private List<object> ShowOpenDialog(bool multi)
+    private List<Dictionary<string, object>> ShowOpenDialog(bool multi) =>
+        PickOpenFiles(FindForm(), multi, ref _lastDir);
+
+    /// <summary>The module's Open dialog: PDF documents and pictures, as the page's Open command takes.</summary>
+    internal static List<Dictionary<string, object>> PickOpenFiles(object? owner, bool multi, ref string lastDir)
     {
         using var dlg = new OpenFileDialog
         {
@@ -435,11 +433,11 @@ internal sealed class PdfWorkspace : Panel
             Filter = Loc.T(PdfFilter),
             Multiselect = multi,
             CheckFileExists = true,
-            InitialDirectory = _lastDir,
+            InitialDirectory = lastDir,
         };
-        var result = new List<object>();
-        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return result;
-        _lastDir = Path.GetDirectoryName(dlg.FileName) ?? _lastDir;
+        var result = new List<Dictionary<string, object>>();
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return result;
+        lastDir = Path.GetDirectoryName(dlg.FileName) ?? lastDir;
         foreach (var path in dlg.FileNames)
         {
             long size = 0;

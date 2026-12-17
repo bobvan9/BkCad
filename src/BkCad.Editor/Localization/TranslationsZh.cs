@@ -285,6 +285,10 @@ public static partial class TranslationsZh
         m["Close palette"] = "关闭选项板";
         m["Close {0}"] = "关闭 {0}";
 
+        // Workspace window tabs.
+        m["PDF windows"] = "PDF 窗口";
+        m["Picture windows"] = "图片窗口";
+
         // Command line and palette.
         m["Command history"] = "命令历史记录";
         m["No recent commands"] = "没有最近的命令";

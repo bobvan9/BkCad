@@ -15,7 +15,6 @@ namespace BkCad.App.ThreeD;
 internal sealed partial class ThreeDWorkspace
 {
     private ThreeDPmControl _pm = null!;
-    private PropertyPanel? _panel;
     private int _confirmHot;
     private int _confirmDown;
     private bool _closingPanel;
@@ -167,29 +166,13 @@ internal sealed partial class ThreeDWorkspace
         Invalidate();
     }
 
-    internal void ExitModes()
-    {
-        if (_panel == null) return;
-        var p = _panel;
-        _panel = null;
-        _confirmHot = 0;
-        _confirmDown = 0;
-        _closingPanel = true;
-        try
-        {
-            p.Cancel();
-            p.Dispose();
-        }
-        finally
-        {
-            _closingPanel = false;
-        }
-        _pm.Unmount();
-    }
+    internal void ExitModes() => DisposePanel(_active);
 
-    internal void InsertFeature(Feature f)
+    internal void InsertFeature(Feature f) => InsertFeature(_active, f);
+
+    private void InsertFeature(PartWindow win, Feature f)
     {
-        _session.Store.Change(Loc.F("Add {0}", f.Name), doc =>
+        win.Session.Store.Change(Loc.F("Add {0}", f.Name), doc =>
         {
             doc.Features.Add(f);
             if (doc.Material == null) doc.Material = Materials.DefaultImportMaterial();
@@ -209,9 +192,8 @@ internal sealed partial class ThreeDWorkspace
         _pm.Visible = show;
         if (!show) return;
         var s = ChromeStyle.Scale(this);
-        var cmPx = (int)Math.Ceiling(RibbonHeightCss * s);
         var statusPx = (int)Math.Ceiling(StatusH * s);
-        var y = cmPx;
+        var y = (int)Math.Ceiling((RibbonHeightCss + WindowBarHeightCss) * s);
         var w = Math.Max(1, (int)Math.Round((_leftW - 1) * s));
         var h = Math.Max(1, ClientSize.Height - y - statusPx);
         _pm.SetBounds(0, y, w, h);

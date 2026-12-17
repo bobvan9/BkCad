@@ -1,10 +1,10 @@
 // Assembly documents in the 3D workspace: the product tree in the left pane,
-// per-component visibility, and opening a component as its own part with a
-// way back to the assembly.
+// per-component visibility, and opening a component as its own part window.
 
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.Editor;
+using BkCad.ThreeD;
 using BkCad.ThreeD.App;
 using BkCad.ThreeD.Kernel;
 using BkCad.ThreeD.Model;
@@ -15,16 +15,7 @@ namespace BkCad.App.ThreeD;
 
 internal sealed partial class ThreeDWorkspace
 {
-    private sealed record AssemblyReturn(
-        PartDocument Doc, PartLocation? Location, AssemblyModel Model,
-        HashSet<string> Hidden, HashSet<string> Expanded, string? SelectedId,
-        CameraState Camera, bool Dirty);
-
-    private AssemblyModel? _assembly;
-    private readonly HashSet<string> _hiddenLeaves = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private AssemblyTreeControl? _tree;
-    private AssemblyReturn? _returnAssembly;
 
     private void WireAssemblyHooks()
     {
@@ -102,15 +93,14 @@ internal sealed partial class ThreeDWorkspace
         return null;
     }
 
-    private bool VisibleLeaf(AssemblyNode leaf) => !_hiddenLeaves.Contains(leaf.Id);
-
-    private void ResetAssemblyState(AssemblyModel? assembly)
+    private void ResetAssemblyState(PartWindow win, AssemblyModel? assembly)
     {
-        _assembly = assembly;
-        _hiddenLeaves.Clear();
-        _expanded.Clear();
-        if (assembly != null) _expanded.Add(assembly.Root.Id);
-        _tree?.ResetSelection();
+        win.Assembly = assembly;
+        win.HiddenLeaves.Clear();
+        win.Expanded.Clear();
+        if (assembly != null) win.Expanded.Add(assembly.Root.Id);
+        win.TreeSelectedId = null;
+        if (ReferenceEquals(win, _active)) _tree?.ResetSelection();
     }
 
     private void OnAssemblyVisibilityChanged()
@@ -125,17 +115,17 @@ internal sealed partial class ThreeDWorkspace
     private void LayoutTree()
     {
         if (_tree == null) return;
-        var show = _activated && _panel == null && _ribbonTab == "assembly" && (_assembly != null || _returnAssembly != null);
+        var parent = ParentWindow;
+        var show = _activated && _panel == null && _ribbonTab == "assembly" && (_assembly != null || parent != null);
         _tree.Visible = show;
         if (!show) return;
         if (_assembly != null)
             _tree.BindModel(_assembly, _hiddenLeaves, _expanded);
-        else if (_returnAssembly != null)
-            _tree.BindBack(_session.DocName, _returnAssembly.Doc.Name);
+        else if (parent != null)
+            _tree.BindBack(_session.DocName, parent.Session.DocName);
         var s = ChromeStyle.Scale(this);
-        var cmPx = (int)Math.Ceiling(RibbonHeightCss * s);
+        var y = (int)Math.Ceiling((RibbonHeightCss + WindowBarHeightCss) * s);
         var statusPx = (int)Math.Ceiling(StatusH * s);
-        var y = cmPx;
         var w = Math.Max(1, (int)Math.Round((_leftW - 1) * s));
         var h = Math.Max(1, ClientSize.Height - y - statusPx);
         _tree.SetBounds(0, y, w, h);
@@ -144,11 +134,21 @@ internal sealed partial class ThreeDWorkspace
 
     private async Task OpenComponentAsync(AssemblyNode node)
     {
-        if (_panel != null || _assembly == null || node.IsAssembly || node.LocalShape == null) return;
-        var sourceAssembly = _assembly;
-        var sourceDoc = _session.Store.Doc;
+        var parent = _active;
+        if (parent.Panel != null || parent.Assembly == null || node.IsAssembly || node.WorldShape is not { } shape) return;
+        if (FindPartWindow(parent, node.Id) is { } existing)
+        {
+            SwitchTo(existing);
+            return;
+        }
+        var sourceAssembly = parent.Assembly;
+        var sourceDoc = parent.Session.Store.Doc;
         var name = node.Name;
-        var shape = node.LocalShape;
+        // The assembly's build already named and meshed this component as placed; the part
+        // gets that same placed shape as its file, so a rebuild from the file matches it.
+        var source = sourceDoc.Features.OfType<ImportFeature>().FirstOrDefault();
+        var rotation = source?.Rotation;
+        var offset = source?.Offset;
         var done = AddToast("info", null, Loc.F("Opening part {0}...", name), null, 0);
         string step;
         try
@@ -163,14 +163,19 @@ internal sealed partial class ThreeDWorkspace
             return;
         }
         RemoveToast(done);
-        if (_closingPanel) return;
-        if (!ReferenceEquals(_assembly, sourceAssembly) || !ReferenceEquals(_session.Store.Doc, sourceDoc)) return;
+        if (_closingPanel || !_windows.Contains(parent)) return;
+        if (!ReferenceEquals(parent.Assembly, sourceAssembly) || !ReferenceEquals(parent.Session.Store.Doc, sourceDoc)) return;
+        if (FindPartWindow(parent, node.Id) is { } again)
+        {
+            SwitchTo(again);
+            return;
+        }
 
-        var snapshot = new AssemblyReturn(
-            sourceDoc, _location, sourceAssembly,
-            new HashSet<string>(_hiddenLeaves, StringComparer.Ordinal),
-            new HashSet<string>(_expanded, StringComparer.Ordinal),
-            _tree?.SelectedId, _viewport.Camera.State(), _session.Dirty);
+        var win = CreateWindow();
+        win.Parent = parent;
+        win.ParentLeafId = node.Id;
+        _windows.Add(win);
+        SwitchTo(win);
         var baseName = Files.SafeName(name);
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
         doc.Material = Materials.DefaultImportMaterial();
@@ -183,50 +188,21 @@ internal sealed partial class ThreeDWorkspace
             Format = "step",
             Blob = blobId,
             FileName = name + ".step",
+            Rotation = rotation,
+            Offset = offset,
         });
-        LoadPartDocument(doc, null);
-        _returnAssembly = snapshot;
+        var seed = new ComponentSource(sourceAssembly, node.Id, rotation ?? Quat.Identity, offset ?? Vec3.Zero, parent.Session.Builder);
+        LoadPartDocument(win, doc, null, component: seed);
         SetRibbonTab("assembly");
-        _session.Store.Dirty = true;
-        LayoutTree();
+        win.Session.Store.Dirty = true;
+        RefreshWindowBar();
         SyncChrome();
         AddToast("success", null, Loc.F("Opened {0} as a separate part.", name), null, null);
     }
 
+    /// <summary>Back to the assembly window this part was opened from: it is still open as it was left.</summary>
     private void ReturnToAssembly()
     {
-        if (_returnAssembly is not { } snap) return;
-        _returnAssembly = null;
-        ExitModes();
-        _location = snap.Location;
-        _assembly = snap.Model;
-        _hiddenLeaves.Clear();
-        foreach (var id in snap.Hidden) _hiddenLeaves.Add(id);
-        _expanded.Clear();
-        foreach (var id in snap.Expanded) _expanded.Add(id);
-        _loading = true;
-        try
-        {
-            _session.LoadDocument(snap.Doc);
-        }
-        finally
-        {
-            _loading = false;
-        }
-        _session.Assembly = _assembly;
-        _session.AssemblyVisible = VisibleLeaf;
-        _session.Selection.Clear();
-        _session.FitPending = false;
-        RebuildNow();
-        var cam = _viewport.Camera;
-        cam.StopAnimation();
-        cam.SetState(snap.Camera);
-        _session.Store.Dirty = snap.Dirty;
-        _start?.HideCard();
-        SetRibbonTab("assembly");
-        LayoutTree();
-        _tree?.SetSelection(snap.SelectedId);
-        SyncChrome();
-        Invalidate();
+        if (ParentWindow is { } parent) SwitchTo(parent);
     }
 }

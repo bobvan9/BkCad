@@ -5,6 +5,8 @@ export const MAX_IMAGE_SIZE = 20 * 1024 * 1024;
 /** The most pixels a PNG may unpack to: an 8000 by 6000 photo, about 200 MB as it is placed. */
 export const MAX_PNG_PIXELS = 50 * 1000 * 1000;
 export const MAX_PAGES = 1000;
+/** The name a document without one of its own is shown under; the host shows its own for it. */
+export const UNTITLED_NAME = '未命名.pdf';
 const nameEncoder = new TextEncoder();
 export function safeName(value) {
   const clean = String(value || '')
@@ -21,5 +23,5 @@ export function safeName(value) {
     name += char;
     bytes += size;
   }
-  return `${name.trim() || '未命名'}.pdf`;
+  return name.trim() ? `${name.trim()}.pdf` : UNTITLED_NAME;
 }

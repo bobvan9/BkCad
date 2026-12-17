@@ -23,6 +23,7 @@ import {
   hostOpenNotices,
   hostSaveDone,
   onOpenPath,
+  onOpenPaths,
   onSaveRequested,
   onOpenRequested,
   onCloseRequested,
@@ -537,6 +538,10 @@ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',
 // The host may open a file from a launch argument or its own Open command, at any time.
 onOpenPath((path) => {
   run(() => openPath(path))();
+});
+// The host hands picked pictures to this window to turn into a PDF.
+onOpenPaths((items) => {
+  run(() => openPaths(items))();
 });
 // The host's Save button and its answer "save" to the exit prompt.
 onSaveRequested(() => {

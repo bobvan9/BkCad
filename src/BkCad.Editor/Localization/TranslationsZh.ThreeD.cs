@@ -431,6 +431,8 @@ public static partial class TranslationsZh
         m["Double-click to expand or collapse."] = "双击可展开或折叠。";
         m["Show"] = "显示";
         m["Hide"] = "隐藏";
+        m["Hide Others"] = "隐藏其他";
+        m["Show Others"] = "显示其他";
         m["Expand"] = "展开";
         m["Collapse"] = "折叠";
 
@@ -457,5 +459,9 @@ public static partial class TranslationsZh
         m["Components"] = "组件";
         m["Structure"] = "结构";
         m["3D tools"] = "3D 工具";
+        // Part windows.
+        m["Part windows"] = "零件窗口";
+        m["New window"] = "新建窗口";
+        m["Close Others"] = "关闭其他窗口";
     }
 }

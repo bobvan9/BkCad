@@ -8,6 +8,11 @@ using BkCad.ThreeD.Model;
 
 namespace BkCad.App.ThreeD;
 
+/// <summary>A part opened from an assembly component: its first build reuses the component's
+/// geometry already built for the assembly (by the source builder, when given), in the
+/// component's placed coordinates.</summary>
+internal sealed record ComponentSource(AssemblyModel Assembly, string LeafId, Quat Rotation, Vec3 Offset, ModelBuilder? Source = null);
+
 internal sealed class ThreeDSession
 {
     /// <summary>What one rebuild depends on, taken on the UI thread so a background build never reads the store.</summary>
@@ -21,6 +26,7 @@ internal sealed class ThreeDSession
         public List<Feature> Features { get; init; } = new();
         public Dictionary<string, string> Blobs { get; init; } = new();
         public double Quality { get; init; }
+        public ComponentSource? Component { get; init; }
     }
 
     private readonly ModelBuilder builder = new();
@@ -45,9 +51,15 @@ internal sealed class ThreeDSession
     public AssemblyModel? Assembly { get; set; }
     public Func<AssemblyNode, bool>? AssemblyVisible { get; set; }
 
+    /// <summary>Set on the first build of a part opened from an assembly component; read once.</summary>
+    public ComponentSource? Component { get; set; }
+
     public string DocName => Store.Doc.Name;
     public bool Dirty => Store.Dirty;
     public IReadOnlyDictionary<string, FeatureStatus> Statuses => statuses;
+
+    /// <summary>The builder behind the rebuilds, for handing a built assembly component to another session.</summary>
+    internal ModelBuilder Builder => builder;
 
     public FeatureStatus? FeatureStatus(string id) => statuses.TryGetValue(id, out var s) ? s : null;
 
@@ -66,6 +78,7 @@ internal sealed class ThreeDSession
         FitPending = true;
         Assembly = null;
         AssemblyVisible = null;
+        Component = null;
         Store.Load(doc);
     }
 
@@ -93,11 +106,14 @@ internal sealed class ThreeDSession
         var copy = features.Count == 0
             ? new List<Feature>()
             : ThreeDJson.Deserialize<List<Feature>>(ThreeDJson.Serialize(features));
+        var component = Component;
+        Component = null;
         return new BuildInput
         {
             Features = copy,
             Blobs = new Dictionary<string, string>(Store.Doc.Blobs),
             Quality = quality,
+            Component = component,
         };
     }
 
@@ -106,12 +122,20 @@ internal sealed class ThreeDSession
     {
         if (input.Assembly is { } assembly)
             return builder.BuildAssembly(assembly, leaf => input.Visible?.Invoke(leaf) ?? true, input.Quality, input.Rotation, input.Offset, input.FeatureId, progress, partial);
-        return builder.Build(new BuildRequest
+        var req = new BuildRequest
         {
             Features = input.Features,
             Blobs = input.Blobs,
             Quality = input.Quality,
-        });
+        };
+        if (input.Component is { } component)
+        {
+            if (component.Source != null)
+                builder.AdoptComponent(component.Source, component.Assembly, component.LeafId, component.Rotation, component.Offset);
+            if (builder.BuildComponent(component.Assembly, component.LeafId, component.Rotation, component.Offset, req) is { } adopted)
+                return adopted;
+        }
+        return builder.Build(req);
     }
 
     /// <summary>Shows the components finished so far while the rest of the build is still running.</summary>

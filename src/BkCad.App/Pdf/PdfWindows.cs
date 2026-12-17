@@ -1,0 +1,287 @@
+// Multiple PDF windows inside the PDF module: every open document keeps its own
+// WebView2 page, title and undo state; the tab strip under the title bar switches
+// between them, and opening a file adds a window instead of replacing the one on
+// screen (the active window is reused only while it is still blank).
+
+using BkCad.App.Chrome;
+using BkCad.Editor;
+
+namespace BkCad.App.Pdf;
+
+internal sealed class PdfWindows : Panel, IWindowTabSource
+{
+    private readonly List<PdfWorkspace> _windows = new();
+    private readonly WindowTabBar _tabs;
+    private PdfWorkspace _active;
+    private ThemeMode _theme = ThemeMode.System;
+    private string _lastDir = "";
+
+    /// <summary>The active window's title, modified state or page mode changed, or another window became active.</summary>
+    public event Action? Changed;
+
+    public PdfWindows()
+    {
+        BackColor = ThemeManager.Active.BgApp;
+        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("PDF windows") };
+        _active = CreateWindow();
+        _windows.Add(_active);
+        Controls.Add(_tabs);
+        Controls.Add(_active);
+        Resize += (_, _) => LayoutChrome();
+    }
+
+    /// <summary>The window on screen; its document names the module and answers the title bar.</summary>
+    public PdfWorkspace Active => _active;
+
+    /// <summary>Whether any window has unsaved changes.</summary>
+    public bool AnyDirty => _windows.Any(w => w.Dirty);
+
+    private PdfWorkspace CreateWindow()
+    {
+        var w = new PdfWorkspace { Visible = false };
+        w.ApplyTheme(_theme);
+        w.TitleChanged += (_, _) => OnWindowChanged(w);
+        w.ViewingChanged += () => OnWindowChanged(w);
+        w.OpenDialogRequested = multi =>
+        {
+            var items = ShowOpenDialog(multi);
+            Distribute(items);
+            return new List<object>();
+        };
+        return w;
+    }
+
+    private void OnWindowChanged(PdfWorkspace w)
+    {
+        _tabs.Invalidate();
+        if (ReferenceEquals(w, _active)) Changed?.Invoke();
+    }
+
+    private PdfWorkspace AddWindow()
+    {
+        var w = CreateWindow();
+        _windows.Add(w);
+        Controls.Add(w);
+        SwitchTo(w);
+        return w;
+    }
+
+    /// <summary>Opens an empty PDF window on the tab strip's "+".</summary>
+    public void NewWindow() => AddWindow();
+
+    private void SwitchTo(PdfWorkspace target)
+    {
+        if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
+        _active.Visible = false;
+        _active = target;
+        target.Visible = true;
+        RefreshTabs();
+        target.Activate();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Brings the window showing <paramref name="path"/> forward; false when no window has it.</summary>
+    public bool ActivatePath(string path)
+    {
+        foreach (var w in _windows)
+        {
+            if (!PdfWorkspace.SamePath(w.CurrentPath, path)) continue;
+            SwitchTo(w);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Switches to the next (+1) or previous (-1) window, as Ctrl+Tab does.</summary>
+    public void Cycle(int delta)
+    {
+        if (_windows.Count < 2) return;
+        var index = _windows.IndexOf(_active);
+        SwitchTo(_windows[(index + delta + _windows.Count) % _windows.Count]);
+    }
+
+    private void RefreshTabs()
+    {
+        var show = _windows.Count > 1;
+        if (_tabs.Visible != show) _tabs.Visible = show;
+        _tabs.Invalidate();
+        LayoutChrome();
+    }
+
+    private void LayoutChrome()
+    {
+        var s = ChromeStyle.Scale(this);
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        var barH = _tabs.Visible ? (int)MathF.Ceiling(WindowTabBar.HeightCss * s) : 0;
+        _tabs.SetBounds(0, 0, w, barH);
+        _active.SetBounds(0, barH, w, Math.Max(10, h - barH));
+    }
+
+    /// <summary>Shows and focuses the active window, starting its PDF app on first use.</summary>
+    public void Activate()
+    {
+        LayoutChrome();
+        _active.Activate();
+    }
+
+    /// <summary>Opens a file in a window of its own; a file already open comes forward instead.</summary>
+    public void OpenPath(string path)
+    {
+        foreach (var w in _windows)
+        {
+            if (!PdfWorkspace.SamePath(w.CurrentPath, path)) continue;
+            SwitchTo(w);
+            return;
+        }
+        var target = _active.IsBlank ? _active : AddWindow();
+        target.OpenPath(path);
+    }
+
+    /// <summary>The module's Open dialog, as its Open button shows it: PDFs open in windows of their own.</summary>
+    public void OpenFromDialog(bool multi) => Distribute(ShowOpenDialog(multi));
+
+    private List<Dictionary<string, object>> ShowOpenDialog(bool multi) =>
+        PdfWorkspace.PickOpenFiles(FindForm(), multi, ref _lastDir);
+
+    // Each PDF picked opens in its own window; pictures together become one new PDF.
+    private void Distribute(IReadOnlyList<Dictionary<string, object>> items)
+    {
+        var pictures = new List<Dictionary<string, object>>();
+        foreach (var item in items)
+        {
+            var name = item.TryGetValue("name", out var n) && n is string s ? s : "";
+            if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                pictures.Add(item);
+                continue;
+            }
+            if (item.TryGetValue("path", out var v) && v is string path && path.Length > 0) OpenPath(path);
+        }
+        if (pictures.Count == 0) return;
+        var target = _active.IsBlank ? _active : AddWindow();
+        target.OpenItems(pictures);
+    }
+
+    /// <summary>Asks about the active window's unsaved changes and closes it, or blanks the last window.</summary>
+    public Task<bool> CloseActiveAsync() => CloseWindowAsync(_active);
+
+    /// <summary>Asks about one window's unsaved changes and closes it; the last window returns to blank.</summary>
+    public async Task<bool> CloseWindowAsync(PdfWorkspace w)
+    {
+        if (!_windows.Contains(w)) return false;
+        if (w.Dirty)
+        {
+            var r = MessageBox.Show(FindForm(), Loc.T("The PDF has unsaved changes. Save before closing?"),
+                Loc.T("Close PDF"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button1);
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes && !await w.SaveAsync()) return false;
+        }
+        RemoveWindow(w);
+        return true;
+    }
+
+    public async Task CloseOthersAsync(PdfWorkspace keep)
+    {
+        foreach (var w in _windows.ToArray())
+        {
+            if (ReferenceEquals(w, keep) || !_windows.Contains(w)) continue;
+            if (!await CloseWindowAsync(w)) return;
+        }
+    }
+
+    private void RemoveWindow(PdfWorkspace w)
+    {
+        var index = _windows.IndexOf(w);
+        if (index < 0) return;
+        if (_windows.Count == 1)
+        {
+            // The last window stays and returns to its blank document.
+            w.RequestClose();
+            Changed?.Invoke();
+            return;
+        }
+        if (ReferenceEquals(w, _active))
+        {
+            var next = _windows[index + 1 < _windows.Count ? index + 1 : index - 1];
+            _windows.RemoveAt(index);
+            DropWindow(w);
+            SwitchTo(next);
+            return;
+        }
+        _windows.RemoveAt(index);
+        DropWindow(w);
+        RefreshTabs();
+    }
+
+    private void DropWindow(PdfWorkspace w)
+    {
+        w.Visible = false;
+        Controls.Remove(w);
+        w.Dispose();
+    }
+
+    /// <summary>Asks about each window with unsaved changes before the app window closes.</summary>
+    public async Task<bool> ConfirmAllForCloseAsync()
+    {
+        foreach (var w in _windows.ToArray())
+        {
+            if (!w.Dirty) continue;
+            var r = MessageBox.Show(FindForm(), Loc.T("The PDF has unsaved changes. Save before closing?"),
+                Loc.T("Close BkCad"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button1);
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes && !await w.SaveAsync()) return false;
+        }
+        return true;
+    }
+
+    public void ApplyTheme(ThemeMode mode)
+    {
+        _theme = mode;
+        BackColor = ThemeManager.Active.BgApp;
+        foreach (var w in _windows) w.ApplyTheme(mode);
+        _tabs.Invalidate();
+    }
+
+    public void OnLanguageChanged()
+    {
+        _tabs.AccessibleName = Loc.T("PDF windows");
+        _tabs.Invalidate();
+        foreach (var w in _windows) w.Invalidate();
+    }
+
+    // ---- what the shared tab strip shows and does ----
+
+    IReadOnlyList<WindowTabInfo> IWindowTabSource.WindowTabs
+    {
+        get
+        {
+            var tabs = new WindowTabInfo[_windows.Count];
+            for (var i = 0; i < tabs.Length; i++)
+            {
+                var w = _windows[i];
+                tabs[i] = new WindowTabInfo(w.Title, "file-text", w.Dirty, ReferenceEquals(w, _active));
+            }
+            return tabs;
+        }
+    }
+
+    void IWindowTabSource.ActivateWindowTab(int index)
+    {
+        if (index >= 0 && index < _windows.Count) SwitchTo(_windows[index]);
+    }
+
+    void IWindowTabSource.CloseWindowTab(int index)
+    {
+        if (index >= 0 && index < _windows.Count) _ = CloseWindowAsync(_windows[index]);
+    }
+
+    void IWindowTabSource.NewWindowTab() => NewWindow();
+
+    void IWindowTabSource.CloseOtherWindowTabs(int index)
+    {
+        if (index >= 0 && index < _windows.Count) _ = CloseOthersAsync(_windows[index]);
+    }
+}

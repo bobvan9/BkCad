@@ -13,6 +13,7 @@ let listening = false;
 let nextId = 1;
 const pending = new Map();
 const openHandlers = new Set();
+const openPathsHandlers = new Set();
 const saveHandlers = new Set();
 const openRequestHandlers = new Set();
 const closeHandlers = new Set();
@@ -32,6 +33,8 @@ function listen() {
       else waiting.reject(new Error(message.error || t('The desktop request failed.')));
     } else if (message.type === 'open-path' && message.path) {
       for (const handler of openHandlers) handler(message.path);
+    } else if (message.type === 'open-paths' && Array.isArray(message.items)) {
+      for (const handler of openPathsHandlers) handler(message.items);
     } else if (message.type === 'save') {
       for (const handler of saveHandlers) handler();
     } else if (message.type === 'open') {
@@ -64,6 +67,12 @@ function notify(type, payload = {}) {
 export function onOpenPath(handler) {
   listen();
   openHandlers.add(handler);
+}
+
+/** Picked files `[{ path, name, size }]` the host hands to a window as the page's Open command takes them. */
+export function onOpenPaths(handler) {
+  listen();
+  openPathsHandlers.add(handler);
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   MAX_PNG_PIXELS,
   MAX_PAGES,
   safeName,
+  UNTITLED_NAME,
 } from './file-limits.js';
 import { rememberStreamProtection } from './stream-filters.js';
 import {
@@ -124,7 +125,7 @@ import {
   repairForm,
 } from './structure.js';
 
-export { MAX_FILE_SIZE, MAX_IMAGE_SIZE, MAX_PNG_PIXELS, MAX_PAGES, safeName };
+export { MAX_FILE_SIZE, MAX_IMAGE_SIZE, MAX_PNG_PIXELS, MAX_PAGES, safeName, UNTITLED_NAME };
 export function normalizeRect(a, b) {
   return {
     x: Math.min(a.x, b.x),

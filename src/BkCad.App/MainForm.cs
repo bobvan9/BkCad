@@ -84,7 +84,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private bool _threeDMode;
     private ThreeDWorkspace? _threeD;
     private bool _pdfMode;
-    private PdfWorkspace _pdf = null!;
+    private PdfWindows _pdfs = null!;
+    private PdfWorkspace _pdf => _pdfs.Active;
     private string _pdfTitle = "Untitled.pdf";
     private bool _pdfDirty;
     private bool _paintMode;
@@ -188,13 +189,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_docBar);
         Controls.Add(_ribbon);
         Controls.Add(_title);
-        _pdf = new PdfWorkspace { Visible = false };
-        _pdf.TitleChanged += SetPdfTitle;
-        _pdf.ViewingChanged += () =>
-        {
-            if (_pdfMode) _title.Invalidate();
-        };
-        Controls.Add(_pdf);
+        _pdfs = new PdfWindows { Visible = false };
+        _pdfs.Changed += OnPdfWindowsChanged;
+        Controls.Add(_pdfs);
         _paint = new PaintWorkspace { Visible = false };
         _paint.TitleChanged += SetPaintTitle;
         _paint.ViewingChanged += () =>
@@ -311,19 +308,19 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         var kind = Program.ClassifyPath(path);
         if (kind == StartupKind.OpenPaint)
         {
-            if (!SamePath(_paint.FilePath, path)) return false;
+            if (!_paint.ActivatePath(path)) return false;
             SetPaintMode(true);
             return true;
         }
         if (kind == StartupKind.OpenPdf)
         {
-            if (!SamePath(_pdf.CurrentPath, path)) return false;
+            if (!_pdfs.ActivatePath(path)) return false;
             SetPdfMode(true);
             return true;
         }
         if (kind == StartupKind.Open3D)
         {
-            if (!SamePath(_threeD?.CurrentPath, path)) return false;
+            if (_threeD == null || !_threeD.ActivatePath(path)) return false;
             SetThreeDMode(true);
             return true;
         }
@@ -371,7 +368,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         else if (startup.Kind == StartupKind.OpenPdf && startup.Path is { Length: > 0 } pdfPath)
         {
             SetPdfMode(true);
-            _pdf.OpenPath(pdfPath);
+            _pdfs.OpenPath(pdfPath);
         }
         else if (startup.Kind == StartupKind.NewPaint)
         {
@@ -379,7 +376,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         else if (startup.Kind == StartupKind.OpenPaint && startup.Path is { Length: > 0 } picturePath)
         {
-            if (_paint.Dirty && !_paint.ConfirmDiscard()) return;
             SetPaintMode(true);
             _paint.OpenPath(picturePath);
         }
@@ -475,6 +471,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     // written synchronously here, so nothing can still be pending after.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        // Closing the last window puts it away to the tray icon instead of exiting, so the
+        // icon stays; with another window still open, or from the tray's Exit (CloseForExit),
+        // the window really closes.
+        if (!_closeConfirmed && AppWindows.Current is { WindowCount: <= 1 })
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
         if (!_closeConfirmed && !WaitWithPump(ConfirmCloseAsync()))
         {
             e.Cancel = true;
@@ -494,21 +499,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     internal async Task<bool> ConfirmCloseAsync()
     {
         _discarded.Clear();
-        if ((_pdf.Dirty || _paint.Dirty || _docs.Any(d => d.Drawing.Modified)) &&
+        if ((_pdfs.AnyDirty || _paint.AnyDirty || _docs.Any(d => d.Drawing.Modified)) &&
             (!Visible || WindowState == FormWindowState.Minimized))
             RestoreFromTray();
-        if (_pdf.Dirty)
-        {
-            var r = AskSave("The PDF has unsaved changes. Save before closing?");
-            if (r == DialogResult.Cancel) return false;
-            if (r == DialogResult.Yes && !await _pdf.SaveAsync()) return false;
-        }
-        if (_paint.Dirty)
-        {
-            var r = AskSave("The picture has unsaved changes. Save before closing?");
-            if (r == DialogResult.Cancel) return false;
-            if (r == DialogResult.Yes && !_paint.Save()) return false;
-        }
+        if (!await _pdfs.ConfirmAllForCloseAsync()) return false;
+        if (!_paint.ConfirmAllForClose()) return false;
         foreach (var doc in _docs.ToArray())
         {
             if (!doc.Drawing.Modified) continue;
@@ -532,10 +527,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         FlushAutosave();
         return true;
     }
-
-    private DialogResult AskSave(string question, string title = "Close BkCad") =>
-        MessageBox.Show(this, Loc.T(question), Loc.T(title), MessageBoxButtons.YesNoCancel,
-            MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
 
     // OnFormClosing cannot await, and a standalone window has no window manager to run the
     // exit loop; pump messages so the PDF save's continuation runs on this thread.
@@ -569,8 +560,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     }
 
     // Notification area -----------------------------------------------------
-    // Closing a window really closes it (the app exits with its last window);
-    // minimizing puts the window away to the tray icon instead.
+    // Closing a window closes it, except the last one: that goes to the tray icon,
+    // as does minimizing any window; only the tray's Exit ends the app.
 
     private bool _restoring;
 
@@ -957,15 +948,14 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
     }
 
-    private void SetPdfTitle(string name, bool modified)
+    private void OnPdfWindowsChanged()
     {
-        _pdfTitle = name;
-        _pdfDirty = modified;
+        _pdfTitle = _pdf.Title;
+        _pdfDirty = _pdf.Dirty;
         if (!_pdfMode) return;
         UpdateTitle();
         _title.Invalidate();
     }
-
     internal void SetThreeDTitle(string name, bool modified)
     {
         _title.SetTitle(name, modified);
@@ -1036,7 +1026,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         ArrangeChrome();
         if (pdf)
         {
-            _pdf.Activate();
+            _pdfs.Activate();
             UpdateTitle();
         }
         else
@@ -1678,7 +1668,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _nav.Invalidate();
         _dock.Invalidate();
         _threeD?.Invalidate();
-        _pdf?.Invalidate();
+        _pdfs?.OnLanguageChanged();
         _paint?.OnLanguageChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
@@ -1701,7 +1691,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _nav.Invalidate();
         _dock.Invalidate();
         _threeD?.OnAppThemeChanged();
-        _pdf?.ApplyTheme(_themePref);
+        _pdfs?.ApplyTheme(_themePref);
         _paint?.OnAppThemeChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
@@ -1753,12 +1743,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeD?.Visible = false;
             _paint.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
-            _pdf.Visible = true;
-            _pdf.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            _pdf.BringToFront();
+            _pdfs.Visible = true;
+            _pdfs.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _pdfs.BringToFront();
             return;
         }
-        _pdf.Visible = false;
+        _pdfs.Visible = false;
 
         if (_paintMode)
         {
@@ -2116,6 +2106,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             var pk = keyData & Keys.KeyCode;
             var pc = (keyData & Keys.Control) != 0;
             var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.Tab) { _pdfs.Cycle((keyData & Keys.Shift) != 0 ? -1 : 1); return true; }
             if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -2333,8 +2324,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     {
         switch (name)
         {
-            case "OPEN": _pdf.RequestOpen(); break;
-            case "CLOSE": _ = ClosePdfAsync(); break;
+            case "OPEN": _pdfs.OpenFromDialog(true); break;
+            case "CLOSE": _ = _pdfs.CloseActiveAsync(); break;
             case "SAVE": _ = _pdf.SaveCommandAsync(); break;
         }
     }
@@ -2344,31 +2335,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         switch (name)
         {
             case "OPEN": _paint.OpenPicture(); break;
-            case "CLOSE": ClosePicture(); break;
+            case "CLOSE": _paint.CloseActiveWindow(); break;
             case "SAVE": _paint.Save(); break;
         }
-    }
-
-    private async Task ClosePdfAsync()
-    {
-        if (_pdf.Dirty)
-        {
-            var r = AskSave("The PDF has unsaved changes. Save before closing?", "Close PDF");
-            if (r == DialogResult.Cancel) return;
-            if (r == DialogResult.Yes && !await _pdf.SaveAsync()) return;
-        }
-        _pdf.RequestClose();
-    }
-
-    private void ClosePicture()
-    {
-        if (_paint.Dirty)
-        {
-            var r = AskSave("The picture has unsaved changes. Save before closing?", "Close picture");
-            if (r == DialogResult.Cancel) return;
-            if (r == DialogResult.Yes && !_paint.Save()) return;
-        }
-        _paint.CloseDocument();
     }
 
     private void ShowAboutApp()

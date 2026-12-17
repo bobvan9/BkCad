@@ -4,6 +4,7 @@
 // and PIC workspaces.
 
 using System.Globalization;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -15,6 +16,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly Action<Lang> _setLanguage;
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
+    private readonly HotkeyBox _hotkey;
+    private readonly Label? _hotkeyHint;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
 
@@ -40,8 +43,31 @@ internal sealed class SettingsDialog : ShellDialog
         langRow.Controls.Add(_langZh);
         var langHint = Dlg.Label("Takes effect when you click OK.", muted: true);
 
+        _hotkey = new HotkeyBox(ScreenTranslateHotkey.Current) { Margin = new Padding(0), Dock = DockStyle.Top, Height = 24 };
+        var resetHotkey = Dlg.SmallButton("Reset");
+        resetHotkey.Margin = new Padding(6, 0, 0, 0);
+        resetHotkey.Height = 24;
+        resetHotkey.Click += (_, _) => _hotkey.Gesture = ScreenTranslateHotkey.Default;
+        _hotkey.GestureChanged += (_, _) => ResetHotkeyHint();
+        var hotkeyRow = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 3, 0, 3),
+        };
+        hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        hotkeyRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        hotkeyRow.Controls.Add(_hotkey, 0, 0);
+        hotkeyRow.Controls.Add(resetHotkey, 1, 0);
+
         Add(Dlg.Section("Theme", themeRow, hint));
         Add(Dlg.Section("Language", langRow, langHint));
+        Add(Dlg.Section("Screen translate",
+            Dlg.Field("Shortcut", hotkeyRow, "Click the box and press a new key combination.", out _hotkeyHint)));
         if (s != null && set != null)
         {
             _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
@@ -71,8 +97,41 @@ internal sealed class SettingsDialog : ShellDialog
         dlg.ShowDialog(owner);
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ScreenTranslateHotkey.BeginEdit();
+        if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict();
+    }
+
+    private void ShowHotkeyConflict()
+    {
+        if (_hotkeyHint == null) return;
+        _hotkeyHint.Text = Loc.T("This shortcut is already in use by another application. Choose a different one.");
+        _hotkeyHint.ForeColor = ThemeManager.Active.Danger;
+    }
+
+    private void ResetHotkeyHint()
+    {
+        if (_hotkeyHint == null) return;
+        _hotkeyHint.Text = Loc.T("Click the box and press a new key combination.");
+        _hotkeyHint.ForeColor = ThemeManager.Active.FgMuted;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        ScreenTranslateHotkey.EndEdit();
+        base.OnFormClosed(e);
+    }
+
     private bool Apply()
     {
+        if (!ScreenTranslateHotkey.CommitEdit(_hotkey.Gesture))
+        {
+            MessageBox.Show(this, Loc.T("This shortcut is already in use by another application. Choose a different one."),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
         _setLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _setTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);
         if (_set == null || _trackpad == null || _selPrev == null || _ucs == null || _cmd == null || _grip == null)

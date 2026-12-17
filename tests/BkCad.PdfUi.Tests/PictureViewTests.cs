@@ -54,6 +54,8 @@ public sealed class PictureViewTests
         var canvas = (Control)paintType.GetField("_canvas", AnyInstance)!.GetValue(paint)!;
         var ribbon = (Control)paintType.GetField("_ribbon", AnyInstance)!.GetValue(paint)!;
         var status = (Control)paintType.GetField("_status", AnyInstance)!.GetValue(paint)!;
+        var tabs = (Control)paintType.GetField("_tabs", AnyInstance)!.GetValue(paint)!;
+        var titleProp = paintType.GetProperty("Title")!;
         var viewingProp = paintType.GetProperty("Viewing")!;
         bool Viewing() => (bool)viewingProp.GetValue(paint)!;
         var stateProp = paintType.GetProperty("State")!;
@@ -155,17 +157,35 @@ public sealed class PictureViewTests
         Assert.False(Viewing());
         Assert.True(ribbon.Visible);
 
-        // A new blank picture stays editable, and closing returns to the start screen.
+        // A new blank picture opens in a window of its own, leaving the picture window
+        // untouched; the tab strip appears above the canvas.
+        Assert.False(tabs.Visible);
         Invoke(paint, "NewBlank", 320, 200, SKColors.White);
         Pump();
         Assert.False(Viewing());
         Assert.True(ribbon.Visible);
+        Assert.True(tabs.Visible);
+        Assert.Equal(ribbon.Height + tabs.Height, canvas.Top);
+        Assert.Equal("未命名.png", titleProp.GetValue(paint));
         Assert.Contains("Edit:", ReadMenus(form));
+
+        // Closing the blank window brings the picture window back as it was left.
+        Invoke(paint, "CloseDocument");
+        Pump();
+        Assert.False(tabs.Visible);
+        Assert.False(Viewing());
+        Assert.True(ribbon.Visible);
+        Assert.Equal(ribbon.Height, canvas.Top);
+        Assert.Equal("view-sample.png", titleProp.GetValue(paint));
+        Assert.Contains("Edit:", ReadMenus(form));
+
+        // Closing the last window returns to the start screen.
         Invoke(paint, "CloseDocument");
         Pump();
         Assert.False(Viewing());
         Assert.False(ribbon.Visible);
         Assert.False(status.Visible);
+        Assert.False(tabs.Visible);
         Assert.DoesNotContain("View mode [x]", ReadMenus(form));
     }
 

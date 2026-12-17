@@ -10,7 +10,6 @@ namespace BkCad.App.ThreeD;
 internal sealed partial class ThreeDWorkspace
 {
     private RibbonBar? _ribbon;
-    private string _ribbonTab = "evaluate";
 
     private float RibbonHeightCss => _ribbon?.HeightCss ?? 0f;
 

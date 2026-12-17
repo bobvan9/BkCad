@@ -99,11 +99,12 @@ internal sealed partial class ThreeDWorkspace
     {
         if (_massCalculating) return;
         _massCalculating = true;
+        var win = _active;
         // A large part takes a while: say so rather than seem to ignore the click.
         var busy = Loc.T("Calculating mass properties...");
         SetStatus(busy);
         var replaced = false;
-        var off = _session.Store.On(reason =>
+        var off = win.Session.Store.On(reason =>
         {
             if (reason == "load") replaced = true;
         });
@@ -111,15 +112,15 @@ internal sealed partial class ThreeDWorkspace
         try
         {
             await Task.Yield();
-            if (replaced) return;
-            if (_session.Bbox == null)
+            if (replaced || !ReferenceEquals(win, _active)) return;
+            if (win.Session.Bbox == null)
             {
                 AddToast("warning", null, Loc.T("There is no solid body yet."));
                 return;
             }
             try
             {
-                mp = _session.MassProperties();
+                mp = win.Session.MassProperties();
             }
             catch (Exception e)
             {
@@ -134,7 +135,7 @@ internal sealed partial class ThreeDWorkspace
             ClearStatus(busy);
             off();
         }
-        using var dlg = new MassPropertiesDialog(_session.Store.Doc, mp, _session.Store,
+        using var dlg = new MassPropertiesDialog(win.Session.Store.Doc, mp, win.Session.Store,
             () => AddToast("info", null, Loc.T("Copied to the clipboard"), null, 1800));
         dlg.ShowDialog(_host);
     }

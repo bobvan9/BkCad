@@ -44,7 +44,8 @@ internal sealed class ThreeDViewport : Control
     private static readonly PickFilter AllPick = new() { Face = true, Edge = true, Vertex = true, Plane = true };
     private static readonly List<SelItem> NoItems = new();
 
-    private readonly ThreeDSession session;
+    private ThreeDSession session;
+    private Action? selectionOff;
     private readonly Renderer renderer;
     private readonly System.Windows.Forms.Timer loop = new() { Interval = 16 };
     private readonly System.Windows.Forms.Timer rehover = new() { Interval = 100 };
@@ -140,11 +141,26 @@ internal sealed class ThreeDViewport : Control
             }
         };
 
-        session.Selection.On(hoverOnly =>
+        selectionOff = session.Selection.On(hoverOnly =>
         {
             RefreshStates(hoverOnly);
             if (!hoverOnly) ContextChanged?.Invoke();
         });
+    }
+
+    /// <summary>Points the view at another window's session; the selection subscription follows it.</summary>
+    public void SetSession(ThreeDSession next)
+    {
+        if (ReferenceEquals(session, next)) return;
+        this.session = next;
+        selectionOff?.Invoke();
+        selectionOff = session.Selection.On(hoverOnly =>
+        {
+            RefreshStates(hoverOnly);
+            if (!hoverOnly) ContextChanged?.Invoke();
+        });
+        LastPoint = null;
+        rehover.Stop();
     }
 
     /// <summary>Notifies the workspace that selection (not only hover) changed.</summary>
@@ -490,6 +506,16 @@ internal sealed class ThreeDViewport : Control
     }
 
     public void ClearHistory() => history.Clear();
+
+    /// <summary>The view history of the window being left, to be put back on return.</summary>
+    public List<CameraState> SaveHistory() => new(history);
+
+    public void RestoreHistory(List<CameraState> saved)
+    {
+        history.Clear();
+        history.AddRange(saved);
+        if (history.Count > 30) history.RemoveRange(0, history.Count - 30);
+    }
 
     public void PreviousView()
     {
@@ -1034,6 +1060,8 @@ internal sealed class ThreeDViewport : Control
             loop.Stop();
             rehover.Stop();
             settle.Stop();
+            selectionOff?.Invoke();
+            selectionOff = null;
             loop.Dispose();
             rehover.Dispose();
             settle.Dispose();

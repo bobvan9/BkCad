@@ -1,0 +1,396 @@
+// Multiple part windows in the 3D workspace: every opened part (or assembly)
+// keeps its own session, camera, selection and panel; the tab strip under the
+// ribbon switches between them, and a part opened from an assembly goes back to
+// the assembly window instead of replacing it.
+
+using BkCad.App.Chrome;
+using BkCad.Editor;
+using BkCad.ThreeD;
+using BkCad.ThreeD.Kernel;
+using BkCad.ThreeD.Model;
+using BkCad.ThreeD.Platform;
+using BkCad.ThreeD.Render;
+
+namespace BkCad.App.ThreeD;
+
+internal sealed partial class ThreeDWorkspace : IWindowTabSource
+{
+    /// <summary>One open part: its document session and the view state kept while it is not shown.</summary>
+    private sealed class PartWindow
+    {
+        public ThreeDSession Session = null!;
+        public PartLocation? Location;
+        public AssemblyModel? Assembly;
+        public readonly HashSet<string> HiddenLeaves = new(StringComparer.Ordinal);
+        public readonly HashSet<string> Expanded = new(StringComparer.Ordinal);
+        /// <summary>The assembly window this part was opened from; null for a stand-alone document.</summary>
+        public PartWindow? Parent;
+        public string? ParentLeafId;
+        public int Revision;
+        public int DocumentVersion;
+        public (int Version, Task<bool> Task)? QueuedSave;
+        public string ShownColor = "";
+        public string StatusText = "Ready";
+        public string RebuildText = "";
+        public string RebuildLast = "";
+        public string RebuildTitle = "";
+        public int RebuildRequest;
+        /// <summary>The document changed and the geometry on screen is not current.</summary>
+        public bool Stale;
+        public bool FineMesh;
+        public bool FineBlocked;
+        public bool CoarseFirst;
+        public double MeshQuality = double.NaN;
+        public PropertyPanel? Panel;
+        public string RibbonTab = "evaluate";
+        public CameraState Camera;
+        public bool HasCamera;
+        public List<CameraState> History = new();
+        public string DisplayStyle = DisplayStyles.ShadedEdges;
+        public SectionPlane? Section;
+        public string? TreeSelectedId;
+        public bool ShowStart;
+    }
+
+    private readonly List<PartWindow> _windows = new();
+    private PartWindow _active = null!;
+    private WindowTabBar? _winBar;
+    private PartWindow? _coarseWaitWin;
+
+    // The active window's state, so the single-window code paths keep reading and
+    // writing these names while every window holds its own copy.
+    private ThreeDSession _session => _active.Session;
+    private PartLocation? _location { get => _active.Location; set => _active.Location = value; }
+    private int _revision { get => _active.Revision; set => _active.Revision = value; }
+    private int _documentVersion { get => _active.DocumentVersion; set => _active.DocumentVersion = value; }
+    private string _shownColor { get => _active.ShownColor; set => _active.ShownColor = value; }
+    private string _statusText { get => _active.StatusText; set => _active.StatusText = value; }
+    private string _rebuildText { get => _active.RebuildText; set => _active.RebuildText = value; }
+    private string _rebuildLast { get => _active.RebuildLast; set => _active.RebuildLast = value; }
+    private string _rebuildTitle { get => _active.RebuildTitle; set => _active.RebuildTitle = value; }
+    private int _rebuildRequest { get => _active.RebuildRequest; set => _active.RebuildRequest = value; }
+    private bool _fineMesh { get => _active.FineMesh; set => _active.FineMesh = value; }
+    private bool _fineBlocked { get => _active.FineBlocked; set => _active.FineBlocked = value; }
+    private bool _coarseFirst { get => _active.CoarseFirst; set => _active.CoarseFirst = value; }
+    private double _meshQuality { get => _active.MeshQuality; set => _active.MeshQuality = value; }
+    private PropertyPanel? _panel { get => _active.Panel; set => _active.Panel = value; }
+    private string _ribbonTab { get => _active.RibbonTab; set => _active.RibbonTab = value; }
+    private AssemblyModel? _assembly { get => _active.Assembly; set => _active.Assembly = value; }
+    private HashSet<string> _hiddenLeaves => _active.HiddenLeaves;
+    private HashSet<string> _expanded => _active.Expanded;
+
+    private float WindowBarHeightCss => _windows.Count > 1 ? WindowTabBar.HeightCss : 0f;
+
+    private PartWindow CreateWindow()
+    {
+        var win = new PartWindow { Session = new ThreeDSession() };
+        win.Session.Settings = _settings;
+        win.Session.Store.On(reason => OnWindowStoreChange(win, reason));
+        return win;
+    }
+
+    private void OnWindowStoreChange(PartWindow win, string reason)
+    {
+        if (!ReferenceEquals(win, _active))
+        {
+            if (reason == "load")
+            {
+                win.DocumentVersion++;
+                _openRequest?.Cancel();
+                win.ShownColor = win.Session.Store.Doc.Color ?? "";
+            }
+            if (reason != "saved") win.Revision++;
+            win.Stale = true;
+            RefreshWindowBar();
+            return;
+        }
+        OnStoreChange(reason);
+    }
+
+    private static bool SameFile(string? a, string? b)
+    {
+        if (a == null || b == null) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private PartWindow? FindFileWindow(string? path)
+    {
+        if (path == null) return null;
+        foreach (var w in _windows)
+            if (w.Location is { IsFile: true } loc && SameFile(loc.Path, path)) return w;
+        return null;
+    }
+
+    private PartWindow? FindPartWindow(PartWindow parent, string leafId)
+    {
+        foreach (var w in _windows)
+            if (!ReferenceEquals(w, parent) && ReferenceEquals(w.Parent, parent) && w.ParentLeafId == leafId) return w;
+        return null;
+    }
+
+    /// <summary>An awaited step was overtaken: the window was closed or loaded with another document.</summary>
+    private bool Changed(PartWindow win, int docVersion) =>
+        docVersion != win.DocumentVersion || !_windows.Contains(win);
+
+    private PartWindow? ParentWindow => _active.Parent is { } p && _windows.Contains(p) ? p : null;
+
+    /// <summary>Brings the window holding <paramref name="path"/> forward; false when no window has it.</summary>
+    internal bool ActivatePath(string path)
+    {
+        if (FindFileWindow(path) is not { } w) return false;
+        SwitchTo(w);
+        return true;
+    }
+
+    private void SwitchTo(PartWindow target)
+    {
+        if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
+        SaveWindowView(_active);
+        _active = target;
+        RestoreWindow(target);
+    }
+
+    private void SaveWindowView(PartWindow w)
+    {
+        var cam = _viewport.Camera;
+        cam.StopAnimation();
+        w.Camera = cam.State();
+        w.HasCamera = true;
+        w.History = _viewport.SaveHistory();
+        w.DisplayStyle = _viewport.Renderer.DisplayStyle;
+        w.Section = _viewport.Renderer.Section;
+        w.ShowStart = _start.Visible;
+        if (w.Assembly != null && _tree != null) w.TreeSelectedId = _tree.SelectedId;
+        w.StatusText = _statusText;
+    }
+
+    private void RestoreWindow(PartWindow w)
+    {
+        _statusTimer.Stop();
+        _confirmHot = 0;
+        _confirmDown = 0;
+        _splitDrag = false;
+        _hudHot = null;
+        _hudDown = null;
+        _toastHot = null;
+        _toastDown = null;
+        _hoverTag = "";
+        w.Session.Settings = _settings;
+        _viewport.SetSession(w.Session);
+        var r = _viewport.Renderer;
+        r.DisplayStyle = w.DisplayStyle;
+        r.Section = w.Section;
+        if (w.HasCamera)
+        {
+            var cam = _viewport.Camera;
+            cam.StopAnimation();
+            cam.SetState(w.Camera);
+        }
+        _viewport.RestoreHistory(w.History);
+        _ribbon?.SelectTab(w.RibbonTab);
+        if (_panel != null)
+        {
+            _panel.OnFilterChange = () => _viewport.RehoverSoon();
+            ShowPmHost();
+        }
+        else
+        {
+            _pm.Unmount();
+            LayoutTree();
+        }
+        if (_tree != null && _assembly != null) _tree.SetSelection(w.TreeSelectedId);
+        if (w.ShowStart) ShowStartCard(); else HideStartCard();
+        if (w.Stale)
+        {
+            RebuildNow();
+        }
+        else
+        {
+            _viewport.SetLoading(false);
+            _viewport.SyncModel();
+        }
+        _commands?.NotifyChanged();
+        RefreshWindowBar();
+        SyncChrome();
+        ArrangeChildren();
+        Invalidate();
+        if (!w.ShowStart && !_pm.ContainsFocus) FocusViewport();
+    }
+
+    private void ShowStartCard()
+    {
+        if (_start == null) return;
+        _active.ShowStart = true;
+        _start.ShowCard();
+    }
+
+    private void HideStartCard()
+    {
+        if (_start == null) return;
+        _active.ShowStart = false;
+        _start.HideCard();
+    }
+
+    /// <summary>The window a newly opened document goes into: the active window while it is
+    /// still empty (the start screen), otherwise a new window.</summary>
+    private PartWindow CommitOpenTarget()
+    {
+        if (_active.Location == null && _active.Session.Store.Doc.Features.Count == 0 && !_active.Session.Dirty && _active.Panel == null)
+        {
+            HideStartCard();
+            return _active;
+        }
+        var win = CreateWindow();
+        _windows.Add(win);
+        SwitchTo(win);
+        return win;
+    }
+
+    /// <summary>Opens an empty part window on the start screen (the tab strip's "+").</summary>
+    private void NewWindow()
+    {
+        if (!_activated) return;
+        var win = CreateWindow();
+        win.ShowStart = true;
+        _windows.Add(win);
+        SwitchTo(win);
+        NewDocument("Part1");
+        ShowStartCard();
+        RefreshWindowBar();
+        ArrangeChildren();
+        Invalidate();
+    }
+
+    private void CloseWindow(PartWindow w)
+    {
+        if (!_windows.Contains(w)) return;
+        if (ReferenceEquals(w, _active))
+        {
+            ExitModes();
+            if (_windows.Count == 1)
+            {
+                ResetToStartScreen();
+                return;
+            }
+            var index = _windows.IndexOf(w);
+            var next = _windows[index + 1 < _windows.Count ? index + 1 : index - 1];
+            _windows.Remove(w);
+            DetachChildren(w);
+            SwitchTo(next);
+        }
+        else
+        {
+            DisposePanel(w);
+            _windows.Remove(w);
+            DetachChildren(w);
+        }
+        if (_active.Assembly == null && ParentWindow == null && _active.RibbonTab == "assembly") SetRibbonTab("evaluate");
+        RefreshWindowBar();
+        LayoutTree();
+        _commands?.NotifyChanged();
+        SyncChrome();
+        Invalidate();
+    }
+
+    private void CloseOtherWindows(PartWindow keep)
+    {
+        foreach (var w in _windows.ToList())
+            if (!ReferenceEquals(w, keep)) CloseWindow(w);
+    }
+
+    private void DetachChildren(PartWindow w)
+    {
+        foreach (var other in _windows)
+        {
+            if (!ReferenceEquals(other.Parent, w)) continue;
+            other.Parent = null;
+            other.ParentLeafId = null;
+        }
+    }
+
+    /// <summary>Closes the last window's part: the window stays on the start screen.</summary>
+    private void ResetToStartScreen()
+    {
+        NewDocument("Part1");
+        _statusTimer.Stop();
+        _statusText = DefaultStatus();
+        ShowStartCard();
+        Invalidate();
+    }
+
+    private void DisposePanel(PartWindow w)
+    {
+        var p = w.Panel;
+        if (p == null) return;
+        w.Panel = null;
+        if (ReferenceEquals(w, _active))
+        {
+            _confirmHot = 0;
+            _confirmDown = 0;
+        }
+        _closingPanel = true;
+        try
+        {
+            p.Cancel();
+            p.Dispose();
+        }
+        finally
+        {
+            _closingPanel = false;
+        }
+        if (ReferenceEquals(w, _active)) _pm.Unmount();
+    }
+
+    private void RefreshWindowBar()
+    {
+        if (_winBar == null) return;
+        var show = _activated && _windows.Count > 1;
+        if (_winBar.Visible != show)
+        {
+            _winBar.Visible = show;
+            ArrangeChildren();
+        }
+        _winBar.Invalidate();
+    }
+
+    // ---- what the shared tab strip shows and does ----
+
+    IReadOnlyList<WindowTabInfo> IWindowTabSource.WindowTabs
+    {
+        get
+        {
+            var tabs = new WindowTabInfo[_windows.Count];
+            for (var i = 0; i < tabs.Length; i++)
+            {
+                var w = _windows[i];
+                var icon = ThreeDIcon(w.Assembly != null || w.Parent != null ? "assembly" : "part");
+                tabs[i] = new WindowTabInfo(w.Session.DocName, icon, w.Session.Dirty, ReferenceEquals(w, _active));
+            }
+            return tabs;
+        }
+    }
+
+    void IWindowTabSource.ActivateWindowTab(int index)
+    {
+        if (index >= 0 && index < _windows.Count) SwitchTo(_windows[index]);
+    }
+
+    void IWindowTabSource.CloseWindowTab(int index)
+    {
+        if (index >= 0 && index < _windows.Count) CloseWindow(_windows[index]);
+    }
+
+    void IWindowTabSource.NewWindowTab() => NewWindow();
+
+    void IWindowTabSource.CloseOtherWindowTabs(int index)
+    {
+        if (index >= 0 && index < _windows.Count) CloseOtherWindows(_windows[index]);
+    }
+}

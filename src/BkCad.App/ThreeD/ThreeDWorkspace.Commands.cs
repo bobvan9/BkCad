@@ -245,7 +245,7 @@ internal sealed partial class ThreeDWorkspace
             "file step stp igs iges sldprt solidworks x_t parasolid stl");
         Cmd("closePart", "Close Part", ClosePart, "close", null,
             "Close the current part and return to the start screen.", "close file part",
-            enabled: () => !_start.Visible);
+            enabled: () => _windows.Count > 1 || !_start.Visible);
         Cmd("save", "Save", () => { _ = SaveAsync(); }, "save", "Ctrl+S", "Save the part.");
         Cmd("saveAs", "Save As...", () => { _ = SaveAsAsync(); }, "save", "Ctrl+Shift+S");
         Cmd("downloadPart", "Download Part File", () => { _ = ExportAsAsync("part"); }, "download", null,
@@ -382,7 +382,7 @@ internal sealed partial class ThreeDWorkspace
             enabled: () => _assembly != null && _tree?.HasExpanded == true);
         Cmd("assemblyBack", "Back to Assembly", ReturnToAssembly, "chevronLeft", null,
             "Return from the separate part to the assembly.", "assembly back return component",
-            enabled: () => _returnAssembly != null);
+            enabled: () => ParentWindow != null);
         // ---- help ----
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
