@@ -120,7 +120,6 @@ public class Form : Window, IWin32Window, IDisposable
     private bool _controlBox = true;
     private FormBorderStyle _borderStyle = FormBorderStyle.Sizable;
     private FormStartPosition _startPosition = FormStartPosition.WindowsDefaultLocation;
-    private FormWindowState _windowState = FormWindowState.Normal;
     private bool _keyPreview;
     private bool _handleCreated;
     private Color _backColor = Color.Empty;
@@ -148,6 +147,12 @@ public class Form : Window, IWin32Window, IDisposable
         SizeChanged += (_, e) =>
         {
             if (e.PreviousSize.Width == 0 && e.PreviousSize.Height == 0) return;
+            OnResize(EventArgs.Empty);
+            Resize?.Invoke(this, EventArgs.Empty);
+        };
+        // WinForms raises Resize when the window is minimized too; WPF's SizeChanged does not.
+        StateChanged += (_, _) =>
+        {
             OnResize(EventArgs.Empty);
             Resize?.Invoke(this, EventArgs.Empty);
         };
@@ -384,12 +389,8 @@ public class Form : Window, IWin32Window, IDisposable
 
     public new FormWindowState WindowState
     {
-        get => _windowState;
-        set
-        {
-            _windowState = value;
-            base.WindowState = (System.Windows.WindowState)value;
-        }
+        get => (FormWindowState)base.WindowState;
+        set => base.WindowState = (System.Windows.WindowState)value;
     }
 
     public bool AutoSize

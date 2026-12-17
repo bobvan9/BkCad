@@ -156,6 +156,59 @@ internal sealed class AssemblyTreeControl : Control
         VisibilityChanged?.Invoke();
     }
 
+    /// <summary>Hides every other component so only <paramref name="node"/> stays in the view.</summary>
+    public void HideOthers(AssemblyNode node)
+    {
+        if (_model == null) return;
+        var changed = false;
+        foreach (var leaf in _model.Leaves)
+        {
+            if (!leaf.HasGeometry) continue;
+            if (leaf.Id == node.Id)
+            {
+                if (_hidden.Remove(leaf.Id)) changed = true;
+            }
+            else if (_hidden.Add(leaf.Id)) changed = true;
+        }
+        if (!changed) return;
+        Invalidate();
+        VisibilityChanged?.Invoke();
+    }
+
+    /// <summary>Shows every other component again; <paramref name="node"/> keeps its own visibility.</summary>
+    public void ShowOthers(AssemblyNode node)
+    {
+        if (_model == null) return;
+        var changed = false;
+        foreach (var leaf in _model.Leaves)
+        {
+            if (!leaf.HasGeometry || leaf.Id == node.Id) continue;
+            if (_hidden.Remove(leaf.Id)) changed = true;
+        }
+        if (!changed) return;
+        Invalidate();
+        VisibilityChanged?.Invoke();
+    }
+
+    private bool CanHideOthers(AssemblyNode node)
+    {
+        if (_model == null) return false;
+        foreach (var leaf in _model.Leaves)
+        {
+            if (!leaf.HasGeometry) continue;
+            if (leaf.Id == node.Id ? _hidden.Contains(leaf.Id) : !_hidden.Contains(leaf.Id)) return true;
+        }
+        return false;
+    }
+
+    private bool CanShowOthers(AssemblyNode node)
+    {
+        if (_model == null) return false;
+        foreach (var leaf in _model.Leaves)
+            if (leaf.HasGeometry && leaf.Id != node.Id && _hidden.Contains(leaf.Id)) return true;
+        return false;
+    }
+
     public void ExpandAll()
     {
         if (_model == null) return;
@@ -693,6 +746,24 @@ internal sealed class AssemblyTreeControl : Control
                 Icon = MenuIcon.FromName(ThreeDIcon(hidden ? "eye" : "eyeOff")),
                 Action = () => ToggleVisible(node),
             });
+            if (node.HasGeometry)
+            {
+                items.Add(new MenuItem { Separator = true });
+                items.Add(new MenuItem
+                {
+                    Label = "Hide Others",
+                    Icon = MenuIcon.FromName(ThreeDIcon("eyeOff")),
+                    Disabled = !CanHideOthers(node),
+                    Action = () => HideOthers(node),
+                });
+                items.Add(new MenuItem
+                {
+                    Label = "Show Others",
+                    Icon = MenuIcon.FromName(ThreeDIcon("eye")),
+                    Disabled = !CanShowOthers(node),
+                    Action = () => ShowOthers(node),
+                });
+            }
         }
         else
         {

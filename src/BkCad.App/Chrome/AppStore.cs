@@ -82,6 +82,34 @@ internal static class AppStore
 
     public static void SaveLanguage(Lang lang) => Write("lang.txt", Loc.Code(lang));
 
+    public static string? LoadHotkey()
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(Dir, "hotkey.txt")).Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void SaveHotkey(string gesture) => Write("hotkey.txt", gesture);
+
+    public static bool LoadTranslateEnabled()
+    {
+        try
+        {
+            return !string.Equals(File.ReadAllText(Path.Combine(Dir, "translate.txt")).Trim(), "off", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    public static void SaveTranslateEnabled(bool enabled) => Write("translate.txt", enabled ? "on" : "off");
+
     public static DockState LoadDock()
     {
         var s = new DockState();

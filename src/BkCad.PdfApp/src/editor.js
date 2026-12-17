@@ -179,6 +179,7 @@ import {
   MAX_FILE_SIZE,
   MAX_IMAGE_SIZE,
   MAX_PAGES,
+  UNTITLED_NAME,
 } from './core/document.js';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 // Tools used now and then load on first use, keeping the editor itself quick to start.
@@ -3871,8 +3872,10 @@ export function createEditor({
     const title = `${unsaved ? '* ' : ''}${shownTitle || name} · ${t('PDF Editor')}`;
     if (document.title !== title) document.title = title;
     // The host window shows the file, marked while it has unsaved changes;
-    // its title bar undo and redo buttons follow the same state.
-    hostTitle(name, unsaved, !undoOff, !redoOff);
+    // its title bar undo and redo buttons follow the same state. A document with no
+    // file and no name of its own sends none, so the host names it in its own language.
+    const hostName = !path && name === UNTITLED_NAME ? '' : name;
+    hostTitle(hostName, unsaved, !undoOff, !redoOff);
     const readOnlyView = viewing();
     if (reportedViewing !== readOnlyView) {
       reportedViewing = readOnlyView;

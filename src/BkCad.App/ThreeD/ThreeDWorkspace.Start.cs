@@ -71,7 +71,7 @@ internal sealed partial class ThreeDWorkspace
             var shift = (keyData & Keys.Shift) != 0;
             if (code == Keys.Escape)
             {
-                HideCard();
+                _ws.HideStartCard();
                 return true;
             }
             if (ctrl || alt) return false;
@@ -192,7 +192,7 @@ internal sealed partial class ThreeDWorkspace
             var actions = new (string Icon, string Title, string Desc, Action Run)[]
             {
                 (ThreeDIcon("open"), "Open", "Open a part file, or a STEP, IGES, SolidWorks, Parasolid or STL file",
-                    () => { HideCard(); _ = _ws.OpenFromDeviceAsync(); }),
+                    () => _ = _ws.OpenFromDeviceAsync()),
             };
             y = LayoutActions(g, x, y, innerW, actions, paint, D) + 18;
 

@@ -131,8 +131,13 @@ internal static class Dlg
     }
 
     /// <summary>A label + control + optional hint row (the reference's field()).</summary>
-    public static TableLayoutPanel Field(string label, Control ctl, string? hint = null)
+    public static TableLayoutPanel Field(string label, Control ctl, string? hint = null) =>
+        Field(label, ctl, hint, out _);
+
+    /// <summary>Same row, also handing back the hint label so callers can update it.</summary>
+    public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel)
     {
+        hintLabel = null;
         var row = new TableLayoutPanel
         {
             ColumnCount = 2,
@@ -170,6 +175,7 @@ internal static class Dlg
             col.RowCount = 2;
             col.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             col.Controls.Add(h, 0, 1);
+            hintLabel = h;
         }
         row.Controls.Add(col, 1, 0);
         return row;

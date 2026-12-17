@@ -61,9 +61,12 @@ public sealed class PdfWebViewSmokeTests
             var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
             form.Shown += async (_, _) =>
             {
-                var pdf = (Control)typeof(MainForm)
-                    .GetField("_pdf", BindingFlags.Instance | BindingFlags.NonPublic)!
+                var pdfs = typeof(MainForm)
+                    .GetField("_pdfs", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(form)!;
+                var pdf = (Control)pdfs.GetType()
+                    .GetProperty("Active", BindingFlags.Instance | BindingFlags.Public)!
+                    .GetValue(pdfs)!;
                 var webView = (PdfWebView)pdf.GetType()
                     .GetField("_webView", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(pdf)!;

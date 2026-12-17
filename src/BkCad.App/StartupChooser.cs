@@ -1,6 +1,6 @@
 // Launch chooser: shown before the main window. The Open button leads on the
-// left; the three New buttons and the accessory tools (screenshot, notepad,
-// calculator) sit in two vertical columns on the right.
+// left; the three New buttons and the accessory tools (screenshot, screen
+// translate, notepad, calculator) sit in two vertical columns on the right.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -34,7 +34,7 @@ internal sealed class StartupChooserForm : Form
         "All files (*.*)|*.*";
 
     private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open,
-        RectangleF Screenshot, RectangleF Notepad, RectangleF Calculator);
+        RectangleF Screenshot, RectangleF ScreenTranslate, RectangleF Notepad, RectangleF Calculator);
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -98,7 +98,7 @@ internal sealed class StartupChooserForm : Form
         const float top = 186f;
 
         // Far right: the accessory tools, stacked vertically.
-        const float toolW = 104f, toolH = 38f, toolGap = 10f;
+        const float toolW = 136f, toolH = 32f, toolGap = 8f;
         var toolsX = x + contentW - toolW;
         // Middle: the three New buttons, stacked vertically.
         const float newW = 152f, newH = 44f, newGap = 10f;
@@ -107,14 +107,15 @@ internal sealed class StartupChooserForm : Form
         var new2D = new RectangleF(newX, top + newH + newGap, newW, newH);
         var newPaint = new RectangleF(newX, top + (newH + newGap) * 2, newW, newH);
         var stackH = newH * 3 + newGap * 2;
-        var toolsY = top + (stackH - (toolH * 3 + toolGap * 2)) / 2f;
+        var toolsY = top + (stackH - (toolH * 4 + toolGap * 3)) / 2f;
         var shot = new RectangleF(toolsX, toolsY, toolW, toolH);
-        var notepad = new RectangleF(toolsX, toolsY + toolH + toolGap, toolW, toolH);
-        var calculator = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 2, toolW, toolH);
+        var translate = new RectangleF(toolsX, toolsY + toolH + toolGap, toolW, toolH);
+        var notepad = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 2, toolW, toolH);
+        var calculator = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 3, toolW, toolH);
         // Left: the main Open action, larger and centred on the stacked columns.
         const float openH = 96f;
         var open = new RectangleF(x, top + (stackH - openH) / 2f, newX - colGap - x, openH);
-        return new Layout(newPdf, new2D, newPaint, open, shot, notepad, calculator);
+        return new Layout(newPdf, new2D, newPaint, open, shot, translate, notepad, calculator);
     }
 
     private Layout LayoutNow()
@@ -131,8 +132,9 @@ internal sealed class StartupChooserForm : Form
         if (layout.NewPaint.Contains(p)) return 2;
         if (layout.Open.Contains(p)) return 3;
         if (layout.Screenshot.Contains(p)) return 4;
-        if (layout.Notepad.Contains(p)) return 5;
-        if (layout.Calculator.Contains(p)) return 6;
+        if (layout.ScreenTranslate.Contains(p)) return 5;
+        if (layout.Notepad.Contains(p)) return 6;
+        if (layout.Calculator.Contains(p)) return 7;
         return -1;
     }
 
@@ -170,8 +172,9 @@ internal sealed class StartupChooserForm : Form
         PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", false, 1);
         PaintButton(g, theme, layout.NewPaint, "New picture", "images", false, 2);
         PaintToolButton(g, theme, layout.Screenshot, "Screenshot", "screenshot", 4);
-        PaintToolButton(g, theme, layout.Notepad, "Notepad", "file-text", 5);
-        PaintToolButton(g, theme, layout.Calculator, "Calculator", "calculator", 6);
+        PaintToolButton(g, theme, layout.ScreenTranslate, "Screen translate", "languages", 5);
+        PaintToolButton(g, theme, layout.Notepad, "Notepad", "file-text", 6);
+        PaintToolButton(g, theme, layout.Calculator, "Calculator", "calculator", 7);
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
             new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
@@ -321,7 +324,7 @@ internal sealed class StartupChooserForm : Form
     }
 
     // Visual order for Tab: Open first, then the New column, then the tools.
-    private static readonly int[] VisualOrder = { 3, 0, 1, 2, 4, 5, 6 };
+    private static readonly int[] VisualOrder = { 3, 0, 1, 2, 4, 5, 6, 7 };
 
     private static int ColumnOf(int idx) => idx switch { 3 => 0, <= 2 => 1, _ => 2 };
     private static int RowOf(int idx) => idx switch { 3 => 1, <= 2 => idx, _ => idx - 4 };
@@ -342,13 +345,16 @@ internal sealed class StartupChooserForm : Form
         var row = RowOf(_focus);
         if (key is Keys.Up or Keys.Down)
         {
-            if (col != 0) _focus = At(col, (row + (key == Keys.Down ? 1 : -1) + 3) % 3);
+            var step = key == Keys.Down ? 1 : -1;
+            if (col == 2) _focus = At(2, (row + step + 4) % 4);
+            else if (col == 1) _focus = At(1, (row + step + 3) % 3);
         }
         else
         {
             var next = (col + (key == Keys.Right ? 1 : -1) + 3) % 3;
             // The Open button on the left lines up with the middle row of the stacks.
-            _focus = At(next, next == 0 || col == 0 ? 1 : row);
+            var nextRow = next switch { 0 => 1, 1 => Math.Min(row, 2), _ => col == 0 ? 1 : row };
+            _focus = At(next, nextRow);
         }
         Invalidate();
     }
@@ -371,12 +377,13 @@ internal sealed class StartupChooserForm : Form
             Finish(new StartupChoice(StartupKind.NewPaint));
             return;
         }
-        if (idx is >= 4 and <= 6)
+        if (idx is >= 4 and <= 7)
         {
             _hover = -1;
             Cursor = Cursors.Default;
             if (idx == 4) QuickTools.Screenshot();
-            else if (idx == 5) QuickTools.Notepad();
+            else if (idx == 5) QuickTools.ScreenTranslate();
+            else if (idx == 6) QuickTools.Notepad();
             else QuickTools.Calculator();
             Invalidate();
             return;

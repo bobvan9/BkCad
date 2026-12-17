@@ -180,6 +180,163 @@ public class AssemblyTests
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures", "step", name));
 
     [Fact]
+    public void QualityChangeOnlyMeshesTheComponentsAgain()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        var coarse = b.BuildAssembly(assembly, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        var before = b.CurrentShapes().Faces[0].Desc;
+        var fine = b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        var after = b.CurrentShapes().Faces[0].Desc;
+        Assert.Same(before, after);
+        Assert.Equal(18, fine.Faces.Count);
+        Assert.Equal(36, fine.Edges.Count);
+        Assert.True(fine.Mesh!.ChordTolerance < coarse.Mesh!.ChordTolerance);
+        Assert.True(fine.Mesh.VertexFace.All(f => f >= 0 && f < fine.Faces.Count));
+        Assert.True(fine.Mesh.EdgeIds.All(id => id >= 0 && id < fine.Edges.Count));
+    }
+
+    [Fact]
+    public void ComponentOfTheAssemblyBuildOpensAsAStandAlonePart()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        var leaf = assembly.Leaves.Single(l => l.Name == "B");
+        var assmFace = b.CurrentShapes().Faces[0].Desc;
+        var feature = new ImportFeature { Id = "imp", Name = "Import", Format = "step", Blob = "b1", FileName = "B.step" };
+        // The blob is not a STEP file: the component must come from the assembly build, not the file.
+        var req = new BuildRequest
+        {
+            Features = new List<Feature> { feature },
+            Blobs = new Dictionary<string, string> { ["b1"] = "not a step" },
+            Quality = 1,
+        };
+        var part = b.BuildComponent(assembly, leaf.Id, Quat.Identity, Vec3.Zero, req);
+        Assert.NotNull(part);
+        Assert.Equal(6, part!.Faces.Count);
+        Assert.Equal(Enumerable.Range(0, 6).Select(k => $"imp:i{k}"), part.Faces.Select(f => f.Name));
+        Assert.All(part.Faces, f => Assert.Equal("imp", f.Feature));
+        Assert.Equal(12, part.Edges.Count);
+        Assert.All(part.Edges, e => Assert.DoesNotContain(":0/2/1:", e.Name));
+        Assert.All(part.Edges, e => Assert.All(e.Name.Split('|'), n => n.Split('#')[0].StartsWith("imp:i")));
+        Assert.True(part.Mesh!.VertexFace.All(f => f >= 0 && f < part.Faces.Count));
+        Assert.True(part.Mesh.EdgeIds.All(id => id >= 0 && id < part.Edges.Count));
+        Assert.Equal(100, part.Bbox!.Min.X, 6);
+        Assert.Equal(110, part.Bbox.Max.X, 6);
+        H.CloseTo(1000, b.MassProperties()!.Volume, 6);
+
+        // Rebuilding the part from its document takes the same step: the file is never read
+        // and the mesh built for the assembly is reused.
+        var again = b.Build(req);
+        Assert.Same(part.Mesh, again.Mesh);
+        Assert.Equal(part.Faces.Select(f => f.Name), again.Faces.Select(f => f.Name));
+        Assert.Equal(part.Edges.Select(e => e.Name), again.Edges.Select(e => e.Name));
+        H.CloseTo(1000, b.MassProperties()!.Volume, 6);
+
+        // Another quality meshes the same named part again.
+        var fine = b.Build(new BuildRequest { Features = req.Features, Blobs = req.Blobs, Quality = ModelBuilder.MaxQuality });
+        Assert.NotSame(part.Mesh, fine.Mesh);
+        Assert.Equal(part.Faces.Select(f => f.Name), fine.Faces.Select(f => f.Name));
+        Assert.Equal(part.Edges.Select(e => e.Name), fine.Edges.Select(e => e.Name));
+        Assert.True(fine.Mesh!.ChordTolerance < part.Mesh.ChordTolerance);
+
+        // Opening a component does not touch the assembly build: back at its quality, the
+        // assembly still has its named components.
+        var back = b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(18, back.Faces.Count);
+        Assert.Same(assmFace, b.CurrentShapes().Faces[0].Desc);
+    }
+
+    [Fact]
+    public void ComponentReuseNeedsTheComponentBuiltAtTheSamePlacement()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        var feature = new ImportFeature { Id = "imp", Name = "Import", Format = "step", Blob = "b1", FileName = "A.step" };
+        var req = new BuildRequest
+        {
+            Features = new List<Feature> { feature },
+            Blobs = new Dictionary<string, string> { ["b1"] = "not a step" },
+            Quality = 0,
+        };
+        Assert.Null(b.BuildComponent(assembly, "0/1", Quat.Identity, Vec3.Zero, req));
+
+        b.BuildAssembly(assembly, leaf => leaf.Id != "0/2/1", 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Null(b.BuildComponent(assembly, "0/2/1", Quat.Identity, Vec3.Zero, req));
+        var q = new Quat(0, 0, Math.Sin(Math.PI / 4), Math.Cos(Math.PI / 4));
+        Assert.Null(b.BuildComponent(assembly, "0/1", q, Vec3.Zero, req));
+        Assert.Null(b.BuildComponent(assembly, "0/1", Quat.Identity, new Vec3(1, 0, 0), req));
+        Assert.NotNull(b.BuildComponent(assembly, "0/1", Quat.Identity, Vec3.Zero, req));
+
+        b.Reset();
+        Assert.Null(b.BuildComponent(assembly, "0/1", Quat.Identity, Vec3.Zero, req));
+    }
+
+    [Fact]
+    public void ComponentOpenedInItsOwnWindowTakesOverTheAssemblyBuild()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        var leaf = assembly.Leaves.Single(l => l.Name == "B");
+        var feature = new ImportFeature { Id = "imp", Name = "Import", Format = "step", Blob = "b1", FileName = "B.step" };
+        var req = new BuildRequest
+        {
+            Features = new List<Feature> { feature },
+            Blobs = new Dictionary<string, string> { ["b1"] = "not a step" },
+            Quality = 1,
+        };
+
+        // A part window has its own builder: it must be told whose assembly build to take over.
+        var partBuilder = new ModelBuilder();
+        Assert.Null(partBuilder.BuildComponent(assembly, leaf.Id, Quat.Identity, Vec3.Zero, req));
+        Assert.False(partBuilder.AdoptComponent(new ModelBuilder(), assembly, leaf.Id, Quat.Identity, Vec3.Zero));
+        var q = new Quat(0, 0, Math.Sin(Math.PI / 4), Math.Cos(Math.PI / 4));
+        Assert.False(partBuilder.AdoptComponent(b, assembly, leaf.Id, q, Vec3.Zero));
+        Assert.False(partBuilder.AdoptComponent(b, Sample(), leaf.Id, Quat.Identity, Vec3.Zero));
+        Assert.False(partBuilder.AdoptComponent(b, assembly, "0/9", Quat.Identity, Vec3.Zero));
+        Assert.Null(partBuilder.BuildComponent(assembly, leaf.Id, Quat.Identity, Vec3.Zero, req));
+
+        Assert.True(partBuilder.AdoptComponent(b, assembly, leaf.Id, Quat.Identity, Vec3.Zero));
+        var part = partBuilder.BuildComponent(assembly, leaf.Id, Quat.Identity, Vec3.Zero, req);
+        Assert.NotNull(part);
+        Assert.Equal(6, part!.Faces.Count);
+        Assert.Equal(12, part.Edges.Count);
+        Assert.Equal(100, part.Bbox!.Min.X, 6);
+        Assert.Equal(110, part.Bbox.Max.X, 6);
+        H.CloseTo(1000, partBuilder.MassProperties()!.Volume, 6);
+
+        // The part's later builds reuse its mesh without touching the assembly builder.
+        var again = partBuilder.Build(req);
+        Assert.Same(part.Mesh, again.Mesh);
+        H.CloseTo(1000, partBuilder.MassProperties()!.Volume, 6);
+
+        var back = b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        Assert.Equal(18, back.Faces.Count);
+        Assert.Equal(36, back.Edges.Count);
+        H.CloseTo(3000, b.MassProperties()!.Volume, 6);
+
+        // A second part window can take over the same assembly build again.
+        var otherBuilder = new ModelBuilder();
+        var otherLeaf = assembly.Leaves.Single(l => l.Name == "C");
+        Assert.True(otherBuilder.AdoptComponent(b, assembly, otherLeaf.Id, Quat.Identity, Vec3.Zero));
+        var otherFeature = new ImportFeature { Id = "imp", Name = "Import", Format = "step", Blob = "b2", FileName = "C.step" };
+        var otherReq = new BuildRequest
+        {
+            Features = new List<Feature> { otherFeature },
+            Blobs = new Dictionary<string, string> { ["b2"] = "not a step" },
+            Quality = 1,
+        };
+        var other = otherBuilder.BuildComponent(assembly, otherLeaf.Id, Quat.Identity, Vec3.Zero, otherReq);
+        Assert.NotNull(other);
+        Assert.Equal(6, other!.Faces.Count);
+        Assert.Equal(40, other.Bbox!.Min.X, 6);
+        Assert.Equal(50, other.Bbox.Max.X, 6);
+        H.CloseTo(1000, otherBuilder.MassProperties()!.Volume, 6);
+    }
+
+    [Fact]
     public void ReadsTheProductStructureOfAStepAssembly()
     {
         var step = StepFixture("assembly-two-pins.stp");

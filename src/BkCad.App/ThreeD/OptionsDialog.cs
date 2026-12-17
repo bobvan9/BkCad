@@ -4,6 +4,7 @@
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD.App;
 using BkCad.ThreeD.Model;
@@ -32,9 +33,13 @@ internal sealed class OptionsDialog : ThreeDFormDialog
     private string _units = "MMGS";
     private int _quality = 1;
     private bool _zoom;
+    private HotkeyGesture _hotkey;
+    private bool _hotkeyCapture;
+    private string? _hotkeyError;
 
     private RectangleF _themeLabelRect, _segRect, _unitsLabelRect, _unitsRect, _qualityLabelRect, _qualityRect;
     private RectangleF _zoomRowRect, _zoomBoxRect;
+    private RectangleF _hotkeyLabelRect, _hotkeyRect, _hotkeyResetRect, _hotkeyHintRect;
     private readonly RectangleF[] _segRects = new RectangleF[3];
 
     public OptionsDialog(Func<Settings> getSettings, Action<Func<Settings, Settings>> changeSettings, Action saveSettings,
@@ -57,6 +62,7 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         _quality = s.Quality;
         _zoom = s.InvertZoom;
         _theme = _getTheme();
+        _hotkey = ScreenTranslateHotkey.Current;
     }
 
     private void Change(Func<Settings, Settings> patch)
@@ -69,12 +75,16 @@ internal sealed class OptionsDialog : ThreeDFormDialog
     {
         base.OnDialogShown();
         _commands.Changed += OnCommandsChanged;
+        ScreenTranslateHotkey.BeginEdit();
+        if (!ScreenTranslateHotkey.CurrentAvailable)
+            _hotkeyError = Loc.T("This shortcut is already in use by another application.");
     }
 
     protected override void OnDialogClosed()
     {
         _commands.Changed -= OnCommandsChanged;
         _save();
+        ScreenTranslateHotkey.EndEdit();
     }
 
     private void OnCommandsChanged()
@@ -93,6 +103,12 @@ internal sealed class OptionsDialog : ThreeDFormDialog
 
     protected override void OnHit(string id)
     {
+        if (_hotkeyCapture && id != "hotkey")
+        {
+            _hotkeyCapture = false;
+            _hotkeyError = null;
+            Invalidate();
+        }
         if (id.StartsWith("theme:", StringComparison.Ordinal))
         {
             var v = id[6..];
@@ -127,6 +143,65 @@ internal sealed class OptionsDialog : ThreeDFormDialog
             Change(s => s with { InvertZoom = _zoom });
             Invalidate();
         }
+        else if (id == "hotkey")
+        {
+            _hotkeyCapture = true;
+            _hotkeyError = null;
+            Invalidate();
+        }
+        else if (id == "hotkeyReset")
+        {
+            if (TrySetHotkey(ScreenTranslateHotkey.Default)) _hotkeyCapture = false;
+            Invalidate();
+        }
+    }
+
+    private bool TrySetHotkey(HotkeyGesture gesture)
+    {
+        if (!ScreenTranslateHotkey.CommitEdit(gesture))
+        {
+            _hotkeyError = Loc.T("This shortcut is already in use by another application.");
+            return false;
+        }
+        _hotkey = gesture;
+        _hotkeyError = null;
+        return true;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (!_hotkeyCapture) return base.ProcessCmdKey(ref msg, keyData);
+        var vk = (uint)(keyData & Keys.KeyCode);
+        if (!HotkeyGesture.IsModifierKey(vk))
+        {
+            var mods = HotkeyGesture.FromModifierKeys(System.Windows.Input.Keyboard.Modifiers);
+            if (vk == 0x1B && mods == 0)
+            {
+                _hotkeyCapture = false;
+                _hotkeyError = null;
+                Invalidate();
+            }
+            else if (vk == 0x08 && mods == 0)
+            {
+                if (TrySetHotkey(ScreenTranslateHotkey.Default)) _hotkeyCapture = false;
+                Invalidate();
+            }
+            else
+            {
+                var candidate = new HotkeyGesture(mods, vk);
+                if (!candidate.IsValid)
+                {
+                    _hotkeyError = Loc.T("Include Ctrl, Alt or Win.");
+                    Invalidate();
+                }
+                else
+                {
+                    if (TrySetHotkey(candidate)) _hotkeyCapture = false;
+                    Invalidate();
+                }
+            }
+        }
+        return true;
     }
 
     protected override void LayoutBody(UiGraphics g, float contentW)
@@ -162,7 +237,17 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         _zoomRowRect = new RectangleF(0, y, contentW, 18.2f);
         _zoomBoxRect = new RectangleF(0, y + (18.2f - 15) / 2, 15, 15);
         AddHit("chk:zoom", _zoomRowRect);
+        y += 18.2f + 12f;
+        _hotkeyLabelRect = new RectangleF(0, y, contentW, 18.2f);
         y += 18.2f;
+        var resetW = (float)Math.Ceiling(ChromeStyle.Measure(g, "Reset", font).Width) + 22;
+        _hotkeyResetRect = new RectangleF(contentW - resetW, y, resetW, 28);
+        AddHit("hotkeyReset", _hotkeyResetRect);
+        _hotkeyRect = new RectangleF(0, y, Math.Max(80, contentW - resetW - 6), 28);
+        AddHit("hotkey", _hotkeyRect);
+        y += 28 + 6;
+        _hotkeyHintRect = new RectangleF(0, y, contentW, 16f);
+        y += 16f;
         ContentH = y;
     }
 
@@ -210,6 +295,20 @@ internal sealed class OptionsDialog : ThreeDFormDialog
         ChromeStyle.Text(g, "Image quality", labelFont, ThreeDTheme.Color("--text-2"), ViewRect(_qualityLabelRect), StringAlignment.Near);
         PaintSelectBox(g, _qualityRect, QualityText());
         PaintCheck(g, _zoomBoxRect, _zoomRowRect, "Reverse mouse wheel zoom direction", _zoom);
+
+        ChromeStyle.Text(g, "Screen translate shortcut", labelFont, ThreeDTheme.Color("--text-2"), ViewRect(_hotkeyLabelRect), StringAlignment.Near);
+        var hotkeyBox = ViewRect(_hotkeyRect);
+        ChromeStyle.Box(g, hotkeyBox, 3, ThreeDTheme.Color("--panel"),
+            ThreeDTheme.Color(_hotkeyCapture ? "--accent" : "--border-strong"));
+        ChromeStyle.Text(g, _hotkeyCapture ? "Press a shortcut..." : _hotkey.Format(), font,
+            ThreeDTheme.Color(_hotkeyCapture ? "--text-2" : "--text"),
+            new RectangleF(hotkeyBox.X + 8, hotkeyBox.Y, Math.Max(0, hotkeyBox.Width - 16), hotkeyBox.Height), StringAlignment.Near);
+        var resetBox = ViewRect(_hotkeyResetRect);
+        ChromeStyle.Box(g, resetBox, 3, ThreeDTheme.Color(IsHover("hotkeyReset") ? "--hover" : "--panel"), ThreeDTheme.Color("--border-strong"));
+        ChromeStyle.Text(g, "Reset", font, ThreeDTheme.Color("--text"), resetBox, StringAlignment.Center);
+        var hint = _hotkeyError ?? "Click the box and press a new key combination.";
+        ChromeStyle.Text(g, hint, ChromeStyle.Ui(11.5f), ThreeDTheme.Color(_hotkeyError != null ? "--danger" : "--text-2"),
+            ViewRect(_hotkeyHintRect), StringAlignment.Near);
     }
 
     private void PaintCheck(UiGraphics g, RectangleF boxRect, RectangleF rowRect, string label, bool on)

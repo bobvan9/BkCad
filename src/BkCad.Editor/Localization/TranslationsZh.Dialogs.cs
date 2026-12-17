@@ -72,6 +72,15 @@ public static partial class TranslationsZh
         m["System follows the device setting."] = "系统跟随设备设置。";
         m["Theme"] = "主题";
         m["Two-finger scroll pans (pinch or Ctrl+scroll zooms)"] = "双指滚动平移(捏合或 Ctrl+滚动缩放)";
+        m["Shortcut"] = "快捷键";
+        m["Screen translate shortcut"] = "截屏翻译快捷键";
+        m["Click the box and press a new key combination."] = "点击输入框后按下新的快捷键组合。";
+        m["Press a shortcut..."] = "请按下快捷键…";
+        m["Reset"] = "恢复默认";
+        m["Include Ctrl, Alt or Win."] = "需同时按下 Ctrl、Alt 或 Win。";
+        m["This shortcut is already in use by another application."] = "该快捷键已被其他程序占用。";
+        m["This shortcut is already in use by another application. Choose a different one."] =
+            "该快捷键已被其他程序占用，请换一个组合。";
 
         // Text styles / dimension styles.
         m["\"{0}\" is used by {1} object{2} or style{3} and cannot be deleted."] =

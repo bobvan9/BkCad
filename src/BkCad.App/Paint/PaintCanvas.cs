@@ -147,6 +147,32 @@ internal sealed class PaintCanvas : Control
         Invalidate();
     }
 
+    /// <summary>The canvas framing, kept while its window is not shown.</summary>
+    public PaintWorkspace.CanvasView SaveView() => new(_zoom, _offset, _fitMode);
+
+    /// <summary>Shows another window's document: its saved framing, or a fresh fit.</summary>
+    public void OnDocumentSwitched(PaintWorkspace.CanvasView? view)
+    {
+        CancelDraft();
+        _hoverImg = null;
+        _editHover = false;
+        _editDown = false;
+        if (view is { } v)
+        {
+            _zoom = v.Zoom;
+            _offset = v.Offset;
+            _fitMode = v.FitMode;
+            if (_fitMode) FitCore();
+        }
+        else
+        {
+            _fitMode = true;
+            FitCore();
+        }
+        UpdateCursor();
+        Invalidate();
+    }
+
     public void OnViewingChanged()
     {
         CancelDraft();

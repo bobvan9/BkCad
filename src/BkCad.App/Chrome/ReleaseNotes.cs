@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.4.0":
+                return Loc.IsZh ? Zh_1_0_4_0 : En_1_0_4_0;
             case "1.0.3.0":
                 return Loc.IsZh ? Zh_1_0_3_0 : En_1_0_3_0;
             case "1.0.2.0":
@@ -33,6 +35,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_4_0 =
+        "• 3D：模块内支持多窗口。从装配体打开部件时新开一个零件窗口，原装配体窗口保持不变，“返回装配体”直接切回原窗口；功能区下方的窗口标签栏可在各窗口间切换（也可按 Ctrl+Tab），并可新建窗口或关闭其他窗口；打开部件直接复用装配体已构建的几何数据，显示更快。\n" +
+        "• 3D：装配树右键菜单新增“隐藏其他 / 显示其他”；切换网格质量只重新划分网格，不再重复命名拓扑。\n" +
+        "• PDF / PIC：模块内支持多窗口。每个打开的文档或图片在各自的窗口标签中，打开新文件不再替换当前内容，Ctrl+Tab 切换窗口；关闭窗口只影响该窗口。\n" +
+        "• 截屏翻译：按 Alt+D（可在“选项”中更改快捷键），或点击托盘菜单、启动页的“截屏翻译”，框选屏幕区域即可识别并翻译其中的文字；托盘菜单新增“启用截屏翻译”开关和“在线翻译”窗口（中英互译，Ctrl+Enter 翻译）。\n" +
+        "• 关闭窗口的行为：关闭窗口会真正关闭（有未保存修改先提示保存）；关闭最后一个窗口时改为收进托盘图标（文档保持打开，可从托盘恢复），只有托盘菜单的“退出”才退出程序。最小化窗口仍收进托盘。\n" +
+        "• PDF：未命名文档的标题按界面语言显示（中文“未命名.pdf”，英文“Untitled.pdf”）。";
+
+    private const string En_1_0_4_0 =
+        "• 3D: multiple windows inside the 3D workspace. Opening a component from an assembly opens it in a new part window while the assembly window stays open, and Back to Assembly switches to that window; the tab strip under the ribbon switches between windows (Ctrl+Tab works too), with new-window and close-others commands; opening a part reuses the geometry already built for the assembly, so it appears faster.\n" +
+        "• 3D: the assembly tree context menu gains Hide Others / Show Others; changing mesh quality only remeshes, without renaming the topology again.\n" +
+        "• PDF / PIC: multiple windows inside each module. Every open document or picture has its own window tab, opening a file adds a window instead of replacing the current content, and Ctrl+Tab cycles windows; closing a window affects only that window.\n" +
+        "• Screen translate: press Alt+D (changeable in Options), or pick Screen translate from the tray menu or the launch page, to drag over an area of the screen and translate the text in it; the tray menu gains an Enable screen translate switch and an Online translation window (Chinese-English, Ctrl+Enter to translate).\n" +
+        "• Closing windows: closing a window really closes it (unsaved changes are offered for saving); closing the last window now puts it away to the tray icon with its documents still open, restore it from the tray, and only Exit on the tray menu ends the app. Minimizing still hides to the tray.\n" +
+        "• PDF: the title of an untitled document follows the interface language (Untitled.pdf in English, 未命名.pdf in Chinese).";
 
     private const string Zh_1_0_3_0 =
         "• 3D：显示 STEP / IGES 装配体文件中定义的零件和面颜色，每个部件按文件中的原有颜色着色。\n" +

@@ -23,9 +23,9 @@ public sealed class AssemblyNode
     public bool IsAssembly { get; init; }
     public AssemblyNode? Parent { get; internal set; }
     public List<AssemblyNode> Children { get; } = new();
-    /// <summary>The component shape in its own coordinates (what Open Part opens).</summary>
+    /// <summary>The component shape in its own coordinates.</summary>
     public Sh? LocalShape { get; init; }
-    /// <summary>The component shape placed in assembly coordinates.</summary>
+    /// <summary>The component shape placed in assembly coordinates (what Open Part opens).</summary>
     public Sh? WorldShape { get; init; }
     public bool HasGeometry { get; init; }
     /// <summary>Per-face sRGB colors (RGBA, alpha 0 = no color) in the leaf's local face order; null when the file has none.</summary>

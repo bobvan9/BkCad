@@ -12,7 +12,7 @@ using ImageFormat = BkCad.Imaging.ImageFormat;
 
 namespace BkCad.App.Paint;
 
-internal sealed class PaintWorkspace : Panel
+internal sealed partial class PaintWorkspace : Panel
 {
     public const string OpenPictureFilter =
         "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|WebP (*.webp)|*.webp|All files (*.*)|*.*";
@@ -48,18 +48,7 @@ internal sealed class PaintWorkspace : Panel
     private readonly PaintCanvas _canvas;
     private readonly RibbonBar _ribbon;
     private readonly PaintStatusBar _status;
-    private PaintHistory? _history;
-    private PaintState? _savedState;
-    private string? _path;
-    private ImageFormat? _format;
-    private string _title = "Untitled.png";
-    private int _nextNumber = 1;
-    private PaintTool _tool = PaintTool.Pen;
-    private SKColor _color = Palette[0];
-    private float _strokeWidth = 3f;
-    private bool _fillShapes;
     private string _pointerText = "";
-    private bool _viewing;
 
     public event Action<string, bool>? TitleChanged;
 
@@ -87,24 +76,27 @@ internal sealed class PaintWorkspace : Panel
     {
         DoubleBuffered = true;
         BackColor = ThemeManager.Active.BgApp;
+        _active = CreateWindow();
+        _windows.Add(_active);
+        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("Picture windows") };
         _canvas = new PaintCanvas(this);
         _ribbon = new RibbonBar { AccessibleName = Loc.T("Paint tools") };
         _ribbon.SetTabs(PaintRibbon.Build(this));
         _ribbon.HeightChanged += LayoutChrome;
         _status = new PaintStatusBar(this);
+        Controls.Add(_tabs);
         Controls.Add(_canvas);
         Controls.Add(_ribbon);
         Controls.Add(_status);
         _ribbon.Visible = false;
         _status.Visible = false;
+        Resize += (_, _) => LayoutChrome();
     }
 
-    public void Activate() => _canvas.Focus();
-
-    protected override void OnLayout(LayoutEventArgs levent)
+    public void Activate()
     {
-        base.OnLayout(levent);
         LayoutChrome();
+        _canvas.Focus();
     }
 
     private void LayoutChrome()
@@ -112,11 +104,13 @@ internal sealed class PaintWorkspace : Panel
         var s = ChromeStyle.Scale(this);
         var w = ClientSize.Width;
         var h = ClientSize.Height;
+        var barH = _tabs.Visible ? (int)MathF.Ceiling(WindowTabBar.HeightCss * s) : 0;
         if (_history == null)
         {
             _ribbon.Visible = false;
             _status.Visible = false;
-            _canvas.SetBounds(0, 0, w, h);
+            _tabs.SetBounds(0, 0, w, barH);
+            _canvas.SetBounds(0, barH, w, Math.Max(10, h - barH));
             return;
         }
         var tbH = _viewing ? 0 : (int)MathF.Ceiling(_ribbon.HeightCss * s);
@@ -124,8 +118,9 @@ internal sealed class PaintWorkspace : Panel
         _ribbon.Visible = !_viewing;
         _status.Visible = true;
         if (!_viewing) _ribbon.SetBounds(0, 0, w, tbH);
+        _tabs.SetBounds(0, tbH, w, barH);
         _status.SetBounds(0, h - stH, w, stH);
-        _canvas.SetBounds(0, tbH, w, Math.Max(10, h - tbH - stH));
+        _canvas.SetBounds(0, tbH + barH, w, Math.Max(10, h - tbH - barH - stH));
     }
 
     public void OnAppThemeChanged()
@@ -133,6 +128,7 @@ internal sealed class PaintWorkspace : Panel
         BackColor = ThemeManager.Active.BgApp;
         _ribbon.Invalidate();
         _status.Invalidate();
+        _tabs.Invalidate();
         _canvas.Invalidate();
     }
 
@@ -140,7 +136,9 @@ internal sealed class PaintWorkspace : Panel
     {
         RefreshStatus();
         _ribbon.AccessibleName = Loc.T("Paint tools");
+        _tabs.AccessibleName = Loc.T("Picture windows");
         _ribbon.Invalidate();
+        _tabs.Invalidate();
         _canvas.Invalidate();
     }
 
@@ -178,7 +176,6 @@ internal sealed class PaintWorkspace : Panel
     public void LoadDocument(PaintState state, string title, string? path, ImageFormat? format, bool dirty = false,
         bool viewOnly = false)
     {
-        var viewingChanged = _viewing != (viewOnly && !dirty);
         _viewing = viewOnly && !dirty;
         _history = new PaintHistory(state);
         _savedState = dirty ? null : state;
@@ -187,11 +184,12 @@ internal sealed class PaintWorkspace : Panel
         _title = title;
         _nextNumber = 1;
         _pointerText = "";
+        _active.HasView = false;
         _canvas.OnDocumentLoaded();
-        LayoutChrome();
+        RefreshTabs();
         RefreshStatus();
         NotifyTitle();
-        if (viewingChanged) ViewingChanged?.Invoke();
+        NotifyViewingIfChanged();
     }
 
     /// <summary>Switches between the pure viewing page and the editing tools.</summary>
@@ -206,36 +204,24 @@ internal sealed class PaintWorkspace : Panel
             _tool = PaintTool.Pen;
         }
         _canvas.OnViewingChanged();
-        LayoutChrome();
+        RefreshTabs();
         RefreshStatus();
         _canvas.Invalidate();
         if (!on) _canvas.Focus();
-        ViewingChanged?.Invoke();
+        NotifyViewingIfChanged();
     }
 
-    /// <summary>Closes the open picture and returns to the start screen.</summary>
+    /// <summary>Closes the active window's picture without asking; the last window returns to the start screen.</summary>
     public void CloseDocument()
     {
         if (_history == null) return;
-        var viewingChanged = _viewing;
-        _viewing = false;
-        _canvas.CancelDraft();
-        _history = null;
-        _savedState = null;
-        _path = null;
-        _format = null;
-        _title = Loc.T("Untitled.png");
-        _nextNumber = 1;
-        _pointerText = "";
-        LayoutChrome();
-        RefreshStatus();
-        NotifyTitle();
-        _canvas.Invalidate();
-        if (viewingChanged) ViewingChanged?.Invoke();
+        if (_windows.Count > 1) RemoveWindow(_active);
+        else ClearDocument();
     }
 
     public void NewBlank(int width, int height, SKColor background)
     {
+        if (_history != null) AddWindow();
         var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(bmp)) canvas.Clear(background);
         LoadDocument(new PaintState(bmp), Loc.T("Untitled.png"), null, null);
@@ -243,17 +229,9 @@ internal sealed class PaintWorkspace : Panel
 
     public void NewBlankDefault() => NewBlank(1024, 768, SKColors.White);
 
-    public bool ConfirmDiscard()
-    {
-        if (!Dirty) return true;
-        var res = MessageBox.Show(FindForm(), Loc.T("The picture has unsaved changes. Discard them?"), Loc.T("PIC"),
-            MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
-        return res == DialogResult.OK;
-    }
-
     public void NewPicture()
     {
-        if (_viewing || !ConfirmDiscard()) return;
+        if (_viewing) return;
         (int Width, int Height, SKColor Background)? picked;
         using (var dlg = new PaintNewDialog())
         {
@@ -265,7 +243,6 @@ internal sealed class PaintWorkspace : Panel
 
     public void OpenPicture()
     {
-        if (!ConfirmDiscard()) return;
         using var dlg = new OpenFileDialog
         {
             Title = Loc.T("Open picture"),
@@ -277,17 +254,25 @@ internal sealed class PaintWorkspace : Panel
 
     public void OpenPath(string path)
     {
+        if (FindFileWindow(path) is { } open)
+        {
+            SwitchTo(open);
+            return;
+        }
+        SKBitmap bitmap;
         try
         {
-            var bitmap = ImageCodec.Decode(path);
-            // A picture opened from disk or the shell starts as a pure viewing page, until Edit.
-            LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: true);
+            bitmap = ImageCodec.Decode(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
             MessageBox.Show(FindForm(), Loc.F("Could not open the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
+        if (_history != null) AddWindow();
+        // A picture opened from disk or the shell starts as a pure viewing page, until Edit.
+        LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: true);
     }
 
     public bool Save()
@@ -541,7 +526,6 @@ internal sealed class PaintWorkspace : Panel
             request = dlg.Result;
         }
         if (request is not { } r) return;
-        if (!ConfirmDiscard()) return;
         var sources = new List<SKBitmap>();
         try
         {
@@ -550,6 +534,7 @@ internal sealed class PaintWorkspace : Panel
             var merged = ImageMerge.Merge(sources, r.Options);
             foreach (var s in sources) s.Dispose();
             sources.Clear();
+            if (_history != null) AddWindow();
             LoadDocument(new PaintState(merged), Loc.T("Merged"), null, null, dirty: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException)
@@ -738,6 +723,7 @@ internal sealed class PaintWorkspace : Panel
             if (img == null) return;
             var bmp = FromGdiBitmap(img);
             if (bmp == null) return;
+            if (_history != null) AddWindow();
             LoadDocument(new PaintState(bmp), Loc.T("Pasted picture"), null, null, dirty: true);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
@@ -838,6 +824,11 @@ internal sealed class PaintWorkspace : Panel
         if (alt) return false;
         if (ctrl)
         {
+            if (key == Keys.Tab)
+            {
+                if (_windows.Count > 1) Cycle(shift ? -1 : 1);
+                return true;
+            }
             if (shift)
             {
                 if (key == Keys.S)

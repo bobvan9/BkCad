@@ -1,6 +1,7 @@
 // Windows accessory tools shared by the tray menu and the launch chooser.
 
 using System.Diagnostics;
+using BkCad.App.Translate;
 
 namespace BkCad.App.Chrome;
 
@@ -17,6 +18,8 @@ internal static class QuickTools
             Run("SnippingTool.exe");
         }
     }
+
+    public static void ScreenTranslate() => ScreenTranslator.Start();
 
     public static void Notepad() => Run("notepad.exe");
 

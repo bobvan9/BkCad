@@ -36,33 +36,18 @@ internal sealed partial class ThreeDWorkspace : Control
     };
 
     private readonly MainForm _host;
-    private readonly ThreeDSession _session = new();
     private readonly ThreeDViewport _viewport;
     private readonly StartCardControl _start;
     private Settings _settings = AppSettings.Default;
     private bool _activated;
     private bool _loading;
-    private PartLocation? _location;
-    private int _revision;
-    private int _documentVersion;
     private CancellationTokenSource? _openRequest;
-    private (int Version, Task<bool> Task)? _queuedSave;
-    private string _shownColor = "";
     private float _leftW = 280f;
     private string _hoverTag = "";
     private bool _splitDrag;
-    private string _statusText = "Ready";
     private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 5000 };
-    private string _rebuildText = "";
-    private string _rebuildLast = "";
-    private string _rebuildTitle = "";
-    private int _rebuildRequest;
     private bool _rebuildBusy;
-    private bool _fineMesh;
-    private bool _fineBlocked;
-    private bool _coarseFirst;
     private readonly System.Windows.Forms.Timer _coarseWait = new() { Interval = 16 };
-    private double _meshQuality = double.NaN;
     private RectangleF _unitsRect, _rebuildRect;
 
     public ThreeDWorkspace(MainForm host)
@@ -73,6 +58,8 @@ internal sealed partial class ThreeDWorkspace : Control
         TabStop = false;
         BackColor = ThreeDTheme.Color("--viewport");
 
+        _active = CreateWindow();
+        _windows.Add(_active);
         _viewport = new ThreeDViewport(_session)
         {
             PaintOverlay = PaintViewportOverlay,
@@ -89,13 +76,14 @@ internal sealed partial class ThreeDWorkspace : Control
 
         _start = new StartCardControl(this) { Visible = false };
         _ribbon = CreateRibbon();
+        _winBar = new WindowTabBar(this) { Visible = false };
         Controls.Add(_viewport);
         Controls.Add(_start);
         Controls.Add(_ribbon);
+        Controls.Add(_winBar);
 
         WirePanelHooks();
         WireAssemblyHooks();
-        _session.Store.On(OnStoreChange);
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer.Stop();
@@ -107,7 +95,9 @@ internal sealed partial class ThreeDWorkspace : Control
         _coarseWait.Tick += (_, _) =>
         {
             _coarseWait.Stop();
-            RebuildNow();
+            var target = _coarseWaitWin;
+            _coarseWaitWin = null;
+            if (target != null && ReferenceEquals(target, _active)) RebuildNow();
         };
         _toastTimer.Tick += (_, _) => TickToasts();
         Resize += (_, _) => ArrangeChildren();
@@ -186,7 +176,15 @@ internal sealed partial class ThreeDWorkspace : Control
         _commands.NotifyChanged();
         if (_settings.Quality != quality)
         {
-            ResetMeshDetail();
+            foreach (var w in _windows)
+            {
+                ResetMeshDetail(w);
+                if (!ReferenceEquals(w, _active))
+                {
+                    w.RebuildRequest++;
+                    w.Stale = true;
+                }
+            }
             RebuildNow();
         }
         _start.Invalidate();
@@ -198,6 +196,7 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         if (!_activated) return;
         _host.SetThreeDTitle(_session.DocName, _session.Dirty);
+        _winBar?.Invalidate();
         Invalidate();
     }
 
@@ -240,6 +239,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _start.AccessibleName = Loc.T("Start");
         if (_ribbon != null) _ribbon.AccessibleName = Loc.T("3D tools");
         if (_tree != null) _tree.AccessibleName = Loc.T("Assembly Nodes");
+        if (_winBar != null) _winBar.AccessibleName = Loc.T("Part windows");
         ApplyTextBoxColors();
         var n = _session.Selection.Items.Count;
         _statusText = _panel != null ? _panel.Title
@@ -266,6 +266,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _start?.Invalidate();
         _tree?.Invalidate();
         _ribbon?.Invalidate();
+        _winBar?.Invalidate();
         Invalidate();
     }
 
@@ -303,11 +304,12 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         ExitModes();
         var doc = Document.NewDocument(name ?? "Part1", ParseUnits(_settings.DefaultUnits));
-        ResetAssemblyState(null);
-        _returnAssembly = null;
+        ResetAssemblyState(_active, null);
+        _active.Parent = null;
+        _active.ParentLeafId = null;
         if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
         _location = null;
-        ResetMeshDetail();
+        ResetMeshDetail(_active);
         _loading = true;
         try
         {
@@ -324,42 +326,59 @@ internal sealed partial class ThreeDWorkspace : Control
         cam.StopAnimation();
         cam.SetState(cam.FitState(Vec3.Zero, 60));
         _viewport.SetView("trimetric", false, false);
-        _start?.HideCard();
+        HideStartCard();
         LayoutTree();
         SyncChrome();
         Invalidate();
     }
 
-    private void LoadPartDocument(PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null)
+    private void LoadPartDocument(PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null, ComponentSource? component = null) =>
+        LoadPartDocument(_active, doc, loc, assembly, component);
+
+    private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null, ComponentSource? component = null)
     {
-        ExitModes();
-        ResetAssemblyState(assembly);
-        _returnAssembly = null;
-        _location = loc;
-        ResetMeshDetail();
+        var active = ReferenceEquals(win, _active);
+        if (active) ExitModes(); else DisposePanel(win);
+        ResetAssemblyState(win, assembly);
+        win.Location = loc;
+        ResetMeshDetail(win);
         // Worth a second build only for a single imported body, where tessellation is
         // the cost; a feature tree spends its time in booleans and an assembly in
         // naming each leaf's faces and edges, neither of which a quality level can
         // defer (an assembly's coarse pass measured slower than its normal one).
-        _coarseFirst = assembly == null && _settings.Quality > 0 && doc.Features.Any(f => f is ImportFeature);
+        // A component opened from an assembly already has its named mesh built.
+        win.CoarseFirst = assembly == null && component == null && _settings.Quality > 0 && doc.Features.Any(f => f is ImportFeature);
         _loading = true;
         try
         {
-            _session.LoadDocument(doc);
+            win.Session.LoadDocument(doc);
         }
         finally
         {
             _loading = false;
         }
-        _session.Assembly = assembly;
-        _session.AssemblyVisible = assembly == null ? null : VisibleLeaf;
-        _session.Selection.Clear();
-        _session.FitPending = true;
+        win.Session.Assembly = assembly;
+        win.Session.AssemblyVisible = assembly == null ? null : leaf => !win.HiddenLeaves.Contains(leaf.Id);
+        win.Session.Component = component;
+        win.Session.Selection.Clear();
+        win.Session.FitPending = true;
+        win.ShowStart = false;
+        if (!active)
+        {
+            // Built when the window is first switched to (RebuildNow on restore).
+            win.HasCamera = false;
+            win.History = new List<CameraState>();
+            if (assembly != null) win.RibbonTab = "assembly";
+            else if (win.RibbonTab == "assembly") win.RibbonTab = "evaluate";
+            win.RebuildRequest++;
+            win.Stale = true;
+            return;
+        }
         var cam = _viewport.Camera;
         cam.StopAnimation();
         cam.SetState(cam.State() with { Rot = Camera.Views[ViewNames.Trimetric] });
         RebuildNow();
-        _start?.HideCard();
+        HideStartCard();
         if (assembly != null) SetRibbonTab("assembly");
         else if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
         LayoutTree();
@@ -377,7 +396,7 @@ internal sealed partial class ThreeDWorkspace : Control
             RefreshAll();
         }
         if (reason != "saved") _revision++;
-        if (_start != null && reason != "load" && _start.Visible) _start.HideCard();
+        if (reason != "load" && _start.Visible) HideStartCard();
         if ((_session.Store.Doc.Color ?? "") != _shownColor) ApplyModelColor();
         if (!_loading && !_closingPanel) RebuildNow();
         SyncChrome();
@@ -403,35 +422,39 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void RebuildNow()
     {
-        _rebuildRequest++;
+        var win = _active;
+        win.RebuildRequest++;
+        win.Stale = true;
         if (_rebuildBusy)
         {
-            ShowRebuilding();
+            ShowRebuilding(win);
             return;
         }
         if (!IsHandleCreated)
         {
-            var input = _session.CaptureBuild(AdaptiveQuality());
+            var input = win.Session.CaptureBuild(AdaptiveQuality(win));
             BuildResult res;
             try
             {
-                res = _session.RunBuild(input);
-                _session.ApplyBuild(res);
+                res = win.Session.RunBuild(input);
+                win.Session.ApplyBuild(res);
             }
             catch (Exception e)
             {
                 Debug.WriteLine(e);
-                BlockFineMesh();
+                BlockFineMesh(win);
+                win.Stale = false;
                 _viewport.SetLoading(false);
                 return;
             }
-            _meshQuality = input.Quality;
-            AfterRebuild(res);
+            win.MeshQuality = input.Quality;
+            win.Stale = false;
+            AfterRebuild(win, res);
             _viewport.SetLoading(false);
             return;
         }
         _rebuildBusy = true;
-        ShowRebuilding();
+        ShowRebuilding(win);
         // Starting on the next message lets several requests made in one UI
         // action (close a panel, then change the document) share one build.
         BeginInvoke(new Action(StartRebuildLoop));
@@ -457,74 +480,79 @@ internal sealed partial class ThreeDWorkspace : Control
             while (true)
             {
                 if (IsDisposed) return;
-                var seq = _rebuildRequest;
-                var input = _session.CaptureBuild(AdaptiveQuality());
-                var shown = _session.CaptureShown();
-                ShowRebuilding();
+                var win = _active;
+                if (!win.Stale) break;
+                var seq = win.RebuildRequest;
+                var session = win.Session;
+                var input = session.CaptureBuild(AdaptiveQuality(win));
+                var shown = session.CaptureShown();
+                ShowRebuilding(win);
                 BuildResult? res = null;
                 Exception? error = null;
                 try
                 {
-                    res = await Task.Run(() => _session.RunBuild(input,
-                        (done, total, name) => PostBuildProgress(seq, done, total, name),
-                        partial => PostBuildPartial(seq, partial)));
+                    res = await Task.Run(() => session.RunBuild(input,
+                        (done, total, name) => PostBuildProgress(win, seq, done, total, name),
+                        partial => PostBuildPartial(win, seq, partial)));
                 }
                 catch (Exception e)
                 {
                     error = e;
                 }
                 if (IsDisposed) return;
-                if (seq != _rebuildRequest) continue;
+                if (!ReferenceEquals(win, _active) || seq != win.RebuildRequest) continue;
                 if (res == null)
                 {
-                    BlockFineMesh();
+                    BlockFineMesh(win);
                     Debug.WriteLine(error);
-                    _session.RestoreShown(shown);
+                    win.Stale = false;
+                    session.RestoreShown(shown);
                     _viewport.SyncModel(settleFit: false);
                     _rebuildText = _rebuildLast;
                     Invalidate();
                     break;
                 }
-                _meshQuality = input.Quality;
-                _session.ApplyBuild(res);
-                AfterRebuild(res);
-                if (seq == _rebuildRequest) break;
+                win.MeshQuality = input.Quality;
+                win.Stale = false;
+                session.ApplyBuild(res);
+                AfterRebuild(win, res);
+                if (seq == win.RebuildRequest) break;
             }
         }
         finally
         {
             _rebuildBusy = false;
-            _viewport.SetLoading(false);
+            _viewport.SetLoading(_active.Stale);
         }
     }
 
-    private void ShowRebuilding()
+    private void ShowRebuilding(PartWindow win)
     {
-        _rebuildText = Loc.T("Rebuilding...");
-        _viewport.SetLoading(true);
+        win.RebuildText = Loc.T("Rebuilding...");
+        if (ReferenceEquals(win, _active)) _viewport.SetLoading(true);
         Invalidate();
     }
 
     // Progress and partial results come from the worker building thread; both are
     // handed to the UI thread, which drops them once their request is no longer current.
-    private void PostBuildProgress(int seq, int done, int total, string name)
+    private void PostBuildProgress(PartWindow win, int seq, int done, int total, string name)
     {
-        if (IsDisposed || seq != _rebuildRequest) return;
+        if (IsDisposed) return;
         Post(() =>
         {
-            if (IsDisposed || seq != _rebuildRequest) return;
+            if (IsDisposed || !ReferenceEquals(win, _active) || seq != win.RebuildRequest) return;
             _rebuildText = name.Length > 0 ? Loc.F("Rebuilding {0}/{1} · {2}", done, total, name) : Loc.F("Rebuilding {0}/{1}", done, total);
             Invalidate();
         });
     }
 
-    private void PostBuildPartial(int seq, BuildResult partial)
+    private void PostBuildPartial(PartWindow win, int seq, BuildResult partial)
     {
-        if (IsDisposed || seq != _rebuildRequest) return;
+        if (IsDisposed) return;
         Post(() =>
         {
-            if (IsDisposed || seq != _rebuildRequest) return;
-            _session.ApplyPartial(partial);
+            if (IsDisposed || !ReferenceEquals(win, _active) || seq != win.RebuildRequest) return;
+            win.Session.ApplyPartial(partial);
             _viewport.SyncModel(settleFit: false);
         });
     }
@@ -540,26 +568,28 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private void AfterRebuild(BuildResult res)
+    private void AfterRebuild(PartWindow win, BuildResult res)
     {
         var ms = (long)Math.Floor(res.Ms + 0.5);
-        _rebuildText = ms + " ms";
-        _rebuildLast = _rebuildText;
-        _rebuildTitle = Loc.F("Rebuild took {0} ms ({0} ms including transfer)", ms);
+        win.RebuildText = ms + " ms";
+        win.RebuildLast = win.RebuildText;
+        win.RebuildTitle = Loc.F("Rebuild took {0} ms ({0} ms including transfer)", ms);
         _viewport.SyncModel();
-        _panel?.OnBuild(res);
-        if (_panel != null) _viewport.RehoverSoon();
-        var errors = _session.FailedStatuses();
-        if (errors.Count > 0 && _panel == null)
-            SetStatus(Loc.F("Rebuild error in {0}: {1}", _session.Store.Feature(errors[0].Id)?.Name ?? Loc.T("a feature"), ThreeDText.Error(errors[0].Error ?? "")), true);
+        win.Panel?.OnBuild(res);
+        if (win.Panel != null) _viewport.RehoverSoon();
+        var errors = win.Session.FailedStatuses();
+        if (errors.Count > 0 && win.Panel == null)
+            SetStatus(Loc.F("Rebuild error in {0}: {1}", win.Session.Store.Feature(errors[0].Id)?.Name ?? Loc.T("a feature"), ThreeDText.Error(errors[0].Error ?? "")), true);
         _commands.NotifyChanged();
         Invalidate();
-        if (_coarseFirst)
+        if (win.CoarseFirst)
         {
             // The coarse body is on screen now; build the level that was asked for.
-            _coarseFirst = false;
+            win.CoarseFirst = false;
+            win.Stale = true;
+            _coarseWaitWin = win;
             if (IsHandleCreated) _coarseWait.Start();
-            else RebuildNow();
+            else if (ReferenceEquals(win, _active)) RebuildNow();
             return;
         }
         CheckAdaptiveMesh();
@@ -567,24 +597,32 @@ internal sealed partial class ThreeDWorkspace : Control
 
     // An opened file is meshed at the coarsest level first, so a body is on screen
     // while the level the user asked for is built behind it.
-    private double? AdaptiveQuality() => _coarseFirst ? 0 : _fineMesh ? ModelBuilder.MaxQuality : null;
+    private double? AdaptiveQuality(PartWindow win) => win.CoarseFirst ? 0 : win.FineMesh ? ModelBuilder.MaxQuality : null;
 
-    private void ResetMeshDetail()
+    private void ResetMeshDetail(PartWindow win)
     {
-        _fineMesh = false;
-        _fineBlocked = false;
-        _coarseFirst = false;
-        _coarseWait.Stop();
-        _meshQuality = double.NaN;
+        win.FineMesh = false;
+        win.FineBlocked = false;
+        win.CoarseFirst = false;
+        if (ReferenceEquals(_coarseWaitWin, win))
+        {
+            _coarseWaitWin = null;
+            _coarseWait.Stop();
+        }
+        win.MeshQuality = double.NaN;
     }
 
-    private void BlockFineMesh()
+    private void BlockFineMesh(PartWindow win)
     {
-        _coarseFirst = false;
-        _coarseWait.Stop();
-        if (!_fineMesh) return;
-        _fineMesh = false;
-        _fineBlocked = true;
+        win.CoarseFirst = false;
+        if (ReferenceEquals(_coarseWaitWin, win))
+        {
+            _coarseWaitWin = null;
+            _coarseWait.Stop();
+        }
+        if (!win.FineMesh) return;
+        win.FineMesh = false;
+        win.FineBlocked = true;
     }
 
     // Once the view is closer than the displayed mesh's chord tolerance, a fine
@@ -593,12 +631,14 @@ internal sealed partial class ThreeDWorkspace : Control
     // or the quality setting changes, so zooming in and out rebuilds once.
     private void CheckAdaptiveMesh()
     {
-        if (_session.MeshOnly) return;
-        if (_fineMesh || _fineBlocked || _session.Mesh is null || _session.Bbox is not { } bbox) return;
-        if (double.IsNaN(_meshQuality) || _viewport.Camera.Animating) return;
+        var win = _active;
+        var session = win.Session;
+        if (session.MeshOnly) return;
+        if (win.FineMesh || win.FineBlocked || session.Mesh is null || session.Bbox is not { } bbox) return;
+        if (double.IsNaN(win.MeshQuality) || _viewport.Camera.Animating) return;
         var diag = Vec.Dist(bbox.Min, bbox.Max);
-        if (!ModelBuilder.NeedsFinerMesh(_viewport.Camera.PixelSize, diag, _meshQuality)) return;
-        _fineMesh = true;
+        if (!ModelBuilder.NeedsFinerMesh(_viewport.Camera.PixelSize, diag, win.MeshQuality)) return;
+        win.FineMesh = true;
         RebuildNow();
     }
 
@@ -646,12 +686,15 @@ internal sealed partial class ThreeDWorkspace : Control
         var h = ClientSize.Height;
         var statusPx = (int)Math.Ceiling(StatusH * s);
         var cmPx = (int)Math.Ceiling(RibbonHeightCss * s);
+        var barPx = (int)Math.Ceiling(WindowBarHeightCss * s);
         if (_ribbon != null) _ribbon.SetBounds(0, 0, w, cmPx);
+        if (_winBar != null) _winBar.SetBounds(0, cmPx, w, barPx);
+        var top = cmPx + barPx;
         var vx = (int)Math.Round((_leftW + 2) * s);
         var vw = Math.Max(10, w - vx);
-        var vh = Math.Max(10, h - statusPx - cmPx);
-        _viewport.SetBounds(vx, cmPx, vw, vh);
-        _start.SetBounds(vx, cmPx, vw, vh);
+        var vh = Math.Max(10, h - statusPx - top);
+        _viewport.SetBounds(vx, top, vw, vh);
+        _start.SetBounds(vx, top, vw, vh);
         LayoutPm();
         LayoutTree();
     }
@@ -672,7 +715,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         using (var bg = new SolidBrush(ThreeDTheme.Color("--viewport"))) g.FillRectangle(bg, 0, 0, w, h);
         var bodyH = h - StatusH;
-        var cmH = RibbonHeightCss;
+        var cmH = RibbonHeightCss + WindowBarHeightCss;
         var paneH = Math.Max(1f, bodyH - cmH);
         var innerW = _leftW - 1;
         var saved = g.Save();
@@ -684,7 +727,7 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             if (_ribbonTab == "assembly")
             {
-                if (_assembly == null && _returnAssembly == null)
+                if (_assembly == null && ParentWindow == null)
                     PaintPaneHint(g, innerW, "Open a STEP assembly to see its components here.");
             }
             else
@@ -760,7 +803,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private string CoreHit(PointF p)
     {
-        var cmH = RibbonHeightCss;
+        var cmH = RibbonHeightCss + WindowBarHeightCss;
         if (p.Y >= BodyHeightCss) return _unitsRect.Contains(p) ? "units" : "";
         if (p.Y < cmH) return "";
         if (p.X >= _leftW - 3 && p.X < _leftW + 2 && p.Y < BodyHeightCss) return "splitter";
@@ -779,7 +822,7 @@ internal sealed partial class ThreeDWorkspace : Control
             _viewport.Invalidate();
             return;
         }
-        var cmH = RibbonHeightCss;
+        var cmH = RibbonHeightCss + WindowBarHeightCss;
         if (p.Y < cmH)
         {
             if (_hoverTag.Length > 0)
@@ -866,6 +909,13 @@ internal sealed partial class ThreeDWorkspace : Control
         if (ctrl && !alt && code == Keys.K)
         {
             _host.FocusThreeDSearch();
+            return true;
+        }
+
+        if (ctrl && !alt && code == Keys.Tab && _windows.Count > 1)
+        {
+            var index = _windows.IndexOf(_active);
+            SwitchTo(_windows[(index + (shift ? -1 : 1) + _windows.Count) % _windows.Count]);
             return true;
         }
 
@@ -1165,7 +1215,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     internal Task OpenStartupFileAsync(string path)
     {
-        _start.HideCard();
+        HideStartCard();
         return OpenDevicePathAsync(path, BeginOpen());
     }
 
@@ -1190,6 +1240,12 @@ internal sealed partial class ThreeDWorkspace : Control
             size = 0;
         }
         if (TooLarge(size, name)) return;
+        if (FindFileWindow(path) is { } open)
+        {
+            SwitchTo(open);
+            return;
+        }
+        HideStartCard();
         try
         {
             if (Files.IsSolidWorksFile(name))
@@ -1248,6 +1304,11 @@ internal sealed partial class ThreeDWorkspace : Control
     private async Task OpenLocationAsync(PartLocation loc, string? name, double? size = null, CancellationToken signal = default)
     {
         if (size is double sz && TooLarge(sz, "x" + Files.EXT)) return;
+        if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } already)
+        {
+            SwitchTo(already);
+            return;
+        }
         var loadTask = Files.LoadPart(loc);
         ThreeDToast? reading = null;
         if (await Task.WhenAny(loadTask, Task.Delay(600)) != loadTask)
@@ -1288,12 +1349,13 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void ClosePart()
     {
+        if (_windows.Count > 1)
+        {
+            CloseWindow(_active);
+            return;
+        }
         if (_start.Visible) return;
-        NewDocument("Part1");
-        _statusTimer.Stop();
-        _statusText = DefaultStatus();
-        _start.ShowCard();
-        Invalidate();
+        ResetToStartScreen();
     }
 
     // A saved part can hold an assembly STEP blob, and reading its product structure
@@ -1301,18 +1363,30 @@ internal sealed partial class ThreeDWorkspace : Control
     // keeps drawing the body that is still on screen.
     private async Task<bool> OpenPartBytesAsync(byte[] data, PartLocation? loc, string? name, CancellationToken signal = default)
     {
+        if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } open)
+        {
+            SwitchTo(open);
+            return true;
+        }
         var doc = ParsePart(data);
         if (doc == null || signal.IsCancellationRequested) return false;
         var assembly = await Task.Run(() => SavedAssembly(doc));
         if (signal.IsCancellationRequested) return false;
-        OpenDoc(doc, loc, name, assembly);
+        if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } already)
+        {
+            SwitchTo(already);
+            return true;
+        }
+        OpenDoc(CommitOpenTarget(), doc, loc, name, assembly);
         return true;
     }
 
-    private void OpenDoc(PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly)
+    private void OpenDoc(PartWindow win, PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly)
     {
         if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
-        LoadPartDocument(doc, loc, assembly);
+        win.Parent = null;
+        win.ParentLeafId = null;
+        LoadPartDocument(win, doc, loc, assembly);
         if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
@@ -1391,6 +1465,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 err);
             return;
         }
+        var win = CommitOpenTarget();
         var baseName = Files.SafeName(Path.GetFileNameWithoutExtension(fileName));
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
         doc.Material = Materials.DefaultImportMaterial();
@@ -1404,7 +1479,9 @@ internal sealed partial class ThreeDWorkspace : Control
             Blob = blobId,
             FileName = fileName,
         });
-        LoadPartDocument(doc, null, assembly);
+        win.Parent = null;
+        win.ParentLeafId = null;
+        LoadPartDocument(win, doc, null, assembly);
         _session.Store.Dirty = true;
         SyncChrome();
         AddToast("success", null,
@@ -1574,25 +1651,26 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private void MarkSaved(int revision)
+    private void MarkSaved(PartWindow win, int revision)
     {
-        if (revision == _revision) _session.Store.Dirty = false;
-        _session.Store.Emit("saved");
+        if (revision == win.Revision) win.Session.Store.Dirty = false;
+        win.Session.Store.Emit("saved");
     }
 
     internal async Task<bool> SaveAsync()
     {
-        var docVersion = _documentVersion;
-        if (_queuedSave is { } q && q.Version == docVersion) return await q.Task;
-        var task = SaveCoreAsync(docVersion);
-        _queuedSave = (docVersion, task);
+        var win = _active;
+        var docVersion = win.DocumentVersion;
+        if (win.QueuedSave is { } q && q.Version == docVersion) return await q.Task;
+        var task = SaveCoreAsync(win, docVersion);
+        win.QueuedSave = (docVersion, task);
         try
         {
             return await task;
         }
         finally
         {
-            if (_queuedSave is { } cur && cur.Version == docVersion && ReferenceEquals(cur.Task, task)) _queuedSave = null;
+            if (win.QueuedSave is { } cur && cur.Version == docVersion && ReferenceEquals(cur.Task, task)) win.QueuedSave = null;
         }
     }
 
@@ -1623,35 +1701,36 @@ internal sealed partial class ThreeDWorkspace : Control
         return true;
     }
 
-    private async Task<bool> SaveCoreAsync(int docVersion)
+    private async Task<bool> SaveCoreAsync(PartWindow win, int docVersion)
     {
-        if (docVersion != _documentVersion) return false;
-        var loc = _location;
+        if (docVersion != win.DocumentVersion || !_windows.Contains(win)) return false;
+        var loc = win.Location;
         var needsPath = loc == null || !loc.IsFile;
         if (needsPath)
         {
-            if (!AskSavePath("Save", null, _session.Store.Doc.Name, out var path)) return false;
-            if (docVersion != _documentVersion) return false;
+            if (!AskSavePath("Save", null, win.Session.Store.Doc.Name, out var path)) return false;
+            if (docVersion != win.DocumentVersion) return false;
             loc = PartLocation.File(path);
         }
-        return await WritePartAsync(loc!, docVersion, renameToFile: needsPath);
+        return await WritePartAsync(win, loc!, docVersion, renameToFile: needsPath);
     }
 
-    private async Task<bool> WritePartAsync(PartLocation loc, int docVersion, bool renameToFile)
+    private async Task<bool> WritePartAsync(PartWindow win, PartLocation loc, int docVersion, bool renameToFile)
     {
-        var doc = _session.Store.Doc;
-        var revision = _revision;
+        var doc = win.Session.Store.Doc;
+        var revision = win.Revision;
         var stem = Files.SafeName(Path.GetFileNameWithoutExtension(loc.Path!));
         var rename = renameToFile && stem.Length > 0 && doc.Name != stem;
         var data = Document.SerializePart(doc, rename ? stem : null);
         try
         {
             var saved = await Files.SavePart(loc, rename ? stem : doc.Name, data);
-            if (docVersion != _documentVersion) return true;
-            _location = saved.Location;
-            var unchanged = revision == _revision;
-            if (rename) _session.Store.Change(Loc.T("Rename part"), d => d.Name = stem);
-            MarkSaved(unchanged ? _revision : revision);
+            if (!_windows.Contains(win)) return true;
+            if (docVersion != win.DocumentVersion) return true;
+            win.Location = saved.Location;
+            var unchanged = revision == win.Revision;
+            if (rename) win.Session.Store.Change(Loc.T("Rename part"), d => d.Name = stem);
+            MarkSaved(win, unchanged ? win.Revision : revision);
             AddToast("success", null, Loc.F("Saved to {0}", saved.Location.Path!), null, 2500);
             return true;
         }
@@ -1670,29 +1749,32 @@ internal sealed partial class ThreeDWorkspace : Control
 
     internal async Task SaveAsAsync()
     {
-        var docVersion = _documentVersion;
-        var current = _location?.IsFile == true ? _location.Path : null;
-        if (!AskSavePath("Save As", current, _session.Store.Doc.Name, out var path)) return;
-        if (docVersion != _documentVersion) return;
-        await WritePartAsync(PartLocation.File(path), docVersion, renameToFile: true);
+        var win = _active;
+        var docVersion = win.DocumentVersion;
+        var current = win.Location?.IsFile == true ? win.Location.Path : null;
+        if (!AskSavePath("Save As", current, win.Session.Store.Doc.Name, out var path)) return;
+        if (docVersion != win.DocumentVersion || !_windows.Contains(win)) return;
+        await WritePartAsync(win, PartLocation.File(path), docVersion, renameToFile: true);
     }
 
     internal Task RenameAsync(string? given = null)
     {
-        var docVersion = _documentVersion;
-        var name = given ?? ThreeDDialog.Prompt(_host, Loc.T("Rename part"), Loc.T("Part name"), _session.Store.Doc.Name,
+        var win = _active;
+        var docVersion = win.DocumentVersion;
+        var name = given ?? ThreeDDialog.Prompt(_host, Loc.T("Rename part"), Loc.T("Part name"), win.Session.Store.Doc.Name,
             v => string.IsNullOrWhiteSpace(v) ? Loc.T("Enter a name") : null);
-        if (name == null || docVersion != _documentVersion) return Task.CompletedTask;
+        if (name == null || docVersion != win.DocumentVersion || !_windows.Contains(win)) return Task.CompletedTask;
         var clean = Files.SafeName(name);
-        if (_session.Store.Doc.Name != clean)
-            _session.Store.Change(Loc.T("Rename part"), d => d.Name = clean);
+        if (win.Session.Store.Doc.Name != clean)
+            win.Session.Store.Change(Loc.T("Rename part"), d => d.Name = clean);
         return Task.CompletedTask;
     }
 
     internal Task ExportAsAsync(string format)
     {
-        var docVersion = _documentVersion;
-        var name = Files.SafeName(_session.Store.Doc.Name);
+        var win = _active;
+        var docVersion = win.DocumentVersion;
+        var name = Files.SafeName(win.Session.Store.Doc.Name);
         if (format == "part")
         {
             using var partDlg = new SaveFileDialog
@@ -1703,7 +1785,7 @@ internal sealed partial class ThreeDWorkspace : Control
             if (partDlg.ShowDialog(_host) != DialogResult.OK) return Task.CompletedTask;
             try
             {
-                File.WriteAllBytes(partDlg.FileName, Document.SerializePart(_session.Store.Doc));
+                File.WriteAllBytes(partDlg.FileName, Document.SerializePart(win.Session.Store.Doc));
             }
             catch (Exception e)
             {
@@ -1714,8 +1796,8 @@ internal sealed partial class ThreeDWorkspace : Control
         if (format != "step" && format != "iges" && format != "stl") return Task.CompletedTask;
         try
         {
-            if (docVersion != _documentVersion) return Task.CompletedTask;
-            if (_session.Bbox == null)
+            if (docVersion != win.DocumentVersion || !_windows.Contains(win)) return Task.CompletedTask;
+            if (win.Session.Bbox == null)
             {
                 AddToast("warning", null, "There is no geometry to export yet.");
                 return Task.CompletedTask;
@@ -1732,16 +1814,16 @@ internal sealed partial class ThreeDWorkspace : Control
                 },
             };
             if (dlg.ShowDialog(_host) != DialogResult.OK) return Task.CompletedTask;
-            if (docVersion != _documentVersion) return Task.CompletedTask;
-            byte[] data = format == "step" ? _session.ExportStep(_session.Store.Doc.Name)
-                : format == "iges" ? _session.ExportIges(_session.Store.Doc.Name)
-                : _session.ExportStl(Math.Max(1, _settings.Quality));
-            if (docVersion != _documentVersion) return Task.CompletedTask;
+            if (docVersion != win.DocumentVersion) return Task.CompletedTask;
+            byte[] data = format == "step" ? win.Session.ExportStep(win.Session.Store.Doc.Name)
+                : format == "iges" ? win.Session.ExportIges(win.Session.Store.Doc.Name)
+                : win.Session.ExportStl(Math.Max(1, _settings.Quality));
+            if (docVersion != win.DocumentVersion) return Task.CompletedTask;
             File.WriteAllBytes(dlg.FileName, data);
         }
         catch (Exception e)
         {
-            if (docVersion == _documentVersion) AddToast("error", "Export failed", e.Message);
+            if (docVersion == win.DocumentVersion) AddToast("error", "Export failed", e.Message);
         }
         return Task.CompletedTask;
     }
@@ -1749,7 +1831,8 @@ internal sealed partial class ThreeDWorkspace : Control
     /// <summary>Imports a STEP, IGES, SolidWorks, Parasolid or STL file as a body feature in the current part.</summary>
     private async Task ImportAsync()
     {
-        var docVersion = _documentVersion;
+        var win = _active;
+        var docVersion = win.DocumentVersion;
         using var dlg = new OpenFileDialog
         {
             Filter = Loc.T("Models|*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"),
@@ -1757,7 +1840,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (dlg.ShowDialog(_host) != DialogResult.OK) return;
         var path = dlg.FileName;
         var name = Path.GetFileName(path);
-        if (docVersion != _documentVersion) return;
+        if (Changed(win, docVersion)) return;
         // Any file can be picked (All Files): only models are imported.
         if (!Files.IsStepFile(name) && !Files.IsIgesFile(name) && !Files.IsSolidWorksFile(name) &&
             !Files.IsParasolidFile(name) && !Files.IsStlFile(name))
@@ -1783,46 +1866,46 @@ internal sealed partial class ThreeDWorkspace : Control
             if (Files.IsSolidWorksFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (docVersion != _documentVersion) return;
+                if (Changed(win, docVersion)) return;
                 var step = await ConvertSolidWorksAsync(data, name);
-                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
+                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
                 return;
             }
             if (Files.IsParasolidFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (docVersion != _documentVersion) return;
+                if (Changed(win, docVersion)) return;
                 var step = await ConvertParasolidAsync(data, name);
-                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
+                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
                 return;
             }
             if (Files.IsStlFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (docVersion != _documentVersion) return;
+                if (Changed(win, docVersion)) return;
                 var mesh = await ConvertStlAsync(data, name);
-                if (mesh != null && docVersion == _documentVersion) await ImportConvertedAsync(mesh, name, "stl");
+                if (mesh != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, mesh, name, "stl");
                 return;
             }
             var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            if (docVersion != _documentVersion) return;
+            if (Changed(win, docVersion)) return;
             if (Files.IsIgesFile(name))
             {
                 var step = await ConvertIgesAsync(text, name);
-                if (step != null && docVersion == _documentVersion) await ImportConvertedAsync(step, name, "step");
+                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
                 return;
             }
-            await ImportConvertedAsync(text, name, "step");
+            await ImportConvertedAsync(win, text, name, "step");
         }
         catch (Exception e)
         {
-            if (docVersion == _documentVersion) AddToast("error", "Import failed", e.Message);
+            if (!Changed(win, docVersion)) AddToast("error", "Import failed", e.Message);
         }
     }
 
-    private async Task ImportConvertedAsync(string text, string fileName, string format)
+    private async Task ImportConvertedAsync(PartWindow win, string text, string fileName, string format)
     {
-        var docVersion = _documentVersion;
+        var docVersion = win.DocumentVersion;
         if (format != "brep" && format != "stl" && TooLarge(text.Length, "x.step")) return;
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -1838,15 +1921,15 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             err = e.Message;
         }
-        if (docVersion != _documentVersion) return;
+        if (Changed(win, docVersion)) return;
         if (err != null)
         {
             AddToast("error", "Import failed", err);
             return;
         }
-        var doc = _session.Store.Doc;
+        var doc = win.Session.Store.Doc;
         var blobId = NewBlobId(doc);
-        var id = _session.Store.NextId("f");
+        var id = win.Session.Store.NextId("f");
         doc.Blobs[blobId] = text;
         var f = new ImportFeature
         {
@@ -1856,8 +1939,8 @@ internal sealed partial class ThreeDWorkspace : Control
             Blob = blobId,
             FileName = fileName,
         };
-        InsertFeature(f);
-        if (docVersion == _documentVersion) _viewport.ZoomToFit();
+        InsertFeature(win, f);
+        if (ReferenceEquals(win, _active) && docVersion == win.DocumentVersion) _viewport.ZoomToFit();
         AddToast("success", null, Loc.F("Imported {0}", fileName));
     }
 
