@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.0.5":
+                return Loc.IsZh ? Zh_1_0_0_5 : En_1_0_0_5;
             case "1.0.0.4":
                 return Loc.IsZh ? Zh_1_0_0_4 : En_1_0_0_4;
             case "1.0.0.3":
@@ -21,6 +23,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_0_5 =
+        "• 3D 修复薄壁表面透出隐藏边线的问题（缩小视图时的假横线）。\n" +
+        "• 3D 打开入口统一：“文件 → 打开”、标题栏“打开”、起始页和 Ctrl+O 都直接使用系统文件对话框，并移除了旧的零件库弹窗和重复的“从设备打开”项。\n" +
+        "• 启动引导页简化为“新建 PDF / 新建 DWG / 打开”。\n" +
+        "• 更新检查优先访问公司更新源（app.bkerp.cn），无法访问 GitHub 的电脑也能收到升级提示。";
+
+    private const string En_1_0_0_5 =
+        "• 3D: hidden edges no longer bleed through thin faces (the false lines seen when zoomed out).\n" +
+        "• 3D: Open is unified — File > Open, the title bar Open button, the start card and Ctrl+O all use the system file dialog; the legacy parts-library dialog and the duplicate Open from Device item are gone.\n" +
+        "• The launch page is simplified to New PDF, New DWG and Open.\n" +
+        "• Update checks go through a company-hosted feed (app.bkerp.cn) first, so PCs that cannot reach GitHub still receive upgrade prompts.";
 
     private const string Zh_1_0_0_4 =
         "• 安装程序改为按计算机安装（需要管理员权限），默认安装到 Program Files，安装时可以选择安装目录（例如 D:\\BkCad）。\n" +

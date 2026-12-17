@@ -21,13 +21,15 @@ internal sealed class UpdateState
 }
 
 /// <summary>
-/// Update checks against GitHub Releases plus the post-update notice: the last
-/// version that ran is kept in update.json, so a version change shows what's new
-/// on the next launch, and one check a day prompts when a newer release exists.
+/// Update checks against GitHub Releases (through the company mirror first) plus
+/// the post-update notice: the last version that ran is kept in update.json, so
+/// a version change shows what's new on the next launch, and one check a day
+/// prompts when a newer release exists.
 /// </summary>
 internal static class UpdateService
 {
     private const long CheckIntervalSeconds = 24 * 60 * 60;
+    private static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(5);
     private static readonly HttpClient Http = CreateClient();
     private static bool _startupDone;
     private static bool _manualBusy;
@@ -39,9 +41,6 @@ internal static class UpdateService
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }
-
-    public static string FeedUrl =>
-        Environment.GetEnvironmentVariable("BKCad_UPDATE_API") is { Length: > 0 } url ? url : AppInfo.LatestReleaseApi;
 
     private static string StatePath => Path.Combine(AppStore.Dir, "update.json");
 
@@ -109,8 +108,24 @@ internal static class UpdateService
 
     public static async Task<ReleaseInfo> FetchLatestAsync()
     {
-        using var resp = await Http.GetAsync(FeedUrl);
-        var body = await resp.Content.ReadAsStringAsync();
+        if (Environment.GetEnvironmentVariable("BKCad_UPDATE_API") is { Length: > 0 } custom)
+            return await FetchFeedAsync(custom, Http.Timeout);
+        try
+        {
+            return await FetchFeedAsync(AppInfo.MirrorReleaseApi, MirrorTimeout);
+        }
+        catch
+        {
+            // Mirror unreachable or blocked: fall back to GitHub Releases.
+        }
+        return await FetchFeedAsync(AppInfo.LatestReleaseApi, Http.Timeout);
+    }
+
+    private static async Task<ReleaseInfo> FetchFeedAsync(string url, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        using var resp = await Http.GetAsync(url, cts.Token);
+        var body = await resp.Content.ReadAsStringAsync(cts.Token);
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"GitHub returned {(int)resp.StatusCode} {resp.ReasonPhrase}.");
         return ParseRelease(body);

@@ -256,7 +256,7 @@ internal sealed partial class TitleBarControl
             g.DrawLine(pen, bx + 4.5f, 10, bx + 4.5f, 30);
             return bx + 4f + 1f + 4f + 1f;
         }
-        x = QuickButton(x, "open", "openDevice");
+        x = QuickButton(x, "open");
         x = QuickButton(x, "closePart");
         x = QuickButton(x, "save");
         x = QuickSep(x);

@@ -11,6 +11,8 @@ internal static class AppInfo
     public const string RepoUrl = "https://github.com/bobvan9/BkCad";
     public const string ReleasesUrl = RepoUrl + "/releases";
     public const string LatestReleaseApi = "https://api.github.com/repos/bobvan9/BkCad/releases/latest";
+    // Company-reachable mirror of the GitHub release feed (same JSON shape); tried first.
+    public const string MirrorReleaseApi = "https://app.bkerp.cn/bkcad/latest.json";
 
     public static Version Normalize(Version? v) =>
         v == null
