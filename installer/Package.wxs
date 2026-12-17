@@ -12,7 +12,10 @@
            InstallerVersion="500">
 
     <SummaryInformation Description="BkCad $(var.BkCadVersion) 安装程序" Codepage="936" />
-    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 BkCad，请先在“应用和功能”中卸载后再安装。" />
+    <!-- Windows Installer compares only the first three ProductVersion fields (1.0.5.1 equals
+         1.0.5.0), so same-band packages take AllowSameVersionUpgrades to still remove the old
+         installation before installing this one. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装更新版本的 BkCad，请先在“应用和功能”中卸载后再安装。" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
 
     <Icon Id="BkCad.ico" SourceFile="..\src\BkCad.App\Resources\bkcad.ico" />

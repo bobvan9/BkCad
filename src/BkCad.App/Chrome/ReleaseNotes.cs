@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.1":
+                return Loc.IsZh ? Zh_1_0_5_1 : En_1_0_5_1;
             case "1.0.5.0":
                 return Loc.IsZh ? Zh_1_0_5_0 : En_1_0_5_0;
             case "1.0.4.0":
@@ -37,6 +39,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_1 =
+        "• 修复升级后首次启动弹出的“更新内容”窗口显示为空白、无法点击也无法关闭，导致整个程序看起来卡死的问题。\n" +
+        "• 修复 3D 与 PIC 工作区的弹出对话框（更新内容、关于、选项、材料、属性、质量属性、外观、快捷键等）及消息弹窗在 WPF 界面下显示空白的问题。";
+
+    private const string En_1_0_5_1 =
+        "• Fixed the What's New window shown on the first start after an update appearing blank and unclickable, which made the app look frozen.\n" +
+        "• Fixed blank popup dialogs (What's New, About, Options, Material, Properties, Mass Properties, Appearance, Shortcuts and more) and message boxes in the 3D and PIC workspaces.";
 
     private const string Zh_1_0_5_0 =
         "• 3D：打开 STEP 装配体的速度大幅提升（以 74 个部件的测试装配体为例，打开时间从约 27 秒缩短到约 4 秒）：装配体直接读取，不再先把文件解析两遍；面的描述、包围盒、命名与网格划分按面并行计算；同一零件被多个实例引用时只计算一次几何，其余实例按位姿复用；移动或旋转过的实例直接复用源零件的包围盒结果。\n" +
