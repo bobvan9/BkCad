@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 
 namespace BkCad.App.Mail;
 
@@ -197,6 +198,7 @@ internal static class MailAccountStore
         var temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(file, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temp, FilePath, overwrite: true);
+        RoamService.Shared.NotifyLocalChanged();
     }
 
     public static string NormalizeSecurity(string? value) => (value ?? "").Trim().ToLowerInvariant() switch

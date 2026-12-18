@@ -4,6 +4,8 @@
 // window of their own, or bring forward the window already showing the file.
 
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App;
@@ -28,9 +30,12 @@ internal sealed class AppWindows : IDisposable
         Loc.Set(AppStore.LoadLanguage());
         Current = this;
         // A window-less control that lives as long as the process: the pipe
-        // listener marshals second launches onto the UI thread through it.
+        // listener and the roaming service marshal onto the UI thread through it.
         _marshal = new Control();
+        _ = _marshal.Handle;
         _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
+        RoamService.Shared.SessionChanged += OnRoamSessionChanged;
+        RoamService.Shared.Applied += OnRoamApplied;
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -206,10 +211,61 @@ internal sealed class AppWindows : IDisposable
         }
     }
 
+    /// <summary>Runs an action on the UI thread (called from roaming worker threads).</summary>
+    private void RunOnUi(Action action)
+    {
+        try
+        {
+            if (_marshal.InvokeRequired) _marshal.Invoke(action);
+            else action();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            // The window manager is shutting down.
+        }
+    }
+
+    private MainForm? RoamTarget() => _lastActive ?? _forms.LastOrDefault();
+
+    private void OnRoamSessionChanged(bool active, string username) =>
+        RunOnUi(() =>
+        {
+            var text = active
+                ? Loc.F("Configuration roaming is on for {0}.", username)
+                : Loc.T("Configuration roaming is off.");
+            RoamTarget()?.NotifyRoam(text);
+        });
+
+    private void OnRoamApplied(RoamApplyResult applied) => RunOnUi(() => ApplyRoamedConfig(applied));
+
+    private void ApplyRoamedConfig(RoamApplyResult applied)
+    {
+        if (!applied.Any) return;
+        if (applied.Language)
+        {
+            var lang = AppStore.LoadLanguage();
+            if (lang != Loc.Current) SetLanguage(lang);
+        }
+        if (applied.Theme)
+        {
+            var mode = AppStore.LoadTheme();
+            foreach (var form in _forms.ToArray()) form.ApplyThemePreference(mode);
+        }
+        foreach (var form in _forms.ToArray()) form.ReloadRoamedConfig(applied);
+        if (applied.Hotkey || applied.Translate)
+        {
+            ScreenTranslateHotkey.Reload();
+            ScreenTranslator.Load();
+        }
+        RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
+        RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;
         _tray.Dispose();
         _marshal.Dispose();

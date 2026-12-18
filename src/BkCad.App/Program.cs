@@ -28,6 +28,8 @@ static class Program
             SingleInstance.Forward(args);
             return;
         }
+        // Pull a newer cloud configuration before any window reads the local profile.
+        BkCad.App.Roam.RoamService.Shared.StartupSync();
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         using var windows = new AppWindows(app);
         guard.Listen(windows.OnSecondLaunch);

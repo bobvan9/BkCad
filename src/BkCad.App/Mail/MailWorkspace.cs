@@ -179,10 +179,21 @@ internal sealed class MailWorkspace : Panel
             Title = title;
             TitleChanged?.Invoke(Title);
         }
-        if (_started && _webView.CoreWebView2 is { } core) _ = ReloadForLanguageAsync(core);
+        if (_started && _webView.CoreWebView2 is { } core) _ = ReloadWithBootScriptAsync(core);
     }
 
-    private async Task ReloadForLanguageAsync(CoreWebView2 core)
+    /// <summary>Re-reads the account book after a roamed configuration replaced it.</summary>
+    internal void ReloadAccountsFromStore()
+    {
+        try { _accounts = MailAccountStore.Load(); }
+        catch (Exception) { _accounts = new MailAccountBook(); }
+        DropSession();
+        UpdateTitle();
+        if (_webView.CoreWebView2 is { } core) _ = ReloadWithBootScriptAsync(core);
+        else if (_started) Reload();
+    }
+
+    private async Task ReloadWithBootScriptAsync(CoreWebView2 core)
     {
         // Scripts registered on document creation persist and run in order, so
         // the new language is registered last and wins, as an account change does.

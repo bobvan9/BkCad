@@ -1,0 +1,297 @@
+// ERP workspace: opens the company ERP web app in WebView2 like a browser tab.
+// When the user signs in there with "remember me" ticked, the web app reports
+// the session through the window.__bkcadErpSession bridge injected below; the
+// roaming service picks it up, so BkCad never asks for the ERP password itself.
+
+using System.Text.Json;
+using BkCad.App.Chrome;
+using BkCad.App.Pdf;
+using BkCad.App.Roam;
+using BkCad.Editor;
+using Microsoft.Web.WebView2.Core;
+
+namespace BkCad.App.Erp;
+
+internal sealed class ErpWorkspace : Panel
+{
+    private const string DefaultStartUrl = "https://bkerp.cn/";
+
+    private readonly string _bridgeNonce = Guid.NewGuid().ToString("N");
+    private PdfWebView _webView;
+    private readonly Label _fallback;
+    private Func<string>? _fallbackText;
+    private ThemeMode _theme = ThemeMode.System;
+    private bool _started;
+
+    private static readonly object EnvGate = new();
+    private static string? _envDir;
+    private static Task<CoreWebView2Environment>? _envTask;
+
+    private static string StartUrl
+    {
+        get
+        {
+            var env = Environment.GetEnvironmentVariable("BkCad_ERP_URL");
+            return string.IsNullOrWhiteSpace(env) ? DefaultStartUrl : env.Trim();
+        }
+    }
+
+    public ErpWorkspace()
+    {
+        BackColor = ThemeManager.Active.BgApp;
+        _fallback = new Label
+        {
+            TextAlign = ContentAlignment.MiddleCenter,
+            Visible = false,
+            Padding = new Padding(32),
+        };
+        Controls.Add(_fallback);
+        CreateWebView();
+        Resize += (_, _) => LayoutChrome();
+        ApplyTheme(_theme);
+        LayoutChrome();
+    }
+
+    private void CreateWebView()
+    {
+        _webView = new PdfWebView
+        {
+            DefaultBackgroundColor = ThemeManager.Active.BgApp,
+        };
+        Controls.Add(_webView);
+        _fallback.BringToFront();
+    }
+
+    private void LayoutChrome()
+    {
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        _webView.SetBounds(0, 0, w, h);
+        _fallback.SetBounds(0, 0, w, h);
+    }
+
+    /// <summary>Shows and focuses the ERP page, starting WebView2 on first use.</summary>
+    public void Activate()
+    {
+        LayoutChrome();
+        _ = EnsureStartedAsync();
+        if (_webView.CoreWebView2 != null) _webView.Focus();
+    }
+
+    public void Reload()
+    {
+        if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
+        else _ = EnsureStartedAsync();
+    }
+
+    public void GoHome()
+    {
+        if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Navigate(StartUrl);
+        else _ = EnsureStartedAsync();
+    }
+
+    /// <summary>Opens the current ERP page (or the start page) in the system browser.</summary>
+    public void OpenExternal()
+    {
+        var url = _webView.CoreWebView2?.Source;
+        AppInfo.OpenUrl(string.IsNullOrWhiteSpace(url) ? StartUrl : url);
+    }
+
+    /// <summary>Shows a short transient notice on top of the ERP page.</summary>
+    public void ShowNotice(string message)
+    {
+        if (_webView.CoreWebView2 is not { } core) return;
+        var theme = ThemeManager.Active;
+        var bg = theme.IsDark ? "rgba(38,43,52,.96)" : "rgba(255,255,255,.97)";
+        var fg = theme.IsDark ? "#e8eaed" : "#1f2328";
+        var border = theme.IsDark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.14)";
+        var json = JsonSerializer.Serialize(message);
+        var script =
+            "(function(m){try{" +
+            "var id='__bkcad_notice';" +
+            "var el=document.getElementById(id);" +
+            "if(!el){el=document.createElement('div');el.id=id;" +
+            "el.style.cssText='position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;" +
+            "padding:8px 16px;border-radius:6px;font:13px/1.4 system-ui,\"Microsoft YaHei\",sans-serif;" +
+            "pointer-events:none;box-shadow:0 2px 12px rgba(0,0,0,.18);max-width:80vw;';" +
+            "(document.body||document.documentElement).appendChild(el);}" +
+            $"el.style.background='{bg}';el.style.color='{fg}';el.style.border='1px solid {border}';" +
+            "el.textContent=m;" +
+            "clearTimeout(window.__bkcadNoticeTimer);" +
+            "window.__bkcadNoticeTimer=setTimeout(function(){var e=document.getElementById(id);if(e)e.remove();},2600);" +
+            "}catch(e){}})(" + json + ");";
+        _ = ExecuteNoticeAsync(core, script);
+    }
+
+    private static async Task ExecuteNoticeAsync(CoreWebView2 core, string script)
+    {
+        try { await core.ExecuteScriptAsync(script); }
+        catch (Exception) { }
+    }
+
+    public void OnLanguageChanged()
+    {
+        if (_fallback.Visible && _fallbackText != null)
+        {
+            _fallback.Font = ChromeStyle.Ui(13);
+            _fallback.Text = _fallbackText();
+        }
+    }
+
+    public void ApplyTheme(ThemeMode mode)
+    {
+        _theme = mode;
+        var theme = ThemeManager.Active;
+        BackColor = theme.BgApp;
+        _fallback.BackColor = theme.BgApp;
+        _fallback.ForeColor = theme.FgMuted;
+        _webView.DefaultBackgroundColor = theme.BgApp;
+    }
+
+    private static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
+    {
+        lock (EnvGate)
+        {
+            if (_envTask != null && _envTask.Status is not (TaskStatus.Faulted or TaskStatus.Canceled) &&
+                string.Equals(_envDir, dataDir, StringComparison.OrdinalIgnoreCase))
+                return _envTask;
+            _envDir = dataDir;
+            _envTask = CoreWebView2Environment.CreateAsync(null, dataDir);
+            return _envTask;
+        }
+    }
+
+    private string HostScript()
+    {
+        var nonce = JsonSerializer.Serialize(_bridgeNonce);
+        return $$"""
+            (function () {
+              var nonce = {{nonce}};
+              function post(type, extra) {
+                try {
+                  if (!window.chrome || !window.chrome.webview) return;
+                  var msg = { type: type, nonce: nonce };
+                  if (extra) { for (var k in extra) { if (Object.prototype.hasOwnProperty.call(extra, k)) msg[k] = extra[k]; } }
+                  window.chrome.webview.postMessage(msg);
+                } catch (e) { }
+              }
+              window.__bkcadErpSession = function (payload) {
+                if (!payload) return;
+                post("bkcad.erp.session", {
+                  username: String(payload.username || ""),
+                  accessToken: String(payload.accessToken || "")
+                });
+              };
+              window.__bkcadErpClear = function () { post("bkcad.erp.clear"); };
+            })();
+            """;
+    }
+
+    private async Task EnsureStartedAsync()
+    {
+        if (_started) return;
+        _started = true;
+        try
+        {
+            var dataDir = Path.Combine(AppStore.Dir, "erp-webview");
+            Directory.CreateDirectory(dataDir);
+            var env = await SharedEnvironmentAsync(dataDir);
+            if (IsDisposed) return;
+            await _webView.EnsureCoreWebView2Async(env);
+            if (IsDisposed) return;
+            if (_webView.CoreWebView2 is not { } core) return;
+            _fallback.Visible = false;
+            _webView.Visible = true;
+            LayoutChrome();
+            var settings = core.Settings;
+            settings.AreDefaultContextMenusEnabled = true;
+            settings.AreDevToolsEnabled = false;
+            settings.AreBrowserAcceleratorKeysEnabled = true;
+            settings.IsStatusBarEnabled = false;
+            settings.IsZoomControlEnabled = false;
+            settings.IsBuiltInErrorPageEnabled = true;
+            settings.IsPasswordAutosaveEnabled = false;
+            settings.IsGeneralAutofillEnabled = false;
+            settings.AreHostObjectsAllowed = false;
+            core.WebMessageReceived += OnWebMessageReceived;
+            core.NewWindowRequested += OnNewWindowRequested;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
+            if (IsDisposed) return;
+            ApplyTheme(_theme);
+            core.Navigate(StartUrl);
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            ShowFallback(() => Loc.T(
+                "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."));
+        }
+        catch (Exception ex)
+        {
+            ShowFallback(() => Loc.F("The ERP workspace could not start. {0}", ex.Message));
+        }
+    }
+
+    private void ShowFallback(Func<string> text)
+    {
+        _fallbackText = text;
+        var theme = ThemeManager.Active;
+        _webView.Visible = false;
+        _fallback.Text = text();
+        _fallback.Font = ChromeStyle.Ui(13);
+        _fallback.BackColor = theme.BgApp;
+        _fallback.ForeColor = theme.FgMuted;
+        _fallback.Visible = true;
+        _fallback.BringToFront();
+        LayoutChrome();
+    }
+
+    // Bridge -----------------------------------------------------------------
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        JsonElement root;
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            root = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+        if (root.ValueKind != JsonValueKind.Object) return;
+        if (!root.TryGetProperty("nonce", out var nonceEl) || nonceEl.ValueKind != JsonValueKind.String ||
+            !string.Equals(nonceEl.GetString(), _bridgeNonce, StringComparison.Ordinal))
+            return;
+        if (!root.TryGetProperty("type", out var typeEl) || typeEl.ValueKind != JsonValueKind.String) return;
+        switch (typeEl.GetString())
+        {
+            case "bkcad.erp.session":
+            {
+                var username = ReadString(root, "username");
+                var token = ReadString(root, "accessToken");
+                _ = Task.Run(() => RoamService.Shared.HandleErpSessionAsync(username, token));
+                break;
+            }
+            case "bkcad.erp.clear":
+                _ = Task.Run(() => RoamService.Shared.HandleErpSessionClearedAsync());
+                break;
+        }
+    }
+
+    private static string ReadString(JsonElement o, string name) =>
+        o.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+        var host = uri.Host;
+        var internalHost = string.Equals(host, "bkerp.cn", StringComparison.OrdinalIgnoreCase) ||
+                           host.EndsWith(".bkerp.cn", StringComparison.OrdinalIgnoreCase);
+        if (internalHost) _webView.CoreWebView2?.Navigate(uri.AbsoluteUri);
+        else AppInfo.OpenUrl(uri.AbsoluteUri);
+    }
+}

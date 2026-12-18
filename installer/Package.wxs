@@ -35,6 +35,15 @@
     <SetProperty Id="INSTALLFOLDER" Value="[CMDLINE_INSTALLFOLDER]" After="AppSearch" Sequence="both" Condition="CMDLINE_INSTALLFOLDER" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
+    <!-- Kill a running BkCad instance before InstallValidate so an upgrade does not fall into the
+         Restart Manager "files in use" prompt. A WM_CLOSE would not exit the app: closing its last
+         window only hides it to the tray, so terminate the process directly instead. -->
+    <CustomAction Id="TerminateRunningBkCad" Directory="SystemFolder"
+                  ExeCommand="taskkill.exe /F /IM BkCad.App.exe" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
+    </InstallExecuteSequence>
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="BkCad">
         <Directory Id="IconsFolder" Name="icons" />

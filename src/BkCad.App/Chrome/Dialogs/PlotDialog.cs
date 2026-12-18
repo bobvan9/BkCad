@@ -6,6 +6,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using BkCad.App.Roam;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Io.Export;
@@ -83,6 +84,7 @@ internal static class PlotStore
             var dto = new Dto(st.Paper, st.Orientation, st.AreaMode, st.Fit, st.PaperMm, st.Units,
                 st.Center, st.Margins, st.Monochrome, st.Lineweights);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(dto, Json));
+            RoamService.Shared.NotifyLocalChanged();
         }
         catch
         {
