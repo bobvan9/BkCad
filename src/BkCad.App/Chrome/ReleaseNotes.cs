@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.11":
+                return Loc.IsZh ? Zh_1_0_5_11 : En_1_0_5_11;
             case "1.0.5.10":
                 return Loc.IsZh ? Zh_1_0_5_10 : En_1_0_5_10;
             case "1.0.5.9":
@@ -58,14 +60,26 @@ internal static class ReleaseNotes
         }
     }
 
+    private const string Zh_1_0_5_11 =
+        "• “选项 → 常规”新增“模块”开关：可分别关闭 3D、PDF、PIC、MAIL、ERP 和截屏翻译；关闭后从标题栏模式切换、启动页、托盘菜单和文件打开中隐藏，并随配置漫游同步。选项对话框移除预留的空白 PDF 页。\n" +
+        "• 邮件工作区新增“最近封数”设置（默认 100 封，范围 1–10000）：文件夹先列出最近 10 封，其余每批 10 封、间隔约 1 秒继续同步，大邮箱首屏更快；修复无字符集 GBK 邮件头的主题与发件人乱码；按主题搜索时自动补读旧邮件的主题。\n" +
+        "• DXF/DWG 导入保留块参照的属性文字，并在打开后汇总提示未支持的实体、标注和图纸空间对象，不再静默遗漏。\n" +
+        "• 修复残留 Config.Msi 导致安装/修复报 error 1926 的问题；托盘消息窗改用原生隐藏 Win32 窗口，避免最小化时抢占前台。全库异常统一写入日志 app.log，3D 重建与打开失败会记录并提示。";
+
+    private const string En_1_0_5_11 =
+        "• Options > General gains Modules switches: turn 3D, PDF, PIC, MAIL, ERP and screen translate off individually; a turned-off module leaves the title-bar switcher, the start page, the tray menu and file opening, and syncs through cloud settings. The reserved empty PDF page is removed from the Options dialog.\n" +
+        "• The mail workspace adds Recent messages to read (default 100, range 1–10000): a folder lists its newest 10 messages first, then syncs the rest in batches of 10 about one second apart, so large mailboxes open faster; raw GBK mail headers decode correctly, and subject search reads older subjects when needed.\n" +
+        "• DXF/DWG import keeps block attribute values as text and reports unsupported entities, dimensions and paper-space objects after opening instead of dropping them silently.\n" +
+        "• Setup removes a stale Config.Msi before installing, fixing error 1926 during install or repair; the tray message window is a native hidden Win32 window so minimizing no longer steals the foreground. Errors across the app are written to app.log, and 3D rebuild or open failures are logged and reported.";
+
     private const string Zh_1_0_5_10 =
-        "• “选项”对话框改为选项卡式，所有工作区（2D、3D、PDF、PIC、MAIL、ERP）统一入口，按 常规 / 主题 / 翻译 / 2D / 3D / PDF / 邮箱 分页，每页管理一组设置。\n" +
-        "• 2D 页：交互与显示设置（双指滚动平移、光标下对象亮显、夹点大小、坐标系图标、命令行）以及“草图设置...”入口；3D 页：默认单位、图像质量和鼠标滚轮缩放方向；翻译页新增截屏翻译启用开关与快捷键设置；邮箱页可直接管理邮箱账号与本地存储；PDF 页为后续设置预留。\n" +
+        "• “选项”对话框改为选项卡式，所有工作区（2D、3D、PDF、PIC、MAIL、ERP）统一入口，按 常规 / 主题 / 翻译 / 2D / 3D / 邮箱 分页，每页管理一组设置。\n" +
+        "• 2D 页：交互与显示设置（双指滚动平移、光标下对象亮显、夹点大小、坐标系图标、命令行）以及“草图设置...”入口；3D 页：默认单位、图像质量和鼠标滚轮缩放方向；翻译页新增截屏翻译启用开关与快捷键设置；邮箱页可直接管理邮箱账号与本地存储。\n" +
         "• 3D 与其它工作区共用同一个设置对话框，不再使用单独的设置窗口。";
 
     private const string En_1_0_5_10 =
-        "• The Options dialog is now tabbed and shared by every workspace (2D, 3D, PDF, PIC, MAIL, ERP), with General / Theme / Translate / 2D / 3D / PDF / Email pages that each own one group of settings.\n" +
-        "• 2D page: interaction and display settings (two-finger scroll panning, highlight objects under the cursor, grip size, coordinate system icon, command line) plus the Drafting settings... button; 3D page: default units, image quality and mouse wheel zoom direction; Translate page gains the screen translate switch and shortcut; Email page manages mailbox accounts and local storage directly; PDF page is reserved for future settings.\n" +
+        "• The Options dialog is now tabbed and shared by every workspace (2D, 3D, PDF, PIC, MAIL, ERP), with General / Theme / Translate / 2D / 3D / Email pages that each own one group of settings.\n" +
+        "• 2D page: interaction and display settings (two-finger scroll panning, highlight objects under the cursor, grip size, coordinate system icon, command line) plus the Drafting settings... button; 3D page: default units, image quality and mouse wheel zoom direction; Translate page gains the screen translate switch and shortcut; Email page manages mailbox accounts and local storage directly.\n" +
         "• 3D shares the same Options dialog with the other workspaces instead of a separate settings window.";
 
     private const string Zh_1_0_5_9 =
