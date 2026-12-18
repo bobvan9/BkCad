@@ -316,12 +316,20 @@ public static class Dxf
                 dim.X2 = a.SecondPoint.X; dim.Y2 = a.SecondPoint.Y;
                 break;
             case DimensionDiameter di:
+                // Groups 10 and 15 are the two opposite ends of the diameter
+                // on the curve; the centre is their midpoint.
                 dim.DimType = "diameter";
-                dim.X1 = di.AngleVertex.X; dim.Y1 = di.AngleVertex.Y;
+                dim.X1 = (di.DefinitionPoint.X + di.AngleVertex.X) / 2;
+                dim.Y1 = (di.DefinitionPoint.Y + di.AngleVertex.Y) / 2;
+                dim.X2 = di.AngleVertex.X; dim.Y2 = di.AngleVertex.Y;
+                RadialTextLocation(dim, dm);
                 break;
             case DimensionRadius r:
+                // Group 10 is the centre, 15 a point on the curve.
                 dim.DimType = "radius";
-                dim.X1 = r.AngleVertex.X; dim.Y1 = r.AngleVertex.Y;
+                dim.X1 = r.DefinitionPoint.X; dim.Y1 = r.DefinitionPoint.Y;
+                dim.X2 = r.AngleVertex.X; dim.Y2 = r.AngleVertex.Y;
+                RadialTextLocation(dim, dm);
                 break;
             case DimensionAngular2Line an:
                 dim.DimType = "angular";
@@ -339,6 +347,17 @@ public static class Dxf
                 return null;
         }
         return dim;
+    }
+
+    /// <summary>
+    /// A radial dimension's leader aims at the text, so BkCad's line location
+    /// Lx/Ly is the text middle point (group 11) rather than group 10.
+    /// </summary>
+    private static void RadialTextLocation(DimensionEntity dim, CadDimension dm)
+    {
+        if (dm.TextMiddlePoint.X == 0 && dm.TextMiddlePoint.Y == 0) return;
+        dim.Lx = dm.TextMiddlePoint.X;
+        dim.Ly = dm.TextMiddlePoint.Y;
     }
 
     private static HatchEntity ImportHatch(ACadSharp.Entities.Hatch h)
@@ -712,6 +731,32 @@ public static class Dxf
 
     private static CadDimension? ExportDimension(DimensionEntity dm)
     {
+        if (dm.DimType is "radius" or "diameter")
+        {
+            // A radius keeps the centre in group 10 and a curve point in 15; a
+            // diameter puts the two opposite curve points in 10 and 15. Group
+            // 11 is the text middle point the leader aims at.
+            CadDimension radial;
+            if (dm.DimType == "radius")
+            {
+                radial = new DimensionRadius
+                {
+                    AngleVertex = new XYZ(dm.X2, dm.Y2, 0),
+                    DefinitionPoint = new XYZ(dm.X1, dm.Y1, 0),
+                };
+            }
+            else
+            {
+                radial = new DimensionDiameter
+                {
+                    AngleVertex = new XYZ(dm.X2, dm.Y2, 0),
+                    DefinitionPoint = new XYZ(2 * dm.X1 - dm.X2, 2 * dm.Y1 - dm.Y2, 0),
+                };
+            }
+            radial.TextMiddlePoint = new XYZ(dm.Lx, dm.Ly, 0);
+            if (dm.Text.Length > 0) radial.Text = dm.Text;
+            return radial;
+        }
         CadDimension dim;
         switch (dm.DimType)
         {
@@ -721,12 +766,6 @@ public static class Dxf
                     FirstPoint = new XYZ(dm.X1, dm.Y1, 0),
                     SecondPoint = new XYZ(dm.X2, dm.Y2, 0),
                 };
-                break;
-            case "radius":
-                dim = new DimensionRadius { AngleVertex = new XYZ(dm.X1, dm.Y1, 0) };
-                break;
-            case "diameter":
-                dim = new DimensionDiameter { AngleVertex = new XYZ(dm.X1, dm.Y1, 0) };
                 break;
             case "angular":
                 dim = new DimensionAngular2Line

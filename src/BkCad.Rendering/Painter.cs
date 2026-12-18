@@ -90,7 +90,6 @@ public sealed class Painter
         canvas.Scale((float)dpr);
         canvas.Translate((float)(Camera.Width / 2), (float)(Camera.Height / 2));
         canvas.Scale((float)Camera.Scale, (float)-Camera.Scale);
-        canvas.Translate((float)-Camera.Cx, (float)-Camera.Cy);
 
         var bands = Display.DrawBands(drawing.Entities);
         var groups = new List<(int Band, List<DisplayItem> Items)>(drawing.Entities.Count);
@@ -105,7 +104,7 @@ public sealed class Painter
             groups.Add((band, items));
             if ((selection?.Contains(e.Id) ?? false) || (hover is { } h && h == e.Id)) overlays[e.Id] = items;
         }
-        var sink = new CanvasSink(canvas, Camera.Scale, Options);
+        var sink = new CanvasSink(canvas, Camera.Scale, Options, Camera.Cx, Camera.Cy);
         sink.PaintItems(Display.BandOrder(groups));
 
         // Highlights and previews, as in the reference: hover first, the
@@ -229,20 +228,27 @@ public sealed class Painter
 }
 
 /// <summary>
-/// Draws display items onto an SKCanvas whose current transform maps world
-/// units to CSS pixels (the camera transform).
+/// Draws display items onto an SKCanvas whose current transform maps
+/// camera-relative world units (world minus origin) to CSS pixels.
 /// </summary>
 public sealed class CanvasSink : IDisplaySink
 {
     private readonly SKCanvas _canvas;
     private readonly double _scale;
     private readonly RenderOptions _options;
+    // Skia paths and matrices are float, which only has whole units at the
+    // millions-of-units coordinates real drawings sit at; the camera centre is
+    // subtracted in double first so zoomed views stay smooth far from the origin.
+    private readonly double _originX;
+    private readonly double _originY;
 
-    public CanvasSink(SKCanvas canvas, double scale, RenderOptions? options = null)
+    public CanvasSink(SKCanvas canvas, double scale, RenderOptions? options = null, double originX = 0, double originY = 0)
     {
         _canvas = canvas;
         _scale = scale;
         _options = options ?? new RenderOptions();
+        _originX = originX;
+        _originY = originY;
     }
 
     public void PaintItems(IEnumerable<DisplayItem> items)
@@ -312,8 +318,9 @@ public sealed class CanvasSink : IDisplaySink
             paint.PathEffect = SKPathEffect.CreateDash(intervals, 0);
         }
         using var path = new SKPath();
-        path.MoveTo((float)pts[0], (float)pts[1]);
-        for (var i = 2; i + 1 < pts.Length; i += 2) path.LineTo((float)pts[i], (float)pts[i + 1]);
+        path.MoveTo((float)(pts[0] - _originX), (float)(pts[1] - _originY));
+        for (var i = 2; i + 1 < pts.Length; i += 2)
+            path.LineTo((float)(pts[i] - _originX), (float)(pts[i + 1] - _originY));
         if (closed) path.Close();
         _canvas.DrawPath(path, paint);
     }
@@ -334,8 +341,9 @@ public sealed class CanvasSink : IDisplaySink
         foreach (var r in rings)
         {
             if (r.Length < 6) continue;
-            path.MoveTo((float)r[0], (float)r[1]);
-            for (var i = 2; i + 1 < r.Length; i += 2) path.LineTo((float)r[i], (float)r[i + 1]);
+            path.MoveTo((float)(r[0] - _originX), (float)(r[1] - _originY));
+            for (var i = 2; i + 1 < r.Length; i += 2)
+                path.LineTo((float)(r[i] - _originX), (float)(r[i + 1] - _originY));
             path.Close();
         }
         using var paint = new SKPaint

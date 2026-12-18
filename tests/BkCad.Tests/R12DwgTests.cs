@@ -21,7 +21,8 @@ public class R12DwgTests
             File.WriteAllBytes(path, BuildR12Dwg());
             var report = new ImportReport();
             var d = Dxf.ImportFile(path, report);
-            Assert.Contains("txt.shx", report.MissingFonts);
+            // Shape fonts need no separate file; nothing else is referenced.
+            Assert.Empty(report.MissingFonts);
 
             Assert.Equal("레이어", d.Header.Clayer);
             Assert.Equal(5, d.Header.Ccolor);
@@ -80,7 +81,7 @@ public class R12DwgTests
             Assert.Equal(2, blockLine.X2);
             Assert.Equal(3, blockLine.Y2);
 
-            Assert.Equal(7, d.Entities.Count);
+            Assert.Equal(8, d.Entities.Count);
 
             var line = Assert.Single(d.Entities.OfType<LineEntity>());
             Assert.Equal(1, line.X1);
@@ -135,7 +136,9 @@ public class R12DwgTests
             Assert.Equal(new[] { 0.0, 0.0, 0.5, 10.0, 0.0, 0.0 }, poly.Pts);
             Assert.Equal("0", poly.Layer);
 
-            var dim = Assert.Single(d.Entities.OfType<DimensionEntity>());
+            var dims = d.Entities.OfType<DimensionEntity>().ToList();
+            Assert.Equal(2, dims.Count);
+            var dim = dims.Single(x => x.DimType == "linear");
             Assert.Equal("linear", dim.DimType);
             Assert.Equal(2, dim.X1);
             Assert.Equal(3, dim.Y1);
@@ -147,6 +150,16 @@ public class R12DwgTests
             Assert.Equal("4 - <>", dim.Text);
             Assert.Equal("ISO-25", dim.Style);
             Assert.Equal("레이어", dim.Layer);
+
+            var rad = dims.Single(x => x.DimType == "radius");
+            Assert.Equal(100, rad.X1);
+            Assert.Equal(100, rad.Y1);
+            Assert.Equal(104, rad.X2);
+            Assert.Equal(103, rad.Y2);
+            Assert.Equal(70, rad.Lx);
+            Assert.Equal(112, rad.Ly);
+            Assert.Equal("R<>", rad.Text);
+            Assert.Equal("레이어", rad.Layer);
         }
         finally
         {
@@ -564,6 +577,28 @@ public class R12DwgTests
         b.Double(3);
         b.Double(0);
         b.Double(0.25); // rotation
+        b.Short(0); // dimstyle index
+        PatchSize(b, start, sizePos);
+
+        // Radius DIMENSION: group 10 is the centre, 15 a point on the curve.
+        start = b.Pos;
+        b.Byte(23);
+        b.Byte(0);
+        sizePos = b.Pos;
+        b.Short(0);
+        b.Short(1); // layer
+        b.UShort(0x8026); // flags | text | point15 | style
+        b.Short(0); // block index
+        b.Double(100); // definition point: centre
+        b.Double(100);
+        b.Double(0);
+        b.Double(70); // text middle point
+        b.Double(112);
+        b.Byte(4); // radius
+        b.VariableText("R<>", enc);
+        b.Double(104); // point15: point on the curve
+        b.Double(103);
+        b.Double(0);
         b.Short(0); // dimstyle index
         PatchSize(b, start, sizePos);
     }

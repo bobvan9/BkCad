@@ -771,7 +771,7 @@ internal static class Dwg12
         {
             ReadInt16(); // block index
             var definitionPoint = Read3Raw();
-            ReadPlanePoint(header); // text middle point
+            var textMiddle = ReadPlanePoint(header); // text middle point
             if ((header.Options & 0x01) != 0) ReadPlanePoint(header); // insertion point
             var flags = (header.Options & 0x02) != 0 ? ReadByte() : 0;
             var text = (header.Options & 0x04) != 0 ? ReadVariableText() : "";
@@ -812,13 +812,18 @@ internal static class Dwg12
                     dim.X1 = point13.X; dim.Y1 = point13.Y;
                     dim.X2 = point14.X; dim.Y2 = point14.Y;
                     break;
-                case 3: // diameter
+                case 3: // diameter: groups 10 and 15 are the opposite curve points
                     dim.DimType = "diameter";
-                    dim.X1 = point15.X; dim.Y1 = point15.Y;
+                    dim.X1 = (definitionPoint.X + point15.X) / 2;
+                    dim.Y1 = (definitionPoint.Y + point15.Y) / 2;
+                    dim.X2 = point15.X; dim.Y2 = point15.Y;
+                    RadialTextLocation(dim, textMiddle);
                     break;
-                case 4: // radius
+                case 4: // radius: group 10 is the centre, 15 a point on the curve
                     dim.DimType = "radius";
-                    dim.X1 = point15.X; dim.Y1 = point15.Y;
+                    dim.X1 = definitionPoint.X; dim.Y1 = definitionPoint.Y;
+                    dim.X2 = point15.X; dim.Y2 = point15.Y;
+                    RadialTextLocation(dim, textMiddle);
                     break;
                 case 5: // angular (3 points)
                     dim.DimType = "angular";
@@ -836,6 +841,13 @@ internal static class Dwg12
                     return null;
             }
             return dim;
+        }
+
+        private static void RadialTextLocation(DimensionEntity dim, Vec2 textMiddle)
+        {
+            if (textMiddle.X == 0 && textMiddle.Y == 0) return;
+            dim.Lx = textMiddle.X;
+            dim.Ly = textMiddle.Y;
         }
 
         private void AddEntity(EntityTarget target, CoreEntity entity, CommonHeader header)
