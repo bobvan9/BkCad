@@ -32,6 +32,7 @@ using BkCad.Rendering;
 using SkiaSharp;
 using CadEditor = BkCad.Editor.Editor;
 using MenuItem = BkCad.App.Chrome.MenuItem;
+using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App;
 
@@ -1706,6 +1707,35 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         AppStore.SaveSettings(_editor.Settings);
     }
 
+    internal void ShowSettingsDialog()
+    {
+        var (book, storage) = _mail.SettingsSnapshot();
+        var actions = new SettingsDialogActions(
+            SetSetting, SetThemeMode, SetLanguage,
+            GetThreeDSettings, ApplyThreeDSettings,
+            owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
+            book, storage, _mail.ApplyAccountsFromDialog);
+        SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
+    }
+
+    private ThreeDSettings GetThreeDSettings()
+    {
+        if (_threeD is { Ready: true } workspace) return workspace.SettingsSnapshot;
+        ThreeDDesktop.Install();
+        return ThreeDWorkspace.LoadStoredSettings();
+    }
+
+    private void ApplyThreeDSettings(ThreeDSettings next)
+    {
+        if (_threeD is { Ready: true } workspace)
+        {
+            workspace.ApplyDialogSettings(next);
+            return;
+        }
+        ThreeDDesktop.Install();
+        ThreeDWorkspace.SaveStoredSettings(next);
+    }
+
     public void ToggleSetting(string key)
     {
         var cur = GetToggle(key);
@@ -2576,7 +2606,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                 if (_doc != null) UnitsDialog.Show(this, _doc.Drawing);
                 break;
             case "settingsDialog":
-                SettingsDialog.Show(this, _editor.Settings, _themePref, SetSetting, SetThemeMode, SetLanguage);
+                ShowSettingsDialog();
                 break;
             case "draftingDialog":
                 DraftingDialog.Show(this, _editor.Settings, SetSetting);

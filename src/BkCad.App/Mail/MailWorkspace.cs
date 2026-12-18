@@ -663,6 +663,15 @@ internal sealed class MailWorkspace : Panel
         await ApplyDialogResultAsync(result, reloadAfter: true);
     }
 
+    internal (MailAccountBook Book, MailStorageSettings Storage) SettingsSnapshot() =>
+        (_accounts.Clone(), _storageSettings.Clone());
+
+    /// <summary>Applies the mailbox settings edited on the Options dialog's Email page.</summary>
+    internal async void ApplyAccountsFromDialog(MailAccountsDialogResult result)
+    {
+        await ApplyDialogResultAsync(result, reloadAfter: _started);
+    }
+
     // Session ----------------------------------------------------------------
 
     private MailSession? GetSession()

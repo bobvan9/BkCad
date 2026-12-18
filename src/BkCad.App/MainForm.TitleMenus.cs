@@ -367,7 +367,7 @@ public sealed partial class MainForm
         Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions,
     };
 
-    private void ShowOptions() => SettingsDialog.ShowOptions(this, _themePref, SetThemeMode, SetLanguage);
+    private void ShowOptions() => ShowSettingsDialog();
 
     private List<TitleQuick> PdfTitleQuick(float width)
     {

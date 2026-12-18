@@ -83,8 +83,7 @@ internal sealed partial class ThreeDWorkspace
 
     private Task OptionsAsync()
     {
-        using var dlg = new OptionsDialog(() => _settings, ChangeSettings, SaveSettings, Theme.GetThemeChoice, SetThemeChoice, _commands);
-        dlg.ShowDialog(_host);
+        _host.ShowSettingsDialog();
         return Task.CompletedTask;
     }
 

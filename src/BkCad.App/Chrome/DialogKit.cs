@@ -348,7 +348,7 @@ internal sealed class TabStrip : TableLayoutPanel
         var t = ThemeManager.Active;
         var b = new Button
         {
-            Text = title,
+            Text = Loc.T(title),
             AutoSize = true,
             FlatStyle = FlatStyle.Flat,
             Margin = new Padding(0, 0, 4, 0),
