@@ -1,3 +1,26 @@
+import { t } from '../lib/i18n.js';
+
+const RAW = Symbol('raw');
+const TR_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'aria-placeholder']);
+
+/** Marks text that is user data (a name, subject, filename) so `el` leaves it be. */
+export function raw(value) {
+  if (Array.isArray(value)) return value.map(raw);
+  if (value === null || value === undefined || value === false) return value;
+  return { [RAW]: true, value: String(value) };
+}
+
+const isRaw = (value) => typeof value === 'object' && value !== null && value[RAW] === true;
+
+// Children are written as `condition && el(...)`, so every falsy value a
+// short-circuit can yield has to be dropped, not just `false`.
+function childValue(child) {
+  if (!child) return null;
+  if (child instanceof Node) return child;
+  if (isRaw(child)) return String(child.value);
+  return t(String(child));
+}
+
 /** Tiny element builder: el('button.btn.btn-primary', { onclick }, children...) */
 export function el(spec, attrs = {}, ...children) {
   const [tag, ...classes] = spec.split('.');
@@ -24,22 +47,31 @@ export function el(spec, attrs = {}, ...children) {
         else node.style[prop] = value;
       }
     } else if (k in node && k !== 'list' && k !== 'form') {
-      node[k] = v;
+      node[k] = TR_ATTRS.has(k) && typeof v === 'string' ? t(v) : v;
     } else {
-      node.setAttribute(k, v === true ? '' : v);
+      const value = TR_ATTRS.has(k) && typeof v === 'string' ? t(v) : v;
+      node.setAttribute(k, value === true ? '' : value);
     }
   }
 
-  append(node, children);
+  appendUi(node, children);
   return node;
 }
 
-// Children are written as `condition && el(...)`, so every falsy value a
-// short-circuit can yield has to be dropped, not just `false`.
 export function append(node, children) {
   for (const child of children.flat(Infinity)) {
     if (!child) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    node.append(child instanceof Node ? child : document.createTextNode(String(isRaw(child) ? child.value : child)));
+  }
+  return node;
+}
+
+/** `el` with its own strings translated; kept for the shared builder. */
+export function appendUi(node, children) {
+  for (const child of children.flat(Infinity)) {
+    const value = childValue(child);
+    if (value === null) continue;
+    node.append(value instanceof Node ? value : document.createTextNode(value));
   }
   return node;
 }

@@ -58,10 +58,19 @@ describe('attachment bytes outlive their draft', () => {
 
   it('discarding a new message right after attaching a file removes the file bytes', async () => {
     const modal = openCompose({ username: 'test', mailPath: '/test/.mail', drafts, prefill: null });
+    const saveAttachments = drafts.saveAttachments;
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    drafts.saveAttachments = async (...args) => {
+      const result = await saveAttachments(...args);
+      await held;
+      return result;
+    };
     drop(modal, [{ name: 'scan.pdf', size: 3, type: 'application/pdf', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }]);
     // The read has landed and the file save is in flight; the text save has not run.
     await vi.waitFor(() => expect(modal.panel.querySelector('.compose-save-state').textContent).toBe('Saving attachments…'), { interval: 0 });
     modal.panel.querySelector('[aria-label="Discard draft"]').click();
+    release();
     await settle();
     expect(drafts.count).toBe(0);
     // Writes are queued in order; the removal lands after any save before it.

@@ -1,4 +1,5 @@
-import { el, clear, append } from './dom.js';
+import { el, clear, append, raw } from './dom.js';
+import { t, tf, isZh } from '../lib/i18n.js';
 import { icon } from './icons.js';
 import { loadingPlaceholder } from './loading.js';
 import { calendarCard } from './calendar.js';
@@ -6,6 +7,7 @@ import { attachMenu } from './menu.js';
 import { confirmDialog, openModal } from './modal.js';
 import { toast } from './toast.js';
 import { applyTheme, currentTheme, THEMES } from './theme.js';
+import { notify as hostNotify } from '../lib/host.js';
 import { userMenu } from './usermenu.js';
 import { openShortcuts, FOLDER_KEYS } from './shortcuts.js';
 import { openSnooze } from './snooze.js';
@@ -189,7 +191,7 @@ export function renderApp(root, ctx) {
     };
   })();
 
-  const scope = ctx.sample ? 'sample' : ctx.account.username;
+  const scope = ctx.sample ? 'sample' : (ctx.account?.username || 'local');
   const storage = ctx.sample ? memoryStorage() : window.localStorage;
   const snooze = createSnooze({
     fs: ctx.fs, mailPath: ctx.mailPath, scope, storage,
@@ -317,6 +319,8 @@ export function renderApp(root, ctx) {
   };
 
   let opened = null;      // message currently shown in the message view
+  // Reply, Reply all and Forward for the open conversation, once its newest message has been read.
+  let replyActions = null;
   let queryText = '';     // what is in the search field
   let query = parseQuery('');
   let folder = 'inbox';   // one of VIEWS[].id
@@ -387,7 +391,7 @@ export function renderApp(root, ctx) {
   const personLabelFor = (message) => {
     if (!OUTGOING.has(message.box)) return message.from?.name ?? '…';
     if (!message.to) return '…';
-    if (!message.to.length) return '(no recipient)';
+    if (!message.to.length) return t('(no recipient)');
     const [first, ...rest] = message.to;
     const name = first.name || first.email;
     return rest.length ? `${name}, +${rest.length}` : name;
@@ -528,7 +532,7 @@ export function renderApp(root, ctx) {
       const person = personFor(message);
       const email = (person?.email || '').toLowerCase();
       const label = ownAddresses.has(email)
-        ? 'me'
+        ? t('me')
         : (person?.name || person?.email || '…');
       if (!names.includes(label)) names.push(label);
     }
@@ -677,9 +681,10 @@ export function renderApp(root, ctx) {
     onSignOut: ctx.onSignOut, onSessionChanged: ctx.onSessionChanged,
   });
   const accountButton = () => {
+    const username = ctx.account?.username ?? '';
     const accountAvatar = el('span.avatar.avatar-sm', {
       'aria-hidden': 'true', style: { '--hue': hueFor(scope) },
-    }, initialFor(ctx.account.username));
+    }, initialFor(username));
     const accountBtn = el('button.icon-btn.avatar-btn', {
       type: 'button', 'aria-label': 'Account', title: 'Account',
     }, accountAvatar);
@@ -696,7 +701,7 @@ export function renderApp(root, ctx) {
       }).catch(() => {});
     }
     attachMenu(accountBtn, () => [
-      { header: ctx.account.username },
+      { header: username || t('No mailbox account was set up.') },
       ctx.onAccountSettings && {
         label: 'Account settings…', icon: 'settings', onSelect: ctx.onAccountSettings,
       },
@@ -823,11 +828,12 @@ export function renderApp(root, ctx) {
     restoreFocus(at);
     const label = VIEWS.find((v) => v.box === to)?.label ?? to;
     if (!moved.length) {
-      toast(`Could not move ${describe(failed)}.`, { iconName: 'alert' });
+      toast(tf('Could not move {x}.', describe(failed)), { iconName: 'alert' });
       return;
     }
+    const base = tf('Moved {x} to {x}.', describe(moved.length), t(label));
     toast(
-      `Moved ${describe(moved.length)} to ${label}${failed ? `. ${describe(failed)} could not be moved` : ''}.`,
+      failed ? base + ' ' + tf('{x} could not be moved.', describe(failed)) : base,
       { iconName: failed ? 'alert' : 'folder', action: { label: 'Undo', onSelect: () => undo(moved) } },
     );
   };
@@ -957,6 +963,7 @@ export function renderApp(root, ctx) {
     for (const n of navs) n.item.setAttribute('aria-current', String(n.id === id));
     if (frame.classList.contains('reading')) closeReader({ focusRow: false });
     if (mobile()) setNavOpen(false);
+    publishHostState();
     if (!listed.has(view().box)) {
       showListLoading();
       return loadFolder();
@@ -975,7 +982,7 @@ export function renderApp(root, ctx) {
     navs[0].count.textContent = unread ? String(unread) : '';
     // The tab is the only part of the app a user sees while working in
     // another one.
-    document.title = unread ? `${BASE_TITLE} (${unread})` : BASE_TITLE;
+    document.title = unread ? tf('{x} ({x})', t(BASE_TITLE), unread) : t(BASE_TITLE);
     const drafts = navs.find((n) => n.id === 'drafts');
     if (drafts) drafts.count.textContent = draftStore.count ? String(draftStore.count) : '';
   };
@@ -1205,7 +1212,7 @@ export function renderApp(root, ctx) {
     const at = searching() ? results.indexOf(opened?.latest) : opened?.row ? rows.indexOf(opened.row) : -1;
     readerNav.hidden = at < 0;
     if (at < 0) return;
-    position.textContent = `${at + 1} of ${searching() ? results.length : rows.length}`;
+    position.textContent = tf('{x} of {x}', at + 1, searching() ? results.length : rows.length);
     newerBtn.disabled = !neighbour(-1);
     olderBtn.disabled = !neighbour(1);
   };
@@ -1254,8 +1261,8 @@ export function renderApp(root, ctx) {
       ? (allOpen ? 'Collapse messages on this page' : 'Expand messages on this page')
       : (allOpen ? 'Collapse all' : 'Expand all');
     foldBtn.innerHTML = icon(allOpen ? 'chevronsDownUp' : 'chevronsUpDown', 18);
-    foldBtn.setAttribute('aria-label', label);
-    foldBtn.title = label;
+    foldBtn.setAttribute('aria-label', t(label));
+    foldBtn.title = t(label);
   };
 
   /**
@@ -1439,16 +1446,16 @@ export function renderApp(root, ctx) {
 
   const rowLabel = (unit) => {
     const bits = [];
-    if (unitUnread(unit)) bits.push('Unread');
-    if (unitStarred(unit)) bits.push('Starred');
-    bits.push(rowPending(unit) ? 'Loading message details' : OUTGOING.has(unit.latest.box)
-      ? `To ${personLabel(unit)}`
-      : `From ${personLabel(unit)}`);
-    if (unit.count > 1) bits.push(`${unit.count} messages`);
-    bits.push(unitSubject(unit) || 'no subject');
+    if (unitUnread(unit)) bits.push(t('Unread'));
+    if (unitStarred(unit)) bits.push(t('Starred'));
+    bits.push(rowPending(unit) ? t('Loading message details') : OUTGOING.has(unit.latest.box)
+      ? tf('To {x}', personLabel(unit))
+      : tf('From {x}', personLabel(unit)));
+    if (unit.count > 1) bits.push(tf('{x} messages', unit.count));
+    bits.push(unitSubject(unit) || t('no subject'));
     if (!rowPending(unit)) bits.push(formatWhen(unit.latest));
     if (unit.latest.box === 'snoozed' && snooze.get(unit.latest.name)) {
-      bits.push(`Snoozed until ${snoozeTime(snooze.get(unit.latest.name).until)}`);
+      bits.push(tf('Snoozed until {x}', snoozeTime(snooze.get(unit.latest.name).until)));
     }
     return bits.join(', ');
   };
@@ -1463,8 +1470,8 @@ export function renderApp(root, ctx) {
   const syncStarBtn = (btn, starred, what = '') => {
     const verb = starred ? 'Unstar' : 'Star';
     btn.setAttribute('aria-pressed', String(starred));
-    btn.setAttribute('aria-label', what ? `${verb} ${what}` : verb);
-    btn.title = starred ? 'Starred' : 'Not starred';
+    btn.setAttribute('aria-label', what ? tf(starred ? 'Unstar {x}' : 'Star {x}', what) : t(verb));
+    btn.title = t(starred ? 'Starred' : 'Not starred');
   };
 
   const updateRow = (unit) => {
@@ -1483,16 +1490,16 @@ export function renderApp(root, ctx) {
     row.classList.toggle('row-pending', pending);
     row.setAttribute('aria-busy', String(pending));
     const subject = unitSubject(unit);
-    const what = unit.count > 1 ? 'this conversation' : 'this message';
+    const what = unit.count > 1 ? t('this conversation') : t('this message');
     row.querySelector('.row-sender').textContent = pending ? '' : personLabel(unit);
     const count = row.querySelector('.row-count');
     count.textContent = unit.count > 1 ? String(unit.count) : '';
     count.hidden = unit.count < 2;
     row.querySelector('.row-when').textContent = pending ? '' : formatWhen(message);
-    row.querySelector('.row-subject').textContent = subject || '(no subject)';
+    row.querySelector('.row-subject').textContent = subject || t('(no subject)');
     const wake = message.box === 'snoozed' && snooze.get(message.name);
     row.querySelector('.row-snippet').textContent = wake
-      ? `Until ${snoozeTime(wake.until)} · ${message.snippet ?? ''}` : message.snippet ?? '';
+      ? tf('Until {x} · {x}', snoozeTime(wake.until), message.snippet ?? '') : message.snippet ?? '';
     row.querySelector('.row-clip').hidden = !unitClipped(unit);
     // Until the header read lands there is no sender to draw an avatar from,
     // and falling through to initialFor('')/hueFor('') painted a red "?" disc
@@ -1510,14 +1517,14 @@ export function renderApp(root, ctx) {
     const readBtn = row.querySelector('.read-toggle');
     if (readBtn) {
       readBtn.innerHTML = icon(unread ? 'mailOpen' : 'mail', 16);
-      readBtn.title = unread ? 'Mark as read' : 'Mark as unread';
+      readBtn.title = unread ? t('Mark as read') : t('Mark as unread');
       readBtn.setAttribute('aria-label',
-        `${unread ? 'Mark as read' : 'Mark as unread'}: ${subject || what}`);
+        tf('{x}: {x}', t(unread ? 'Mark as read' : 'Mark as unread'), subject || what));
     }
     row.classList.toggle('is-selected', selected.has(unit));
     row.setAttribute('aria-selected', String(selected.has(unit) || unit === opened));
     row.querySelector('.row-check').checked = selected.has(unit);
-    row.querySelector('.row-check').setAttribute('aria-label', `Select ${subject || what}`);
+    row.querySelector('.row-check').setAttribute('aria-label', tf('Select {x}', subject || what));
     syncStarBtn(row.querySelector('.star-btn'), unitStarred(unit), subject || what);
     row.setAttribute('aria-label', rowLabel(unit));
     // A failed/evicted header has no cache entry. Reused rows must be observed
@@ -1560,7 +1567,7 @@ export function renderApp(root, ctx) {
     const current = () => rowUnit.get(row) ?? unit;
     const what = () => {
       const now = current();
-      return unitSubject(now) || (now.count > 1 ? 'this conversation' : 'this message');
+      return unitSubject(now) || (now.count > 1 ? t('this conversation') : t('this message'));
     };
     // The star and the tick sit inside the option row; they stay out of the
     // Tab order (both are reachable from the keyboard through the list's own
@@ -1571,7 +1578,7 @@ export function renderApp(root, ctx) {
     });
     const check = el('input.row-check', {
       type: 'checkbox', tabindex: -1,
-      'aria-label': `Select ${what()}`,
+      'aria-label': tf('Select {x}', what()),
       onclick: (e) => e.stopPropagation(),
       onchange: () => {
         setSelected(current(), check.checked);
@@ -1592,8 +1599,8 @@ export function renderApp(root, ctx) {
       readBtn,
       (ACTIONS_BY_VIEW[folder] ?? []).map((id) => el(`button.row-action${ACTIONS[id].danger ? '.danger' : ''}`, {
         type: 'button', tabindex: -1, html: icon(ACTIONS[id].icon, 16),
-        'aria-label': `${ACTIONS[id].label}: ${what()}`,
-        title: ACTIONS[id].label,
+        'aria-label': tf('{x}: {x}', t(ACTIONS[id].label), what()),
+        title: t(ACTIONS[id].label),
         onclick: (e) => {
           e.stopPropagation();
           runAction(id, targets(current()));
@@ -1635,7 +1642,7 @@ export function renderApp(root, ctx) {
         el('span.row-count', { 'aria-hidden': 'true', hidden: true }),
       ),
       el('span.row-text', {},
-        el('span.row-subject', {}, unitSubject(unit) || '(no subject)'),
+        el('span.row-subject', {}, unitSubject(unit) || t('(no subject)')),
         el('span.row-snippet', {}, ''),
       ),
       // The paperclip and the date end the row together: one flex item on a
@@ -1868,7 +1875,7 @@ export function renderApp(root, ctx) {
     try {
       folderEntries = searching() ? [...results] : await box.listAll();
     } catch (e) {
-      toast(`Could not list this folder: ${e?.message ?? e}`, { iconName: 'alert' });
+      toast(tf('Could not list this folder: {x}', e?.message ?? e), { iconName: 'alert' });
       return;
     } finally {
       selectNoteBtn.disabled = false;
@@ -1896,14 +1903,14 @@ export function renderApp(root, ctx) {
     if (!show) return;
     const label = searching() ? 'these search results' : view().label;
     if (wholeFolder) {
-      selectNoteText.textContent = `All ${describe(selectionCount())} in ${label} are selected.`;
-      selectNoteBtn.textContent = 'Clear selection';
+      selectNoteText.textContent = tf('All {x} in {x} are selected.', describe(selectionCount()), t(label));
+      selectNoteBtn.textContent = t('Clear selection');
     } else {
       const total = searching() ? results.length : mailbox().total;
-      selectNoteText.textContent = `All ${describeUnits(rows.length)} on this page are selected.`;
+      selectNoteText.textContent = tf('All {x} on this page are selected.', describeUnits(rows.length));
       selectNoteBtn.textContent = total
-        ? `Select all ${describe(total)} in ${label}`
-        : `Select everything in ${label}`;
+        ? tf('Select all {x} in {x}', describe(total), t(label))
+        : tf('Select everything in {x}', t(label));
     }
     if (optionsEl.isConnected && selectNote.parentNode !== listEl) listEl.prepend(selectNote);
   };
@@ -1976,7 +1983,9 @@ export function renderApp(root, ctx) {
     await Promise.all(Array.from({ length: Math.min(WRITE_CONCURRENCY, items.length) }, worker));
   };
 
-  const describe = (count) => `${count} message${count === 1 ? '' : 's'}`;
+  const describe = (count) => (count === 1
+    ? tf('{x} message', count)
+    : tf('{x} messages', count));
 
   // Messages with a move or a delete in flight. A second press of Archive --
   // a double click, `e` twice -- arrives before the first move has taken the
@@ -1997,7 +2006,7 @@ export function renderApp(root, ctx) {
     if (total < 2) return undefined;
     let done = 0;
     return () => {
-      meta.textContent = `${verb} ${++done} of ${total}…`;
+      meta.textContent = tf('{x} {x} of {x}…', t(verb), ++done, total);
     };
   };
 
@@ -2229,7 +2238,8 @@ export function renderApp(root, ctx) {
     for (const [unit, messages] of back) grow(unit, messages, owners);
     renderAfterChange();
     toast(
-      (failed ? `Could not restore ${describe(failed)}.` : `Restored ${describe(moved.length - failed)}.`)
+      (failed ? tf('Could not restore {x}.', describe(failed))
+        : tf('Restored {x}.', describe(moved.length - failed)))
         + snoozeFallback(restoredSnoozes),
       { iconName: failed ? 'alert' : 'undo' },
     );
@@ -2289,9 +2299,9 @@ export function renderApp(root, ctx) {
     // suppressed in the cross-origin iframe a Puter app runs in and would have
     // answered "no" to every permanent delete without showing anything.
     const confirmed = await confirmDialog({
-      title: 'Delete forever?',
-      message: `${describe(count)} will be deleted permanently. This cannot be undone.`,
-      confirmLabel: 'Delete forever',
+      title: t('Delete forever?'),
+      message: tf('{x} will be deleted permanently. This cannot be undone.', describe(count)),
+      confirmLabel: t('Delete forever'),
       danger: true,
     });
     if (!confirmed) return;
@@ -2299,8 +2309,8 @@ export function renderApp(root, ctx) {
     renderAfterChange();
     toast(
       failed
-        ? `Could not delete ${describe(failed)}.`
-        : `${describe(count)} deleted permanently.`,
+        ? tf('Could not delete {x}.', describe(failed))
+        : tf('{x} deleted permanently.', describe(count)),
       { iconName: failed ? 'alert' : 'trash' },
     );
   };
@@ -2321,15 +2331,15 @@ export function renderApp(root, ctx) {
     try {
       all = await box.listAll();
     } catch (e) {
-      toast(`Could not list Trash: ${e?.message ?? e}`, { iconName: 'alert' });
+      toast(tf('Could not list Trash: {x}', e?.message ?? e), { iconName: 'alert' });
       return;
     }
     const count = all.length;
     if (!count) return;
     const confirmed = await confirmDialog({
-      title: 'Empty Trash?',
-      message: `${describe(count)} will be deleted permanently. This cannot be undone.`,
-      confirmLabel: 'Empty Trash',
+      title: t('Empty Trash?'),
+      message: tf('{x} will be deleted permanently. This cannot be undone.', describe(count)),
+      confirmLabel: t('Empty Trash'),
       danger: true,
     });
     if (!confirmed) return;
@@ -2352,7 +2362,7 @@ export function renderApp(root, ctx) {
       : all.map((message) => singleThread(message));
     const failed = await deleteForever(list, {
       onProgress: (done) => {
-        if (view().box === 'trash' && !searching()) meta.textContent = `Deleting ${done} of ${count}…`;
+        if (view().box === 'trash' && !searching()) meta.textContent = tf('Deleting {x} of {x}…', done, count);
       },
     });
     emptying = false;
@@ -2365,8 +2375,8 @@ export function renderApp(root, ctx) {
     }
     toast(
       failed
-        ? `Could not delete ${describe(failed)}.`
-        : 'Trash emptied.',
+        ? tf('Could not delete {x}.', describe(failed))
+        : t('Trash emptied.'),
       { iconName: failed ? 'alert' : 'trash' },
     );
   };
@@ -2395,7 +2405,7 @@ export function renderApp(root, ctx) {
         // A composer still open for this draft -- minimized to the dock while
         // its row was discarded here -- goes with it, or its next autosave
         // would put the draft straight back.
-        discardComposer({ username: ctx.account.username, mailPath: ctx.mailPath, id: message.name });
+        discardComposer({ username: ctx.account?.username ?? '', mailPath: ctx.mailPath, id: message.name });
         draftStore.remove(message.name);
         boxes[message.box].remove(message);
       }
@@ -2403,7 +2413,7 @@ export function renderApp(root, ctx) {
     }
     renderAfterChange();
     updateNavCounts();
-    toast(`${describe(countOf(list))} discarded.`, {
+    toast(tf('{x} discarded.', describe(countOf(list))), {
       iconName: 'trash',
       action: {
         label: 'Undo',
@@ -2440,17 +2450,18 @@ export function renderApp(root, ctx) {
       });
       for (const unit of list) updateRow(unit);
       if (!changed.length) {
-        toast('Could not change snooze time.', { iconName: 'alert' });
+        toast(t('Could not change snooze time.'), { iconName: 'alert' });
         return;
       }
-      toast(`Snoozed until ${snoozeTime(until)}.${failed ? ` ${failed} could not be changed.` : ''}`
+      toast(tf('Snoozed until {x}.', snoozeTime(until))
+        + (failed ? tf('{x} could not be changed.', failed) : '')
         + snoozeFallback(changed), {
         iconName: 'clock', action: { label: 'Undo', onSelect: async () => {
           for (const { message, previous } of changed) {
             if (!previous) continue;
             await snooze.snooze(message, previous.until, {
               background: Boolean(previous.scheduleId), previews: previous.previews,
-            }).catch(() => toast('Could not restore snooze time.', { iconName: 'alert' }));
+            }).catch(() => toast(t('Could not restore snooze time.'), { iconName: 'alert' }));
           }
           for (const unit of list) updateRow(unit);
         } },
@@ -2463,10 +2474,11 @@ export function renderApp(root, ctx) {
     renderAfterChange();
     restoreFocus(at);
     if (!moved.length) {
-      toast('Could not snooze messages.', { iconName: 'alert' });
+      toast(t('Could not snooze messages.'), { iconName: 'alert' });
       return;
     }
-    toast(`Snoozed until ${snoozeTime(until)}.${failed ? ` ${failed} could not be snoozed.` : ''}`
+    toast(tf('Snoozed until {x}.', snoozeTime(until))
+      + (failed ? tf('{x} could not be snoozed.', failed) : '')
       + snoozeFallback(moved), {
       iconName: 'clock', action: { label: 'Undo', onSelect: () => undo(moved) },
     });
@@ -2475,7 +2487,8 @@ export function renderApp(root, ctx) {
   const snoozeFallback = (results) => {
     if (!results.some((result) => result.fallback)) return '';
     return (results.some((result) => result.fallback === 'events_schedule_limit')
-      ? ' Background schedule limit reached.' : '') + ' It will come back when Mail is open.';
+      ? ' ' + t('Background schedule limit reached.') : '')
+      + ' ' + t('It will come back when Mail is open.');
   };
 
   const runAction = async (id, list) => {
@@ -2538,23 +2551,27 @@ export function renderApp(root, ctx) {
     }
 
     if (!moved.length) {
-      toast(`Could not ${ACTIONS[id].label.toLowerCase()} ${describe(failed)}.`, { iconName: 'alert' });
+      toast(tf('Could not {x} {x}.', t(ACTIONS[id].label).toLowerCase(), describe(failed)), { iconName: 'alert' });
       return;
     }
-    const where = id === 'trash'
-      ? ' to Trash'
+    const dest = id === 'trash'
+      ? t('Trash')
       : id === 'restore' && groups.length === 1
-        ? ` to ${VIEWS.find((v) => v.box === groups[0][0])?.label ?? 'Inbox'}`
-        : '';
+        ? t(VIEWS.find((v) => v.box === groups[0][0])?.label ?? 'Inbox')
+        : null;
     // What moved, then where it went: "Moved 3 messages to Trash". The other
     // way round read as a folder called "Trash 3 messages" -- and a
     // conversation makes several messages behind one click the normal case,
     // not the bulk one.
-    toast(
-      `${ACTIONS[id].done}${count > 1 ? ` ${describe(moved.length)}` : ''}${where}`
-      + `${failed ? `. ${describe(failed)} could not be moved` : ''}.`,
-      { iconName: failed ? 'alert' : ACTIONS[id].icon, action: { label: 'Undo', onSelect: () => undo(moved) } },
-    );
+    let line = t(ACTIONS[id].done);
+    if (count > 1) line = tf('{x} {x}', line, describe(moved.length));
+    if (dest) line = isZh() ? `${line}至${dest}` : `${line} to ${dest}`;
+    line = failed
+      ? tf('{x}. {x} could not be moved.', line, describe(failed))
+      : tf('{x}.', line);
+    toast(line, {
+      iconName: failed ? 'alert' : ACTIONS[id].icon, action: { label: 'Undo', onSelect: () => undo(moved) },
+    });
   };
 
   // The target of a row or toolbar action: the ticked conversations if there
@@ -2596,7 +2613,7 @@ export function renderApp(root, ctx) {
     restoreFocus(at);
     if (!changed.length) return;
     toast(
-      `${describe(changed.length)} marked as ${read ? 'read' : 'unread'}.`,
+      tf('{x} marked as {x}.', describe(changed.length), t(read ? 'read' : 'unread')),
       { iconName: read ? 'mailOpen' : 'mail' },
     );
   };
@@ -2628,7 +2645,7 @@ export function renderApp(root, ctx) {
         } catch (error) {
           // A failed listing is not permission to mark a partial page, or
           // the different folder the user opened while this one was loading.
-          toast(`Could not mark all as read: ${error?.message ?? error}`, { iconName: 'alert' });
+          toast(tf('Could not mark all as read: {x}', error?.message ?? error), { iconName: 'alert' });
           return;
         }
       }
@@ -2655,7 +2672,7 @@ export function renderApp(root, ctx) {
     apply(true);
     // The button hid itself under the press that used it.
     restoreFocus(at);
-    toast(`${describe(changed.length)} marked as read.`, {
+    toast(tf('{x} marked as read.', describe(changed.length)), {
       iconName: 'mailOpen',
       action: { label: 'Undo', onSelect: () => apply(false) },
     });
@@ -2689,18 +2706,42 @@ export function renderApp(root, ctx) {
   // Conversations are only worth naming where one of them holds more than a
   // single message: a folder of singles reads the way it always did.
   const grouped = () => units.some((unit) => unit.count > 1);
-  const describeUnits = (n) => `${n} conversation${n === 1 ? '' : 's'}`;
+  const describeUnits = (n) => (n === 1
+    ? tf('{x} conversation', n)
+    : tf('{x} conversations', n));
   const describeFolder = (total) => (grouped()
-    ? `${describe(total)} in ${describeUnits(units.length)}`
+    ? tf('{x} in {x}', describe(total), describeUnits(units.length))
     : describe(total));
+
+  let hostStateKey = null;
+  const publishHostState = () => {
+    if (!frame.isConnected) return;
+    const reading = frame.classList.contains('reading');
+    const state = {
+      folder,
+      reading,
+      canCompose: Boolean(ctx.onCompose),
+      canReply: Boolean(ctx.onCompose && replyActions?.reply),
+      canReplyAll: Boolean(ctx.onCompose && replyActions?.replyAll),
+      canForward: Boolean(ctx.onCompose && replyActions?.forward),
+      canSelectAll: !reading && visibleRows().length > 0,
+      hasSelection: selected.size > 0,
+      canMarkAllRead: !markAllBtn.hidden,
+    };
+    const key = JSON.stringify(state);
+    if (key === hostStateKey) return;
+    hostStateKey = key;
+    hostNotify('state', state);
+  };
 
   const updateMeta = () => {
     syncMarkAll();
+    publishHostState();
     if (!searching() || selected.size) meta.classList.remove('loading-delayed');
     if (selected.size) {
       meta.textContent = wholeFolder
-        ? `All ${describe(selectionCount())} in ${view().label} selected`
-        : `${selected.size} selected`;
+        ? tf('All {x} in {x} selected', describe(selectionCount()), t(view().label))
+        : tf('{x} selected', selected.size);
       return;
     }
     if (searching()) {
@@ -2715,15 +2756,15 @@ export function renderApp(root, ctx) {
     if (folder === 'starred') {
       const shown = visibleRows().length;
       meta.textContent = grouped()
-        ? `${describeUnits(shown)} starred`
-        : `${shown} starred message${shown === 1 ? '' : 's'}`;
+        ? tf('{x} starred', describeUnits(shown))
+        : tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown);
     } else if (folder === 'drafts') {
-      meta.textContent = `${total} draft${total === 1 ? '' : 's'}`;
+      meta.textContent = tf(total === 1 ? '{x} draft' : '{x} drafts', total);
     } else if (folder === 'sent' || folder === 'archive' || folder === 'trash' || folder === 'snoozed') {
       meta.textContent = describeFolder(total);
     } else {
       const unread = readState.unreadCount(mailbox().messages.map((m) => m.name));
-      meta.textContent = describeFolder(total) + (unread ? `, ${unread} unread` : '');
+      meta.textContent = describeFolder(total) + (unread ? tf(', {x} unread', unread) : '');
     }
     updateNavCounts();
   };
@@ -2778,9 +2819,9 @@ export function renderApp(root, ctx) {
       // claim about mail this view has never looked at -- and a wrong one for
       // anybody who had starred something further back than the first page.
       filterEmpty.querySelector('.center-note').textContent = mailbox().hasMore
-        ? 'Nothing starred in the messages loaded so far.'
-          + ' Load older messages to look further back.'
-        : 'No starred messages. Star a message to find it here.';
+        ? t('Nothing starred in the messages loaded so far.')
+          + ' ' + t('Load older messages to look further back.')
+        : t('No starred messages. Star a message to find it here.');
       filterEmpty.hidden = false;
     } else {
       filterEmpty.hidden = true;
@@ -2908,17 +2949,17 @@ export function renderApp(root, ctx) {
     meta.classList.toggle('loading-delayed', searchStatus !== 'Search unavailable'
       && Boolean(searchStatus || searchBox !== mailbox() || !searchState().complete));
     if (searchStatus || searchBox !== mailbox()) {
-      meta.textContent = searchBox !== mailbox() ? 'Searching…' : searchStatus;
+      meta.textContent = searchBox !== mailbox() ? t('Searching…') : t(searchStatus);
       return;
     }
     const { total, indexed, failed, complete } = searchState();
-    const found = `${results.length} result${results.length === 1 ? '' : 's'}`;
+    const found = results.length === 1 ? tf('{x} result', results.length) : tf('{x} results', results.length);
     // While the index is incomplete, say what has actually been searched
     // rather than implying a complete answer.
     meta.textContent = complete
-      ? failed ? `${found} · could not read ${describe(failed)}`
-        : `${found} in ${total} message${total === 1 ? '' : 's'}`
-      : `${found} · searching ${indexed} of ${total}`;
+      ? failed ? tf('{x} · could not read {x}', found, describe(failed))
+        : tf(total === 1 ? '{x} in {x} message' : '{x} in {x} messages', found, total)
+      : tf('{x} · searching {x} of {x}', found, indexed, total);
   };
 
   // What the empty panel says under "no messages match": that the folder is
@@ -2929,11 +2970,11 @@ export function renderApp(root, ctx) {
   const noResultsNote = el('p.center-note');
   const syncNoResultsNote = () => {
     const { complete, failed } = searchState();
-    noResultsTitle.textContent = failed ? 'No matching messages found so far.' : 'No messages match your search.';
+    noResultsTitle.textContent = failed ? t('No matching messages found so far.') : t('No messages match your search.');
     noResultsNote.textContent = complete
-      ? failed ? 'Some messages could not be read. Search again to retry.'
-        : 'Search covers the sender, subject, and preview line of every message in this folder.'
-      : 'Still reading the rest of this folder…';
+      ? failed ? t('Some messages could not be read. Search again to retry.')
+        : t('Search covers the sender, subject, and preview line of every message in this folder.')
+      : t('Still reading the rest of this folder…');
   };
 
   const renderResults = ({ force = false, rescan = true } = {}) => {
@@ -3148,7 +3189,7 @@ export function renderApp(root, ctx) {
         signal,
         onProgress: (listedSoFar) => {
           if (signal.aborted || token !== searchToken || box !== mailbox()) return;
-          searchStatus = `Listing ${listedSoFar} messages…`;
+          searchStatus = tf('Listing {x} messages…', listedSoFar);
           updateSearchMeta();
         },
       });
@@ -3289,6 +3330,7 @@ export function renderApp(root, ctx) {
     clear(listEl).append(loadingPlaceholder('list', 'Loading your messages'));
     meta.classList.remove('loading-delayed');
     meta.textContent = '';
+    publishHostState();
   };
 
   const loadingPages = new Set();
@@ -3321,7 +3363,7 @@ export function renderApp(root, ctx) {
           if (current) {
             current.disabled = false;
             current.setAttribute('aria-busy', 'false');
-            current.textContent = box.listError ? 'Retry loading messages' : 'Load older messages';
+            current.textContent = t(box.listError ? 'Retry loading messages' : 'Load older messages');
           }
         }
       }
@@ -3351,7 +3393,7 @@ export function renderApp(root, ctx) {
         }
       };
       if (box.listError) {
-        toast(`Could not load some messages: ${box.listError?.message ?? box.listError}`, { iconName: 'alert' });
+        toast(tf('Could not load some messages: {x}', box.listError?.message ?? box.listError), { iconName: 'alert' });
       }
       if (!box.messages.length) {
         renderList();
@@ -3416,14 +3458,6 @@ export function renderApp(root, ctx) {
   let readerRevision = 0;
   let historyController = null;
   let showingSource = false;
-  /**
-   * What Reply, Reply all and Forward do for the open conversation, so `r`,
-   * `a` and `f` press the same buttons rather than rebuilding what those
-   * buttons know. Null until the newest message has been read -- which is also
-   * exactly when the buttons appear, so the keys and the toolbar become
-   * available together.
-   */
-  let replyActions = null;
 
   const syncCardStars = () => {
     for (const card of new Set([...cards, latestCard])) card?.syncStar();
@@ -3457,6 +3491,7 @@ export function renderApp(root, ctx) {
       }
     }
     opened = null;
+    publishHostState();
   };
 
   /**
@@ -3471,7 +3506,7 @@ export function renderApp(root, ctx) {
     try {
       blob = new Blob([attachment.bytes()], { type: attachment.type });
     } catch {
-      toast('Could not decode this attachment.', { iconName: 'alert' });
+      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
       return;
     }
     const name = safeFilename(attachment.filename);
@@ -3481,7 +3516,7 @@ export function renderApp(root, ctx) {
     } catch {
       return; // dismissed
     }
-    toast(`Saved ${saved?.name || name} to your Puter files.`, { iconName: 'cloudUpload' });
+    toast(tf('Saved {x} to your Puter files.', saved?.name || name), { iconName: 'cloudUpload' });
   };
 
   const downloadBlob = (blob, name) => {
@@ -3518,7 +3553,7 @@ export function renderApp(root, ctx) {
     try {
       url = URL.createObjectURL(new Blob([attachment.bytes()], { type: attachment.type }));
     } catch {
-      toast('Could not decode this attachment.', { iconName: 'alert' });
+      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
       return;
     }
     let modal;
@@ -3559,7 +3594,7 @@ export function renderApp(root, ctx) {
       downloadBlob(new Blob([attachment.bytes()], { type: attachment.type }),
         safeFilename(attachment.filename));
     } catch {
-      toast('Could not decode this attachment.', { iconName: 'alert' });
+      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
     }
   };
 
@@ -3576,9 +3611,9 @@ export function renderApp(root, ctx) {
     if (!email) return;
     try {
       await navigator.clipboard.writeText(email);
-      toast(`Copied ${email}.`, { iconName: 'copy' });
+      toast(tf('Copied {x}.', email), { iconName: 'copy' });
     } catch {
-      toast('Could not copy to the clipboard.', { iconName: 'alert' });
+      toast(t('Could not copy to the clipboard.'), { iconName: 'alert' });
     }
   };
 
@@ -3611,7 +3646,7 @@ export function renderApp(root, ctx) {
       title: 'Message details',
       content: el('dl.details', {}, rows.map(([name, value]) => [
         el('dt.details-name', {}, name),
-        el('dd.details-value', {}, value),
+        el('dd.details-value', {}, raw(value)),
       ])),
     });
     modal.panel.classList.add('details-panel');
@@ -3624,12 +3659,12 @@ export function renderApp(root, ctx) {
    * opens. It is how a message leaves this app for another one.
    */
   const downloadMessage = (card) => {
-    const { raw, subject } = card.data;
+    const { raw: source, subject } = card.data;
     const base = safeFilename(subject || 'message').replace(/\.eml$/i, '') || 'message';
     try {
-      downloadBlob(new Blob([raw], { type: 'message/rfc822' }), `${base}.eml`);
+      downloadBlob(new Blob([source], { type: 'message/rfc822' }), `${base}.eml`);
     } catch {
-      toast('Could not download this message.', { iconName: 'alert' });
+      toast(t('Could not download this message.'), { iconName: 'alert' });
     }
   };
 
@@ -3646,30 +3681,30 @@ export function renderApp(root, ctx) {
       return ctx.onCompose
         ? el('button.msg-link', {
           type: 'button',
-          title: `Write to ${segment.email}`,
+          title: tf('Write to {x}', segment.email),
           onclick: () => compose({ to: segment.email }),
-        }, segment.label)
+        }, raw(segment.label))
         : el('a.msg-link', {
           href: `mailto:${segment.email}`,
-          title: `Write to ${segment.email}`,
-        }, segment.label);
+          title: tf('Write to {x}', segment.email),
+        }, raw(segment.label));
     }
 
     const anchor = el('a.msg-link', {
       href: segment.url,
       target: '_blank',
       rel: 'noopener noreferrer',
-      // Hover and focus both show where it actually goes.
-      title: segment.url,
-    }, segment.label);
+    }, raw(segment.label));
+    // Hover and focus both show where it actually goes.
+    anchor.title = segment.url;
 
     // Mail is where phishing arrives. When the host as written is not the
     // host the browser would connect to -- a homograph, or userinfo in
     // front of the real host -- say so next to the link.
     if (!segment.mismatch) return anchor;
     return el('span.msg-link-pair', {}, anchor, el('span.msg-link-host', {
-      title: `This link goes to ${segment.host}`,
-    }, ` (${segment.host})`));
+      title: tf('This link goes to {x}', segment.host),
+    }, raw(` (${segment.host})`)));
   });
 
   /**
@@ -3688,11 +3723,16 @@ export function renderApp(root, ctx) {
     const original = Array.isArray(value) ? value.map(person => person.email
       ? `${person.name || person.email} <${person.email}>` : person.name).join(', ') : value;
     const people = parsed.map((person) => {
-      if (ownAddresses.has((person.email || '').toLowerCase())) return 'me';
+      if (ownAddresses.has((person.email || '').toLowerCase())) return t('me');
       return person.name || person.email;
     }).filter(Boolean);
-    return el('div.msg-to', { title: `${label}: ${original}` },
-      `${label} ${people.length ? people.join(', ') : original}`);
+    const shown = isZh() ? t(label === 'to' ? 'To' : 'Cc') : label;
+    const line = el('div.msg-to', {},
+      raw(isZh()
+        ? `${shown} ${people.length ? people.join('、') : original}`
+        : `${label} ${people.length ? people.join(', ') : original}`));
+    line.title = isZh() ? `${shown}：${original}` : `${label}: ${original}`;
+    return line;
   };
 
   /**
@@ -3715,11 +3755,11 @@ export function renderApp(root, ctx) {
     if (ways.mailto && ctx.onCompose) {
       return el('button.msg-unsubscribe', {
         type: 'button',
-        title: `Write to ${ways.mailto.to} to unsubscribe`,
+        title: tf('Write to {x} to unsubscribe', ways.mailto.to),
         onclick: () => compose({
           kind: 'unsubscribe',
           to: ways.mailto.to,
-          subject: ways.mailto.subject || 'Unsubscribe',
+          subject: ways.mailto.subject || t('Unsubscribe'),
           body: ways.mailto.body,
         }),
       }, 'Unsubscribe');
@@ -3733,7 +3773,7 @@ export function renderApp(root, ctx) {
       href,
       target: '_blank',
       rel: 'noopener noreferrer',
-      title: ways.url ? `Unsubscribe at ${host}` : `Write to ${ways.mailto.to} to unsubscribe`,
+      title: ways.url ? tf('Unsubscribe at {x}', host) : tf('Write to {x} to unsubscribe', ways.mailto.to),
     }, 'Unsubscribe');
   };
 
@@ -3791,14 +3831,14 @@ export function renderApp(root, ctx) {
       // display name, so a conversation with a reply of the reader's in it
       // was otherwise three names and one address -- their own.
       const mine = ownAddresses.has((person.email || '').toLowerCase());
-      return { person, mine, name: mine ? 'me' : (person.name || person.email || '(unknown sender)') };
+      return { person, mine, name: mine ? t('me') : (person.name || person.email || t('(unknown sender)')) };
     };
 
     // The name alone is not enough: a conversation is mostly two people
     // taking turns, so one name repeats, and two controls with one label are
     // no answer to which message either is about. The date -- said the way
     // the collapsed line shows it -- is what tells them apart.
-    const which = () => `the message from ${sender().name}, ${formatWhen(message)}`;
+    const which = () => tf('the message from {x}, {x}', sender().name, formatWhen(message));
 
     const card = {
       message,
@@ -3841,7 +3881,7 @@ export function renderApp(root, ctx) {
       const anchor = el('span.menu-anchor');
       const button = el('button.icon-btn.msg-more', {
         type: 'button', html: icon('more', 18),
-        'aria-label': `More actions for ${which()}`,
+        'aria-label': tf('More actions for {x}', which()),
         title: 'More',
       });
       anchor.append(button);
@@ -3870,7 +3910,7 @@ export function renderApp(root, ctx) {
       if (folds) {
         expander.textContent = name;
         expander.setAttribute('aria-expanded', String(card.open));
-        expander.setAttribute('aria-label', `${card.open ? 'Collapse' : 'Expand'} ${which()}`);
+        expander.setAttribute('aria-label', tf(card.open ? 'Collapse {x}' : 'Expand {x}', which()));
       }
       clear(opener);
       append(opener, [
@@ -3882,15 +3922,15 @@ export function renderApp(root, ctx) {
         el('div.msg-who', {},
           el('div.msg-from', {},
             // On its own a message has a name that is only a name.
-            folds ? expander : el('span.msg-from-name', {}, name),
+            folds ? expander : el('span.msg-from-name', {}, raw(name)),
             card.open && person.email && person.email !== name
-              && el('span.msg-from-email', {}, `<${person.email}>`),
+              && el('span.msg-from-email', {}, raw(`<${person.email}>`)),
             card.open && unsubscribeControl(card.data),
           ),
           card.open
             ? [peopleLine('to', card.data?.to ?? message.to), peopleLine('cc', card.data?.cc)]
             // Collapsed, the preview line is what says which message this is.
-            : el('div.msg-item-snippet', {}, message.snippet ?? ''),
+            : el('div.msg-item-snippet', {}, raw(message.snippet ?? '')),
         ),
         el('div.msg-side', {},
           // formatFullDate() answers '' for a Date header that will not parse,
@@ -3911,8 +3951,8 @@ export function renderApp(root, ctx) {
 
     // -- the message itself, once its file has been read ----------------------
 
-    const build = (raw) => {
-      const { head: rawHead, body } = splitMessage(raw);
+    const build = (source) => {
+      const { head: rawHead, body } = splitMessage(source);
       const headers = parseHeaders(rawHead);
       // Kept as it is, empty included: it is what a reply and a forward are
       // built on, and a placeholder written here went out as a subject line
@@ -3935,7 +3975,7 @@ export function renderApp(root, ctx) {
       const text = written.text;
 
       card.data = {
-        raw, headers, subject, from, date, attachments, text, html,
+        raw: source, headers, subject, from, date, attachments, text, html,
         to: headers.get('to') ? decodeWords(headers.get('to')) : '',
         // Who else it went to. Reply all is offered on the strength of this
         // line, and until it was shown the reader had no way of seeing who
@@ -4073,7 +4113,7 @@ export function renderApp(root, ctx) {
                   imageState.allow(sender);
                   showImages = true;
                   renderHtml();
-                  toast(`Images from ${sender} will be shown from now on.`, { iconName: 'shield' });
+                  toast(tf('Images from {x} will be shown from now on.', sender), { iconName: 'shield' });
                 },
               }, `Always from ${sender}`),
             ),
@@ -4084,7 +4124,7 @@ export function renderApp(root, ctx) {
         // is exactly this and nothing else.
         const box = document.createElement('iframe');
         box.className = 'msg-frame';
-        box.setAttribute('title', `${subject || '(no subject)'} — original formatting`);
+        box.setAttribute('title', tf('{x} — original formatting', subject || t('(no subject)')));
         // allow-popups is what lets a link open; allow-popups-to-escape-sandbox
         // means the page it opens is an ordinary tab rather than a crippled
         // one. Neither allow-scripts nor allow-same-origin is here, which is
@@ -4105,19 +4145,19 @@ export function renderApp(root, ctx) {
         // The source view stays raw and unlinkified: it is there to show what
         // actually arrived.
         if (showingSource) {
-          bodyPre.append(document.createTextNode(decodeBytes(raw)));
+          bodyPre.append(document.createTextNode(decodeBytes(source)));
         } else {
           const shown = split();
           // The note that stands in for a message with nothing in it. Said
           // here, where it is read, rather than in `text`, which is what an
           // answer to this message quotes.
-          append(bodyPre, linkNodes(shown.text || (invites.length ? '' : EMPTY_BODY)));
+          append(bodyPre, linkNodes(shown.text || (invites.length ? '' : t(EMPTY_BODY))));
           if (quotedBtn && shown.quoted) {
             // It stays on screen once the quote is out, because it is the only
             // way back: hiding it meant a quote could be unfolded but never
             // folded again, and left `aria-expanded="true"` on a control a
             // screen reader could no longer reach.
-            const label = showQuoted ? 'Hide the quoted message' : 'Show the quoted message';
+            const label = t(showQuoted ? 'Hide the quoted message' : 'Show the quoted message');
             quotedBtn.setAttribute('aria-expanded', String(showQuoted));
             quotedBtn.setAttribute('aria-label', label);
             quotedBtn.title = label;
@@ -4133,7 +4173,7 @@ export function renderApp(root, ctx) {
         }
         bodyPre.classList.toggle('msg-source', showingSource);
         if (formatBtn) {
-          formatBtn.textContent = showingHtml ? 'Show plain text' : 'Show original formatting';
+          formatBtn.textContent = t(showingHtml ? 'Show plain text' : 'Show original formatting');
           formatBtn.disabled = showingSource;
         }
       };
@@ -4159,7 +4199,8 @@ export function renderApp(root, ctx) {
           el('span.msg-sender-check-text', {}, notice.text)),
         invites.map((event) => calendarCard(event, downloadAttachment)),
         attachments.length > 0 && el('div.msg-attachments', {
-          role: 'group', 'aria-label': `${attachments.length} attachment${attachments.length === 1 ? '' : 's'}`,
+          role: 'group',
+          'aria-label': tf(attachments.length === 1 ? '{x} attachment' : '{x} attachments', attachments.length),
         }, attachments.map((a) => {
           // Shown and downloaded under the same defused name, so what the reader
           // reads is what lands in their downloads folder.
@@ -4169,11 +4210,11 @@ export function renderApp(root, ctx) {
           const preview = previewable(a);
           const download = el('button.attachment', {
             type: 'button',
-            title: preview ? `Preview ${name}` : `Download ${name}`,
+            title: preview ? tf('Preview {x}', name) : tf('Download {x}', name),
             onclick: () => (preview ? previewAttachment(a) : downloadAttachment(a)),
           },
             el('span.attachment-icon', { html: icon(preview ? 'image' : 'paperclip', 14) }),
-            el('span.attachment-name', {}, name),
+            el('span.attachment-name', {}, raw(name)),
             el('span.attachment-size', {}, formatSize(a.size)),
             el('span.attachment-dl', { html: icon(preview ? 'eye' : 'download', 14) }),
           );
@@ -4184,8 +4225,8 @@ export function renderApp(root, ctx) {
             download,
             el('button.attachment-save', {
               type: 'button', html: icon('cloudUpload', 15),
-              title: `Save ${name} to your Puter files`,
-              'aria-label': `Save ${name} to your Puter files`,
+              title: tf('Save {x} to your Puter files', name),
+              'aria-label': tf('Save {x} to your Puter files', name),
               onclick: () => saveAttachment(a),
             }),
           );
@@ -4213,11 +4254,11 @@ export function renderApp(root, ctx) {
       if (reading) return reading;
       clear(full).append(loadingPlaceholder('body', 'Loading message'));
       reading = (async () => {
-        let raw;
+        let source;
         try {
           const blob = await messageReads.read(message.path);
           if (card.disposed) return null;
-          raw = new Uint8Array(await blob.arrayBuffer());
+          source = new Uint8Array(await blob.arrayBuffer());
           if (card.disposed) return null;
         } catch (e) {
           if (card.disposed) return null;
@@ -4226,7 +4267,7 @@ export function renderApp(root, ctx) {
           reading = null;
           clear(full).append(el('div.center', {},
             el('span.center-icon', { html: icon('alert', 28, 1.4) }),
-            el('p', {}, `Could not read this message: ${e?.message ?? e}`),
+            el('p', {}, tf('Could not read this message: {x}', e?.message ?? e)),
             // Collapsing and expanding again is the other way to try, and it
             // is neither obvious nor open to a message that is on its own --
             // which is the message this happening to matters most for, since
@@ -4235,7 +4276,7 @@ export function renderApp(root, ctx) {
           ));
           return null;
         }
-        build(raw);
+        build(source);
         card.onRead();
         return card.data;
       })();
@@ -4384,6 +4425,7 @@ export function renderApp(root, ctx) {
     if (!ctx.onCompose || !card?.data) return;
     const answers = answersFor(card);
     replyActions = answers;
+    publishHostState();
 
     const actionBtn = (label, iconName, onclick) => el('button.btn', { type: 'button', onclick },
       el('span.btn-icon', { html: icon(iconName, 15) }), label);
@@ -4458,13 +4500,13 @@ export function renderApp(root, ctx) {
   const syncHeading = (heading, subject, count) => {
     let badge = heading.querySelector('.msg-count');
     if (count > 1) {
-      heading.setAttribute('aria-label', `${subject}, ${count} messages`);
+      heading.setAttribute('aria-label', tf('{x}, {x} messages', subject, count));
       if (!badge) {
         badge = el('span.msg-count', { 'aria-hidden': 'true' });
         heading.append(badge);
       }
       badge.textContent = String(count);
-      badge.title = `${count} messages in this conversation`;
+      badge.title = tf('{x} messages in this conversation', count);
     } else {
       heading.removeAttribute('aria-label');
       badge?.remove();
@@ -4527,6 +4569,7 @@ export function renderApp(root, ctx) {
     renderMsgActions(unit);
     syncReaderNav();
     replyActions = null;
+    publishHostState();
     // Oldest first, whatever order they were handed over in: what was found
     // in other folders is given after what was already on screen.
     const history = makeThread(messages);
@@ -4554,14 +4597,14 @@ export function renderApp(root, ctx) {
       updateNavCounts();
     }
 
-    const subject = unitSubject(unit) || '(no subject)';
+    const subject = unitSubject(unit) || t('(no subject)');
     if (kept) {
       // Reply, Reply all and Forward answer the newest message, which may
       // not be the one they were built for.
       clear(replyBlockEl);
       replyBlockEl.hidden = true;
     } else {
-      headingEl = el('h2.msg-subject', { tabindex: -1 }, subject);
+      headingEl = el('h2.msg-subject', { tabindex: -1 }, raw(subject));
       stackEl = el('div.msg-thread');
       threadPagesEl = el('nav.thread-pages', { 'aria-label': 'Conversation messages', hidden: true });
       replyBlockEl = el('div.msg-reply', { hidden: true });
@@ -4751,6 +4794,31 @@ export function renderApp(root, ctx) {
     // one left behind has to stand down, the way the poll's listeners below
     // do.
     if (!frame.isConnected) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'f') {
+        if (overlayOpen() || (typingIn(e.target) && e.target !== searchInput)) return;
+        e.preventDefault();
+        if (frame.classList.contains('nav-open')) setNavOpen(false);
+        searchInput.focus();
+        searchInput.select();
+        return;
+      }
+      if (key === 'n' && ctx.onCompose) {
+        if (overlayOpen() || typingIn(e.target)) return;
+        e.preventDefault();
+        if (frame.classList.contains('nav-open')) setNavOpen(false);
+        compose();
+        return;
+      }
+      return;
+    }
+    if (e.key === 'F5' && !e.altKey) {
+      e.preventDefault();
+      if (!overlayOpen()) refresh();
+      return;
+    }
     // A bare keypress, like the list's own. Shift is not a modifier here:
     // `?` and `#` are typed with it.
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -4919,7 +4987,7 @@ export function renderApp(root, ctx) {
       if (!active()) return false;
       clear(listEl).append(el('div.center', {},
         el('span.center-icon', { html: icon('alert', 28, 1.4) }),
-        el('p', {}, `Could not load this folder: ${e?.message ?? e}`),
+        el('p', {}, tf('Could not load this folder: {x}', e?.message ?? e)),
       ));
       return false;
     }
@@ -5050,26 +5118,26 @@ export function renderApp(root, ctx) {
 
   const pushProblem = (error) => {
     const code = pushErrorCode(error);
-    if (code.startsWith('push_')) return 'This browser could not be set up for notifications.';
+    if (code.startsWith('push_')) return t('This browser could not be set up for notifications.');
     switch (code) {
       case 'events_handler_not_found':
       case 'events_handler_hash_mismatch':
-        return 'New mail notifications are not set up for this app yet.';
+        return t('New mail notifications are not set up for this app yet.');
       case 'events_handler_suspended':
-        return 'The notification handler needs to be published again.';
+        return t('The notification handler needs to be published again.');
       case 'insufficient_funds':
-        return 'Background notifications are paused until your Puter account has credit.';
+        return t('Background notifications are paused until your Puter account has credit.');
       case 'events_background_consent_required':
-        return 'Notifications need permission to run while Puter Mail is closed.';
+        return t('Notifications need permission to run while Puter Mail is closed.');
       case 'events_durable_requires_account':
-        return 'Notifications need a full Puter account.';
+        return t('Notifications need a full Puter account.');
       case 'events_disabled':
-        return 'This Puter server cannot run tasks in the background.';
+        return t('This Puter server cannot run tasks in the background.');
       case 'events_subscription_limit':
       case 'too_many_requests':
-        return 'Too many requests. Try again in a moment.';
+        return t('Too many requests. Try again in a moment.');
       default:
-        return error?.message || 'Something went wrong.';
+        return error?.message || t('Something went wrong.');
     }
   };
 
@@ -5080,7 +5148,7 @@ export function renderApp(root, ctx) {
       toast(why, { iconName: 'alert' });
       return false;
     }
-    toast(`${why} You will be notified while Puter Mail is open.`, { iconName: 'bell' });
+    toast(tf('{x} You will be notified while Puter Mail is open.', why), { iconName: 'bell' });
     return true;
   };
 
@@ -5098,7 +5166,7 @@ export function renderApp(root, ctx) {
       openHomeScreenHint();
       return false;
     }
-    const working = toast('Turning on notifications…', { iconName: 'bell', duration: 60_000 });
+    const working = toast(t('Turning on notifications…'), { iconName: 'bell', duration: 60_000 });
     let result;
     try {
       result = await startPush();
@@ -5114,15 +5182,16 @@ export function renderApp(root, ctx) {
       subscriptionProblem = null;
       await refreshPushStatus();
       subscriptionReady = true;
-      toast(pushOn() ? 'You will be notified when mail arrives.' : 'Notification setup saved. This browser is being confirmed.',
-        { iconName: 'bell' });
+      toast(pushOn() ? t('You will be notified when mail arrives.')
+        : t('Notification setup saved. This browser is being confirmed.'),
+      { iconName: 'bell' });
       return pushOn();
     }
-    if (result === 'unavailable') return fallBackToTab('This Puter server does not send push notifications.');
+    if (result === 'unavailable') return fallBackToTab(t('This Puter server does not send push notifications.'));
     await refreshPushStatus();
-    let why = 'This browser did not turn on notifications.';
-    if (result === 'declined') why = 'Notifications need permission to run while Puter Mail is closed.';
-    else if (browserPushStatus === 'blocked') why = 'Notifications are blocked for this site.';
+    let why = t('This browser did not turn on notifications.');
+    if (result === 'declined') why = t('Notifications need permission to run while Puter Mail is closed.');
+    else if (browserPushStatus === 'blocked') why = t('Notifications are blocked for this site.');
     toast(why, { iconName: 'alert' });
     return false;
   };
@@ -5130,17 +5199,17 @@ export function renderApp(root, ctx) {
   // Where this Puter has no pushes at all.
   const enableTabNotify = async () => {
     if (!window.Notification) {
-      toast('This browser cannot show notifications.', { iconName: 'alert' });
+      toast(t('This browser cannot show notifications.'), { iconName: 'alert' });
       return false;
     }
     let permission = Notification.permission;
     // Only a user gesture may ask, which is why this lives in a menu.
     if (permission === 'default') permission = await Notification.requestPermission();
     if (permission !== 'granted') {
-      toast('Notifications are blocked for this site.', { iconName: 'alert' });
+      toast(t('Notifications are blocked for this site.'), { iconName: 'alert' });
       return false;
     }
-    toast('You will be notified when mail arrives.', { iconName: 'bell' });
+    toast(t('You will be notified when mail arrives.'), { iconName: 'bell' });
     return true;
   };
 
@@ -5158,7 +5227,7 @@ export function renderApp(root, ctx) {
       await refreshPushStatus();
     }
     updatePushNotice();
-    toast('New mail notifications are off.', { iconName: 'bell' });
+    toast(t('New mail notifications are off.'), { iconName: 'bell' });
     return false;
   };
 
@@ -5170,10 +5239,10 @@ export function renderApp(root, ctx) {
       await ensureSubscription(pushContext(), { replace: true });
     } catch (error) {
       settings.set('notifyPreviews', !on);
-      toast(`Could not change notifications: ${pushProblem(error)}`, { iconName: 'alert' });
+      toast(tf('Could not change notifications: {x}', pushProblem(error)), { iconName: 'alert' });
       return;
     }
-    toast(on ? 'Notifications show the sender and subject.' : 'Notifications only say that mail arrived.',
+    toast(t(on ? 'Notifications show the sender and subject.' : 'Notifications only say that mail arrived.'),
       { iconName: 'bell' });
   };
 
@@ -5213,17 +5282,17 @@ export function renderApp(root, ctx) {
     // something they can already see. With pushes on, Puter's notification
     // is the one: a page in the background shows it itself.
     if ((pushOn() && subscriptionReady) || !tabNotifyOn() || document.hasFocus()) return;
-    let body = `${added.length} new messages`;
+    let body = tf('{x} new messages', added.length);
     if (added.length === 1) {
       const [message] = added;
       // One extra 8 KB head read buys the sender's name; a bare subject in a
       // notification is not much use.
       if (!message.from) Object.assign(message, await enrichMessage(messageReads, message));
       repaint(message);
-      body = `${message.from?.name || 'Unknown sender'} — ${message.subject || '(no subject)'}`;
+      body = tf('{x} — {x}', message.from?.name || t('Unknown sender'), message.subject || t('(no subject)'));
     }
     try {
-      const note = new Notification(`${BASE_TITLE}: new mail`, {
+      const note = new Notification(tf('{x}: new mail', t(BASE_TITLE)), {
         body,
         // One replaceable notification rather than a pile of them.
         tag: 'puter-mail-new',
@@ -5251,7 +5320,7 @@ export function renderApp(root, ctx) {
   const showNewMail = (count) => {
     pendingNew += count;
     newMailPill.hidden = false;
-    newMailPill.textContent = pendingNew === 1 ? '1 new message' : `${pendingNew} new messages`;
+    newMailPill.textContent = pendingNew === 1 ? t('1 new message') : tf('{x} new messages', pendingNew);
   };
 
   /**
@@ -5717,9 +5786,9 @@ export function renderApp(root, ctx) {
     // objects folder has not been created yet -- a new account -- is not a
     // failure, and lists as empty.
     toast(
-      ok ? `${label} refreshed.`
-        : box.messages.length ? 'Could not refresh. Showing the last messages loaded.'
-          : `Could not load ${label}.`,
+      ok ? tf('{x} refreshed.', t(label))
+        : box.messages.length ? t('Could not refresh. Showing the last messages loaded.')
+          : tf('Could not load {x}.', t(label)),
       { iconName: ok ? 'refresh' : 'alert' },
     );
   };
@@ -5735,14 +5804,14 @@ export function renderApp(root, ctx) {
     invalidate('snoozed');
     invalidate('inbox');
     for (const { id, name, record } of returned) {
-      const subject = subjectFromFilename(name) || '(no subject)';
+      const subject = subjectFromFilename(name) || t('(no subject)');
       await ctx.notifications?.notify({
-        title: 'Snoozed message', text: subject.slice(0, 240),
+        title: t('Snoozed message'), text: subject.slice(0, 240),
         target: `/?message=${id}`, data: { id }, channel: 'mail', group: `snooze-${id}`,
         ...(record.previews === false ? { sensitive: true } : {}),
       }).catch(() => {});
     }
-    toast(`${describe(returned.length)} returned to the inbox.`, { iconName: 'clock' });
+    toast(tf('{x} returned to the inbox.', describe(returned.length)), { iconName: 'clock' });
   };
   const snoozeTimer = ctx.sample ? null : setInterval(checkSnoozes, 30_000);
   const initialSnoozes = checkSnoozes();
@@ -5844,7 +5913,63 @@ export function renderApp(root, ctx) {
   // its own to grant, so unlike the web app nothing is asked on first use.
   if (!ctx.canPush && !ctx.sample && globalThis.puter?.env !== 'app') autoNotify();
   if (ctx.canPush && !ctx.sample) checkPush({ load: true });
+  const handleCommand = (name, command = {}) => {
+    if (!frame.isConnected) return;
+    switch (name) {
+      case 'compose':
+        if (!ctx.onCompose) return;
+        if (frame.classList.contains('nav-open')) setNavOpen(false);
+        compose();
+        return;
+      case 'refresh':
+        return refresh();
+      case 'search':
+        if (frame.classList.contains('nav-open')) setNavOpen(false);
+        searchInput.focus();
+        searchInput.select();
+        return;
+      case 'folder': {
+        const to = VIEWS.find((v) => v.id === command.folder);
+        if (to && to.id !== folder) setFolder(to.id);
+        return;
+      }
+      case 'selectAll': {
+        if (frame.classList.contains('reading')) return;
+        const rows = visibleRows();
+        if (!rows.length) return;
+        for (const row of rows) {
+          const unit = rowUnit.get(row);
+          if (unit) setSelected(unit, true);
+        }
+        syncSelection();
+        return;
+      }
+      case 'clearSelection':
+        if (selected.size) clearSelection();
+        return;
+      case 'markAllRead':
+        if (!markAllBtn.hidden) return markAllRead();
+        return;
+      case 'reply':
+        if (replyActions?.reply) replyActions.reply();
+        return;
+      case 'replyAll':
+        if (replyActions?.replyAll) replyActions.replyAll();
+        return;
+      case 'forward':
+        if (replyActions?.forward) replyActions.forward();
+        return;
+      case 'back':
+        if (frame.classList.contains('reading')) closeReader();
+        return;
+      case 'shortcuts':
+        openShortcuts({ folders: VIEWS, canCompose: Boolean(ctx.onCompose) });
+        return;
+      default:
+    }
+  };
   return {
+    handleCommand,
     mailWrite,
     async refreshInbox() {
       searchInput.value = '';

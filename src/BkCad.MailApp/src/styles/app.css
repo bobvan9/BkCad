@@ -1710,8 +1710,8 @@ puter-user-menu::part(apps-panel) {
 
 /* Discard sits apart from the two attach buttons: it is the one control here
    that throws something away. */
-.compose-actions .icon-btn[aria-label="Discard draft"] { margin-left: auto; }
-.compose-actions .icon-btn[aria-label="Discard draft"]:hover { color: var(--danger); }
+.compose-actions .icon-btn.compose-discard { margin-left: auto; }
+.compose-actions .icon-btn.compose-discard:hover { color: var(--danger); }
 
 /* -- undo in a toast ------------------------------------------------------------------ */
 

@@ -1,6 +1,8 @@
 // Calendar values are untrusted message content. Keep them as text and preserve
 // the sender's wall time + timezone, including custom VTIMEZONE identifiers.
 // DATE end values are exclusive (RFC 5545, section 3.6.1).
+import { locale, t, tf } from './i18n.js';
+
 const unescapeText = (value = '') => value.replace(/\\([nN,;\\])/g,
   (_, ch) => /n/i.test(ch) ? '\n' : ch);
 
@@ -56,7 +58,7 @@ const duration = (value = '') => {
   if (!parts.some(Boolean) || parts.some((n) => !Number.isSafeInteger(n))) return null;
   return {
     days: parts.slice(2).some(Boolean) ? null : parts[0] * 7 + parts[1],
-    label: parts.map((n, i) => n ? `${n} ${units[i]}${n === 1 ? '' : 's'}` : '').filter(Boolean).join(', '),
+    label: parts.map((n, i) => n ? tf(n === 1 ? `{x} ${units[i]}` : `{x} ${units[i]}s`, n) : '').filter(Boolean).join(', '),
   };
 };
 
@@ -99,7 +101,7 @@ export const parseCalendar = (source, mimeMethod = '') => {
           }
           events.push({
             uid: text('UID'), recurrenceId: text('RECURRENCE-ID'),
-            title: text('SUMMARY') || 'Untitled event', start,
+            title: text('SUMMARY') || t('Untitled event'), start,
             end: end && end.allDay === start.allDay
               && (end.zone !== start.zone || end.date > start.date) ? end : null,
             duration: length?.label || '',
@@ -121,7 +123,7 @@ export const parseCalendar = (source, mimeMethod = '') => {
   return events;
 };
 
-const format = (date, options) => new Intl.DateTimeFormat(undefined,
+const format = (date, options) => new Intl.DateTimeFormat(locale(),
   { ...options, timeZone: 'UTC' }).format(date);
 const day = (date) => format(date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 const time = (date) => format(date, { hour: 'numeric', minute: '2-digit' });
@@ -129,13 +131,13 @@ const time = (date) => format(date, { hour: 'numeric', minute: '2-digit' });
 export const calendarWhen = ({ start, end, duration }) => {
   if (start.allDay) {
     const last = end && new Date(end.date.getTime() - 86400000);
-    return `${day(start.date)}${last && last > start.date ? ` – ${day(last)}` : ''} · All day`;
+    return `${day(start.date)}${last && last > start.date ? ` – ${day(last)}` : ''} · ${t('All day')}`;
   }
   const sameZone = !end || end.zone === start.zone;
   const sameDay = end && start.date.toISOString().slice(0, 10) === end.date.toISOString().slice(0, 10);
-  return `${day(start.date)} · ${time(start.date)}${!sameZone ? ` (${start.zone})` : ''}`
+  return `${day(start.date)} · ${time(start.date)}${!sameZone ? ` (${t(start.zone)})` : ''}`
     + (end ? ` – ${sameDay ? '' : `${day(end.date)} · `}${time(end.date)}` : '')
-    + ` (${end?.zone || start.zone})${!end && duration ? ` · ${duration}` : ''}`;
+    + ` (${t(end?.zone || start.zone)})${!end && duration ? ` · ${duration}` : ''}`;
 };
 
 export const calendarBadge = ({ start }) => ({

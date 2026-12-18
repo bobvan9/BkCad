@@ -1,4 +1,5 @@
 import { keyReferences } from './thread.js';
+import { t } from './i18n.js';
 
 /**
  * Search over a mailbox listing.
@@ -262,7 +263,7 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       if (needsThread && id === undefined) return false;
       if (needsThread && (id?.length >= ID_CAP || references?.some(ref => ref.length >= ID_CAP)
         || (recipients?.length ?? 0) >= RECIPIENT_CAP)) return false;
-      message.from = { name: name || email || '(unknown sender)', email: email || '' };
+      message.from = { name: name || email || t('(unknown sender)'), email: email || '' };
       message.snippet = snippet || '';
       // Older cache tuples do not record whether these caps discarded data.
       // They remain useful for rows, but cannot prove a complete search.

@@ -1,5 +1,6 @@
 import { boxPath, dayFolder } from './mailbox.js';
 import { flagId } from './readstate.js';
+import { locale, t } from './i18n.js';
 
 export const SNOOZE_HANDLER = 'mail-snooze-v1';
 const PREFIX = 'snooze:';
@@ -17,10 +18,10 @@ export function snoozePresets(now = new Date()) {
   const today = later < evening ? later : evening;
   const weekday = now.getDay();
   return [
-    { label: 'Later today', until: +today },
-    { label: 'Tomorrow 08:00', until: +morning(1) },
-    { label: 'This weekend', until: +morning(6 - (weekday || 7)) },
-    { label: 'Next week', until: +morning(8 - (weekday || 7)) },
+    { label: t('Later today'), until: +today },
+    { label: t('Tomorrow 08:00'), until: +morning(1) },
+    { label: t('This weekend'), until: +morning(6 - (weekday || 7)) },
+    { label: t('Next week'), until: +morning(8 - (weekday || 7)) },
   ].filter(({ until }) => until > +now);
 }
 
@@ -30,7 +31,7 @@ export const localDateTime = (date) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-export const snoozeTime = (until) => new Date(until).toLocaleString(undefined, {
+export const snoozeTime = (until) => new Date(until).toLocaleString(locale(), {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
@@ -146,7 +147,7 @@ export function createSnooze({ fs, mailPath, scope, storage, kv = null, events =
   };
 
   const snooze = async (message, until, { background = false, previews = true } = {}) => {
-    if (!Number.isFinite(until) || until <= Date.now()) throw new Error('Choose a future time.');
+    if (!Number.isFinite(until) || until <= Date.now()) throw new Error(t('Choose a future time.'));
     const id = flagId(message.name);
     const old = await read(id);
     // Kept to be moved; until then its run finds the token changed and does nothing.

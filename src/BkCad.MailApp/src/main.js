@@ -11,16 +11,37 @@ import { toast } from './ui/toast.js';
 import { MAIL_DIR } from './lib/mailbox.js';
 import { createDraftStore } from './lib/drafts.js';
 import { createSettings } from './lib/settings.js';
+import { memoryStorage } from './lib/readstate.js';
+import { createEmptyMailbox } from './lib/empty.js';
 import { createSampleDataPopulator } from './lib/demo.js';
 import { clickedMessage } from './lib/notify.js';
 import { releasePushHere } from './ui/push.js';
+import { t, tf } from './lib/i18n.js';
 
 let demoSession = null;
+let mailApp = null;
 window.email = { populateSampleData: createSampleDataPopulator(() =>
   window.puter?.auth.isSignedIn() ? demoSession : null,
 ) };
 
 const root = document.getElementById('app');
+
+globalThis.addEventListener?.('bkcad-host-notice', (event) => {
+  const notice = event.detail;
+  if (notice?.kind === 'storage-trimmed') {
+    toast(tf(
+      'Local storage was full: {x} oldest local message copies were deleted. Messages on the mail server are unchanged.',
+      Number(notice.count) || 0,
+    ), { iconName: 'alert' });
+  }
+});
+
+globalThis.addEventListener?.('bkcad-host-command', (event) => {
+  const command = event.detail;
+  if (!command || typeof command.name !== 'string') return;
+  const pending = mailApp?.handleCommand?.(command.name, command);
+  if (pending?.catch) pending.catch(() => {});
+});
 
 // The SDK loads with `defer` ahead of this module; the poll only covers a
 // slow network still fetching it.
@@ -121,8 +142,36 @@ const sessionChanged = () => {
   start();
 };
 
+/**
+ * The desktop host with no mailbox account yet: open the inbox shell straight
+ * away on an empty mailbox. Compose and the account menu open the host's
+ * account dialog, and saving there reloads the page signed in.
+ */
+function startEmpty() {
+  const { fs, mailPath, objectsPath } = createEmptyMailbox();
+  const storage = memoryStorage();
+  const drafts = createDraftStore('local', storage);
+  const settings = createSettings('local', storage);
+  const openAccountSettings = () => {
+    const pending = puter.auth.openAccountSettings?.();
+    if (pending?.catch) pending.catch(() => {});
+  };
+  mailApp = renderApp(root, {
+    fs,
+    mailPath,
+    objectsPath,
+    sample: true,
+    account: { username: '' },
+    drafts,
+    settings,
+    onCompose: () => { openAccountSettings(); },
+    onAccountSettings: openAccountSettings,
+  });
+}
+
 async function start() {
   demoSession = null;
+  mailApp = null;
   if (!window.puter) {
     renderError(root, 'The Puter SDK could not be loaded. Check your connection and try again.',
       () => location.reload());
@@ -130,7 +179,7 @@ async function start() {
   }
   openClicked = null;
 
-  if (!puter.auth.isSignedIn()) {
+  if (!puter.auth.isSignedIn() && puter.env !== 'app') {
     renderIntro(root, {
       // A dismissed sign-in popup rejects. Letting that escape the button's
       // click handler was an unhandled rejection and told the user nothing;
@@ -148,13 +197,18 @@ async function start() {
     return;
   }
 
+  if (!puter.auth.isSignedIn()) {
+    startEmpty();
+    return;
+  }
+
   renderLoading(root, 'Checking your mailbox');
 
   let username;
   try {
     ({ username } = await puter.auth.whoami());
   } catch (e) {
-    renderError(root, `Could not look up your account: ${e?.message ?? e}`, start);
+    renderError(root, tf('Could not look up your account: {x}', e?.message ?? e), start);
     return;
   }
 
@@ -166,7 +220,7 @@ async function start() {
   try {
     readable = await canRead(mailPath);
   } catch (e) {
-    renderError(root, `Could not reach your mailbox: ${e?.message ?? 'the network request failed'}`, start);
+    renderError(root, tf('Could not reach your mailbox: {x}', e?.message ?? t('the network request failed')), start);
     return;
   }
   if (!readable) {
@@ -249,12 +303,13 @@ async function start() {
   });
 
   demoSession = { fs: puter.fs, mailPath, app };
+  mailApp = app;
   openClicked = (click) => app.openMessage(clickedMessage(click));
   if (heldClick) {
     openClicked(heldClick);
     heldClick = null;
   }
-  if (shouldOnboard()) {
+  if (puter.env !== 'app' && shouldOnboard()) {
     openOnboarding({
       notificationsOn: await app.notificationsOn(),
       onNotify: canPush ? () => app.enableNotifications() : null,
@@ -266,6 +321,6 @@ waitForPuter().then(() => {
   window.puter?.notifications?.on?.('click', onNotificationClick);
   return start();
 }).catch((e) => {
-  renderError(root, `Something went wrong: ${e?.message ?? e}`, () => location.reload());
-  toast('Startup failed.', { iconName: 'alert' });
+  renderError(root, tf('Something went wrong: {x}', e?.message ?? e), () => location.reload());
+  toast(t('Startup failed.'), { iconName: 'alert' });
 });

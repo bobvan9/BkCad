@@ -1,5 +1,6 @@
 import { el } from './dom.js';
 import { openModal } from './modal.js';
+import { t } from '../lib/i18n.js';
 import {
   NOTIFY_HANDLER, NEW_MAIL_SUBJECT, MAIL_CHANNEL, needsHomeScreen,
 } from '../lib/notify.js';
@@ -32,7 +33,7 @@ export async function ensureSubscription(context, { replace = false } = {}) {
   if (keep?.suspendedReason) {
     const code = keep.suspendedReason === 'handler_not_found' ? 'events_handler_not_found'
       : keep.suspendedReason === 'no_credit' ? 'insufficient_funds' : 'events_handler_suspended';
-    throw Object.assign(new Error('The notification subscription is suspended.'), { code });
+    throw Object.assign(new Error(t('The notification subscription is suspended.')), { code });
   }
   let active = keep || await puter.events.onPersistent({
     subject: NEW_MAIL_SUBJECT, handlerName: NOTIFY_HANDLER, queue: true, context,
@@ -59,14 +60,19 @@ let listening = null;
  * nothing but its argument.
  */
 export function listenForPushes() {
-  listening ??= puter.notifications.onPush(MAIL_CHANNEL, (n) => n.sensitive ? {
-    title: 'Puter Mail', body: 'New message', url: '/',
-  } : ({
-    title: n.title,
-    body: n.text || '',
-    icon: n.icon || '/icon-192.png',
-    url: n.target || '/',
-  })).catch((error) => {
+  listening ??= puter.notifications.onPush(MAIL_CHANNEL, (n) => {
+    // Rebuilt from source in the service worker: it can use nothing outside
+    // its own body, so the two languages are spelled out here.
+    const zh = globalThis.__bkcadMail?.lang === 'zh';
+    return n.sensitive ? {
+      title: zh ? '邮件' : 'Puter Mail', body: zh ? '新邮件' : 'New message', url: '/',
+    } : ({
+      title: n.title,
+      body: n.text || '',
+      icon: n.icon || '/icon-192.png',
+      url: n.target || '/',
+    });
+  }).catch((error) => {
     console.warn('[puter-mail] new-mail pushes are not handled here', error);
     listening = null;
     return null;
@@ -208,7 +214,10 @@ const HEALTH_TEXT = {
 };
 
 /** What to tell the user about a health state, or null when there is nothing to say. */
-export const healthText = (health) => HEALTH_TEXT[health] ?? null;
+export const healthText = (health) => {
+  const text = HEALTH_TEXT[health];
+  return text ? t(text) : null;
+};
 
 /** The one thing a user can do about a health state: 'turn-on', 'unblock', 'home-screen', or null. */
 export function healthAction(health) {

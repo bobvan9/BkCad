@@ -7,6 +7,8 @@
  *   <result>; from=<domains>; signed-by=<domains|none>[; via=local]
  */
 
+import { tf } from './i18n.js';
+
 const HEADER = 'x-puter-sender-auth';
 const RESULTS = new Set(['pass', 'fail', 'temperror']);
 
@@ -56,13 +58,11 @@ export const senderNotice = (auth) => {
   if (auth.result === 'fail') {
     return {
       level: 'fail',
-      text: `This message says it is from ${claimed}, but it isn't signed by ${claimed} and may be forged. `
-        + 'Don\'t open its links or attachments, and don\'t reply with passwords or codes.',
+      text: tf("This message says it is from {x}, but it isn't signed by {x} and may be forged. Don't open its links or attachments, and don't reply with passwords or codes.", claimed, claimed),
     };
   }
   return {
     level: 'unverified',
-    text: `We couldn't confirm that this message came from ${claimed}. `
-      + 'Be careful with its links and attachments.',
+    text: tf("We couldn't confirm that this message came from {x}. Be careful with its links and attachments.", claimed),
   };
 };

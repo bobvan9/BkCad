@@ -1,5 +1,6 @@
-import { el } from './dom.js';
+import { el, raw } from './dom.js';
 import { openModal } from './modal.js';
+import { t, tf } from '../lib/i18n.js';
 
 /**
  * The keyboard, written down.
@@ -47,7 +48,7 @@ const GROUPS = (folders) => [
       { keys: ['/'], label: 'Search this folder' },
       ...folders.map((folder) => ({
         chord: ['g', FOLDER_KEYS[folder.id]],
-        label: `Go to ${folder.label}`,
+        label: tf('Go to {x}', t(folder.label)),
       })),
       { keys: ['?'], label: 'This list' },
     ],
@@ -91,7 +92,7 @@ const GROUPS = (folders) => [
   },
 ];
 
-const keyNode = (key) => el('kbd.shortcut-key', {}, key);
+const keyNode = (key) => el('kbd.shortcut-key', {}, raw(key));
 
 // "g then i" rather than "g i": the gap between two keys in a chord is the
 // whole difference between it and a key with a modifier held down.
@@ -134,9 +135,7 @@ export function openShortcuts({ folders = [], canCompose = true } = {}) {
     }),
     // The one rule that explains every time a shortcut does nothing.
     el('p.shortcuts-note', {},
-      'Shortcuts are off while you are typing in a field, so a message can '
-      + `contain any of these letters. The ones held with ${MOD.replace('+', '')} are the `
-      + 'exception, and work while you write.'),
+      tf('Shortcuts are off while you are typing in a field, so a message can contain any of these letters. The ones held with {x} are the exception, and work while you write.', MOD.replace('+', ''))),
   );
 
   return openModal({ title: 'Keyboard shortcuts', content: sheet });

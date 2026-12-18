@@ -13,6 +13,27 @@ public static partial class TranslationsZh
         m["Account settings..."] = "账号设置...";
         m["Refresh"] = "刷新";
 
+        // Ribbon and menus.
+        m["Mail tools"] = "邮件工具";
+        m["Compose"] = "写信";
+        m["Reply"] = "回复";
+        m["Reply all"] = "全部回复";
+        m["Forward"] = "转发";
+        m["Folders"] = "文件夹";
+        m["Message"] = "当前邮件";
+        m["Inbox"] = "收件箱";
+        m["Starred"] = "星标";
+        m["Sent"] = "已发送";
+        m["Drafts"] = "草稿";
+        m["Snoozed"] = "已延后";
+        m["Archive"] = "归档";
+        m["Trash"] = "垃圾箱";
+        m["Search messages"] = "搜索邮件";
+        m["Select all on this page"] = "全选本页邮件";
+        m["Clear selection"] = "取消选择";
+        m["Mark all as read"] = "全部标为已读";
+        m["Back to list"] = "返回列表";
+
         // Account dialog.
         m["Mail account"] = "邮箱账号";
         m["Account"] = "账号";
@@ -31,6 +52,21 @@ public static partial class TranslationsZh
         m["Enter your email address."] = "请输入邮箱地址。";
         m["Enter the IMAP server address."] = "请输入 IMAP 服务器地址。";
         m["Port numbers must be between 1 and 65535."] = "端口号必须在 1 到 65535 之间。";
+
+        // Local storage settings.
+        m["Local storage"] = "本地存储";
+        m["Storage folder"] = "存放文件夹";
+        m["Browse..."] = "浏览...";
+        m["Choose the folder for local mail storage"] = "选择本地邮件存放文件夹";
+        m["Leave empty for the default folder ({0})."] = "留空则使用默认文件夹（{0}）。";
+        m["Size limit (MB)"] = "大小上限 (MB)";
+        m["0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay."] =
+            "0 表示不限制。超过上限时会删除最早的本地邮件副本；服务器上的邮件不受影响。";
+        m["The storage folder cannot be used. {0}"] = "无法使用该存放文件夹。{0}";
+        m["The size limit must be 0 (no limit) or a whole number of megabytes."] =
+            "大小上限必须为 0（不限制）或整数 MB。";
+        m["The mail storage folder cannot be inside the folder already in use."] =
+            "新的邮件存放文件夹不能位于当前正在使用的文件夹内。";
 
         // Connection and request errors.
         m["The mail server did not accept the user name or password."] = "邮件服务器未接受用户名或密码。";

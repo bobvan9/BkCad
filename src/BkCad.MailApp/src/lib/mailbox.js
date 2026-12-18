@@ -17,6 +17,7 @@ import { bytesToBase64 } from './compose.js';
 import { cleanSnippet } from './format.js';
 import { parseMessageId, parseReferences, splitQuotedTail } from './thread.js';
 import { checkAbort, sharedTask, yieldTask } from './work.js';
+import { t } from './i18n.js';
 
 export const MAIL_DIR = '.mail';
 export const SENT_DIR = 'sent';
@@ -60,7 +61,7 @@ function directoryPage(result, previousCursor) {
   if (!result || !Array.isArray(result.items)
     || (result.cursor != null && typeof result.cursor !== 'string')
     || (result.cursor && result.cursor === previousCursor)) {
-    throw new Error('Could not read directory page: invalid response or cursor');
+    throw new Error(t('Could not read directory page: invalid response or cursor'));
   }
   return { items: result.items, cursor: result.cursor || null };
 }
@@ -360,7 +361,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
    */
   const readCatalog = async (onProgress, signal, attempt = 0) => {
     checkAbort(signal);
-    if (attempt > 3) throw new Error('Mailbox changed while listing. Please retry.');
+    if (attempt > 3) throw new Error(t('Mailbox changed while listing. Please retry.'));
     const restart = () => readCatalog(onProgress, signal, attempt + 1);
     // A listing in flight is about to replace every entry object this would
     // otherwise be built from, so it is waited for rather than raced.
@@ -803,7 +804,7 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
     if (!split.complete && split.length >= headerBytes) {
       split = await readHead(headerBytes * HEADER_RETRY_FACTOR);
       if (!split.complete && split.length >= headerBytes * HEADER_RETRY_FACTOR) {
-        throw new Error('Message headers exceed the bounded read');
+        throw new Error(t('Message headers exceed the bounded read'));
       }
     }
     const { head, body } = split;
@@ -815,7 +816,7 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
     // sender to show. Said in words, not as a comment the address parser
     // would rightly strip to nothing.
     const from = parseAddress(headers.get('from') || '');
-    if (!from.name && !from.email) from.name = '(unknown sender)';
+    if (!from.name && !from.email) from.name = t('(unknown sender)');
     const patch = {
       from,
       to: parseAddressList(headers.get('to') || ''),

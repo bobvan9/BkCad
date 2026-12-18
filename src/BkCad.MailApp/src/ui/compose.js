@@ -1,8 +1,9 @@
-import { el, clear, append } from './dom.js';
+import { el, clear, append, raw } from './dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { createEditor } from './editor.js';
+import { t, tf } from '../lib/i18n.js';
 import {
   PUTER_DOMAINS, ADDRESS_RE, parseAddresses, draftProblem, draftProblemField, buildMessage,
   safeFilename, withSignature, isSignatureOnly, MAX_ATTACHMENT_BYTES, mentionsAttachment,
@@ -127,7 +128,7 @@ const deliver = async (message) => {
     try {
       return await puter.email.send(message);
     } catch (e) {
-      return { ok: false, status: 0, message: e?.message || 'Send failed.' };
+      return { ok: false, status: 0, message: e?.message || t('Send failed.') };
     }
   }
   const response = await fetch(`${puter.APIOrigin}/email/send`, {
@@ -147,7 +148,7 @@ const deliver = async (message) => {
   return {
     ok: false,
     status: response.status,
-    message: detail?.message || detail?.error || `Send failed (${response.status}).`,
+    message: detail?.message || detail?.error || tf('Send failed ({x}).', response.status),
   };
 };
 
@@ -326,7 +327,7 @@ export function openCompose({
 
   const field = (id, label, value, placeholder, onEnter) => {
     const input = el('input', {
-      id, type: 'text', autocomplete: 'off', value, placeholder,
+      id, type: 'text', autocomplete: 'off', value, placeholder: t(placeholder),
       // Editing the field the error points at retracts the error, rather
       // than leaving a stale red underline until the next send.
       oninput: () => {
@@ -389,7 +390,7 @@ export function openCompose({
     let active = -1;
 
     const input = el('input', {
-      id, type: 'text', autocomplete: 'off', placeholder,
+      id, type: 'text', autocomplete: 'off', placeholder: t(placeholder),
       /**
        * A phone keyboard's defaults are written for prose, and an address is
        * not prose. Left alone, iOS and Android capitalised the first letter of
@@ -509,7 +510,7 @@ export function openCompose({
      * address on, one address off, and how many there are now.
      */
     const spoken = el('span.sr-only', { role: 'status', 'aria-live': 'polite' });
-    const held = (count) => `${count} recipient${count === 1 ? '' : 's'}`;
+    const held = (count) => tf(count === 1 ? '{x} recipient' : '{x} recipients', count);
     const announce = (text) => { spoken.textContent = `${text} ${held(recipients.length)}.`; };
 
     const box = el('div.recipient-box', {
@@ -544,7 +545,7 @@ export function openCompose({
       if (at < 0) return;
       recipients.splice(at, 1);
       render();
-      announce(`${address} removed.`);
+      announce(tf('{x} removed.', address));
       queueSave();
       if (input.getAttribute('aria-invalid')) clearProblem();
       // The control that was pressed has just been removed, so the keyboard
@@ -581,7 +582,7 @@ export function openCompose({
       // A red chip that says only the address leaves the reader to guess what
       // is wrong with it, and a screen reader hears nothing at all -- the mark
       // was a colour and an icon and no words.
-      const why = bad ? `${address} is not an email address` : who;
+      const why = bad ? tf('{x} is not an email address', address) : who;
       return el(`span.chip.recipient-chip${bad ? '.is-error' : ''}${name ? '.is-named' : ''}`, {
         // What the chip stands for, so a rebuild can leave the ones that have
         // not changed exactly where they are.
@@ -593,8 +594,8 @@ export function openCompose({
         // through a field of six names.
         el('button.chip-edit', {
           type: 'button',
-          'aria-label': `${why}. Press Enter to correct it, Delete to remove it.`,
-          title: bad ? `${why} — click to correct it` : `${who} — click to edit`,
+          'aria-label': tf('{x}. Press Enter to correct it, Delete to remove it.', why),
+          title: bad ? tf('{x} — click to correct it', why) : tf('{x} — click to edit', who),
           onmousedown: (event) => event.preventDefault(),
           onclick: () => editChip(address),
           onkeydown: (event) => {
@@ -604,11 +605,11 @@ export function openCompose({
           },
         },
           bad && el('span.chip-icon', { html: icon('alert', 13) }),
-          el('span.chip-name', {}, name || address),
+          el('span.chip-name', {}, raw(name || address)),
         ),
         el('button.chip-remove', {
           type: 'button', html: icon('x', 13), tabindex: -1,
-          'aria-label': `Remove ${address}`, title: `Remove ${address}`,
+          'aria-label': tf('Remove {x}', address), title: tf('Remove {x}', address),
           // Pressing a control that belongs to this field is not leaving it.
           // Without this the press blurs the input, blurring commits whatever
           // was half-typed, committing rebuilds every chip -- and the button
@@ -657,13 +658,13 @@ export function openCompose({
 
       const hidden = recipients.length - shown;
       more.hidden = hidden === 0;
-      more.textContent = `+${hidden} more`;
+      more.textContent = tf('+{x} more', hidden);
       more.setAttribute('aria-label',
-        `Show ${hidden} more recipient${hidden === 1 ? '' : 's'}`);
+        tf(hidden === 1 ? 'Show {x} more recipient' : 'Show {x} more recipients', hidden));
 
       // The placeholder is an example of what to put here, so it goes once
       // there are examples on the row already.
-      input.placeholder = recipients.length ? '' : placeholder;
+      input.placeholder = recipients.length ? '' : t(placeholder);
     };
 
     // Returns whether anything was taken out of the input, which is what
@@ -685,7 +686,7 @@ export function openCompose({
       render();
       // A duplicate that collapsed is worth saying too: the field looks
       // unchanged, and the reason is that the address was already on it.
-      announce(fresh.length ? `${fresh.join(', ')} added.` : 'Already on the message.');
+      announce(fresh.length ? tf('{x} added.', fresh.join(', ')) : t('Already on the message.'));
       queueSave();
       if (input.getAttribute('aria-invalid')) clearProblem();
       return true;
@@ -746,8 +747,8 @@ export function openCompose({
           style: { '--hue': hueFor(contact.email) },
         }, initialFor(contact.name || contact.email)),
         el('span.suggestion-who', {},
-          contact.name && el('span.suggestion-name', {}, contact.name),
-          el('span.suggestion-address', {}, contact.email),
+          contact.name && el('span.suggestion-name', {}, raw(contact.name)),
+          el('span.suggestion-address', {}, raw(contact.email)),
         ),
       )));
 
@@ -880,11 +881,11 @@ export function openCompose({
   let wrote = false;      // whether this dialog has stored anything
   const saveState = el('span.compose-save-state', { role: 'status', 'aria-live': 'polite' });
   const updateSaveState = () => {
-    saveState.textContent = saveFailed ? 'Draft could not be saved'
-      : restoringFiles ? 'Loading attachments…'
-      : filesSaving ? 'Saving attachments…'
-      : attachments.length && !filesSaved ? (stored ? 'Text saved · attachments not saved' : 'Attachments not saved')
-      : stored ? 'Draft saved on this device' : '';
+    saveState.textContent = saveFailed ? t('Draft could not be saved')
+      : restoringFiles ? t('Loading attachments…')
+      : filesSaving ? t('Saving attachments…')
+      : attachments.length && !filesSaved ? (stored ? t('Text saved · attachments not saved') : t('Attachments not saved'))
+      : stored ? t('Draft saved on this device') : '';
     saveState.classList.toggle('error', saveFailed);
   };
 
@@ -940,7 +941,7 @@ export function openCompose({
     if (sent || discarded || sending) return;
     warnedOnClose = false;
     clearTimeout(saveTimer);
-    if (drafts) saveState.textContent = 'Saving…';
+    if (drafts) saveState.textContent = t('Saving…');
     saveTimer = setTimeout(flushSave, 600);
   };
 
@@ -1016,11 +1017,11 @@ export function openCompose({
     const size = el('span.chip-size');
     const chip = el('span.chip', {},
       el('span.chip-icon'),
-      el('span.chip-name', { title: name }, name),
+      el('span.chip-name', { title: name }, raw(name)),
       size,
       el('button.chip-remove', {
         type: 'button', html: icon('x', 14),
-        'aria-label': `Remove ${name}`, title: `Remove ${name}`,
+        'aria-label': tf('Remove {x}', name), title: tf('Remove {x}', name),
         onclick: () => {
           attachments.splice(attachments.indexOf(item), 1);
           renderAttachments();
@@ -1045,9 +1046,9 @@ export function openCompose({
         chip.firstChild.dataset.icon = glyph;
         chip.firstChild.innerHTML = icon(glyph, 14);
       }
-      size.textContent = item.error ? (typeof item.error === 'string' ? item.error : 'Could not be read')
+      size.textContent = item.error ? (typeof item.error === 'string' ? item.error : t('Could not be read'))
         : item.bytes || item.size ? formatSize(item.bytes?.length ?? item.size)
-        : 'Reading…';
+        : t('Reading…');
     };
     return chip;
   };
@@ -1071,15 +1072,15 @@ export function openCompose({
     const over = total > MAX_ATTACHMENT_BYTES;
     attachTotal.className = `attach-total${over ? ' over' : ''}`;
     attachTotal.textContent =
-      `${attachments.length} attachment${attachments.length === 1 ? '' : 's'} · ${formatSize(total)}`
-      + (over ? ` of ${formatSize(MAX_ATTACHMENT_BYTES)} allowed` : '');
+      tf(attachments.length === 1 ? '{x} attachment · {x}' : '{x} attachments · {x}', attachments.length, formatSize(total))
+      + (over ? tf(' of {x} allowed', formatSize(MAX_ATTACHMENT_BYTES)) : '');
   };
 
   // `read` is a thunk so a large file is only pulled into memory once, and
   // the same code covers a local File and a Puter FSItem.
   const attach = ({ filename, type, read, size }) => {
     if (closed || sending || sent || discarded) return;
-    if (restoringFiles) { setStatus('Wait for draft attachments to load.', 'error'); return; }
+    if (restoringFiles) { setStatus(t('Wait for draft attachments to load.'), 'error'); return; }
     // What the files already accepted take up. A file refused for its size
     // is not going anywhere, and counting it refused every file after it --
     // still, after it had been removed, since they kept the mark.
@@ -1100,9 +1101,9 @@ export function openCompose({
     filesSaving = false;
     filesSaved = false;
     if (size > MAX_ATTACHMENT_BYTES || reserved + (Number(size) || 0) > MAX_ATTACHMENT_BYTES) {
-      item.error = 'File exceeds the attachment limit';
+      item.error = t('File exceeds the attachment limit');
       renderAttachments();
-      setStatus(`Attachments exceed ${formatSize(MAX_ATTACHMENT_BYTES)}. Remove a file to continue.`, 'error');
+      setStatus(tf('Attachments exceed {x}. Remove a file to continue.', formatSize(MAX_ATTACHMENT_BYTES)), 'error');
       return;
     }
     Promise.resolve().then(read)
@@ -1217,7 +1218,7 @@ export function openCompose({
 
   const sendBtn = el('button.btn.btn-primary', {
     type: 'submit',
-    title: `Send (${MOD}Enter)`,
+    title: tf('Send ({x}Enter)', MOD),
   }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
 
   /**
@@ -1239,7 +1240,7 @@ export function openCompose({
 
   // Closing keeps the draft, so throwing one away needs a control of its own.
   // It is undoable, because a discarded draft is otherwise gone for good.
-  const discardBtn = drafts && el('button.icon-btn', {
+  const discardBtn = drafts && el('button.icon-btn.compose-discard', {
     type: 'button', html: icon('trash', 18),
     'aria-label': 'Discard draft', title: 'Discard draft',
     onclick: () => {
@@ -1266,9 +1267,8 @@ export function openCompose({
   // It is removed once the asynchronous file restore succeeds.
   const draftNote = draft?.attachments
     ? el('p.compose-note', {}, draft.attachments === 1
-      ? 'One attachment was not saved with this draft. Add it again before sending.'
-      : `${draft.attachments} attachments were not saved with this draft.`
-        + ' Add them again before sending.')
+      ? t('One attachment was not saved with this draft. Add it again before sending.')
+      : tf('{x} attachments were not saved with this draft. Add them again before sending.', draft.attachments))
     : null;
 
   /**
@@ -1371,11 +1371,11 @@ export function openCompose({
       flushSave();
       if (blank(currentDraft())) return true;
       const cost = saveFailed
-        ? 'This draft could not be saved, so closing loses it. Close again to discard it.'
+        ? t('This draft could not be saved, so closing loses it. Close again to discard it.')
         : attachments.length && !filesSaved
           ? filesSaving
-            ? 'Attachments are still saving. Wait, or close again to keep just the text.'
-            : 'Attachments could not be saved with this draft. Close again to keep just the text.'
+            ? t('Attachments are still saving. Wait, or close again to keep just the text.')
+            : t('Attachments could not be saved with this draft. Close again to keep just the text.')
           : null;
       if (!cost || warnedOnClose) return true;
       warnedOnClose = true;
@@ -1425,14 +1425,14 @@ export function openCompose({
       dock = el('div.compose-dock', { role: 'region', 'aria-label': 'Minimized drafts' });
       document.body.append(dock);
     }
-    const title = subject.input.value.trim() || 'New message';
+    const title = subject.input.value.trim() || t('New message');
     dockItem = el('div.compose-dock-item', {},
       el('button.compose-dock-restore', {
-        type: 'button', title: `Restore ${title}`, 'aria-label': `Restore draft: ${title}`,
+        type: 'button', title: tf('Restore {x}', title), 'aria-label': tf('Restore draft: {x}', title),
         onclick: () => modal.restore(),
-      }, el('span', { html: icon('pencil', 16) }), el('span.compose-dock-title', {}, title)),
+      }, el('span', { html: icon('pencil', 16) }), el('span.compose-dock-title', {}, raw(title))),
       el('button.icon-btn', {
-        type: 'button', html: icon('x', 16), 'aria-label': `Close draft: ${title}`,
+        type: 'button', html: icon('x', 16), 'aria-label': tf('Close draft: {x}', title),
         title: 'Close and save draft', onclick: () => { modal.restore(); modal.close(); },
       }),
     );
@@ -1459,12 +1459,13 @@ export function openCompose({
     onclick: () => {
       const expanded = modal.panel.classList.toggle('compose-expanded');
       expandBtn.setAttribute('aria-pressed', String(expanded));
-      expandBtn.setAttribute('aria-label', expanded ? 'Restore composer size' : 'Expand composer');
-      expandBtn.title = expanded ? 'Restore composer size' : 'Expand composer';
+      expandBtn.setAttribute('aria-label', t(expanded ? 'Restore composer size' : 'Expand composer'));
+      expandBtn.title = t(expanded ? 'Restore composer size' : 'Expand composer');
     },
   });
-  modal.panel.querySelector('.modal-head').insertBefore(minimizeBtn, modal.panel.querySelector('[aria-label="Close dialog"]'));
-  modal.panel.querySelector('.modal-head').insertBefore(expandBtn, modal.panel.querySelector('[aria-label="Close dialog"]'));
+  const closeDialogBtn = modal.panel.querySelector(`[aria-label="${t('Close dialog')}"]`);
+  modal.panel.querySelector('.modal-head').insertBefore(minimizeBtn, closeDialogBtn);
+  modal.panel.querySelector('.modal-head').insertBefore(expandBtn, closeDialogBtn);
   for (const attachment of prefill.attachments ?? []) attach(attachment);
   if (!draft) untouchedKey = keyOf(currentDraft());
   if (missingFiles && drafts?.loadAttachments) {
@@ -1516,12 +1517,10 @@ export function openCompose({
       let result = await deliver(message);
 
       if (needsMailAccess(result)) {
-        setStatus(`Asking for write access to ${mailPath}…`);
+        setStatus(tf('Asking for write access to {x}…', mailPath));
         if (!(await requestMailWrite(mailPath))) {
           reportFailure(
-            `Sending needs write access to ${mailPath}. If you did not decline,`
-            + ' the folder may not exist yet. It is created when your first'
-            + ' message arrives.',
+            tf('Sending needs write access to {x}. If you did not decline, the folder may not exist yet. It is created when your first message arrives.', mailPath),
           );
           return false;
         }
@@ -1537,7 +1536,7 @@ export function openCompose({
       sent = true;
       forget();
       modal.close(true); // idempotent: a held send closed it already
-      toast(`Sent to ${count} recipient${count === 1 ? '' : 's'}.`, { iconName: 'send' });
+      toast(tf(count === 1 ? 'Sent to {x} recipient.' : 'Sent to {x} recipients.', count), { iconName: 'send' });
 
       // The copy is filed after the dialog has gone: the send is already
       // done, and nothing here can undo it.
@@ -1553,7 +1552,7 @@ export function openCompose({
       }
       return true;
     } catch (e) {
-      reportFailure(`Could not reach the server: ${e?.message ?? e}`);
+      reportFailure(tf('Could not reach the server: {x}', e?.message ?? e));
       return false;
     } finally {
       pendingDrafts.delete(pendingKey(draftId));
@@ -1611,7 +1610,7 @@ export function openCompose({
     // message is held: the hold is given up and the draft goes with it.
     modal.cancelHold = leave;
     const count = outgoing.to.length + outgoing.cc.length;
-    dismiss = toast(`Sending to ${count} recipient${count === 1 ? '' : 's'}… Keep this tab open.`, {
+    dismiss = toast(tf(count === 1 ? 'Sending to {x} recipient… Keep this tab open.' : 'Sending to {x} recipients… Keep this tab open.', count), {
       iconName: 'send',
       duration: undoSend * 1000 + 400,
       action: {
@@ -1643,7 +1642,7 @@ export function openCompose({
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (sending || holding || sent || closed) return;
-    if (restoringFiles) { setStatus('Wait for draft attachments to load.', 'error'); return; }
+    if (restoringFiles) { setStatus(t('Wait for draft attachments to load.'), 'error'); return; }
     // Whatever is still being typed is part of the message: an address left
     // in the field when Send was clicked becomes a recipient here, so it is
     // visibly on the message -- or visibly not an address -- before the draft
@@ -1673,8 +1672,8 @@ export function openCompose({
     if ((missingFiles || (!attachments.length && mentionsAttachment(body))) && reviewed !== reviewKey) {
       reviewed = reviewKey;
       setStatus(missingFiles
-        ? 'This draft has missing attachments. Add them again, or press Send again to send without them.'
-        : 'Your message mentions an attachment, but no files are attached. Add a file, or press Send again to send anyway.', 'error');
+        ? t('This draft has missing attachments. Add them again, or press Send again to send without them.')
+        : t('Your message mentions an attachment, but no files are attached. Add a file, or press Send again to send anyway.'), 'error');
       attachBtn.focus();
       return;
     }
@@ -1704,7 +1703,7 @@ export function openCompose({
     flushSave({ keep: true });
     pendingDrafts.set(pendingKey(draftId), modal);
     setSending(true);
-    setStatus('Sending…');
+    setStatus(t('Sending…'));
     try {
       await send(message, outgoing, sentAt);
     } finally {

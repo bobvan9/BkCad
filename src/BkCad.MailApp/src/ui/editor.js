@@ -1,6 +1,7 @@
-import { el } from './dom.js';
+import { el, raw } from './dom.js';
 import { icon } from './icons.js';
 import { attachMenu } from './menu.js';
+import { t, tf } from '../lib/i18n.js';
 // Only for the labels: bold and italic are the browser's own shortcuts in a
 // contenteditable, not bindings this module makes, so the tooltip just has to
 // name the right key.
@@ -74,7 +75,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     tabindex: '0',
     spellcheck: 'true',
   });
-  if (placeholder) body.dataset.placeholder = placeholder;
+  if (placeholder) body.dataset.placeholder = t(placeholder);
 
   // -- the platform, at arm's length ------------------------------------------
 
@@ -348,8 +349,8 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   const toggle = (name, iconName, title, key) => {
     const button = el('button.rte-btn', {
       type: 'button',
-      title: key ? `${title} (${key})` : title,
-      'aria-label': title,
+      title: key ? tf('{x} ({x})', t(title), key) : t(title),
+      'aria-label': t(title),
       'aria-pressed': 'false',
       html: icon(iconName, 17),
       // Keeps focus -- and with it the selection -- in the message while the
@@ -364,7 +365,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
 
   const menuButton = (iconName, title, buildItems) => {
     const button = el('button.rte-btn', {
-      type: 'button', title, 'aria-label': title, html: icon(iconName, 17),
+      type: 'button', title: t(title), 'aria-label': t(title), html: icon(iconName, 17),
     });
     const anchor = el('span.rte-anchor.menu-anchor', {}, button);
     attachMenu(button, buildItems, { align: 'start' });
@@ -428,7 +429,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   const applyLink = () => {
     const href = normalizeLink(linkUrl.value);
     if (!href) {
-      linkError.textContent = 'Enter a valid web address or email address.';
+      linkError.textContent = t('Enter a valid web address or email address.');
       linkUrl.setAttribute('aria-invalid', 'true');
       linkUrl.focus();
       return;
@@ -436,7 +437,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     command(() => {
       if (linkLabel.value === originalLinkLabel && originalLinkLabel) exec('createLink', href);
       else {
-        const anchor = el('a', { href }, linkLabel.value || href);
+        const anchor = el('a', { href }, raw(linkLabel.value || href));
         exec('insertHTML', anchor.outerHTML);
       }
     });
@@ -491,7 +492,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     highlightMenu,
     alignmentMenu,
     el('button.rte-btn', {
-      type: 'button', title: `Insert or edit link (${MOD}K)`, 'aria-label': 'Insert or edit link',
+      type: 'button', title: tf('Insert or edit link ({x})', `${MOD}K`), 'aria-label': 'Insert or edit link',
       html: icon('link', 17), onmousedown: (event) => event.preventDefault(), onclick: openLink,
     }),
     el('span.rte-sep', { 'aria-hidden': 'true' }),
@@ -514,7 +515,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     }),
   );
 
-  const quoteBtn = toolbar.querySelector('[aria-label="Quote"]');
+  const quoteBtn = toolbar.querySelector(`[aria-label="${t('Quote')}"]`);
 
   /**
    * One tab stop for the whole toolbar, and the arrow keys inside it.
