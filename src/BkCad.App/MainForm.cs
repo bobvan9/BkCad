@@ -205,6 +205,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_paint);
         _mail = new MailWorkspace { Visible = false };
         _mail.TitleChanged += SetMailTitle;
+        _mail.OptionsRequested += ShowOptions;
         _mailTitle = _mail.Title;
         Controls.Add(_mail);
 

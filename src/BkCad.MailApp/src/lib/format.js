@@ -1,21 +1,23 @@
 /** Display formatting helpers. Pure functions; `now` is injectable for tests. */
 
+import { locale } from './i18n.js';
+
 // List timestamp: time for today, "Aug 12" this year, "Aug 12, 2025" before.
 export const formatWhen = (message, now = new Date()) => {
   const when = message.date ?? (message.modified ? new Date(message.modified * 1000) : null);
   if (!when || Number.isNaN(when.valueOf())) return message.day ?? '';
   if (now.toDateString() === when.toDateString()) {
-    return when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return when.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
   }
   const opts = { month: 'short', day: 'numeric' };
   if (now.getFullYear() !== when.getFullYear()) opts.year = 'numeric';
-  return when.toLocaleDateString([], opts);
+  return when.toLocaleDateString(locale(), opts);
 };
 
 // Reader timestamp: the full moment, e.g. "Tue, Aug 19, 2026, 9:24 AM".
 export const formatFullDate = (date) => {
   if (!date || Number.isNaN(date.valueOf())) return '';
-  return date.toLocaleString([], {
+  return date.toLocaleString(locale(), {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
     hour: 'numeric', minute: '2-digit',
   });

@@ -1,0 +1,213 @@
+using System.Text.Json;
+using BkCad.App.Chrome;
+using BkCad.App.Mail;
+
+namespace BkCad.Mail.Tests;
+
+public sealed class MailStorageTests
+{
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bkcad_mail_tests", Guid.NewGuid().ToString("N"));
+        public TempDir() => Directory.CreateDirectory(Path);
+        public void Dispose()
+        {
+            try { Directory.Delete(Path, recursive: true); }
+            catch (Exception) { }
+        }
+    }
+
+    [Fact]
+    public void SettingsDefaultAndRoundTrip()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "storage.json");
+        var missing = MailStorageSettingsStore.Load(path);
+        Assert.Equal("", missing.Folder);
+        Assert.Equal(10 * 1024, missing.LimitMb);
+
+        MailStorageSettingsStore.Save(new MailStorageSettings
+        {
+            Folder = "  D:\\MailData  ",
+            LimitMb = 512,
+        }, path);
+        var loaded = MailStorageSettingsStore.Load(path);
+        Assert.Equal("D:\\MailData", loaded.Folder);
+        Assert.Equal(512, loaded.LimitMb);
+        Assert.True(loaded.SameAs(new MailStorageSettings { Folder = "d:\\maildata", LimitMb = 512 }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 0 }));
+
+        var clamped = new MailStorageSettings { Folder = "", LimitMb = -3 }.Normalized();
+        Assert.Equal(0, clamped.LimitMb);
+        Assert.Equal("", clamped.Folder);
+    }
+
+    [Fact]
+    public void LayoutKeepsDefaultAndUsesSubfoldersForCustom()
+    {
+        var appData = Path.GetFullPath(AppStore.Dir);
+        var fallback = MailStorageLayout.For(new MailStorageSettings());
+        Assert.False(fallback.IsCustom);
+        Assert.Equal(Path.Combine(appData, "mail"), fallback.AccountsRoot);
+        Assert.Equal(Path.Combine(appData, "mail-webview"), fallback.WebViewDir);
+
+        using var tmp = new TempDir();
+        var custom = MailStorageLayout.For(new MailStorageSettings { Folder = tmp.Path });
+        Assert.True(custom.IsCustom);
+        Assert.Equal(Path.Combine(Path.GetFullPath(tmp.Path), "accounts"), custom.AccountsRoot);
+        Assert.Equal(Path.Combine(Path.GetFullPath(tmp.Path), "webview"), custom.WebViewDir);
+        Assert.True(custom.SameAs(MailStorageLayout.For(new MailStorageSettings { Folder = tmp.Path + Path.DirectorySeparatorChar })));
+        Assert.False(custom.SameAs(fallback));
+
+        var name = MailStorageLayout.AccountDirName(" User@Example.com ");
+        Assert.Equal(16, name.Length);
+        Assert.Equal(name, MailStorageLayout.AccountDirName("user@example.com"));
+        Assert.Equal(name.ToLowerInvariant(), name);
+        Assert.Equal(Path.Combine(custom.AccountsRoot, name), custom.AccountDir("user@example.com"));
+    }
+
+    [Fact]
+    public void QuotaDeletesOldestLocalCopiesAndKeepsPendingAndUnrelatedFiles()
+    {
+        using var tmp = new TempDir();
+        var layout = new MailStorageLayout(tmp.Path, true);
+        var account = layout.AccountDir("a@example.com");
+        var cache = Path.Combine(account, "cache");
+        Directory.CreateDirectory(cache);
+
+        static string Id(long ms) => MailUuid.Format(ms, new byte[10]);
+        var pendingId = Id(1_000);
+        var oldId = Id(2_000);
+        var midId = Id(3_000);
+        var newId = Id(4_000);
+        foreach (var id in new[] { pendingId, oldId, midId, newId })
+            File.WriteAllBytes(Path.Combine(cache, id + ".eml"), new byte[500_000]);
+
+        var index = JsonSerializer.Serialize(new
+        {
+            Boxes = new Dictionary<string, object>
+            {
+                ["Inbox"] = new
+                {
+                    Entries = new[]
+                    {
+                        new { Id = pendingId, Uid = 0u },
+                        new { Id = oldId, Uid = 5u },
+                    },
+                },
+            },
+        });
+        File.WriteAllText(Path.Combine(account, "index.json"), index);
+
+        var unrelated = Path.Combine(layout.Root, "unrelated.bin");
+        File.WriteAllBytes(unrelated, new byte[3_000_000]);
+
+        var before = MailStorageQuota.Measure(layout);
+        var result = MailStorageQuota.Enforce(layout, 1);
+        Assert.Equal(1L * 1024 * 1024, result.LimitBytes);
+        Assert.Equal(before, result.BeforeBytes);
+        Assert.Equal(2, result.RemovedCount);
+        Assert.Equal(1_000_000, result.RemovedBytes);
+        Assert.False(result.StillOver);
+        Assert.True(result.AfterBytes <= result.LimitBytes);
+        Assert.False(File.Exists(Path.Combine(cache, oldId + ".eml")));
+        Assert.False(File.Exists(Path.Combine(cache, midId + ".eml")));
+        Assert.True(File.Exists(Path.Combine(cache, pendingId + ".eml")));
+        Assert.True(File.Exists(Path.Combine(cache, newId + ".eml")));
+        Assert.True(File.Exists(unrelated));
+
+        var second = MailStorageQuota.Enforce(layout, 1);
+        Assert.Equal(0, second.RemovedCount);
+        Assert.True(File.Exists(Path.Combine(cache, pendingId + ".eml")));
+        Assert.True(File.Exists(Path.Combine(cache, newId + ".eml")));
+    }
+
+    [Fact]
+    public void QuotaUnlimitedDoesNotDelete()
+    {
+        using var tmp = new TempDir();
+        var layout = new MailStorageLayout(tmp.Path, true);
+        var cache = Path.Combine(layout.AccountDir("a@example.com"), "cache");
+        Directory.CreateDirectory(cache);
+        var file = Path.Combine(cache, MailUuid.Format(1_000, new byte[10]) + ".eml");
+        File.WriteAllBytes(file, new byte[2_000_000]);
+
+        var result = MailStorageQuota.Enforce(layout, 0);
+        Assert.Equal(0, result.LimitBytes);
+        Assert.Equal(0, result.RemovedCount);
+        Assert.False(result.StillOver);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public void QuotaCountsWebViewProfileAndReportsStillOver()
+    {
+        using var tmp = new TempDir();
+        var layout = new MailStorageLayout(tmp.Path, true);
+        var profile = Path.Combine(layout.WebViewDir, "Default", "Local Storage");
+        Directory.CreateDirectory(profile);
+        File.WriteAllBytes(Path.Combine(profile, "data.ldb"), new byte[2_000_000]);
+
+        var result = MailStorageQuota.Enforce(layout, 1);
+        Assert.Equal(0, result.RemovedCount);
+        Assert.True(result.StillOver);
+        Assert.True(result.BeforeBytes >= 2_000_000);
+        Assert.Equal(result.BeforeBytes, result.AfterBytes);
+    }
+
+    [Fact]
+    public void MigrationCopiesDataAndProfileThenRemovesOld()
+    {
+        using var fromTmp = new TempDir();
+        using var toTmp = new TempDir();
+        var from = new MailStorageLayout(fromTmp.Path, true);
+        var to = new MailStorageLayout(toTmp.Path, true);
+
+        var oldAccount = from.AccountDir("a@example.com");
+        Directory.CreateDirectory(Path.Combine(oldAccount, "cache"));
+        File.WriteAllText(Path.Combine(oldAccount, "index.json"), "{\"Boxes\":{}}");
+        File.WriteAllBytes(Path.Combine(oldAccount, "cache", "one.eml"), new byte[10]);
+
+        var storage = Path.Combine(from.WebViewDir, "Default", "Local Storage", "leveldb");
+        Directory.CreateDirectory(storage);
+        File.WriteAllText(Path.Combine(storage, "data.ldb"), "draft");
+        var cache = Path.Combine(from.WebViewDir, "Default", "Cache");
+        Directory.CreateDirectory(cache);
+        File.WriteAllBytes(Path.Combine(cache, "http-cache.bin"), new byte[1000]);
+
+        Assert.True(MailStorageMigration.Validate(from, to, out var error));
+        Assert.Null(error);
+        var result = MailStorageMigration.Migrate(from, to);
+        Assert.Equal(0, result.FailedFiles);
+        Assert.Equal(3, result.CopiedFiles);
+
+        var newAccount = to.AccountDir("a@example.com");
+        Assert.True(File.Exists(Path.Combine(newAccount, "index.json")));
+        Assert.True(File.Exists(Path.Combine(newAccount, "cache", "one.eml")));
+        Assert.Equal("draft", File.ReadAllText(Path.Combine(to.WebViewDir, "Default", "Local Storage", "leveldb", "data.ldb")));
+        Assert.False(Directory.Exists(to.WebViewDir + Path.DirectorySeparatorChar + "Default" + Path.DirectorySeparatorChar + "Cache"));
+        Assert.False(Directory.Exists(oldAccount));
+        Assert.False(Directory.Exists(from.WebViewDir));
+
+        var same = MailStorageMigration.Migrate(from, from);
+        Assert.Equal(0, same.CopiedFiles);
+        Assert.Equal(0, same.FailedFiles);
+    }
+
+    [Fact]
+    public void MigrationValidationRejectsNestedFolder()
+    {
+        using var tmp = new TempDir();
+        var from = new MailStorageLayout(tmp.Path, true);
+        var nestedInAccounts = new MailStorageLayout(Path.Combine(from.AccountsRoot, "nested"), true);
+        var nestedInProfile = new MailStorageLayout(Path.Combine(from.WebViewDir, "nested"), true);
+        using var other = new TempDir();
+        var valid = new MailStorageLayout(other.Path, true);
+
+        Assert.False(MailStorageMigration.Validate(from, nestedInAccounts, out var error));
+        Assert.NotNull(error);
+        Assert.False(MailStorageMigration.Validate(from, nestedInProfile, out _));
+        Assert.True(MailStorageMigration.Validate(from, valid, out _));
+        Assert.True(MailStorageMigration.Validate(from, from, out _));
+    }
+}

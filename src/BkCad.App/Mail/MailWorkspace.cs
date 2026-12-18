@@ -6,8 +6,6 @@
 // src/lib/host.js in the mail app).
 
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
@@ -28,15 +26,40 @@ internal sealed class MailWorkspace : Panel
         public int Size;
     }
 
-    private readonly PdfWebView _webView;
+    private sealed class UiState
+    {
+        public string Folder = "inbox";
+        public bool Reading;
+        public bool CanCompose = true;
+        public bool CanReply;
+        public bool CanReplyAll;
+        public bool CanForward;
+        public bool CanSelectAll;
+        public bool HasSelection;
+        public bool CanMarkAllRead;
+    }
+
+    private readonly RibbonBar _ribbon;
+    private PdfWebView _webView;
     private readonly Label _fallback;
+    private readonly System.Windows.Forms.Timer _quotaTimer;
+    private readonly SemaphoreSlim _quotaGate = new(1, 1);
     private readonly ConcurrentDictionary<string, Upload> _uploads = new(StringComparer.Ordinal);
     private readonly object _sessionLock = new();
+    private readonly object _noticeLock = new();
+    private readonly object _uiLock = new();
+    private readonly List<(string Name, string? Folder)> _pendingCommands = new();
     private MailAccount? _account;
+    private MailStorageSettings _storageSettings = new();
     private MailSession? _session;
     private string _sessionKey = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _started;
+    private bool _pageReady;
+    private bool _commandsReady;
+    private long _quotaCheckedAt;
+    private int _pendingTrimCount;
+    private UiState _ui = new();
 
     private static readonly object EnvGate = new();
     private static string? _envDir;
@@ -45,31 +68,87 @@ internal sealed class MailWorkspace : Panel
     /// <summary>The active account (or the app name) changed.</summary>
     public event Action<string>? TitleChanged;
 
+    /// <summary>Raised when the ribbon's Options command is chosen.</summary>
+    public event Action? OptionsRequested;
+
     /// <summary>The account's display name, or the app name when none is set up.</summary>
     public string Title { get; private set; } = "Mail";
+
+    public string CurrentFolder { get { lock (_uiLock) return _ui.Folder; } }
+    public bool IsReading { get { lock (_uiLock) return _ui.Reading; } }
+    public bool CanCompose { get { lock (_uiLock) return _ui.CanCompose; } }
+    public bool CanReply { get { lock (_uiLock) return _ui.CanReply; } }
+    public bool CanReplyAll { get { lock (_uiLock) return _ui.CanReplyAll; } }
+    public bool CanForward { get { lock (_uiLock) return _ui.CanForward; } }
+    public bool CanSelectAll { get { lock (_uiLock) return _ui.CanSelectAll; } }
+    public bool HasSelection { get { lock (_uiLock) return _ui.HasSelection; } }
+    public bool CanMarkAllRead { get { lock (_uiLock) return _ui.CanMarkAllRead; } }
 
     public MailWorkspace()
     {
         try { _account = MailAccountStore.Load(); }
         catch (Exception) { _account = null; }
+        try { _storageSettings = MailStorageSettingsStore.Load(); }
+        catch (Exception) { _storageSettings = new MailStorageSettings(); }
         Title = TitleFor(_account);
         BackColor = ThemeManager.Active.BgApp;
-        _webView = new PdfWebView
-        {
-            Dock = DockStyle.Fill,
-            DefaultBackgroundColor = ThemeManager.Active.BgApp,
-        };
         _fallback = new Label
         {
-            Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter,
             Visible = false,
             Padding = new Padding(32),
         };
-        Controls.Add(_webView);
+        _ribbon = new RibbonBar { AccessibleName = Loc.T("Mail tools"), Visible = true };
+        _ribbon.SetTabs(MailRibbon.Build(this));
+        _ribbon.HeightChanged += LayoutChrome;
         Controls.Add(_fallback);
+        Controls.Add(_ribbon);
+        CreateWebView();
+        _quotaTimer = new System.Windows.Forms.Timer { Interval = 120_000 };
+        _quotaTimer.Tick += (_, _) => _ = EnforceQuotaAsync(force: true);
+        Resize += (_, _) => LayoutChrome();
         ApplyTheme(_theme);
+        LayoutChrome();
     }
+
+    private void CreateWebView()
+    {
+        _webView = new PdfWebView
+        {
+            DefaultBackgroundColor = ThemeManager.Active.BgApp,
+        };
+        Controls.Add(_webView);
+        _fallback.BringToFront();
+        _ribbon.BringToFront();
+    }
+
+    private void LayoutChrome()
+    {
+        var s = ChromeStyle.Scale(this);
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        var ribbonH = _ribbon.Visible ? (int)MathF.Ceiling(_ribbon.HeightCss * s) : 0;
+        if (_ribbon.Visible) _ribbon.SetBounds(0, 0, w, ribbonH);
+        var bodyH = Math.Max(10, h - ribbonH);
+        _webView.SetBounds(0, ribbonH, w, bodyH);
+        _fallback.SetBounds(0, ribbonH, w, bodyH);
+    }
+
+    /// <summary>Sends a command (compose, refresh, folder, ...) to the mail page.</summary>
+    public void Execute(string name, string? folder = null)
+    {
+        if (string.IsNullOrEmpty(name)) return;
+        bool post;
+        lock (_noticeLock)
+        {
+            post = _commandsReady;
+            if (!post) _pendingCommands.Add((name, folder));
+        }
+        if (post) PostCommand(name, folder);
+    }
+
+    public void RequestOptions() => OptionsRequested?.Invoke();
 
     private static string TitleFor(MailAccount? account) =>
         account == null ? Loc.T("Mail") : account.DisplayName;
@@ -77,7 +156,8 @@ internal sealed class MailWorkspace : Panel
     /// <summary>Shows and focuses the mail workspace, starting the web app on first use.</summary>
     public void Activate()
     {
-        EnsureStarted();
+        LayoutChrome();
+        _ = EnsureStartedAsync();
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
 
@@ -85,16 +165,31 @@ internal sealed class MailWorkspace : Panel
     public void Reload()
     {
         if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
-        else EnsureStarted();
+        else _ = EnsureStartedAsync();
     }
 
     public void OnLanguageChanged()
     {
         if (_fallback.Visible) _fallback.Font = ChromeStyle.Ui(13);
+        _ribbon.AccessibleName = Loc.T("Mail tools");
+        _ribbon.RefreshState();
         var title = TitleFor(_account);
-        if (title == Title) return;
-        Title = title;
-        TitleChanged?.Invoke(Title);
+        if (title != Title)
+        {
+            Title = title;
+            TitleChanged?.Invoke(Title);
+        }
+        if (_started && _webView.CoreWebView2 is { } core) _ = ReloadForLanguageAsync(core);
+    }
+
+    private async Task ReloadForLanguageAsync(CoreWebView2 core)
+    {
+        // Scripts registered on document creation persist and run in order, so
+        // the new language is registered last and wins, as an account change does.
+        try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
+        catch (Exception) { return; }
+        try { core.Reload(); }
+        catch (Exception) { }
     }
 
     public void ApplyTheme(ThemeMode mode)
@@ -105,6 +200,7 @@ internal sealed class MailWorkspace : Panel
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _webView.DefaultBackgroundColor = theme.BgApp;
+        _ribbon.Invalidate();
         if (_webView.CoreWebView2 == null) return;
         _webView.CoreWebView2.Profile.PreferredColorScheme = mode switch
         {
@@ -132,12 +228,15 @@ internal sealed class MailWorkspace : Panel
     private string BootScript()
     {
         var account = _account;
-        if (account == null) return "globalThis.__bkcadMail = { account: null };";
-        var json = JsonSerializer.Serialize(new { account = new { email = account.Email, name = account.DisplayName } });
-        return "globalThis.__bkcadMail = " + json + ";";
+        var boot = new Dictionary<string, object?>
+        {
+            ["account"] = account == null ? null : new { email = account.Email, name = account.DisplayName },
+            ["lang"] = Loc.IsZh ? "zh" : "en",
+        };
+        return "globalThis.__bkcadMail = " + JsonSerializer.Serialize(boot) + ";";
     }
 
-    private async void EnsureStarted()
+    private async Task EnsureStartedAsync()
     {
         if (_started) return;
         _started = true;
@@ -149,13 +248,25 @@ internal sealed class MailWorkspace : Panel
         }
         try
         {
-            var dataDir = Path.Combine(AppStore.Dir, "mail-webview");
+            var layout = MailStorageLayout.For(_storageSettings);
+            var dataDir = layout.WebViewDir;
             Directory.CreateDirectory(dataDir);
             var env = await SharedEnvironmentAsync(dataDir);
             if (IsDisposed) return;
             await _webView.EnsureCoreWebView2Async(env);
             if (IsDisposed) return;
             if (_webView.CoreWebView2 is not { } core) return;
+            _fallback.Visible = false;
+            _webView.Visible = true;
+            _ribbon.Visible = true;
+            LayoutChrome();
+            lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
+            ResetUiState();
+            core.NavigationStarting += (_, _) =>
+            {
+                lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
+                ResetUiState();
+            };
             var settings = core.Settings;
             settings.AreDefaultContextMenusEnabled = false;
             settings.AreDevToolsEnabled = false;
@@ -173,7 +284,9 @@ internal sealed class MailWorkspace : Panel
             await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
             if (IsDisposed) return;
             ApplyTheme(_theme);
+            _quotaTimer.Start();
             core.Navigate(StartUrl);
+            _ = EnforceQuotaAsync(force: true);
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -190,11 +303,14 @@ internal sealed class MailWorkspace : Panel
     {
         var theme = ThemeManager.Active;
         _webView.Visible = false;
+        _ribbon.Visible = false;
         _fallback.Text = message;
         _fallback.Font = ChromeStyle.Ui(13);
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _fallback.Visible = true;
+        _fallback.BringToFront();
+        LayoutChrome();
     }
 
     // Bridge -----------------------------------------------------------------
@@ -224,12 +340,23 @@ internal sealed class MailWorkspace : Panel
         if (root.ValueKind != JsonValueKind.Object) return;
         if (!root.TryGetProperty("type", out var typeEl) || typeEl.ValueKind != JsonValueKind.String) return;
         var type = typeEl.GetString() ?? "";
-        if (!root.TryGetProperty("id", out var idEl)) return;
+        if (!root.TryGetProperty("id", out var idEl))
+        {
+            if (type == "state")
+            {
+                ApplyUiState(root);
+                FlushPendingNotices();
+                FlushPendingCommands();
+            }
+            return;
+        }
         _ = HandleRequestAsync(idEl.GetRawText(), type, root);
     }
 
     private async Task HandleRequestAsync(string idRaw, string type, JsonElement p)
     {
+        FlushPendingNotices();
+        _ = EnforceQuotaAsync();
         try
         {
             switch (type)
@@ -318,6 +445,7 @@ internal sealed class MailWorkspace : Panel
                     var result = await RequireSession().WriteFileAsync(ReadString(p, "path"), bytes,
                         ReadBool(p, "overwrite", true), CancellationToken.None).ConfigureAwait(true);
                     ReplyOk(idRaw, result);
+                    _ = EnforceQuotaAsync(force: true);
                     break;
                 }
                 case "mail.send-end":
@@ -376,27 +504,86 @@ internal sealed class MailWorkspace : Panel
         ["username"] = account.Email,
     };
 
-    private async Task ApplyAccountAsync(MailAccount saved)
+    private void UpdateTitle()
     {
-        _account = saved;
-        DropSession();
         var title = TitleFor(_account);
-        if (title != Title)
+        if (title == Title) return;
+        Title = title;
+        TitleChanged?.Invoke(Title);
+    }
+
+    private async Task ApplyDialogResultAsync(MailAccountDialogResult result, bool reloadAfter)
+    {
+        var nextStorage = result.Storage.Normalized();
+        var oldStorage = _storageSettings;
+        var storageChanged = !oldStorage.SameAs(nextStorage);
+        var layoutChanged = storageChanged &&
+            !MailStorageLayout.For(oldStorage).SameAs(MailStorageLayout.For(nextStorage));
+        _account = result.Account;
+        if (layoutChanged)
         {
-            Title = title;
-            TitleChanged?.Invoke(Title);
+            await ApplyStorageLayoutAsync(nextStorage);
+            UpdateTitle();
+            return;
         }
+        if (storageChanged)
+        {
+            _storageSettings = nextStorage;
+            try { MailStorageSettingsStore.Save(nextStorage); }
+            catch (Exception) { }
+            _ = EnforceQuotaAsync(force: true);
+        }
+        DropSession();
+        UpdateTitle();
         if (_webView.CoreWebView2 is { } core)
         {
             try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
             catch (Exception) { }
         }
+        if (reloadAfter) Reload();
+    }
+
+    private async Task ApplyStorageLayoutAsync(MailStorageSettings next)
+    {
+        var from = MailStorageLayout.For(_storageSettings);
+        var to = MailStorageLayout.For(next);
+        DropSession();
+        var wasStarted = _started;
+        _started = false;
+        _quotaTimer.Stop();
+        lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
+        ResetUiState();
+        var oldView = _webView;
+        try
+        {
+            Controls.Remove(oldView);
+            oldView.Dispose();
+        }
+        catch (Exception) { }
+        try
+        {
+            await Task.Delay(300).ConfigureAwait(true);
+            await Task.Run(() => MailStorageMigration.Migrate(from, to)).ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            // Keep going on the new folder; unmigrated files stay in the old one.
+        }
+        _storageSettings = next;
+        try { MailStorageSettingsStore.Save(next); }
+        catch (Exception) { }
+        CreateWebView();
+        _ribbon.Visible = true;
+        LayoutChrome();
+        ApplyTheme(_theme);
+        if (wasStarted && !IsDisposed) await EnsureStartedAsync();
+        if (!IsDisposed) _ = EnforceQuotaAsync(force: true);
     }
 
     private async Task HandleAccountSettingsAsync(string idRaw)
     {
-        var saved = MailAccountDialog.Show(FindForm(), _account);
-        if (saved == null)
+        var result = MailAccountDialog.Show(FindForm(), _account, _storageSettings);
+        if (result == null)
         {
             var current = _account;
             ReplyOk(idRaw, new Dictionary<string, object?>
@@ -407,21 +594,22 @@ internal sealed class MailWorkspace : Panel
             });
             return;
         }
-        await ApplyAccountAsync(saved);
+        var layoutChanged = !MailStorageLayout.For(_storageSettings).SameAs(MailStorageLayout.For(result.Storage));
+        await ApplyDialogResultAsync(result, reloadAfter: false);
+        if (layoutChanged) return;
         ReplyOk(idRaw, new Dictionary<string, object?>
         {
             ["changed"] = true,
-            ["account"] = AccountJson(saved),
+            ["account"] = AccountJson(result.Account),
         });
     }
 
     /// <summary>Opens the account dialog from the desktop window (title-bar File menu).</summary>
     internal async void OpenAccountSettings(IWin32Window? owner)
     {
-        var saved = MailAccountDialog.Show(owner, _account);
-        if (saved == null) return;
-        await ApplyAccountAsync(saved);
-        Reload();
+        var result = MailAccountDialog.Show(owner, _account, _storageSettings);
+        if (result == null) return;
+        await ApplyDialogResultAsync(result, reloadAfter: true);
     }
 
     // Session ----------------------------------------------------------------
@@ -436,7 +624,7 @@ internal sealed class MailWorkspace : Panel
             if (_session != null && _sessionKey == key) return _session;
             if (_session != null) DropSessionLocked();
             _sessionKey = key;
-            var dir = Path.Combine(AppStore.Dir, "mail", AccountDirName(account.Email));
+            var dir = MailStorageLayout.For(_storageSettings).AccountDir(account.Email);
             _session = new MailSession(account, dir);
             return _session;
         }
@@ -464,10 +652,113 @@ internal sealed class MailWorkspace : Panel
     private static string SessionKey(MailAccount a) => string.Join('\n', a.Email, a.Username, a.Password,
         a.ImapHost, a.ImapPort, a.ImapSecurity, a.SmtpHost, a.SmtpPort, a.SmtpSecurity);
 
-    private static string AccountDirName(string email)
+    // Storage quota ----------------------------------------------------------
+
+    private async Task EnforceQuotaAsync(bool force = false)
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(email.Trim().ToLowerInvariant()));
-        return Convert.ToHexStringLower(hash)[..16];
+        var settings = _storageSettings;
+        if (settings.LimitMb <= 0) return;
+        var now = Environment.TickCount64;
+        if (!force && now - Interlocked.Read(ref _quotaCheckedAt) < 30_000) return;
+        if (!_quotaGate.Wait(0)) return;
+        try
+        {
+            if (IsDisposed) return;
+            Interlocked.Exchange(ref _quotaCheckedAt, Environment.TickCount64);
+            var result = await Task.Run(() => MailStorageQuota.Enforce(settings));
+            if (IsDisposed) return;
+            if (result.StillOver)
+            {
+                if (_webView.CoreWebView2 is { } core)
+                {
+                    try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
+                    catch (Exception) { }
+                }
+                if (!IsDisposed)
+                    result = await Task.Run(() => MailStorageQuota.Enforce(settings));
+            }
+            if (result.Trimmed) QueueTrimNotice(result.RemovedCount);
+        }
+        catch (Exception)
+        {
+            // Storage enforcement is best-effort; never break the mail app for it.
+        }
+        finally
+        {
+            _quotaGate.Release();
+        }
+    }
+
+    private void QueueTrimNotice(int count)
+    {
+        if (count <= 0) return;
+        lock (_noticeLock)
+        {
+            if (_pageReady)
+            {
+                PostRaw($"{{\"type\":\"notice\",\"kind\":\"storage-trimmed\",\"count\":{count}}}");
+                return;
+            }
+            _pendingTrimCount += count;
+        }
+    }
+
+    private void FlushPendingNotices()
+    {
+        int count;
+        lock (_noticeLock)
+        {
+            _pageReady = true;
+            count = _pendingTrimCount;
+            _pendingTrimCount = 0;
+        }
+        if (count > 0)
+            PostRaw($"{{\"type\":\"notice\",\"kind\":\"storage-trimmed\",\"count\":{count}}}");
+    }
+
+    private void FlushPendingCommands()
+    {
+        List<(string Name, string? Folder)> commands;
+        lock (_noticeLock)
+        {
+            _commandsReady = true;
+            if (_pendingCommands.Count == 0) return;
+            commands = new List<(string Name, string? Folder)>(_pendingCommands);
+            _pendingCommands.Clear();
+        }
+        foreach (var (name, folder) in commands) PostCommand(name, folder);
+    }
+
+    private void PostCommand(string name, string? folder)
+    {
+        var payload = new Dictionary<string, object?> { ["type"] = "command", ["name"] = name };
+        if (folder != null) payload["folder"] = folder;
+        PostRaw(JsonSerializer.Serialize(payload));
+    }
+
+    private void ApplyUiState(JsonElement p)
+    {
+        var folder = ReadString(p, "folder");
+        if (string.IsNullOrEmpty(folder)) folder = "inbox";
+        lock (_uiLock)
+        {
+            _ui.Folder = folder;
+            _ui.Reading = ReadBool(p, "reading");
+            _ui.CanCompose = ReadBool(p, "canCompose", true);
+            _ui.CanReply = ReadBool(p, "canReply");
+            _ui.CanReplyAll = ReadBool(p, "canReplyAll");
+            _ui.CanForward = ReadBool(p, "canForward");
+            _ui.CanSelectAll = ReadBool(p, "canSelectAll");
+            _ui.HasSelection = ReadBool(p, "hasSelection");
+            _ui.CanMarkAllRead = ReadBool(p, "canMarkAllRead");
+        }
+        if (!IsDisposed) _ribbon.RefreshState();
+    }
+
+    private void ResetUiState()
+    {
+        lock (_uiLock) _ui = new UiState();
+        if (!IsDisposed) _ribbon.RefreshState();
     }
 
     // Uploads ----------------------------------------------------------------
@@ -530,6 +821,8 @@ internal sealed class MailWorkspace : Panel
     {
         if (disposing)
         {
+            _quotaTimer.Stop();
+            _quotaTimer.Dispose();
             MailSession? s;
             lock (_sessionLock)
             {

@@ -14,6 +14,7 @@
  * reads `window.puter`.
  */
 import { request, hostAvailable } from './host.js';
+import { t } from './i18n.js';
 
 const CHUNK = 256 * 1024;
 const MIME = 'message/rfc822';
@@ -137,7 +138,7 @@ const auth = {
   /** No account yet: the host's mailbox settings dialog is the sign-in. */
   async signIn() {
     const result = await request('account.settings');
-    if (result?.cancelled || !result?.account?.email) throw new Error('No mailbox account was set up.');
+    if (result?.cancelled || !result?.account?.email) throw new Error(t('No mailbox account was set up.'));
     state().account = result.account;
     return result.account;
   },
@@ -160,7 +161,7 @@ const email = {
       const result = await request('mail.send-end', { token });
       return result && typeof result === 'object' ? result : { ok: true };
     } catch (error) {
-      return { ok: false, status: 0, message: error?.message || 'Send failed.' };
+      return { ok: false, status: 0, message: error?.message || t('Send failed.') };
     }
   },
 };

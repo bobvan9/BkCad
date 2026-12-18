@@ -10,6 +10,7 @@
 
 import { parseAddressList } from './mime.js';
 import { formatSize } from './format.js';
+import { t, tf } from './i18n.js';
 
 // The domains a sender may claim in `From:`. Recipients are unrestricted;
 // these only decide what this user is allowed to send *as*.
@@ -300,7 +301,7 @@ export const buildMessage = ({
   // Validate at the serialization boundary too: drafts and reply headers are
   // untrusted, and callers other than the dialog can build messages.
   for (const value of [from, ...to, ...cc, subject, messageId, inReplyTo, ...referenceList(references)]) {
-    if (/[\r\n\x00]/.test(String(value ?? ''))) throw new Error('Message headers cannot contain line breaks or null characters.');
+    if (/[\r\n\x00]/.test(String(value ?? ''))) throw new Error(t('Message headers cannot contain line breaks or null characters.'));
   }
   const parts = attachments.filter((a) => a.bytes);
 
@@ -404,7 +405,7 @@ export const mentionsAttachment = (body = '') => {
 // draft is sendable.
 const firstProblem = ({ to, cc, subject, attachments = [] }) => {
   if (to.length === 0 && cc.length === 0) {
-    return { field: 'to', message: 'Add at least one recipient.' };
+    return { field: 'to', message: t('Add at least one recipient.') };
   }
   // The server validates too, but inside its delivery loop: a bad address
   // partway down the list throws only after the addresses above it have
@@ -413,11 +414,11 @@ const firstProblem = ({ to, cc, subject, attachments = [] }) => {
   for (const [field, addresses] of [['to', to], ['cc', cc]]) {
     for (const address of addresses) {
       if (!ADDRESS_RE.test(address)) {
-        return { field, message: `${address} is not an email address.` };
+        return { field, message: tf('{x} is not an email address.', address) };
       }
     }
   }
-  if (!subject.trim()) return { field: 'subject', message: 'Add a subject.' };
+  if (!subject.trim()) return { field: 'subject', message: t('Add a subject.') };
   // Attachments are judged here rather than at send time so a 25 MB photo is
   // reported in the dialog, next to the file it is about, instead of arriving
   // as a rejected POST after a long upload.
@@ -426,19 +427,19 @@ const firstProblem = ({ to, cc, subject, attachments = [] }) => {
     return {
       field: 'attachments',
       message: typeof unreadable.error === 'string'
-        ? `${safeFilename(unreadable.filename)}: ${unreadable.error}. Remove it to continue.`
-        : `${safeFilename(unreadable.filename)} could not be read. Remove it and try again.`,
+        ? tf('{x}: {x}. Remove it to continue.', safeFilename(unreadable.filename), unreadable.error)
+        : tf('{x} could not be read. Remove it and try again.', safeFilename(unreadable.filename)),
     };
   }
   const pending = attachments.find((a) => !a.bytes);
   if (pending) {
-    return { field: 'attachments', message: 'Wait for the attachments to finish loading.' };
+    return { field: 'attachments', message: t('Wait for the attachments to finish loading.') };
   }
   const total = attachments.reduce((sum, a) => sum + a.bytes.length, 0);
   if (total > MAX_ATTACHMENT_BYTES) {
     return {
       field: 'attachments',
-      message: `Attachments are ${formatSize(total)}. The limit is ${formatSize(MAX_ATTACHMENT_BYTES)}.`,
+      message: tf('Attachments are {x}. The limit is {x}.', formatSize(total), formatSize(MAX_ATTACHMENT_BYTES)),
     };
   }
   return null;

@@ -541,17 +541,71 @@ public sealed partial class MainForm
     {
         ("File", () => new List<MenuItem>
         {
+            MailCommandItem("Compose", "pencil", "Ctrl+N", "compose", enabled: _mail.CanCompose),
+            MailCommandItem("Refresh", "refresh", "F5", "refresh"),
+            Sep(),
             new() { Label = "Account settings...", Icon = MenuIcon.FromName("user"), Action = OpenMailAccountSettings },
-            new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Action = () => _mail.Reload() },
         }),
-        ("Tools", () => new List<MenuItem> { OptionsItem() }),
+        ("Edit", () => new List<MenuItem>
+        {
+            MailCommandItem("Reply", "reply", "R", "reply", enabled: _mail.CanReply),
+            MailCommandItem("Reply all", "reply-all", "A", "replyAll", enabled: _mail.CanReplyAll),
+            MailCommandItem("Forward", "forward", "F", "forward", enabled: _mail.CanForward),
+            Sep(),
+            MailCommandItem("Select all on this page", "select-all", null, "selectAll", enabled: _mail.CanSelectAll),
+            MailCommandItem("Clear selection", "x", null, "clearSelection", enabled: _mail.HasSelection),
+            MailCommandItem("Mark all as read", "check", null, "markAllRead", enabled: _mail.CanMarkAllRead),
+            Sep(),
+            MailCommandItem("Search messages", "search", "Ctrl+F", "search"),
+        }),
+        ("View", () => new List<MenuItem>
+        {
+            MailFolderItem("inbox", "Inbox", "inbox", "i"),
+            MailFolderItem("starred", "Starred", "star", "s"),
+            MailFolderItem("sent", "Sent", "send", "t"),
+            MailFolderItem("drafts", "Drafts", "pencil", "d"),
+            MailFolderItem("snoozed", "Snoozed", "clock", "z"),
+            MailFolderItem("archive", "Archive", "archive", "a"),
+            MailFolderItem("trash", "Trash", "trash", "#"),
+            Sep(),
+            MailCommandItem("Back to list", "chevron-left", "Esc", "back", enabled: _mail.IsReading),
+        }),
+        ("Tools", () => new List<MenuItem>
+        {
+            new() { Label = "Account settings...", Icon = MenuIcon.FromName("user"), Action = OpenMailAccountSettings },
+            OptionsItem(),
+        }),
         ("Help", () =>
         {
-            var items = new List<MenuItem> { Sep() };
+            var items = new List<MenuItem>
+            {
+                MailCommandItem("Keyboard shortcuts", "keyboard", null, "shortcuts"),
+                Sep(),
+            };
             items.AddRange(AppHelpItems());
             items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
             return items;
         }),
+    };
+
+    private MenuItem MailCommandItem(string label, string icon, string? keys, string command,
+        string? folder = null, bool enabled = true) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Shortcut = keys,
+        Disabled = !enabled,
+        Action = () => _mail.Execute(command, folder),
+    };
+
+    private MenuItem MailFolderItem(string id, string label, string icon, string key) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Shortcut = "g " + key,
+        Radio = true,
+        Checked = _mail.CurrentFolder == id,
+        Action = () => _mail.Execute("folder", id),
     };
 
     private void OpenMailAccountSettings() => _mail.OpenAccountSettings(this);
@@ -560,8 +614,10 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
+            new("COMPOSE", "pencil", "Compose", "Ctrl+N", _mail.CanCompose, () => _mail.Execute("compose")),
+            new("REFRESH", "refresh", "Refresh", "F5", true, () => _mail.Execute("refresh")),
+            TitleQuick.Sep(),
             new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),
-            new("REFRESH", "refresh", "Refresh", null, true, () => _mail.Reload()),
         };
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;

@@ -1,6 +1,7 @@
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
+import { t } from '../lib/i18n.js';
 
 const LS_KEY = 'puter-mail:onboarded';
 
@@ -49,7 +50,7 @@ export function openOnboarding({ onNotify = null, notificationsOn = false } = {}
           return;
         }
         button.remove();
-        status.textContent = 'Notifications are on for this device.';
+        status.textContent = t('Notifications are on for this device.');
       },
     }, 'Turn on notifications');
     const item = row('bell', 'New mail notifications',

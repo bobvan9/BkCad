@@ -1,13 +1,14 @@
 import { el, clear } from './dom.js';
 import { icon } from './icons.js';
 import { loadingPlaceholder } from './loading.js';
+import { t, tf } from '../lib/i18n.js';
 
 /** Full-screen states shown before the inbox: intro, permission, loading, error. */
 
 const screen = (root, ...children) => {
   // The inbox puts its unread count in the title; a screen without an inbox
   // behind it must not keep it.
-  document.title = 'Mail';
+  document.title = t('Mail');
   clear(root).append(el('div.gate', {}, el('div.gate-inner', {}, ...children)));
 };
 
@@ -58,9 +59,9 @@ export function renderLoading(root, label = 'Loading your inbox') {
   // does not restart and briefly blank the screen between those steps.
   const pending = root.querySelector('.loading-boot');
   if (pending) {
-    pending.setAttribute('aria-label', label);
+    pending.setAttribute('aria-label', t(label));
     const spoken = pending.querySelector('.sr-only');
-    if (spoken) spoken.textContent = label;
+    if (spoken) spoken.textContent = t(label);
     return;
   }
   screen(root,
@@ -96,8 +97,7 @@ export function renderPermission(root, { mailPath, requestAccess, onGranted, onS
       }
       grantBtn.disabled = false;
       note.hidden = false;
-      note.textContent = `Still no access. This happens if the request was declined, or if ${mailPath} `
-        + 'does not exist yet. The folder is created when your first message arrives.';
+      note.textContent = tf('Still no access. This happens if the request was declined, or if {x} does not exist yet. The folder is created when your first message arrives.', mailPath);
     },
   }, 'Grant read access');
 

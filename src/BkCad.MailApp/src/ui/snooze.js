@@ -1,13 +1,14 @@
 import { el } from './dom.js';
 import { openModal } from './modal.js';
 import { snoozePresets, snoozeTime, localDateTime } from '../lib/snooze.js';
+import { t } from '../lib/i18n.js';
 
 export function openSnooze(onSelect, until = null) {
   const body = el('div.snooze-picker');
   let modal;
   const choose = (at) => {
     if (!Number.isFinite(at) || at <= Date.now()) {
-      error.textContent = 'Choose a future date and time.';
+      error.textContent = t('Choose a future date and time.');
       return;
     }
     modal.close();
