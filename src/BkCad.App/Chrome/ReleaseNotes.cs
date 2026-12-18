@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.4":
+                return Loc.IsZh ? Zh_1_0_5_4 : En_1_0_5_4;
             case "1.0.5.3":
                 return Loc.IsZh ? Zh_1_0_5_3 : En_1_0_5_3;
             case "1.0.5.2":
@@ -43,6 +45,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_4 =
+        "• 修复 2D 图纸中直径 / 半径标注的导入位置错误：此前会把部分图纸（如 S13 FRONT.dwg）的图形范围撑大，打开后整张图缩成一个点、只剩两条交叉的标注线。\n" +
+        "• 2D：坐标远离原点的图纸放大后线条和圆弧显示更平滑。\n" +
+        "• 2D：打开图纸时不再把 txt.shx、gbcbig.shx 等 SHX 字体误报为缺失字体（显示时本来就由内置字体替代）。\n" +
+        "• 3D：装配体中选中一个部件时，其余部件真正以半透明显示。";
+
+    private const string En_1_0_5_4 =
+        "• Fixed diameter and radius dimensions importing with the wrong points, which stretched the drawing extents on some files (such as S13 FRONT.dwg) so the whole drawing collapsed to a point with only two crossing dimension lines visible.\n" +
+        "• 2D: lines and arcs stay smooth when zooming into drawings far from the origin.\n" +
+        "• 2D: txt.shx, gbcbig.shx and other SHX fonts are no longer reported as missing when opening a drawing (they are drawn with the substitute fonts).\n" +
+        "• 3D: selecting one component of an assembly now makes the other components truly translucent.";
 
     private const string Zh_1_0_5_3 =
         "• 修复 PDF 打开后页面区域显示一片空白的问题。\n" +
