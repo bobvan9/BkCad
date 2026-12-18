@@ -2,6 +2,7 @@
 // check that layers, blocks and the entity mix survive the trip.
 
 using BkCad.Core;
+using BkCad.Geometry;
 using BkCad.Io;
 using CadDocument = ACadSharp.CadDocument;
 using CadLine = ACadSharp.Entities.Line;
@@ -128,6 +129,80 @@ public class DxfFileTests
     }
 
     [Fact]
+    public void RadialDimensionsKeepCentreCurvePointAndTextLocation()
+    {
+        // AutoCAD writes a diameter as the two opposite curve points in groups
+        // 10/15 and a radius as centre (10) plus curve point (15); group 11 is
+        // the text middle point the leader aims at.
+        var doc = new CadDocument();
+        doc.Entities.Add(new ACadSharp.Entities.DimensionDiameter
+        {
+            DefinitionPoint = new XYZ(96, 97, 0),
+            AngleVertex = new XYZ(104, 103, 0),
+            TextMiddlePoint = new XYZ(70, 112, 0),
+            Text = "M12",
+        });
+        doc.Entities.Add(new ACadSharp.Entities.DimensionRadius
+        {
+            DefinitionPoint = new XYZ(200, 200, 0),
+            AngleVertex = new XYZ(203, 204, 0),
+            TextMiddlePoint = new XYZ(220, 230, 0),
+        });
+
+        var r = ImportThroughDxfFile(doc);
+        var dims = r.Entities.OfType<DimensionEntity>().ToList();
+        var dia = dims.Single(d => d.DimType == "diameter");
+        Assert.Equal(100, dia.X1, 9);
+        Assert.Equal(100, dia.Y1, 9);
+        Assert.Equal(104, dia.X2, 9);
+        Assert.Equal(103, dia.Y2, 9);
+        Assert.Equal(70, dia.Lx, 9);
+        Assert.Equal(112, dia.Ly, 9);
+        Assert.Equal("M12", dia.Text);
+        Assert.Equal(10, Dims.MeasureDimension(dia), 9);
+
+        var rad = dims.Single(d => d.DimType == "radius");
+        Assert.Equal(200, rad.X1, 9);
+        Assert.Equal(200, rad.Y1, 9);
+        Assert.Equal(203, rad.X2, 9);
+        Assert.Equal(204, rad.Y2, 9);
+        Assert.Equal(220, rad.Lx, 9);
+        Assert.Equal(230, rad.Ly, 9);
+        Assert.Equal(5, Dims.MeasureDimension(rad), 9);
+
+        // The dimensions stay around the circles instead of stretching through
+        // a zero curve point (which collapsed zoom-extents on real drawings).
+        var ext = new SpatialIndex(r).Extents()!;
+        Assert.True(ext[0] > 0 && ext[2] < 300 && ext[3] < 400, $"extents {string.Join(", ", ext)}");
+
+        // BkCad's export writes the same layout, so both survive a round trip.
+        var path = Path.Combine(Path.GetTempPath(), $"bk-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            Dxf.ExportFile(r, path);
+            var back = Dxf.ImportFile(path);
+            var dia2 = back.Entities.OfType<DimensionEntity>().Single(d => d.DimType == "diameter");
+            Assert.Equal(dia.X1, dia2.X1, 9);
+            Assert.Equal(dia.Y1, dia2.Y1, 9);
+            Assert.Equal(dia.X2, dia2.X2, 9);
+            Assert.Equal(dia.Y2, dia2.Y2, 9);
+            Assert.Equal(dia.Lx, dia2.Lx, 9);
+            Assert.Equal(dia.Ly, dia2.Ly, 9);
+            var rad2 = back.Entities.OfType<DimensionEntity>().Single(d => d.DimType == "radius");
+            Assert.Equal(rad.X1, rad2.X1, 9);
+            Assert.Equal(rad.Y1, rad2.Y1, 9);
+            Assert.Equal(rad.X2, rad2.X2, 9);
+            Assert.Equal(rad.Y2, rad2.Y2, 9);
+            Assert.Equal(rad.Lx, rad2.Lx, 9);
+            Assert.Equal(rad.Ly, rad2.Ly, 9);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ImportsAnonymousBlocksButNotLayoutBlocks()
     {
         // ACAD_TABLE (and dynamic blocks) keep their geometry in anonymous
@@ -180,10 +255,12 @@ public class DxfFileTests
             };
             var local = new CadTextStyle("Local") { Filename = "LocalTestFont.ttf" };
             var shape = new CadTextStyle("Shape") { Filename = "LocalShape.shx" };
+            var bare = new CadTextStyle("Bare") { Filename = "txt" };
             var unused = new CadTextStyle("Unused") { Filename = "BkCadUnusedFont.ttf" };
             doc.TextStyles.Add(missing);
             doc.TextStyles.Add(local);
             doc.TextStyles.Add(shape);
+            doc.TextStyles.Add(bare);
             doc.TextStyles.Add(unused);
             doc.Entities.Add(new CadText
             {
@@ -197,17 +274,24 @@ public class DxfFileTests
             {
                 InsertPoint = new XYZ(0, 20, 0), Height = 2.5, Value = "C", Style = shape, Layer = doc.Layers["0"],
             });
+            doc.Entities.Add(new CadText
+            {
+                InsertPoint = new XYZ(0, 30, 0), Height = 2.5, Value = "D", Style = bare, Layer = doc.Layers["0"],
+            });
 
             var path = Path.Combine(dir, "Fonts.dxf");
             using (var writer = new ACadSharp.IO.DxfWriter(path, doc)) writer.Write();
             var report = new ImportReport();
             var r = Dxf.ImportFile(path, report);
 
-            Assert.Equal(3, r.Entities.OfType<TextEntity>().Count());
-            Assert.Equal(3, report.MissingFonts.Count);
-            Assert.Contains("BkCadMissingFont.ttf", report.MissingFonts);
-            Assert.Contains("BkCadMissingBig.shx", report.MissingFonts);
-            Assert.Contains("LocalShape.shx", report.MissingFonts);
+            Assert.Equal(4, r.Entities.OfType<TextEntity>().Count());
+            // Shape fonts (txt.shx, gbcbig.shx and bare names like "txt") are drawn
+            // with the built-in stroke font and system glyphs, so they are not
+            // reported as missing; only a genuinely absent TrueType file is.
+            Assert.Equal("BkCadMissingFont.ttf", Assert.Single(report.MissingFonts));
+            Assert.DoesNotContain("BkCadMissingBig.shx", report.MissingFonts);
+            Assert.DoesNotContain("LocalShape.shx", report.MissingFonts);
+            Assert.DoesNotContain("txt", report.MissingFonts);
             Assert.DoesNotContain("LocalTestFont.ttf", report.MissingFonts);
             Assert.DoesNotContain("BkCadUnusedFont.ttf", report.MissingFonts);
         }

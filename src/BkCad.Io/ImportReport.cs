@@ -35,7 +35,11 @@ internal static class ImportFonts
             {
                 var value = (raw ?? "").Trim().Trim('"');
                 var name = FontName(value);
-                if (name.Length == 0 || IsFontAvailable(value, name, drawingDirectory)) continue;
+                // Shape fonts (.shx, or a bare name like "txt") cannot be loaded;
+                // the 2D renderer substitutes the built-in stroke font and system
+                // glyphs, so only a missing TrueType/OpenType file is worth reporting.
+                if (name.Length == 0 || IsShapeFont(name)) continue;
+                if (IsFontAvailable(value, name, drawingDirectory)) continue;
                 report.AddMissingFont(name);
             }
         }
@@ -47,12 +51,14 @@ internal static class ImportFonts
         return (cut >= 0 ? value[(cut + 1)..] : value).Trim();
     }
 
+    private static bool IsShapeFont(string name)
+    {
+        var ext = Path.GetExtension(name);
+        return ext.Length == 0 || ext.Equals(".shx", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsFontAvailable(string raw, string name, string? drawingDirectory)
     {
-        // The 2D renderer draws with its built-in stroke font and system glyphs;
-        // AutoCAD shape fonts cannot be loaded, so they count as missing.
-        var ext = Path.GetExtension(name);
-        if (ext.Length == 0 || ext.Equals(".shx", StringComparison.OrdinalIgnoreCase)) return false;
         if (File.Exists(raw)) return true;
         foreach (var dir in FontDirectories(drawingDirectory))
             if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, name))) return true;
