@@ -5,12 +5,21 @@
 // surfaces, curves in a surface's parameter space are sampled through it, and
 // rolling-ball blends are rebuilt from their spine and supports.
 
+using BkCad.Core;
+
 namespace BkCad.ThreeD.Formats.Sldprt;
 
 public sealed class Graph
 {
     public IReadOnlyDictionary<int, XtNode> Nodes { get; }
+    /// <summary>Geometry that fell back to a lower-fidelity path during evaluation, for diagnostics.</summary>
+    public List<string> Problems { get; } = new();
     public Graph(IReadOnlyDictionary<int, XtNode> nodes) { Nodes = nodes; }
+
+    public void AddProblem(string problem)
+    {
+        if (!Problems.Contains(problem)) Problems.Add(problem);
+    }
 
     public XtNode? Get(object? id)
     {
@@ -541,7 +550,8 @@ public static class Geom
                 if (best != null && contact == null) contact = best;
                 continue;
             }
-            try { surfs.Add(MakeSurface(g, s)); } catch { }
+            try { surfs.Add(MakeSurface(g, s)); }
+            catch (Exception err) { g.AddProblem($"curve {n.Id}: support surface {s.Id}: {err.Message}"); }
         }
         if (contact != null)
         {
@@ -570,8 +580,9 @@ public static class Geom
             var s = MakeSurface(g, support);
             return c => s.Project(c).P;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"SLDPRT: support surface {support.Id} for blend contact failed", err);
             return null;
         }
     }
@@ -586,7 +597,11 @@ public static class Geom
         Curve spine;
         Func<Vec3, Vec3>? touch;
         try { spine = MakeCurve(g, sp); touch = SupportContact(g, support); }
-        catch { return _ => null; }
+        catch (Exception err)
+        {
+            Diagnostics.Report($"SLDPRT: blend contact for spine {sp.Id} failed", err);
+            return _ => null;
+        }
         if (touch == null) return _ => null;
         return q => touch(spine.Eval(spine.Param(q)));
     }

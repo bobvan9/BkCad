@@ -99,6 +99,7 @@ internal sealed class OnlineTranslateWindow : Form
     /// <summary>Shows the single online-translate window, or brings it to the front.</summary>
     public static void ShowWindow()
     {
+        if (!AppModules.IsEnabled(AppModule.Translate)) return;
         if (_instance is { IsDisposed: false } existing)
         {
             if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
@@ -225,8 +226,9 @@ internal sealed class OnlineTranslateWindow : Form
         {
             Clipboard.SetText(text);
         }
-        catch
+        catch (System.Runtime.InteropServices.ExternalException ex)
         {
+            AppLog.Warn("Clipboard copy failed.", ex);
             return;
         }
         _copy.Text = Loc.T("Copied");

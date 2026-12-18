@@ -59,8 +59,9 @@ public static class ObjectSnap
             {
                 return Prims.ToPrims(e);
             }
-            catch (Exception)
+            catch (Exception err)
             {
+                Diagnostics.Report($"Snap: primitives for {e.Type} #{e.Id}", err);
                 return [];
             }
         });
@@ -100,9 +101,9 @@ public static class ObjectSnap
                     {
                         list.Add(Transform.TransformEntity(e, m));
                     }
-                    catch (Exception)
+                    catch (Exception err)
                     {
-                        // skip
+                        Diagnostics.Report($"Snap: block member {e.Type} #{e.Id} in '{ins.Name}'", err);
                     }
                 }
             }
@@ -176,8 +177,9 @@ public static class ObjectSnap
         {
             return fn(ent) ?? [];
         }
-        catch (Exception)
+        catch (Exception err)
         {
+            Diagnostics.Report($"Snap: {fn.Method.Name} for {ent.Type} #{ent.Id}", err);
             return [];
         }
     }
@@ -250,9 +252,9 @@ public static class ObjectSnap
                 var c = Nearest.ClosestPoint(g.Ent, x, y);
                 d = c != null ? c.D : double.PositiveInfinity;
             }
-            catch (Exception)
+            catch (Exception err)
             {
-                // ignore
+                Diagnostics.Report($"Snap: nearest point for {g.Ent.Type} #{g.Ent.Id}", err);
             }
             // Centres are reachable when the cursor is near the curve or the centre.
             if (d <= radius * 1.5 || g.Ent is CircleEntity or ArcEntity or EllipseEntity) near.Add((g.Ent, g.Id, d));
@@ -275,9 +277,9 @@ public static class ObjectSnap
                 {
                     c = Snaps.GeometricCenter(ent);
                 }
-                catch (Exception)
+                catch (Exception err)
                 {
-                    // ignore
+                    Diagnostics.Report($"Snap: geometric center for {ent.Type} #{ent.Id}", err);
                 }
                 if (c is { } cc) Consider(cc.X, cc.Y, "gcen", id);
             }
@@ -315,8 +317,9 @@ public static class ObjectSnap
                             {
                                 hits = Intersect.IntersectPrims(a, b);
                             }
-                            catch (Exception)
+                            catch (Exception err)
                             {
+                                Diagnostics.Report($"Snap: intersection of {a.GetType().Name} and {b.GetType().Name}", err);
                                 hits = [];
                             }
                             foreach (var p in hits) Consider(p.X + ox, p.Y + oy, "int", close[i].Id);
@@ -333,9 +336,9 @@ public static class ObjectSnap
                 var c = Nearest.ClosestPoint(top[0].Ent, x, y);
                 if (c != null) best = new SnapHit { X = c.X, Y = c.Y, Mode = "nea", Id = top[0].Id };
             }
-            catch (Exception)
+            catch (Exception err)
             {
-                // ignore
+                Diagnostics.Report($"Snap: nearest point for {top[0].Ent.Type} #{top[0].Ent.Id}", err);
             }
         }
         return best;

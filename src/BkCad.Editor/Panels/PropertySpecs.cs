@@ -125,15 +125,9 @@ public static class PropertySpecs
 
     internal static double Hyp(double x, double y) => Math.Sqrt(x * x + y * y);
 
-    private static double SafeLength(Entity e)
-    {
-        try { return Measure.LengthOf(e) ?? double.NaN; } catch { return double.NaN; }
-    }
+    private static double SafeLength(Entity e) => Measure.LengthOf(e) ?? double.NaN;
 
-    private static double SafeArea(Entity e)
-    {
-        try { return Measure.AreaOf(e); } catch { return double.NaN; }
-    }
+    private static double SafeArea(Entity e) => Measure.AreaOf(e);
 
     private static readonly Dictionary<EntityType, FieldSpec[]> Geometry = new()
     {

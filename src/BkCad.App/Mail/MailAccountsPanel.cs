@@ -12,7 +12,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
     private readonly ListBox _list;
     private readonly Button _edit, _remove, _use;
     private readonly Label _emptyHint;
-    private readonly TextBox _storageFolder, _storageLimit;
+    private readonly TextBox _storageFolder, _storageLimit, _recentLimit;
     private readonly Label _message;
     private readonly List<MailAccount> _accounts;
     private readonly MailStorageSettings _currentStorage;
@@ -77,6 +77,12 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         _emptyHint.Margin = new Padding(0, 2, 0, 0);
 
         AddRow(Dlg.Section("Accounts", _list, buttons, _emptyHint));
+
+        _recentLimit = Dlg.Input(_currentStorage.RecentCount.ToString(CultureInfo.InvariantCulture), 120);
+        AddRow(Dlg.Section("Reading",
+            Dlg.Field("Recent messages to read", _recentLimit,
+                "Each folder only reads its newest messages; older messages stay on the mail server.", out var recentHint)));
+        recentHint!.MaximumSize = new Size(380, 0);
 
         _storageFolder = Dlg.Input(_currentStorage.Folder);
         _storageLimit = Dlg.Input(_currentStorage.LimitMb.ToString(CultureInfo.InvariantCulture), 120);
@@ -264,7 +270,11 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         if (initial.Length > 0)
         {
             try { initial = MailStorageLayout.NormalizeFolder(initial); }
-            catch (Exception) { initial = ""; }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Mail: storage folder path '{initial}' is not valid; using the app data folder.", ex);
+                initial = "";
+            }
         }
         if (initial.Length == 0 || !Directory.Exists(initial)) initial = AppStore.Dir;
         using var folder = new FolderBrowserDialog
@@ -302,7 +312,14 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
             error = Loc.T("The size limit must be 0 (no limit) or a whole number of megabytes.");
             return null;
         }
-        var storage = new MailStorageSettings { Folder = folder, LimitMb = limit };
+        if (!int.TryParse(_recentLimit.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var recent) ||
+            recent < MailStorageSettings.MinRecentCount || recent > MailStorageSettings.MaxRecentCount)
+        {
+            error = Loc.F("Enter a number from {0} to {1}.",
+                MailStorageSettings.MinRecentCount, MailStorageSettings.MaxRecentCount);
+            return null;
+        }
+        var storage = new MailStorageSettings { Folder = folder, LimitMb = limit, RecentCount = recent };
         if (!MailStorageMigration.Validate(MailStorageLayout.For(_currentStorage), MailStorageLayout.For(storage), out var storageError))
         {
             error = storageError ?? Loc.T("The mail storage folder cannot be inside the folder already in use.");

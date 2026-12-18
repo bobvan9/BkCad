@@ -2,6 +2,7 @@
 // the context menu lists the open windows, opens a new one, launches the
 // Windows accessory tools and exits the application.
 
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -24,6 +25,11 @@ internal sealed class TrayIcon : IDisposable
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
     private const int WM_HOTKEY = 0x0312;
+    private const int WS_POPUP = unchecked((int)0x80000000);
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int GWLP_USERDATA = -21;
+    private const string TrayWindowClass = "BkCadTrayMessageWindow";
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NOTIFYICONDATA
@@ -45,53 +51,146 @@ internal sealed class TrayIcon : IDisposable
         public IntPtr hBalloonIcon;
     }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASSEX
+    {
+        public int cbSize;
+        public int style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string? lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string? moduleName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "RegisterClassExW")]
+    private static extern ushort RegisterClassEx(ref WNDCLASSEX windowClass);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateWindowExW")]
+    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName, int style,
+        int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
+    private static extern IntPtr DefWindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "RegisterWindowMessageW", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string message);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW", SetLastError = true)]
     private static extern bool Shell_NotifyIcon(int message, ref NOTIFYICONDATA data);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    private sealed class TrayWindow : Form
+    // A hidden top-level message sink: no WS_VISIBLE and WS_EX_NOACTIVATE from birth, so the
+    // window manager never hands it the foreground when another window minimizes.
+    private sealed class TrayWindow : IDisposable
     {
+        private static readonly WndProcDelegate WindowProcCallback = WindowProc;
+        private static readonly object ClassLock = new();
+        private static bool _classRegistered;
+        private static readonly int TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+
+        private GCHandle _self;
+
         public Action? LeftClick;
         public Action? RightClick;
         public Action? Hotkey;
+        public Action? TaskbarCreated;
+        public IntPtr Handle { get; private set; }
 
         public TrayWindow()
         {
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.Manual;
-            Location = new Point(-32000, -32000);
-            Size = new Size(1, 1);
+            EnsureClassRegistered();
+            Handle = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, TrayWindowClass, "BkCad", WS_POPUP,
+                0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
+            if (Handle == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not create the tray message window.");
+            _self = GCHandle.Alloc(this);
+            SetWindowLongPtr(Handle, GWLP_USERDATA, GCHandle.ToIntPtr(_self));
         }
 
-        protected override CreateParams CreateParams
+        private static void EnsureClassRegistered()
         {
-            get
+            if (_classRegistered) return;
+            lock (ClassLock)
             {
-                var cp = base.CreateParams;
-                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
-                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
-                return cp;
+                if (_classRegistered) return;
+                var wc = new WNDCLASSEX
+                {
+                    cbSize = Marshal.SizeOf<WNDCLASSEX>(),
+                    lpfnWndProc = Marshal.GetFunctionPointerForDelegate(WindowProcCallback),
+                    hInstance = GetModuleHandleW(null),
+                    lpszClassName = TrayWindowClass,
+                };
+                if (RegisterClassEx(ref wc) == 0)
+                {
+                    var error = Marshal.GetLastPInvokeError();
+                    const int ErrorClassAlreadyExists = 1410;
+                    if (error != ErrorClassAlreadyExists)
+                        throw new Win32Exception(error, "Could not register the tray message window class.");
+                }
+                _classRegistered = true;
             }
         }
 
-        protected override void WndProc(ref Message m)
+        private static IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam)
         {
-            if (m.Msg == CallbackMessage)
+            var user = GetWindowLongPtr(hwnd, GWLP_USERDATA);
+            if (user != IntPtr.Zero && GCHandle.FromIntPtr(user).Target is TrayWindow window)
+                return window.Dispatch(hwnd, msg, wParam, lParam);
+            return DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+
+        private IntPtr Dispatch(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam)
+        {
+            if (msg == CallbackMessage)
             {
-                var ev = (int)((long)m.LParam & 0xFFFF);
+                var ev = (int)((long)lParam & 0xFFFF);
                 if (ev == WM_LBUTTONUP) LeftClick?.Invoke();
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
-                return;
+                return IntPtr.Zero;
             }
-            if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == ScreenTranslateHotkey.HotkeyId)
+            if (msg == WM_HOTKEY && wParam.ToInt32() == ScreenTranslateHotkey.HotkeyId)
             {
                 Hotkey?.Invoke();
-                return;
+                return IntPtr.Zero;
             }
-            base.WndProc(ref m);
+            if (TaskbarCreatedMessage != 0 && (uint)msg == (uint)TaskbarCreatedMessage)
+            {
+                TaskbarCreated?.Invoke();
+                return IntPtr.Zero;
+            }
+            return DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+
+        public void Dispose()
+        {
+            if (Handle != IntPtr.Zero)
+            {
+                DestroyWindow(Handle);
+                Handle = IntPtr.Zero;
+            }
+            if (_self.IsAllocated) _self.Free();
         }
     }
 
@@ -99,6 +198,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly Action _onShow, _onNewWindow, _onExit;
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
     private IntPtr _hIcon;
+    private bool _iconAdded;
 
     public TrayIcon(Action onShow, Action onNewWindow, Action onExit,
         Func<IReadOnlyList<(string Label, Action Run)>> windows)
@@ -108,19 +208,28 @@ internal sealed class TrayIcon : IDisposable
         _onExit = onExit;
         _windows = windows;
         _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, Hotkey = ScreenTranslator.Start };
-        _window.Show();
+        // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
+        _window.TaskbarCreated = () => AddIcon();
         // The user-configurable shortcut (default Alt+D) opens the screenshot
         // translator from anywhere; the Options dialog can change it.
         ScreenTranslator.Load();
         ScreenTranslateHotkey.Attach(_window.Handle);
         var icon = AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
+        AddIcon();
+    }
+
+    private bool AddIcon()
+    {
         var data = NewData();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = CallbackMessage;
         data.hIcon = _hIcon;
         data.szTip = "BkCad";
-        Shell_NotifyIcon(NIM_ADD, ref data);
+        _iconAdded = Shell_NotifyIcon(NIM_ADD, ref data);
+        if (!_iconAdded)
+            AppLog.Warn($"Tray icon could not be added (Win32 error {Marshal.GetLastPInvokeError()}).");
+        return _iconAdded;
     }
 
     private NOTIFYICONDATA NewData() => new()
@@ -142,7 +251,7 @@ internal sealed class TrayIcon : IDisposable
             var wa = Screen.PrimaryScreen.WorkingArea;
             pt = new Point(wa.Right - 16, wa.Bottom - 16);
         }
-        MenuPopup.ShowMenu(_window, items, new Rectangle(pt.X, pt.Y, 0, 0));
+        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0));
     }
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>
@@ -162,19 +271,33 @@ internal sealed class TrayIcon : IDisposable
         items.Add(new MenuItem { Separator = true });
         items.Add(new MenuItem { Label = Loc.T("New window..."), Action = _onNewWindow });
         items.Add(new MenuItem { Separator = true });
-        items.Add(new MenuItem { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot });
-        items.Add(new MenuItem { Label = Loc.T("Screen translate"), Shortcut = ScreenTranslateHotkey.Current.Format(), Disabled = !ScreenTranslator.Enabled, Action = QuickTools.ScreenTranslate });
-        items.Add(new MenuItem { Label = Loc.T("Enable screen translate"), Checked = ScreenTranslator.Enabled, Action = ToggleScreenTranslate });
-        items.Add(new MenuItem { Label = Loc.T("Online translation"), Action = OnlineTranslateWindow.ShowWindow });
-        items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
-        items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
+        items.AddRange(AccessoryItems(QuickTools.ScreenTranslate, ToggleScreenTranslate, OnlineTranslateWindow.ShowWindow));
         items.Add(new MenuItem { Separator = true });
         items.Add(new MenuItem { Label = Loc.T("Exit"), Action = _onExit });
         return items;
     }
 
+    /// <summary>The tool entries of the tray menu; the translate entries exist only while the translate module is on.</summary>
+    internal static List<MenuItem> AccessoryItems(Action translate, Action toggleTranslate, Action onlineTranslate)
+    {
+        var items = new List<MenuItem>
+        {
+            new() { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot },
+        };
+        if (AppModules.IsEnabled(AppModule.Translate))
+        {
+            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Shortcut = ScreenTranslateHotkey.Current.Format(), Disabled = !ScreenTranslator.Enabled, Action = translate });
+            items.Add(new MenuItem { Label = Loc.T("Enable screen translate"), Checked = ScreenTranslator.Enabled, Action = toggleTranslate });
+            items.Add(new MenuItem { Label = Loc.T("Online translation"), Action = onlineTranslate });
+        }
+        items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
+        items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
+        return items;
+    }
+
     internal void ToggleScreenTranslate()
     {
+        if (!AppModules.IsEnabled(AppModule.Translate)) return;
         var enable = !ScreenTranslator.Enabled;
         if (!ScreenTranslator.SetEnabled(enable) && enable)
         {
@@ -200,21 +323,28 @@ internal sealed class TrayIcon : IDisposable
         data.szInfo = text.Length >= 250 ? text[..250] : text;
         data.dwInfoFlags = NIIF_INFO;
         data.uVersion = 0;
-        Shell_NotifyIcon(NIM_MODIFY, ref data);
+        if (!Shell_NotifyIcon(NIM_MODIFY, ref data))
+        {
+            // The icon may be gone after an Explorer restart: re-add it, then show the balloon.
+            AddIcon();
+            Shell_NotifyIcon(NIM_MODIFY, ref data);
+        }
     }
 
     public void Dispose()
     {
         ScreenTranslateHotkey.Detach();
         var data = NewData();
-        Shell_NotifyIcon(NIM_DELETE, ref data);
+        if (_iconAdded && !Shell_NotifyIcon(NIM_DELETE, ref data))
+            AppLog.Warn($"Tray icon could not be removed (Win32 error {Marshal.GetLastPInvokeError()}).");
+        _iconAdded = false;
         try
         {
-            if (!_window.IsDisposed) _window.Dispose();
+            _window.Dispose();
         }
-        catch
+        catch (Exception ex)
         {
-            // ignore
+            AppLog.Warn("Tray message window could not be destroyed.", ex);
         }
         _hIcon = IntPtr.Zero;
     }

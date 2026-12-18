@@ -82,8 +82,9 @@ public sealed class SpatialIndex
         {
             Emit.EmitEntity(ent, sink, ctx);
         }
-        catch (Exception)
+        catch (Exception err)
         {
+            Diagnostics.Report($"Drawn bounds for {ent.Type} #{ent.Id} failed", err);
             return baseBox;
         }
         var b = sink.Bounds;

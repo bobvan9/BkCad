@@ -30,8 +30,9 @@ internal static class AppInfo
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn($"Could not open {uri.AbsoluteUri} in the browser.", ex);
             return false;
         }
     }
@@ -44,8 +45,9 @@ internal static class AppInfo
             Process.Start(new ProcessStartInfo(NoticesPath) { UseShellExecute = true });
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn($"Could not open {NoticesPath} in the browser.", ex);
             return false;
         }
     }

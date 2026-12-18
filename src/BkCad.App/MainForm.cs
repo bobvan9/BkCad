@@ -248,6 +248,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         };
 
         ThemeManager.Changed += ApplyTheme;
+        AppModules.Changed += OnModulesChanged;
         Resize += (_, _) =>
         {
             if (WindowState == FormWindowState.Minimized && Visible && !_restoring) HideToTray();
@@ -360,10 +361,28 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
         {
             return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    private void OnModulesChanged()
+    {
+        if (IsDisposed) return;
+        if (_pdfMode && !AppModules.IsEnabled(AppModule.Pdf)) SetPdfMode(false);
+        if (_paintMode && !AppModules.IsEnabled(AppModule.Pic)) SetPaintMode(false);
+        if (_threeDMode && !AppModules.IsEnabled(AppModule.ThreeD)) SetThreeDMode(false);
+        if (_mailMode && !AppModules.IsEnabled(AppModule.Mail)) SetMailMode(false);
+        if (_erpMode && !AppModules.IsEnabled(AppModule.Erp)) SetErpMode(false);
+        _title.Invalidate();
+    }
+
+    private bool RequireModule(AppModule module)
+    {
+        if (AppModules.IsEnabled(module)) return true;
+        ShowToast(Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module))), error: true);
+        return false;
     }
 
     private void ApplyChoice(StartupChoice startup)
@@ -379,33 +398,40 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
         {
+            if (!RequireModule(AppModule.ThreeD)) return;
             SetThreeDMode(true);
             _ = EnsureThreeD().OpenStartupFileAsync(modelPath);
         }
         else if (startup.Kind == StartupKind.NewPdf)
         {
+            if (!RequireModule(AppModule.Pdf)) return;
             SetPdfMode(true);
         }
         else if (startup.Kind == StartupKind.OpenPdf && startup.Path is { Length: > 0 } pdfPath)
         {
+            if (!RequireModule(AppModule.Pdf)) return;
             SetPdfMode(true);
             _pdfs.OpenPath(pdfPath);
         }
         else if (startup.Kind == StartupKind.NewPaint)
         {
+            if (!RequireModule(AppModule.Pic)) return;
             SetPaintMode(true);
         }
         else if (startup.Kind == StartupKind.OpenPaint && startup.Path is { Length: > 0 } picturePath)
         {
+            if (!RequireModule(AppModule.Pic)) return;
             SetPaintMode(true);
             _paint.OpenPath(picturePath);
         }
         else if (startup.Kind == StartupKind.Mail)
         {
+            if (!RequireModule(AppModule.Mail)) return;
             SetMailMode(true);
         }
         else if (startup.Kind == StartupKind.Erp)
         {
+            if (!RequireModule(AppModule.Erp)) return;
             SetErpMode(true);
         }
     }
@@ -456,9 +482,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                         if (!readable) s.Unread = true;
                         else if (session is { Docs.Count: > 0 }) s.Kept = [.. session.Docs];
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Recovery is best effort.
+                        AppLog.Warn("Recovery session could not be read.", ex);
+                        s.Unread = true;
                     }
                 }
             }
@@ -509,9 +536,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             HideToTray();
             return;
         }
-        if (!_closeConfirmed && !WaitWithPump(ConfirmCloseAsync()))
+        if (!_closeConfirmed)
         {
             e.Cancel = true;
+            if (_closePrompting) return;
+            _closePrompting = true;
+            _ = ConfirmThenCloseAsync();
             return;
         }
         base.OnFormClosing(e);
@@ -557,16 +587,34 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         return true;
     }
 
-    // OnFormClosing cannot await, and a standalone window has no window manager to run the
-    // exit loop; pump messages so the PDF save's continuation runs on this thread.
-    private static bool WaitWithPump(Task<bool> task)
+    private bool _closePrompting;
+
+    // Closing asks asynchronously about unsaved documents; the window stays open
+    // (cancelled close) until the user has answered, then closes for real.
+    private async Task ConfirmThenCloseAsync()
     {
-        while (!task.IsCompleted)
+        bool confirmed;
+        try
         {
-            Application.DoEvents();
-            Thread.Sleep(1);
+            confirmed = await ConfirmCloseAsync();
         }
-        return task.GetAwaiter().GetResult();
+        catch (Exception ex)
+        {
+            AppLog.Error("Close confirmation failed.", ex);
+            confirmed = false;
+        }
+        finally
+        {
+            _closePrompting = false;
+        }
+        if (!confirmed || IsDisposed) return;
+        _closeConfirmed = true;
+        // Window.Close() ignores a re-entrant call made from inside its own Closing handler,
+        // so finish the close once the cancelled Close() call has returned.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!IsDisposed) Close();
+        }));
     }
 
     /// <summary>Finishes a confirmed close: drawings the user chose not to save lose their recovery copies.</summary>
@@ -725,9 +773,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             Directory.CreateDirectory(dir);
         }
-        catch
+        catch (Exception ex)
         {
-            // No place for the lock: assume a single window.
+            AppLog.Warn("Session lock folder could not be created; assuming a single window.", ex);
             return true;
         }
         try
@@ -740,8 +788,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             return false;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn("Session lock could not be created; assuming a single window.", ex);
             return true;
         }
     }
@@ -788,9 +837,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             await run;
         }
-        catch
+        catch (Exception ex)
         {
-            // The failure was reported by RunAutosave.
+            // The failure was already reported by RunAutosave; keep the detail for diagnosis.
+            AppLog.Warn("Autosave follow-up run failed.", ex);
         }
         doc.AutosaveNext = null;
         await RunAutosave(doc);
@@ -820,11 +870,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             // Saved again without a change while encoding (a command that changed nothing).
             if (modified && !doc.Drawing.Modified && !_autosaveTimers.ContainsKey(doc.Id)) ScheduleAutosave(doc);
         }
-        catch
+        catch (Exception ex)
         {
             if (!_recoveryFailed)
                 ShowToast("Drawings cannot be kept for recovery (storage is unavailable or full). Save your work to a file.", error: true);
             _recoveryFailed = true;
+            AppLog.Error("Recovery autosave failed.", ex);
         }
         return Task.CompletedTask;
     }
@@ -835,9 +886,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             await p;
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignored, as in the reference.
+            AppLog.Warn("Autosave task failed.", ex);
         }
         _autosaving.Remove(p);
         if (ReferenceEquals(doc.AutosaveRun, p)) doc.AutosaveRun = null;
@@ -922,13 +973,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                 }
                 if (id == session.Active) active = doc;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLog.Error($"Recovery copy for {(r.File != null ? NativeFile.BaseName(r.File) : r.Name)} could not be restored.", ex);
                 damaged.Add(r.File != null ? NativeFile.BaseName(r.File) : r.Name);
             }
         }
         if (damaged.Count > 0)
         {
+            AppLog.Warn($"Recovery copies damaged: {string.Join(", ", damaged)}");
             var what = damaged.Count == 1 ? $"\"{damaged[0]}\"" : Loc.F("{0} drawings", damaged.Count);
             ShowToast(Loc.F("{0} could not be recovered because the copy kept on this computer is damaged.", what), error: true);
         }
@@ -937,6 +990,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!session.Docs.Contains(r.Id)) _recovery.Delete(r.Id);
         if (active != null) Activate(active);
         else if (_docs.Count > 0) Activate(_docs[^1]);
+        if (_docs.Count > 0) AppLog.Info($"Restored {_docs.Count} drawing(s) from the last session.");
         return _docs.Count > 0;
     }
 
@@ -1042,6 +1096,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetThreeDMode(bool threeD)
     {
+        if (threeD && !RequireModule(AppModule.ThreeD)) return;
         if (threeD)
         {
             _pdfMode = false;
@@ -1057,6 +1112,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             var workspace = EnsureThreeD();
             workspace.Activate();
             workspace.FocusViewport();
+            AppLog.Info("Workspace: 3D");
         }
         else
         {
@@ -1069,6 +1125,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetPdfMode(bool pdf)
     {
+        if (pdf && !RequireModule(AppModule.Pdf)) return;
         if (_pdfMode == pdf) return;
         _pdfMode = pdf;
         if (pdf)
@@ -1083,6 +1140,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _pdfs.Activate();
             UpdateTitle();
+            AppLog.Info("Workspace: PDF");
         }
         else
         {
@@ -1095,6 +1153,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetPaintMode(bool paint)
     {
+        if (paint && !RequireModule(AppModule.Pic)) return;
         if (_paintMode == paint) return;
         _paintMode = paint;
         if (paint)
@@ -1109,6 +1168,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _paint.Activate();
             UpdateTitle();
+            AppLog.Info("Workspace: PIC");
         }
         else
         {
@@ -1121,6 +1181,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetMailMode(bool mail)
     {
+        if (mail && !RequireModule(AppModule.Mail)) return;
         if (_mailMode == mail) return;
         _mailMode = mail;
         if (mail)
@@ -1135,6 +1196,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _mail.Activate();
             UpdateTitle();
+            AppLog.Info("Workspace: MAIL");
         }
         else
         {
@@ -1147,6 +1209,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetErpMode(bool erp)
     {
+        if (erp && !RequireModule(AppModule.Erp)) return;
         if (_erpMode == erp) return;
         _erpMode = erp;
         if (erp)
@@ -1161,6 +1224,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _erp.Activate();
             UpdateTitle();
+            AppLog.Info("Workspace: ERP");
         }
         else
         {
@@ -1200,6 +1264,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         RefreshDocTabs();
         SaveSession();
+        AppLog.Info(doc.Ed.File is { Length: > 0 } file ? $"Closed drawing: {file}" : $"Closed drawing: {doc.Name}");
     }
 
     private void ShowStart()
@@ -1259,6 +1324,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     {
         if (ImageFile.IsSupported(path))
         {
+            if (!RequireModule(AppModule.Pic)) return;
             SetPaintMode(true);
             _paint.OpenPath(path);
             return;
@@ -1289,7 +1355,13 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                 d.Drawing.Entities.Count == 0 && !d.Drawing.Modified && !d.Drawing.CanUndo);
             if (blank != null) _ = CloseDocAsync(blank);
             ZoomExtentsSoon(doc);
+            AppLog.Info($"Opened drawing: {path} ({drawing.Entities.Count} objects)");
             _cmdLine.Log(Loc.F("Opened {0} ({1:N0} objects)", name, drawing.Entities.Count), "muted");
+            if (report.SkippedEntityCount > 0)
+            {
+                AppLog.Warn($"Skipped unsupported objects in {path}: {report.SkippedSummary}");
+                _cmdLine.Log(Loc.F("Skipped unsupported objects: {0}", report.SkippedSummary), "muted");
+            }
             if (report.MissingFonts.Count > 0)
             {
                 _cmdLine.Log(Loc.F("Missing fonts: {0}", string.Join(", ", report.MissingFonts)), "muted");
@@ -1298,6 +1370,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         catch (Exception ex)
         {
+            AppLog.Error($"Could not open drawing: {path}", ex);
             const string unsupportedVersion = "File version not supported: ";
             var message = ex is NotSupportedException &&
                           ex.Message.StartsWith(unsupportedVersion, StringComparison.Ordinal)
@@ -1380,11 +1453,13 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             UpdateTitle();
             RefreshDocTabs();
             Autosave(doc);
+            AppLog.Info($"Saved drawing: {path}");
             _cmdLine.Log(Loc.F("Saved {0}", Path.GetFileName(path)), "muted");
             return true;
         }
         catch (Exception ex)
         {
+            AppLog.Error($"Could not save drawing: {path}", ex);
             _cmdLine.Log(Loc.F("Could not save the file. {0}", ex.Message), "error");
             return false;
         }
@@ -1404,10 +1479,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         try
         {
             Dxf.ExportFile(doc.Drawing, dlg.FileName);
+            AppLog.Info($"Exported drawing: {dlg.FileName}");
             _cmdLine.Log(Loc.F("Exported {0}", Path.GetFileName(dlg.FileName)), "muted");
         }
         catch (Exception ex)
         {
+            AppLog.Error($"Could not export drawing: {dlg.FileName}", ex);
             _cmdLine.Log(Loc.F("Could not export the file. {0}", ex.Message), "error");
         }
     }
@@ -1499,6 +1576,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         catch (Exception ex)
         {
+            AppLog.Error("Could not export the drawing.", ex);
             _cmdLine.Log(Loc.F("Could not export the drawing. {0}", ex.Message), "error");
         }
     }
@@ -1601,6 +1679,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         catch (Exception ex)
         {
+            AppLog.Error("Could not plot the drawing.", ex);
             _cmdLine.Log(Loc.F("Could not plot the drawing. {0}", ex.Message), "error");
         }
     }
@@ -1627,6 +1706,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         catch (Exception ex)
         {
+            AppLog.Error("Could not print the drawing.", ex);
             _cmdLine.Log(Loc.F("Could not plot the drawing. {0}", ex.Message), "error");
         }
     }
@@ -2456,13 +2536,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    protected override bool ProcessDialogKey(Keys keyData)
-    {
-        if (_threeDMode && _threeD!.HandleDialogKey(keyData)) return true;
-        if (_paintMode && _paint.HandleDialogKey(keyData)) return true;
-        return base.ProcessDialogKey(keyData);
-    }
-
     private void RunWhenIdle(string name)
     {
         if (_editor.Busy) return;
@@ -2674,7 +2747,16 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>ERP Tools menu: push the local configuration to the cloud or pull the cloud copy.</summary>
     internal async void RunRoamManualAsync(bool upload)
     {
-        var result = upload ? await RoamService.Shared.UploadNowAsync() : await RoamService.Shared.DownloadNowAsync();
+        RoamManualResult result;
+        try
+        {
+            result = upload ? await RoamService.Shared.UploadNowAsync() : await RoamService.Shared.DownloadNowAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Manual configuration sync failed.", ex);
+            result = RoamManualResult.Failed;
+        }
         if (IsDisposed) return;
         // A successful download is announced by the applied handler in AppWindows.
         if (result == RoamManualResult.Ok && !upload && AppWindows.Current != null) return;
@@ -3362,6 +3444,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         ThemeManager.Changed -= ApplyTheme;
+        AppModules.Changed -= OnModulesChanged;
         LeaveSession();
         foreach (var d in _docs) d.Watch.Dispose();
         _refreshTimer.Dispose();
@@ -3456,10 +3539,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _f.PointerLeave();
             base.OnMouseLeave(e);
         }
-
-        protected override bool IsInputKey(Keys keyData) =>
-            keyData is Keys.Delete or Keys.Enter or Keys.Left or Keys.Right or Keys.Up or Keys.Down
-            || base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -3644,10 +3723,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             {
                 System.Windows.Forms.Clipboard.SetText(ClipboardJson.Encode(data));
             }
-            catch
+            catch (Exception ex)
             {
-                // The system clipboard can be busy or hold another format; the
-                // in-app clipboard still works.
+                AppLog.Warn("System clipboard write failed; in-app clipboard remains active.", ex);
             }
         }
 
@@ -3659,8 +3737,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                     ? ClipboardJson.Decode(System.Windows.Forms.Clipboard.GetText())
                     : null;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLog.Warn("System clipboard text could not be decoded.", ex);
                 return null;
             }
         }

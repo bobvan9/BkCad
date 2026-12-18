@@ -351,8 +351,9 @@ public static class CmdModify
                     {
                         return Offset.OffsetEntity(ent, dd, p.X, p.Y) ?? new List<Entity>();
                     }
-                    catch
+                    catch (Exception err)
                     {
+                        Diagnostics.Report("Offset preview failed", err);
                         return new List<Entity>();
                     }
                 },
@@ -364,8 +365,9 @@ public static class CmdModify
             {
                 result = Offset.OffsetEntity(ent, alt, sp.X, sp.Y);
             }
-            catch
+            catch (Exception err)
             {
+                Diagnostics.Report($"Offset failed for {ent.Type} #{ent.Id}", err);
                 result = null;
             }
             if (result == null)
@@ -398,9 +400,9 @@ public static class CmdModify
             {
                 output.AddRange(Prims.ToPrims(e));
             }
-            catch
+            catch (Exception err)
             {
-                // not geometric
+                Diagnostics.Report($"Cutting primitives for {e.Type} #{e.Id} failed", err);
             }
         }
         return output;
@@ -476,8 +478,9 @@ public static class CmdModify
                     {
                         return Trim.ExtendEntity(ent, CuttingPrims(ed, rect, new HashSet<int> { pr.Id }, edges), pr.X, pr.Y);
                     }
-                    catch
+                    catch (Exception err)
                     {
+                        Diagnostics.Report($"Extend failed for {ent.Type} #{ent.Id}", err);
                         return null;
                     }
                 }
@@ -507,8 +510,9 @@ public static class CmdModify
                 {
                     r = Trim.TrimEntity(ent, prims, pr.X, pr.Y);
                 }
-                catch
+                catch (Exception err)
                 {
+                    Diagnostics.Report($"Trim failed for {ent.Type} #{ent.Id}", err);
                     ed.Ui.Log("That object could not be trimmed.", "error");
                     continue;
                 }
@@ -608,8 +612,9 @@ public static class CmdModify
                         ? Fillet.RunChamferPolyline((PolylineEntity)polyRef.Ent, cham[0], cham[1])
                         : Fillet.RunPolyline((PolylineEntity)polyRef.Ent, specR);
                 }
-                catch
+                catch (Exception err)
                 {
+                    Diagnostics.Report($"{(isChamfer ? "Chamfer" : "Fillet")} polyline failed", err);
                     output = null;
                 }
                 if (output != null)
@@ -635,8 +640,9 @@ public static class CmdModify
                 else
                     res = Fillet.Run(firstRef.Ent, new Pt(firstRef.X, firstRef.Y), secondRef.Ent, new Pt(secondRef.X, secondRef.Y), sharp ? 0 : specR);
             }
-            catch
+            catch (Exception err)
             {
+                Diagnostics.Report($"{(isChamfer ? "Chamfer" : "Fillet")} failed", err);
                 res = null;
             }
             if (res == null)
@@ -1046,8 +1052,9 @@ public static class CmdModify
             var c2 = Nearest.ClosestPoint(pr.Ent, p2b.X, p2b.Y);
             if (c1 != null && c2 != null) output = Break.BreakEntity(pr.Ent, c1.X, c1.Y, c2.X, c2.Y);
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Break failed for {pr.Ent.Type} #{pr.Id}", err);
             output = null;
         }
         if (output == null)
@@ -1085,8 +1092,9 @@ public static class CmdModify
             var c = Nearest.ClosestPoint(pr.Ent, pP.X, pP.Y);
             if (c != null) output = Break.BreakAtPoint(pr.Ent, c.X, c.Y);
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Break failed for {pr.Ent.Type} #{pr.Id}", err);
             output = null;
         }
         if (output == null || output.Count == 0)
@@ -1128,8 +1136,9 @@ public static class CmdModify
         {
             res = Join.JoinEntities(ents, 0);
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("Join failed", err);
             res = null;
         }
         if (res == null || res.ConsumedIds.Count == 0)

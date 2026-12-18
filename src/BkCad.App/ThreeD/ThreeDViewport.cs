@@ -901,13 +901,6 @@ internal sealed class ThreeDViewport : Control
         if (p is Vec3 pt) cam.FocusDepth(pt);
     }
 
-    protected override bool IsInputKey(Keys keyData)
-    {
-        var code = keyData & Keys.KeyCode;
-        if (code is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Add or Keys.Subtract or Keys.F or Keys.Oemplus or Keys.OemMinus) return true;
-        return base.IsInputKey(keyData);
-    }
-
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);

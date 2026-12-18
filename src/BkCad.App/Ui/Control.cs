@@ -79,7 +79,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     private bool _loaded;
     private bool _disposed;
     private bool _capture;
-    private bool _suppressVisibleLayout;
+    private bool _leftPressed;
     private System.Drawing.Region? _region;
     private readonly ControlCollection _controls;
 
@@ -157,10 +157,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
         {
             if (_visible == value) return;
             _visible = value;
-            if (!_suppressVisibleLayout)
-            {
-                Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-            }
+            Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             OnVisibleChanged(EventArgs.Empty);
             VisibleChanged?.Invoke(this, EventArgs.Empty);
             InvalidateParentLayout();
@@ -224,7 +221,16 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
 
     public new System.Windows.Forms.FlowDirection FlowDirection { get; set; } = System.Windows.Forms.FlowDirection.LeftToRight;
 
-    public string? AccessibleName { get; set; }
+    public string? AccessibleName
+    {
+        get => _accessibleName;
+        set
+        {
+            _accessibleName = value;
+            System.Windows.Automation.AutomationProperties.SetName(this, value ?? "");
+        }
+    }
+    private string? _accessibleName;
 
     public bool ContainsFocus => IsKeyboardFocusWithin;
 
@@ -326,7 +332,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
                 var dpi = VisualTreeHelper.GetDpi(this);
                 return (int)Math.Round(96 * dpi.DpiScaleX);
             }
-            catch
+            catch (InvalidOperationException)
             {
                 return 96;
             }
@@ -444,8 +450,9 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
             var phys = base.PointToScreen(new WpfPoint(p.X, p.Y));
             return new Point((int)Math.Round(phys.X / dpi.DpiScaleX), (int)Math.Round(phys.Y / dpi.DpiScaleY));
         }
-        catch
+        catch (InvalidOperationException)
         {
+            // The control is not connected to a presentation source yet.
             return p;
         }
     }
@@ -458,8 +465,9 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
             var local = base.PointFromScreen(new WpfPoint(p.X * dpi.DpiScaleX, p.Y * dpi.DpiScaleY));
             return new Point((int)Math.Round(local.X), (int)Math.Round(local.Y));
         }
-        catch
+        catch (InvalidOperationException)
         {
+            // The control is not connected to a presentation source yet.
             return p;
         }
     }
@@ -682,12 +690,6 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     /// <summary>WinForms ProcessCmdKey with the shim Message struct.</summary>
     protected virtual bool ProcessCmdKey(ref Message msg, Keys keyData) => false;
 
-    protected virtual void OnLayout(LayoutEventArgs e) { }
-
-    protected virtual bool ProcessDialogKey(Keys keyData) => false;
-
-    protected virtual bool IsInputKey(Keys keyData) => false;
-
     protected virtual void OnKeyDown(KeyEventArgs e) => KeyDown?.Invoke(this, e);
 
     protected virtual void OnKeyUp(KeyEventArgs e) => KeyUp?.Invoke(this, e);
@@ -755,6 +757,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
             _ => MouseButtons.XButton2,
         };
         var args = MakeMouseArgs(e, button, e.ClickCount);
+        if (button == MouseButtons.Left) _leftPressed = true;
         OnMouseDown(args);
         if (e.ClickCount == 2) OnDoubleClick(EventArgs.Empty);
         e.Handled = true;
@@ -772,8 +775,12 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
             _ => MouseButtons.XButton2,
         };
         var args = MakeMouseArgs(e, button);
+        var click = button == MouseButtons.Left && _leftPressed && IsEnabled &&
+                    args.X >= 0 && args.Y >= 0 && args.X < ActualWidth && args.Y < ActualHeight;
+        if (button == MouseButtons.Left) _leftPressed = false;
         OnMouseUp(args);
         if (_capture) Capture = false;
+        if (click) OnClick(EventArgs.Empty);
         e.Handled = true;
     }
 
@@ -811,6 +818,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     protected override void OnMouseLeave(WpfMouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        _leftPressed = false;
         OnMouseLeave(EventArgs.Empty);
     }
 
@@ -825,8 +833,6 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     protected virtual void OnMouseEnter(EventArgs e) => MouseEnter?.Invoke(this, e);
 
     protected virtual void OnMouseLeave(EventArgs e) => MouseLeave?.Invoke(this, e);
-
-    protected virtual void OnMouseHover(EventArgs e) => MouseHover?.Invoke(this, e);
 
     protected virtual void OnClick(EventArgs e) => Click?.Invoke(this, e);
 
@@ -890,7 +896,6 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     public new event EventHandler<MouseEventArgs>? MouseWheel;
     public new event EventHandler? MouseEnter;
     public new event EventHandler? MouseLeave;
-    public event EventHandler? MouseHover;
     public event EventHandler? Click;
     public event EventHandler? DoubleClick;
     public new event EventHandler<KeyEventArgs>? KeyDown;
@@ -902,8 +907,6 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     public event EventHandler? LostFocus;
     public event EventHandler? Resize;
     public event EventHandler? VisibleChanged;
-    public event EventHandler? MouseCaptureChanged;
-    public event EventHandler? Load;
     public event EventHandler? HandleCreated;
     public event EventHandler<PaintEventArgs>? Paint;
     public event EventHandler<ControlEventArgs>? ControlAdded;
@@ -931,7 +934,7 @@ internal sealed class DispatcherOpResult : IAsyncResult
     private readonly DispatcherOperation _op;
     public DispatcherOpResult(DispatcherOperation op) => _op = op;
     public object? AsyncState => null;
-    public WaitHandle AsyncWaitHandle => null!;
+    public WaitHandle AsyncWaitHandle => ((IAsyncResult)_op.Task).AsyncWaitHandle;
     public bool CompletedSynchronously => false;
     public bool IsCompleted => _op.Status is DispatcherOperationStatus.Completed or DispatcherOperationStatus.Aborted;
 }

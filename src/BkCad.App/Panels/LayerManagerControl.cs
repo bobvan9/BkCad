@@ -186,7 +186,7 @@ public sealed class LayerManagerControl : UserControl
     {
         if (_search.ContainsFocus) return false;
         var f = FindFocused(_list);
-        return f is TextBoxBase or ComboBox or NumericUpDown;
+        return f is TextBoxBase or ComboBox;
     }
 
     private void Say(string message)

@@ -114,7 +114,7 @@ internal sealed class MassPropertiesDialog : ThreeDFormDialog
         }
         catch (Exception e)
         {
-            System.Diagnostics.Debug.WriteLine(e);
+            AppLog.Warn("Mass properties could not be copied to the clipboard.", e);
             _copyError = true;
         }
         Relayout();

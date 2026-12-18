@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Ui;
 
@@ -20,11 +21,15 @@ using HAlign = System.Windows.Forms.HorizontalAlignment;
 using Image = System.Drawing.Image;
 using WpfKeyEventArgs = System.Windows.Input.KeyEventArgs;
 using WpfMouseWheelEventArgs = System.Windows.Input.MouseWheelEventArgs;
+using WpfKeyboardFocusChangedEventArgs = System.Windows.Input.KeyboardFocusChangedEventArgs;
+using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
+using WpfMouseEventArgs = System.Windows.Input.MouseEventArgs;
 using WpfPopup = System.Windows.Controls.Primitives.Popup;
 using WpfSize = System.Windows.Size;
 using WpfPoint = System.Windows.Point;
 using WpfRect = System.Windows.Rect;
 using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfPasswordBox = System.Windows.Controls.PasswordBox;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfVerticalAlignment = System.Windows.VerticalAlignment;
@@ -61,8 +66,9 @@ internal static class UiImages
             Cache.AddOrUpdate(img, bmp);
             return bmp;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn("UI image could not be converted to a WPF bitmap source.", ex);
             return null;
         }
     }
@@ -219,6 +225,11 @@ public class Button : Control
     {
         if (!IsEnabled || !Visible) return;
         OnClick(EventArgs.Empty);
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
         if (DialogResult != DialogResult.None)
         {
             var form = FindForm();
@@ -347,11 +358,8 @@ public class Button : Control
     {
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left) return;
-        var wasDown = _down;
         _down = false;
         InvalidateVisual();
-        if (wasDown && e.X >= 0 && e.Y >= 0 && e.X < ActualWidth && e.Y < ActualHeight)
-            PerformClick();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -363,8 +371,6 @@ public class Button : Control
             e.Handled = true;
         }
     }
-
-    public void NotifyAppearanceChanged() => InvalidateVisual();
 
     public void SetHot(bool hot)
     {
@@ -415,8 +421,6 @@ public class CheckBox : ButtonBase
     }
 
     public bool AutoCheck { get; set; } = true;
-
-    public event EventHandler<EventArgs>? AppearanceChanged;
 
     protected virtual void OnCheckedChanged(EventArgs e) => CheckedChanged?.Invoke(this, e);
 
@@ -473,19 +477,22 @@ public class CheckBox : ButtonBase
         if (e.Button == MouseButtons.Left && IsEnabled && e.X >= 0 && e.Y >= 0 && e.X < ActualWidth && e.Y < ActualHeight)
         {
             if (AutoCheck) Checked = !Checked;
-            OnClick(EventArgs.Empty);
         }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        base.OnKeyDown(e);
         if (e.KeyCode == Keys.Space)
         {
-            if (AutoCheck) Checked = !Checked;
-            OnClick(EventArgs.Empty);
+            if (IsEnabled && Visible)
+            {
+                if (AutoCheck) Checked = !Checked;
+                OnClick(EventArgs.Empty);
+            }
             e.Handled = true;
+            return;
         }
+        base.OnKeyDown(e);
     }
 }
 
@@ -615,20 +622,31 @@ internal static class DisplayText
 {
     private static readonly Dictionary<(Type, string), PropertyInfo?> Props = new();
 
+    private static PropertyInfo? Member(object item, string? member)
+    {
+        if (string.IsNullOrEmpty(member)) return null;
+        var key = (item.GetType(), member!);
+        if (!Props.TryGetValue(key, out var pi))
+        {
+            pi = item.GetType().GetProperty(member!, BindingFlags.Public | BindingFlags.Instance);
+            Props[key] = pi;
+        }
+        return pi;
+    }
+
     public static string Of(object? item, string? member)
     {
         if (item == null) return "";
-        if (!string.IsNullOrEmpty(member))
-        {
-            var key = (item.GetType(), member!);
-            if (!Props.TryGetValue(key, out var pi))
-            {
-                pi = item.GetType().GetProperty(member!, BindingFlags.Public | BindingFlags.Instance);
-                Props[key] = pi;
-            }
-            if (pi != null) return pi.GetValue(item)?.ToString() ?? "";
-        }
+        var pi = Member(item, member);
+        if (pi != null) return pi.GetValue(item)?.ToString() ?? "";
         return item.ToString() ?? "";
+    }
+
+    public static object? ValueOf(object? item, string? member)
+    {
+        if (item == null) return null;
+        var pi = Member(item, member);
+        return pi != null ? pi.GetValue(item) : item;
     }
 }
 
@@ -706,8 +724,24 @@ public class ComboBox : Control
 
     public object? SelectedValue
     {
-        get => SelectedItem;
-        set => SelectedItem = value;
+        get => SelectedItem is { } item && !string.IsNullOrEmpty(ValueMember) ? DisplayText.ValueOf(item, ValueMember) : SelectedItem;
+        set
+        {
+            if (string.IsNullOrEmpty(ValueMember))
+            {
+                SelectedItem = value;
+                return;
+            }
+            var idx = -1;
+            if (value != null)
+                for (var i = 0; i < _items.Count; i++)
+                    if (Equals(DisplayText.ValueOf(_items[i], ValueMember), value))
+                    {
+                        idx = i;
+                        break;
+                    }
+            SelectedIndex = idx;
+        }
     }
 
     public event EventHandler? SelectedIndexChanged;
@@ -962,6 +996,7 @@ public class ListBox : Control
     private double _scroll;
     private double _itemHeight = 16;
     private bool _suspend;
+    private bool _dirty;
     private bool _integralHeight = true;
 
     public ListBox()
@@ -1020,12 +1055,23 @@ public class ListBox : Control
     public void EndUpdate()
     {
         _suspend = false;
+        if (_dirty)
+        {
+            _dirty = false;
+            InvalidateMeasure();
+            InvalidateParentLayout();
+        }
         InvalidateVisual();
     }
 
     private void OnItemsChanged()
     {
         if (_selectedIndex >= _items.Count) _selectedIndex = _items.Count - 1;
+        if (_suspend)
+        {
+            _dirty = true;
+            return;
+        }
         InvalidateMeasure();
         InvalidateParentLayout();
         InvalidateVisual();
@@ -1128,6 +1174,7 @@ public class ListBox : Control
     {
         base.OnMouseDown(e);
         if (!IsEnabled) return;
+        Capture = true;
         var idx = RowAt(e.Y);
         if (idx >= 0 && idx < _items.Count) SelectedIndex = idx;
     }
@@ -1187,56 +1234,6 @@ public class ListBox : Control
                 e.Handled = true;
                 break;
         }
-    }
-}
-
-public class NumericUpDown : Control
-{
-    private decimal _value;
-    private decimal _minimum;
-    private decimal _maximum = 100;
-    private decimal _increment = 1;
-    private int _decimalPlaces;
-
-    public decimal Value
-    {
-        get => _value;
-        set
-        {
-            var v = Math.Clamp(value, _minimum, _maximum);
-            if (_value == v) return;
-            _value = v;
-            InvalidateVisual();
-            ValueChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    public decimal Minimum { get => _minimum; set { _minimum = value; if (_value < _minimum) Value = _minimum; } }
-
-    public decimal Maximum { get => _maximum; set { _maximum = value; if (_value > _maximum) Value = _maximum; } }
-
-    public decimal Increment { get => _increment; set => _increment = value == 0 ? 1 : value; }
-
-    public int DecimalPlaces { get => _decimalPlaces; set { _decimalPlaces = Math.Clamp(value, 0, 10); InvalidateVisual(); } }
-
-    public event EventHandler? ValueChanged;
-
-    protected override WpfSize MeasureOverride(WpfSize availableSize)
-    {
-        var w = _wSet ? _w : 90;
-        var h = _hSet ? _h : 24;
-        return ClampDesired(w, h);
-    }
-
-    protected override void OnPaint(UiGraphics g)
-    {
-        var t = ThemeManager.Active;
-        var w = (float)ActualWidth;
-        var h = (float)ActualHeight;
-        using (var b = new SolidBrush(BackColor.A > 0 ? BackColor : t.BgInput)) g.FillRectangle(b, 0, 0, w, h);
-        using (var pen = new Pen(t.Border, 1f)) g.DrawRectangle(pen, 0.5f, 0.5f, w - 1, h - 1);
-        var text = Math.Round(_value, _decimalPlaces).ToString("F" + _decimalPlaces);
-        ChromeStyle.Text(g, text, Font, ForeColor, new RectangleF(6, 0, w - 10, h), ContentAlignment.MiddleLeft, false, true);
     }
 }
 
@@ -1310,6 +1307,7 @@ public abstract class TextBoxBase : Control
 public class TextBox : TextBoxBase
 {
     private readonly WpfTextBox _edit = new();
+    private readonly WpfPasswordBox _secret = new();
     private readonly WpfTextBlock _ph = new();
     private bool _multiline;
     private bool _wordWrap = true;
@@ -1318,6 +1316,11 @@ public class TextBox : TextBoxBase
     private BorderStyle _borderStyle = BorderStyle.Fixed3D;
     private HAlign _textAlign = HAlign.Left;
     private bool _acceptsTab;
+    private char _passwordChar;
+    private bool _useSystemPasswordChar;
+    private bool _masking;
+    private bool _syncing;
+    private bool _readOnly;
 
     public TextBox()
     {
@@ -1333,30 +1336,41 @@ public class TextBox : TextBoxBase
         _edit.TextWrapping = WpfTextWrapping.NoWrap;
         ScrollViewer.SetHorizontalScrollBarVisibility(_edit, WpfScrollBarVisibility.Hidden);
         ScrollViewer.SetVerticalScrollBarVisibility(_edit, WpfScrollBarVisibility.Hidden);
-        _edit.TextChanged += (_, _) => OnTextChanged(EventArgs.Empty);
-        _edit.GotKeyboardFocus += (_, _) =>
+        _edit.TextChanged += (_, _) =>
         {
-            OnGotFocus(EventArgs.Empty);
-            OnEnter(EventArgs.Empty);
-            UpdatePlaceholder();
-            InvalidateVisual();
+            if (!_syncing) OnTextChanged(EventArgs.Empty);
         };
-        _edit.LostKeyboardFocus += (_, _) =>
+        _secret.BorderThickness = new Thickness(0);
+        _secret.Background = System.Windows.Media.Brushes.Transparent;
+        _secret.Padding = new Thickness(0);
+        _secret.FocusVisualStyle = null;
+        _secret.VerticalContentAlignment = WpfVerticalAlignment.Center;
+        _secret.MaxLength = 0;
+        _secret.Visibility = WpfVisibility.Collapsed;
+        _secret.PasswordChanged += (_, _) =>
         {
-            OnLostFocus(EventArgs.Empty);
-            OnLeave(EventArgs.Empty);
+            if (_syncing) return;
             UpdatePlaceholder();
-            InvalidateVisual();
+            OnTextChanged(EventArgs.Empty);
         };
+        _edit.GotKeyboardFocus += OnEditorGotFocus;
+        _edit.LostKeyboardFocus += OnEditorLostFocus;
         _edit.PreviewKeyDown += OnEditPreviewKeyDown;
-        _edit.PreviewMouseDown += (_, _) => { InvalidateVisual(); };
-        _edit.MouseMove += (_, e) =>
+        _edit.PreviewMouseDown += OnEditorPreviewMouseDown;
+        _edit.MouseMove += OnEditorMouseMove;
+        _edit.MouseLeave += OnEditorMouseLeave;
+        _secret.GotKeyboardFocus += OnEditorGotFocus;
+        _secret.LostKeyboardFocus += OnEditorLostFocus;
+        _secret.PreviewKeyDown += OnEditPreviewKeyDown;
+        _secret.PreviewTextInput += (_, e) =>
         {
-            var pt = e.GetPosition(this);
-            OnMouseMove(new MouseEventArgs { X = (int)Math.Round(pt.X), Y = (int)Math.Round(pt.Y) });
+            if (_readOnly || _syncing) e.Handled = true;
         };
-        _edit.MouseLeave += (_, _) => OnMouseLeave(EventArgs.Empty);
+        _secret.PreviewMouseDown += OnEditorPreviewMouseDown;
+        _secret.MouseMove += OnEditorMouseMove;
+        _secret.MouseLeave += OnEditorMouseLeave;
         Children.Add(_edit);
+        Children.Add(_secret);
         _ph.IsHitTestVisible = false;
         _ph.TextTrimming = TextTrimming.CharacterEllipsis;
         _ph.Visibility = WpfVisibility.Collapsed;
@@ -1364,11 +1378,52 @@ public class TextBox : TextBoxBase
         SyncVisuals();
     }
 
+    private void OnEditorGotFocus(object sender, WpfKeyboardFocusChangedEventArgs e)
+    {
+        OnGotFocus(EventArgs.Empty);
+        OnEnter(EventArgs.Empty);
+        UpdatePlaceholder();
+        InvalidateVisual();
+    }
+
+    private void OnEditorLostFocus(object sender, WpfKeyboardFocusChangedEventArgs e)
+    {
+        OnLostFocus(EventArgs.Empty);
+        OnLeave(EventArgs.Empty);
+        UpdatePlaceholder();
+        InvalidateVisual();
+    }
+
+    private void OnEditorPreviewMouseDown(object sender, WpfMouseButtonEventArgs e) => InvalidateVisual();
+
+    private void OnEditorMouseMove(object sender, WpfMouseEventArgs e)
+    {
+        var pt = e.GetPosition(this);
+        OnMouseMove(new MouseEventArgs { X = (int)Math.Round(pt.X), Y = (int)Math.Round(pt.Y) });
+    }
+
+    private void OnEditorMouseLeave(object sender, WpfMouseEventArgs e) => OnMouseLeave(EventArgs.Empty);
+
     private void OnEditPreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
+        if (ReferenceEquals(sender, _secret) && _readOnly)
+        {
+            var mods = Keyboard.Modifiers;
+            if ((mods & System.Windows.Input.ModifierKeys.Control) != 0 &&
+                e.Key is Key.V or Key.X or Key.Z)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is Key.Back or Key.Delete or Key.Space)
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         var args = KeyDataAndMake(e);
         OnKeyDown(args);
-        if (args.Handled || args.SuppressKeyPress) e.Handled = true;
+        if (args.Handled || args.SuppressKeyPress || (_readOnly && ReferenceEquals(sender, _secret))) e.Handled = true;
     }
 
     private static KeyEventArgs KeyDataAndMake(WpfKeyEventArgs e)
@@ -1393,30 +1448,89 @@ public class TextBox : TextBoxBase
         // Not handled: lets an AutoScroll panel above scroll when the editor itself cannot.
     }
 
-    public override bool Focused => _edit.IsKeyboardFocused;
+    public override bool Focused => _masking ? _secret.IsKeyboardFocused : _edit.IsKeyboardFocused;
 
-    public new bool Focus() => _edit.Focus();
+    public new bool Focus() => _masking ? _secret.Focus() : _edit.Focus();
 
-    public void Select() => _edit.Focus();
+    public void Select() => Focus();
+
+    private bool Masking => _useSystemPasswordChar || _passwordChar != '\0';
+
+    private void ApplyMaskMode()
+    {
+        var masking = Masking;
+        if (_masking == masking)
+        {
+            ApplyPasswordChar();
+            return;
+        }
+        var text = Text;
+        _masking = masking;
+        _syncing = true;
+        try
+        {
+            if (masking)
+            {
+                _secret.MaxLength = _edit.MaxLength;
+                ApplyPasswordChar();
+                _secret.Password = text;
+            }
+            else
+            {
+                _edit.Text = text;
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+        _edit.Visibility = masking ? WpfVisibility.Collapsed : WpfVisibility.Visible;
+        _secret.Visibility = masking ? WpfVisibility.Visible : WpfVisibility.Collapsed;
+        UpdatePlaceholder();
+        InvalidateMeasure();
+        InvalidateParentLayout();
+        InvalidateVisual();
+    }
+
+    private void ApplyPasswordChar()
+    {
+        if (_useSystemPasswordChar)
+        {
+            if (_secret.PasswordChar != '\u25CF') _secret.PasswordChar = '\u25CF';
+        }
+        else if (_passwordChar != '\0' && _secret.PasswordChar != _passwordChar)
+            _secret.PasswordChar = _passwordChar;
+    }
 
     public override string Text
     {
-        get => _edit.Text;
+        get => _masking ? _secret.Password : _edit.Text;
         set
         {
             value ??= "";
-            if (_edit.Text == value) return;
-            _edit.Text = value;
-            UpdatePlaceholder();
+            if (Text == value) return;
+            if (_masking)
+            {
+                _syncing = true;
+                try { _secret.Password = value; }
+                finally { _syncing = false; }
+                UpdatePlaceholder();
+                OnTextChanged(EventArgs.Empty);
+            }
+            else
+            {
+                _edit.Text = value;
+                UpdatePlaceholder();
+            }
         }
     }
 
-    public int TextLength => _edit.Text.Length;
+    public int TextLength => Text.Length;
 
     public string[] Lines
     {
-        get => _edit.Text.Length == 0 ? Array.Empty<string>() : _edit.Text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        set => _edit.Text = value == null ? "" : string.Join(Environment.NewLine, value);
+        get => Text.Length == 0 ? Array.Empty<string>() : Text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        set => Text = value == null ? "" : string.Join(Environment.NewLine, value);
     }
 
     public bool Multiline
@@ -1465,7 +1579,7 @@ public class TextBox : TextBoxBase
         ScrollViewer.SetHorizontalScrollBarVisibility(_edit, h ? WpfScrollBarVisibility.Auto : WpfScrollBarVisibility.Hidden);
     }
 
-    public override string ToString() => _edit.Text;
+    public override string ToString() => Text;
 
     public string PlaceholderText
     {
@@ -1481,8 +1595,8 @@ public class TextBox : TextBoxBase
 
     public bool ReadOnly
     {
-        get => _edit.IsReadOnly;
-        set => _edit.IsReadOnly = value;
+        get => _masking ? _readOnly : _edit.IsReadOnly;
+        set { _readOnly = value; _edit.IsReadOnly = value; }
     }
 
     public BorderStyle BorderStyle
@@ -1493,11 +1607,33 @@ public class TextBox : TextBoxBase
 
     public bool AcceptsReturn { get => _edit.AcceptsReturn; set => _edit.AcceptsReturn = value; }
 
-    public int MaxLength { get => _edit.MaxLength; set => _edit.MaxLength = value; }
+    public int MaxLength
+    {
+        get => _masking ? _secret.MaxLength : _edit.MaxLength;
+        set { _edit.MaxLength = value; _secret.MaxLength = value; }
+    }
 
-    public char PasswordChar { get; set; }
+    public char PasswordChar
+    {
+        get => _passwordChar;
+        set
+        {
+            if (_passwordChar == value) return;
+            _passwordChar = value;
+            ApplyMaskMode();
+        }
+    }
 
-    public bool UseSystemPasswordChar { get; set; }
+    public bool UseSystemPasswordChar
+    {
+        get => _useSystemPasswordChar;
+        set
+        {
+            if (_useSystemPasswordChar == value) return;
+            _useSystemPasswordChar = value;
+            ApplyMaskMode();
+        }
+    }
 
     public bool ShortcutsEnabled { get; set; } = true;
 
@@ -1505,49 +1641,82 @@ public class TextBox : TextBoxBase
 
     public bool Modified { get; set; }
 
-    public void SelectAll() => _edit.SelectAll();
+    public void SelectAll()
+    {
+        if (_masking) _secret.SelectAll();
+        else _edit.SelectAll();
+    }
 
     public int SelectionStart
     {
-        get => _edit.SelectionStart;
-        set => _edit.SelectionStart = Math.Clamp(value, 0, _edit.Text.Length);
+        get => _masking ? 0 : _edit.SelectionStart;
+        set { if (!_masking) _edit.SelectionStart = Math.Clamp(value, 0, _edit.Text.Length); }
     }
 
     public int SelectionLength
     {
-        get => _edit.SelectionLength;
-        set => _edit.SelectionLength = Math.Clamp(value, 0, _edit.Text.Length - _edit.SelectionStart);
+        get => _masking ? 0 : _edit.SelectionLength;
+        set { if (!_masking) _edit.SelectionLength = Math.Clamp(value, 0, _edit.Text.Length - _edit.SelectionStart); }
     }
 
     public string SelectedText
     {
-        get => _edit.SelectedText;
-        set => _edit.SelectedText = value ?? "";
+        get => _masking ? "" : _edit.SelectedText;
+        set { if (!_masking) _edit.SelectedText = value ?? ""; }
     }
 
     public void AppendText(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
+        if (_masking)
+        {
+            if (_readOnly) return;
+            Text += text.Replace("\r\n", "\n").Replace('\n', '\r');
+            return;
+        }
         if (_edit.Text.Length == 0) _edit.Text = text.Replace("\r\n", "\n").Replace('\n', '\r'); // WinForms uses \r\n; WPF normalizes
         else _edit.AppendText(text);
         _edit.CaretIndex = _edit.Text.Length;
     }
 
-    public void Clear() => _edit.Clear();
+    public void Clear()
+    {
+        if (_masking)
+        {
+            if (!_readOnly) _secret.Clear();
+        }
+        else _edit.Clear();
+    }
 
-    public void Copy() => _edit.Copy();
+    public void Copy()
+    {
+        if (!_masking) _edit.Copy();
+    }
 
-    public void Cut() => _edit.Cut();
+    public void Cut()
+    {
+        if (!_masking) _edit.Cut();
+    }
 
-    public void Paste() => _edit.Paste();
+    public void Paste()
+    {
+        if (_masking)
+        {
+            if (!_readOnly) _secret.Paste();
+        }
+        else _edit.Paste();
+    }
 
-    public void Undo() => _edit.Undo();
+    public void Undo()
+    {
+        if (!_masking) _edit.Undo();
+    }
 
-    public bool CanUndo => _edit.CanUndo;
+    public bool CanUndo => !_masking && _edit.CanUndo;
 
     public void ScrollToCaret()
     {
-        _edit.ScrollToLine(_edit.GetLineIndexFromCharacterIndex(_edit.CaretIndex));
+        if (!_masking) _edit.ScrollToLine(_edit.GetLineIndexFromCharacterIndex(_edit.CaretIndex));
     }
 
     public event EventHandler? TextChanged;
@@ -1581,9 +1750,15 @@ public class TextBox : TextBoxBase
         _edit.FontSize = WpfText.PxSize(font);
         _edit.FontWeight = tf.Weight;
         _edit.FontStyle = tf.Style;
+        _secret.FontFamily = tf.FontFamily;
+        _secret.FontSize = WpfText.PxSize(font);
+        _secret.FontWeight = tf.Weight;
+        _secret.FontStyle = tf.Style;
         var fg = ForeColor;
         _edit.Foreground = WpfText.Brush(fg);
         _edit.CaretBrush = WpfText.Brush(fg);
+        _secret.Foreground = WpfText.Brush(fg);
+        _secret.CaretBrush = WpfText.Brush(fg);
         _ph.FontFamily = tf.FontFamily;
         _ph.FontSize = WpfText.PxSize(font);
         _ph.FontWeight = tf.Weight;
@@ -1594,13 +1769,14 @@ public class TextBox : TextBoxBase
         _ph.Foreground = WpfText.Brush(phColor);
         var accent = ThemeManager.Active.Accent;
         _edit.SelectionBrush = WpfText.Brush(Color.FromArgb(80, accent.R, accent.G, accent.B));
+        _secret.SelectionBrush = WpfText.Brush(Color.FromArgb(80, accent.R, accent.G, accent.B));
         UpdatePlaceholder();
     }
 
     private void UpdatePlaceholder()
     {
         _ph.Text = _placeholder;
-        _ph.Visibility = _edit.Text.Length == 0 && _placeholder.Length > 0 ? WpfVisibility.Visible : WpfVisibility.Collapsed;
+        _ph.Visibility = Text.Length == 0 && _placeholder.Length > 0 ? WpfVisibility.Visible : WpfVisibility.Collapsed;
     }
 
     protected override WpfSize MeasureOverride(WpfSize availableSize)
@@ -1636,8 +1812,16 @@ public class TextBox : TextBoxBase
         var ew = Math.Max(0, w - 2 * (border + 2));
         var eh = Math.Max(0, h - 2 * border - (_multiline ? 4 : 0));
         var rect = new WpfRect(left, top, ew, eh);
-        _edit.Measure(new WpfSize(ew, eh));
-        _edit.Arrange(rect);
+        if (_masking)
+        {
+            _secret.Measure(new WpfSize(ew, eh));
+            _secret.Arrange(rect);
+        }
+        else
+        {
+            _edit.Measure(new WpfSize(ew, eh));
+            _edit.Arrange(rect);
+        }
         _ph.Measure(new WpfSize(ew, eh));
         var phY = _multiline ? rect.Y : rect.Y + Math.Max(0, (eh - _ph.DesiredSize.Height) / 2);
         _ph.Arrange(new WpfRect(rect.X, phY, ew, Math.Min(eh, _ph.DesiredSize.Height)));
@@ -1652,7 +1836,8 @@ public class TextBox : TextBoxBase
         if (_borderStyle != BorderStyle.None)
         {
             var t = ThemeManager.Active;
-            var penColor = _edit.IsKeyboardFocused ? t.BorderStrong : t.Border;
+            var focused = _masking ? _secret.IsKeyboardFocused : _edit.IsKeyboardFocused;
+            var penColor = focused ? t.BorderStrong : t.Border;
             using var pen = new Pen(penColor, 1f);
             g.DrawRectangle(pen, pad.Left + 0.5f, pad.Top + 0.5f, Math.Max(0, w - pad.Horizontal - 1), Math.Max(0, h - pad.Vertical - 1));
         }

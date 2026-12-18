@@ -30,7 +30,6 @@ internal sealed class ThreeDSearchPopup : Form
         {
             var cp = base.CreateParams;
             cp.ExStyle |= 0x08000000 | 0x80; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
-            cp.ClassStyle |= 0x20000;        // CS_DROPSHADOW
             return cp;
         }
     }

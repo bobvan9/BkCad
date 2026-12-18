@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using BkCad.Core;
 using BkCad.ThreeD.Model;
 using OCC.Core.BRep;
 using OCC.Core.BRepAdaptor;
@@ -240,8 +241,9 @@ public static partial class Occ
             gf.Normal(u, v, ref p, ref n);
             return Vec.Normalize(Xyz(n));
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("OCCT: face normal at center failed; using +Z", err);
             return new Vec3(0, 0, 1);
         }
     }
@@ -326,7 +328,11 @@ public static partial class Occ
                 var u = u0 + (u1 - u0) * fu;
                 var v = v0 + (v1 - v0) * fv;
                 try { gf.Normal(u, v, ref pt, ref vec); }
-                catch { return false; }
+                catch (Exception err)
+                {
+                    Diagnostics.Report("OCCT: face normal sampling failed; face is treated as non-planar", err);
+                    return false;
+                }
                 var nv = Xyz(vec);
                 var len = Vec.Len(nv);
                 if (!(len > 1e-12)) return false;
@@ -392,8 +398,9 @@ public static partial class Occ
                 s = BRep_Tool.Surface(TopoDS.Face(face), loc);
                 if (!loc.IsIdentity()) s = null;
             }
-            catch
+            catch (Exception err)
             {
+                Diagnostics.Report("OCCT: face surface lookup failed", err);
                 s = null;
             }
             handles[face] = s;
@@ -643,7 +650,12 @@ public static partial class Occ
             var face = TopoDS.Face(fsh);
             Poly_Triangulation? tri = null;
             var loc = new TopLoc_Location();
-            try { tri = BRep_Tool.Triangulation(face, loc); } catch { tri = null; }
+            try { tri = BRep_Tool.Triangulation(face, loc); }
+            catch (Exception err)
+            {
+                Diagnostics.Report("OCCT: face triangulation lookup failed", err);
+                tri = null;
+            }
             if (tri == null) continue;
             var nbNodes = tri.NbNodes();
             var nbTris = tri.NbTriangles();
@@ -741,9 +753,9 @@ public static partial class Occ
                 groups.Add((n - 1) * 2);
                 groups.Add(HashOf(esh));
             }
-            catch
+            catch (Exception err)
             {
-                // An edge that cannot be sampled is left out of the display mesh.
+                Diagnostics.Report("OCCT: edge sampling failed; edge is left out of the display mesh", err);
             }
         }
         return new EdgeMeshRaw { Lines = lines.ToArray(), Groups = groups.ToArray() };
@@ -898,7 +910,8 @@ public static partial class Occ
 
     private static void TryDelete(string path)
     {
-        try { File.Delete(path); } catch { /* best effort */ }
+        try { File.Delete(path); }
+        catch (Exception err) { Diagnostics.Report($"OCCT: could not delete temporary file {path}", err); }
     }
 }
 
@@ -918,7 +931,11 @@ internal sealed class ProgressRelay : Message_ProgressIndicator
     {
         int pct;
         try { pct = (int)(GetPosition() * 100); }
-        catch (Exception) { return; }
+        catch (Exception err)
+        {
+            Diagnostics.Report("OCCT: progress query failed", err);
+            return;
+        }
         if (pct <= _last) return;
         _last = pct;
         _report(pct / 100.0);

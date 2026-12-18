@@ -33,6 +33,12 @@ internal sealed class FakeMailBackend : IMailBackend
     public bool ReturnUidOnAppend = true;
     public Exception? SyncError;
     public bool Disposed;
+    /// <summary>Mirrors the real backend: beyond this many fetched messages, only the newest by
+    /// date carry an envelope (key and subject); the rest come back metadata-only.</summary>
+    public int? EnvelopeBudget;
+    /// <summary>Mirrors the real backend's recent-message window: when set, only the newest
+    /// UIDs of a folder are listed and older known UIDs come back as removed.</summary>
+    public int? RecentLimit;
 
     public Box EnsureBox(string box)
     {
@@ -63,7 +69,7 @@ internal sealed class FakeMailBackend : IMailBackend
     private static string FolderOf(string box) => box == "inbox" ? "INBOX" : box;
 
     public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, CancellationToken ct)
+        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct)
     {
         SyncCalls.Add(box);
         if (SyncError != null) throw SyncError;
@@ -72,17 +78,40 @@ internal sealed class FakeMailBackend : IMailBackend
         var delta = new MailBoxDelta { Folder = path, UidValidity = bx.UidValidity };
         var reset = uidValidity != bx.UidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
         delta.Reset = reset;
+        var window = RecentLimit is { } limit
+            ? MailRecentWindow.Pick(bx.Messages.Select(m => m.Uid).ToList(), limit)
+            : null;
+        var visible = window == null ? bx.Messages : bx.Messages.Where(m => window.Contains(m.Uid)).ToList();
+        var wanted = new List<Msg>();
         if (reset)
         {
-            foreach (var m in bx.Messages) delta.Added.Add(ToFetched(m));
+            wanted.AddRange(visible);
         }
         else
         {
             var known = new HashSet<uint>(knownUids);
-            foreach (var m in bx.Messages)
-                if (!known.Contains(m.Uid)) delta.Added.Add(ToFetched(m));
+            foreach (var m in visible)
+                if (!known.Contains(m.Uid)) wanted.Add(m);
             foreach (var k in known)
-                if (!bx.Messages.Any(m => m.Uid == k)) delta.Removed.Add(k);
+                if (window != null ? !window.Contains(k) : !bx.Messages.Any(m => m.Uid == k)) delta.Removed.Add(k);
+        }
+        wanted.Sort((a, b) => a.Uid.CompareTo(b.Uid));
+        if (maxCount > 0 && wanted.Count > maxCount)
+        {
+            delta.Remaining = wanted.Count - maxCount;
+            wanted = wanted.GetRange(wanted.Count - maxCount, maxCount);
+        }
+        delta.Added.AddRange(wanted.Select(ToFetched));
+        if (EnvelopeBudget is { } budget && delta.Added.Count > budget)
+        {
+            var newest = delta.Added.OrderByDescending(f => f.DateMs).Take(budget)
+                .Select(f => f.Uid).ToHashSet();
+            for (var i = 0; i < delta.Added.Count; i++)
+            {
+                var f = delta.Added[i];
+                if (!newest.Contains(f.Uid))
+                    delta.Added[i] = new MailFetched(f.Uid, "", f.Size, f.DateMs, "");
+            }
         }
         return Task.FromResult(delta);
     }

@@ -142,7 +142,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
-            Debug.WriteLine(e);
+            AppLog.Warn("3D settings could not be read; defaults used.", e);
         }
         return AppSettings.Default;
     }
@@ -157,7 +157,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
-            Debug.WriteLine(e);
+            AppLog.Warn("3D settings could not be saved.", e);
         }
     }
 
@@ -469,7 +469,8 @@ internal sealed partial class ThreeDWorkspace : Control
             }
             catch (Exception e)
             {
-                Debug.WriteLine(e);
+                AppLog.Error("3D rebuild failed.", e);
+                AddToast("error", "Rebuild failed", e.Message);
                 BlockFineMesh(win);
                 win.Stale = false;
                 _viewport.SetLoading(false);
@@ -531,8 +532,12 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!ReferenceEquals(win, _active) || seq != win.RebuildRequest) continue;
                 if (res == null)
                 {
+                    if (error != null)
+                    {
+                        AppLog.Error("3D rebuild failed.", error);
+                        if (ReferenceEquals(win, _active)) AddToast("error", "Rebuild failed", error.Message);
+                    }
                     BlockFineMesh(win);
-                    Debug.WriteLine(error);
                     win.Stale = false;
                     session.RestoreShown(shown);
                     _viewport.SyncModel(settleFit: false);
@@ -988,13 +993,6 @@ internal sealed partial class ThreeDWorkspace : Control
         return false;
     }
 
-    internal bool HandleDialogKey(Keys keyData)
-    {
-        if (!_activated) return false;
-        if (_start.Visible && _start.Focused) return _start.HandleKey(keyData);
-        return false;
-    }
-
     // ---- menus shared by the pane, the HUD and the viewport ----
 
     private void OpenUnitsMenu()
@@ -1201,6 +1199,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error("Could not open 3D part.", e);
             AddToast("error", "Could not open the part", e.Message);
             return null;
         }
@@ -1268,8 +1267,9 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             size = new FileInfo(path).Length;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            AppLog.Warn($"3D: file size could not be read for {path}.", ex);
             size = 0;
         }
         if (TooLarge(size, name)) return;
@@ -1279,6 +1279,7 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         HideStartCard();
+        AppLog.Info($"Opening 3D file: {path}");
         try
         {
             if (Files.IsSolidWorksFile(name))
@@ -1330,6 +1331,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"Could not open 3D file: {path}", e);
             AddToast("error", "Could not open the file", e.Message);
         }
     }
@@ -1355,6 +1357,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"Could not open 3D part: {name ?? loc.Path ?? loc.Id}", e);
             var missing = e is FileNotFoundException or DirectoryNotFoundException;
             if (missing)
             {
@@ -1363,8 +1366,9 @@ internal sealed partial class ThreeDWorkspace : Control
                 {
                     await Files.DeletePart(loc);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    AppLog.Warn("Could not delete the missing recent 3D part from local storage.", ex);
                 }
             }
             AddToast("error", "Could not open the part",
@@ -1377,7 +1381,8 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             if (reading != null) RemoveToast(reading);
         }
-        if (!signal.IsCancellationRequested) await OpenPartBytesAsync(read.Data, loc, name, signal);
+        if (!signal.IsCancellationRequested && await OpenPartBytesAsync(read.Data, loc, name, signal))
+            AppLog.Info($"Opened 3D part: {name ?? loc.Path ?? loc.Id}");
     }
 
     private void ClosePart()
@@ -1431,8 +1436,9 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             return AssemblyModel.Read(step);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            AppLog.Warn("Saved 3D assembly could not be read back; opening as a single part.", ex);
             return null;
         }
     }
@@ -1469,6 +1475,7 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         string? err;
+        Exception? error = null;
         AssemblyModel? assembly = null;
         var reportRead = BeginReadNotice(fileName, out var endRead);
         try
@@ -1480,7 +1487,11 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!isBrep && !isMesh && AssemblyModel.MayContainAssembly(data))
                 {
                     try { assembly = AssemblyModel.Read(data, sourcePath, reportRead); }
-                    catch (Exception) { assembly = null; }
+                    catch (Exception ex)
+                    {
+                        AppLog.Warn($"3D: assembly probe failed for {fileName}; reading as a single part.", ex);
+                        assembly = null;
+                    }
                     if (assembly != null) return (string?)null;
                 }
                 return isBrep ? ModelBuilder.CheckBrep(data) : isMesh ? Stl.CheckMesh(data) : ModelBuilder.CheckStep(data, sourcePath, reportRead);
@@ -1488,6 +1499,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            error = e;
             err = e.Message;
         }
         finally
@@ -1497,6 +1509,8 @@ internal sealed partial class ThreeDWorkspace : Control
         if (signal.IsCancellationRequested) return;
         if (err != null)
         {
+            if (error != null) AppLog.Error($"Could not open 3D file: {fileName}", error);
+            else AppLog.Error($"Could not open 3D file: {fileName}: {err}");
             AddToast("error",
                 solidWorks ? "Could not open the SolidWorks part"
                 : parasolid ? "Could not open the Parasolid file"
@@ -1524,6 +1538,7 @@ internal sealed partial class ThreeDWorkspace : Control
         LoadPartDocument(win, doc, null, assembly);
         _session.Store.Dirty = true;
         SyncChrome();
+        AppLog.Info($"Opened 3D file: {fileName} ({(assembly != null ? "assembly" : "part")})");
         AddToast("success", null,
             solidWorks
                 ? Loc.F("Opened {0}. SolidWorks feature history is not included: the part is one solid body to build on.", fileName)
@@ -1591,6 +1606,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: could not convert SolidWorks file {fileName}.", e);
             AddToast("error", "Could not open the SolidWorks file", e.Message);
             return null;
         }
@@ -1615,6 +1631,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: could not convert Parasolid file {fileName}.", e);
             AddToast("error", "Could not open the Parasolid file", e.Message);
             return null;
         }
@@ -1641,6 +1658,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: could not convert IGES file {fileName}.", e);
             AddToast("error", "Could not read the IGES file", e.Message);
             return null;
         }
@@ -1677,6 +1695,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: could not convert STL file {fileName}.", e);
             AddToast("error", "Could not open the STL file", e.Message);
             return null;
         }
@@ -1815,6 +1834,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error("3D: save failed.", e);
             var actions = new List<(string Label, Action Run, bool Primary)>
             {
                 (Loc.T("Download a copy"), () => { _ = ExportAsAsync("part"); }, false),
@@ -1868,7 +1888,8 @@ internal sealed partial class ThreeDWorkspace : Control
             }
             catch (Exception e)
             {
-                Debug.WriteLine(e);
+                AppLog.Error("Could not export 3D part.", e);
+                AddToast("error", "Export failed", e.Message);
             }
             return Task.CompletedTask;
         }
@@ -1902,6 +1923,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: export as {format} failed.", e);
             if (docVersion == win.DocumentVersion) AddToast("error", "Export failed", e.Message);
         }
         return Task.CompletedTask;
@@ -1935,8 +1957,9 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             size = new FileInfo(path).Length;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            AppLog.Warn($"3D: file size could not be read for {path}.", ex);
             size = 0;
         }
         if (TooLarge(size, name)) return;
@@ -1978,6 +2001,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            AppLog.Error("3D: import failed.", e);
             if (!Changed(win, docVersion)) AddToast("error", "Import failed", e.Message);
         }
     }
@@ -1992,6 +2016,7 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         string? err;
+        Exception? error = null;
         var reportRead = BeginReadNotice(fileName, out var endRead);
         try
         {
@@ -1999,6 +2024,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception e)
         {
+            error = e;
             err = e.Message;
         }
         finally
@@ -2008,6 +2034,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (Changed(win, docVersion)) return;
         if (err != null)
         {
+            if (error != null) AppLog.Error($"3D: imported {format} data for {fileName} could not be read.", error);
             AddToast("error", "Import failed", err);
             return;
         }

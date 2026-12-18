@@ -4,6 +4,7 @@
 // history is not read; the part arrives as an imported body.
 
 using System.Text.RegularExpressions;
+using BkCad.Core;
 
 namespace BkCad.ThreeD.Formats.Sldprt;
 
@@ -47,7 +48,12 @@ public static class Sldprt
             var m = Regex.Match(t.Stream, "Config-([0-9]+)-");
             XtTransmit x;
             try { x = Xt.ParseTransmit(t.Data); }
-            catch (Exception e) { unreadable = e; continue; }
+            catch (Exception e)
+            {
+                Diagnostics.Report($"SLDPRT: configuration transmit '{t.Stream}' could not be parsed", e);
+                unreadable = e;
+                continue;
+            }
             var faces = 0;
             foreach (var n in x.Nodes.Values) if (n.Name == "FACE") faces++;
             if (faces > 0) cands.Add((m.Success ? int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0, Regex.IsMatch(t.Stream, "Partition$"), x));

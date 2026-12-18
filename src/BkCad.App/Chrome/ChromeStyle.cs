@@ -181,9 +181,9 @@ internal static class NativeTheme
             if (DwmSetWindowAttribute(hwnd, 20, ref v, sizeof(int)) != 0)
                 DwmSetWindowAttribute(hwnd, 19, ref v, sizeof(int));
         }
-        catch
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
-            // Older Windows builds keep the light title bar.
+            AppLog.Warn("DWM title bar colouring is unavailable on this Windows build.", ex);
         }
     }
 }

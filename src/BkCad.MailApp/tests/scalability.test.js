@@ -2,7 +2,7 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { createMailbox } from '../src/lib/mailbox.js';
 import { renderApp } from '../src/ui/app.js';
 import { pagedFs } from './pagedfs.js';
-import { needsSearchRead, parseQuery } from '../src/lib/search.js';
+import { needsSearchRead, needsIndexFor, parseQuery } from '../src/lib/search.js';
 
 const path = '/scale/.mail/objects';
 const day = '2026-09-17';
@@ -52,6 +52,16 @@ it('prunes only definitive subject mismatches before reading headers', () => {
   expect(needsSearchRead(parseQuery('before:2020-01-01 from:alice'), { day: '2026-01-01' })).toBe(true);
 });
 
+it('treats a subject query over filenames without one as needing reads', () => {
+  const query = parseQuery('subject:invoice');
+  expect(needsSearchRead(query, { subject: '' })).toBe(true);
+  expect(needsSearchRead(query, { subject: 'Invoice 42' })).toBe(false);
+  expect(needsSearchRead(parseQuery('is:unread'), { subject: '' })).toBe(false);
+  expect(needsIndexFor(query, [{ path: '/x', subject: '' }])).toBe(true);
+  expect(needsIndexFor(query, [{ path: '/x', subject: 'Invoice 42' }])).toBe(false);
+  expect(needsIndexFor(parseQuery('is:unread'), [{ path: '/x', subject: '' }])).toBe(false);
+});
+
 const mount = () => {
   const { fs } = fixture();
   const root = document.createElement('div');
@@ -96,4 +106,25 @@ it('pages complete broad results with bounded rows and keyboard focus', async ()
   expect(new Set(subjects).size).toBe(200);
   expect(subjects[0]).toBe('Message 199');
   expect(subjects.at(-1)).toBe('Message 0');
+});
+
+it('reads heads for a subject query when the filenames carry no subject', async () => {
+  const names = Array.from({ length: 200 }, (_, i) => `${String(i).padStart(6, '0')}--`);
+  const fs = pagedFs(path, { [day]: names });
+  fs.read = vi.fn(async (p) => {
+    const name = p.slice(p.lastIndexOf('/') + 1);
+    return new Blob([
+      `From: Alice <alice@example.com>\r\nSubject: Report ${name.slice(0, 6)}\r\nMessage-ID: <${p}>\r\n\r\nHello.`,
+    ]);
+  });
+  const root = document.createElement('div');
+  document.body.append(root);
+  renderApp(root, { fs, objectsPath: path, mailPath: '/scale/.mail', sample: true, account: { username: 'scale' } });
+  await vi.waitFor(() => expect(root.querySelectorAll('.row')).toHaveLength(60));
+  // The first page was read to group it into conversations; the rest is the search's work.
+  fs.read.mockClear();
+  search(root, 'subject:"Report 000042"');
+  await vi.waitFor(() => expect(root.querySelector('.list-meta').textContent).toBe('1 result in 200 messages'));
+  expect(root.querySelector('.row-subject').textContent).toBe('Report 000042');
+  expect(fs.read).toHaveBeenCalledTimes(140);
 });

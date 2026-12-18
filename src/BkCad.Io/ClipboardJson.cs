@@ -70,8 +70,9 @@ public static class ClipboardJson
                     if (node is JsonObject so && DrawingJson.DimStyleFromJson(so) is { } s) data.DimStyles.Add(s);
             return data;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("Clipboard payload could not be decoded", err);
             return null;
         }
     }

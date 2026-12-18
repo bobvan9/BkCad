@@ -397,6 +397,8 @@ public class TableLayoutPanel : Panel
     private readonly List<ColumnStyle> _columnStyles = new();
     private readonly List<RowStyle> _rowStyles = new();
     private readonly Dictionary<Control, (int Col, int Row)> _cells = new();
+    private readonly Dictionary<Control, int> _colSpans = new();
+    private readonly Dictionary<Control, int> _rowSpans = new();
     private int _columnCount, _rowCount;
 
     protected override ControlCollection CreateControlCollection() => new TableLayoutControlCollection(this);
@@ -413,9 +415,19 @@ public class TableLayoutPanel : Panel
 
     internal void SetCell(Control c, int col, int row) => _cells[c] = (col, row);
 
-    internal void ClearCell(Control c) => _cells.Remove(c);
+    internal void ClearCell(Control c)
+    {
+        _cells.Remove(c);
+        _colSpans.Remove(c);
+        _rowSpans.Remove(c);
+    }
 
-    internal void ClearCells() => _cells.Clear();
+    internal void ClearCells()
+    {
+        _cells.Clear();
+        _colSpans.Clear();
+        _rowSpans.Clear();
+    }
 
     internal int NextAutoRow()
     {
@@ -424,9 +436,25 @@ public class TableLayoutPanel : Panel
         return max + 1;
     }
 
-    public void SetColumnSpan(Control c, int span) { }
+    public void SetColumnSpan(Control c, int span)
+    {
+        if (span <= 1) _colSpans.Remove(c);
+        else _colSpans[c] = span;
+        InvalidateMeasure();
+        InvalidateParentLayout();
+    }
 
-    public void SetRowSpan(Control c, int span) { }
+    public void SetRowSpan(Control c, int span)
+    {
+        if (span <= 1) _rowSpans.Remove(c);
+        else _rowSpans[c] = span;
+        InvalidateMeasure();
+        InvalidateParentLayout();
+    }
+
+    public int GetColumnSpan(Control c) => _colSpans.TryGetValue(c, out var s) ? s : 1;
+
+    public int GetRowSpan(Control c) => _rowSpans.TryGetValue(c, out var s) ? s : 1;
 
     private int EffectiveColumns()
     {
@@ -482,13 +510,35 @@ public class TableLayoutPanel : Panel
             if (!c.IsLayoutVisible) continue;
             var col = Math.Clamp(cell.Col, 0, cols - 1);
             var row = Math.Clamp(cell.Row, 0, rows - 1);
+            var colEnd = Math.Min(cols, col + GetColumnSpan(c));
+            var rowEnd = Math.Min(rows, row + GetRowSpan(c));
             c.Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
             var sz = c.PreferredLayoutSize();
             // Natural sizes for every column/row: ArrangeOverride re-distributes
             // percent tracks over the final size, while this natural size is what
             // sizes an AutoSize dialog.
-            colW[col] = Math.Max(colW[col], sz.Width + c._margin.Horizontal);
-            rowH[row] = Math.Max(rowH[row], sz.Height + c._margin.Vertical);
+            var needW = sz.Width + c._margin.Horizontal;
+            var needH = sz.Height + c._margin.Vertical;
+            if (colEnd - col == 1)
+            {
+                colW[col] = Math.Max(colW[col], needW);
+            }
+            else
+            {
+                double have = 0;
+                for (var i = col; i < colEnd; i++) have += colW[i];
+                if (needW > have) colW[colEnd - 1] += needW - have;
+            }
+            if (rowEnd - row == 1)
+            {
+                rowH[row] = Math.Max(rowH[row], needH);
+            }
+            else
+            {
+                double have = 0;
+                for (var i = row; i < rowEnd; i++) have += rowH[i];
+                if (needH > have) rowH[rowEnd - 1] += needH - have;
+            }
         }
         return new ColPlan(cols, rows, colW, rowH, colPct, rowPct);
     }
@@ -549,10 +599,12 @@ public class TableLayoutPanel : Panel
             if (!c.IsLayoutVisible) continue;
             var col = Math.Clamp(cell.Col, 0, plan.Cols - 1);
             var row = Math.Clamp(cell.Row, 0, plan.Rows - 1);
+            var colEnd = Math.Min(plan.Cols, col + GetColumnSpan(c));
+            var rowEnd = Math.Min(plan.Rows, row + GetRowSpan(c));
             var cellX = pad.Left + colX[col];
             var cellY = pad.Top + rowY[row];
-            var cellW = colW[col];
-            var cellH = rowH[row];
+            var cellW = colX[colEnd] - colX[col];
+            var cellH = rowY[rowEnd] - rowY[row];
             var x = cellX + c._margin.Left;
             var y = cellY + c._margin.Top;
             var w = Math.Max(0, cellW - c._margin.Horizontal);

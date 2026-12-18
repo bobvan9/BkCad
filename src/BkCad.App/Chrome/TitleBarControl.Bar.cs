@@ -294,7 +294,7 @@ internal sealed partial class TitleBarControl
 
         // .tb-right: command search, theme, help and the mode switch at the far right.
         var switchW = ModeSwitchWidth(g);
-        ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
+        if (switchW > 0) ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
         var helpRect = new RectangleF(rp - 30, 5, 30, 30);
         if (_hot == "help") ChromeStyle.Fill(g, helpRect, 4, hover);

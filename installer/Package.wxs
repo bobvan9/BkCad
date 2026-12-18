@@ -40,8 +40,22 @@
          window only hides it to the tray, so terminate the process directly instead. -->
     <CustomAction Id="TerminateRunningBkCad" Directory="SystemFolder"
                   ExeCommand="taskkill.exe /F /IM BkCad.App.exe" Execute="immediate" Return="ignore" />
+    <!-- An aborted install can leave a stale Config.Msi rollback folder on the install volume or
+         the system drive whose permissions Windows Installer can no longer update; a later repair
+         then fails with error 1926 ("could not set file security for ...Config.Msi\*.rbf").
+         Immediate custom actions run before the install transaction touches the disk, so remove
+         any leftover rollback store (taking ownership and resetting its ACL first) and let
+         Windows Installer recreate a clean one. -->
+    <CustomAction Id="CleanStaleConfigMsiInstall" Directory="SystemFolder"
+                  ExeCommand="cmd.exe /c for %p in (&quot;[INSTALLFOLDER]&quot;) do @if exist &quot;%~dp\Config.Msi&quot; (takeown /f &quot;%~dp\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%~dp\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%~dp\Config.Msi&quot;)"
+                  Execute="immediate" Return="ignore" />
+    <CustomAction Id="CleanStaleConfigMsiSystem" Directory="SystemFolder"
+                  ExeCommand="cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
+                  Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
+      <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />
+      <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
     </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">

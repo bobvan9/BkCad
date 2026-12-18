@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using BkCad.Core;
 using SkiaSharp;
 
 namespace BkCad.Geometry;
@@ -76,9 +77,9 @@ public static class SystemGlyphs
             glyph.MonoShift = (TextFont.MonoAdvance - glyph.Advance * scale) / 2;
             return glyph;
         }
-        catch (Exception)
+        catch (Exception err)
         {
-            // No usable typeface (missing native library, broken font): keep the built-in box.
+            Diagnostics.Report($"System glyph outline for U+{cp:X4} failed", err);
             return null;
         }
     }

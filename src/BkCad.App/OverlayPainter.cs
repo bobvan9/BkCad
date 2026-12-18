@@ -45,9 +45,9 @@ public sealed class OverlayPainter : IOverlayPainter
             {
                 if (SKTypeface.FromFile(path) is { } face) return face;
             }
-            catch
+            catch (Exception ex)
             {
-                // fall back to the installed family
+                AppLog.Warn("Bundled overlay font could not be loaded; the installed family is used.", ex);
             }
         }
         return SKTypeface.FromFamilyName(UiFonts.FamilyName, bold ? SKFontStyle.Bold : SKFontStyle.Normal)

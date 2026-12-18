@@ -22,6 +22,7 @@ internal sealed class ErpWorkspace : Panel
     private Func<string>? _fallbackText;
     private ThemeMode _theme = ThemeMode.System;
     private bool _started;
+    private bool _starting;
 
     private static readonly object EnvGate = new();
     private static string? _envDir;
@@ -127,7 +128,10 @@ internal sealed class ErpWorkspace : Panel
     private static async Task ExecuteNoticeAsync(CoreWebView2 core, string script)
     {
         try { await core.ExecuteScriptAsync(script); }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ERP: notice could not be shown on the page.", ex);
+        }
     }
 
     public void OnLanguageChanged()
@@ -190,45 +194,55 @@ internal sealed class ErpWorkspace : Panel
 
     private async Task EnsureStartedAsync()
     {
-        if (_started) return;
-        _started = true;
+        if (_started || _starting) return;
+        _starting = true;
         try
         {
-            var dataDir = Path.Combine(AppStore.Dir, "erp-webview");
-            Directory.CreateDirectory(dataDir);
-            var env = await SharedEnvironmentAsync(dataDir);
-            if (IsDisposed) return;
-            await _webView.EnsureCoreWebView2Async(env);
-            if (IsDisposed) return;
-            if (_webView.CoreWebView2 is not { } core) return;
-            _fallback.Visible = false;
-            _webView.Visible = true;
-            LayoutChrome();
-            var settings = core.Settings;
-            settings.AreDefaultContextMenusEnabled = true;
-            settings.AreDevToolsEnabled = false;
-            settings.AreBrowserAcceleratorKeysEnabled = true;
-            settings.IsStatusBarEnabled = false;
-            settings.IsZoomControlEnabled = false;
-            settings.IsBuiltInErrorPageEnabled = true;
-            settings.IsPasswordAutosaveEnabled = false;
-            settings.IsGeneralAutofillEnabled = false;
-            settings.AreHostObjectsAllowed = false;
-            core.WebMessageReceived += OnWebMessageReceived;
-            core.NewWindowRequested += OnNewWindowRequested;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
-            if (IsDisposed) return;
-            ApplyTheme(_theme);
-            core.Navigate(StartUrl);
+            try
+            {
+                var dataDir = Path.Combine(AppStore.Dir, "erp-webview");
+                Directory.CreateDirectory(dataDir);
+                var env = await SharedEnvironmentAsync(dataDir);
+                if (IsDisposed) return;
+                await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed) return;
+                if (_webView.CoreWebView2 is not { } core) return;
+                _fallback.Visible = false;
+                _webView.Visible = true;
+                LayoutChrome();
+                var settings = core.Settings;
+                settings.AreDefaultContextMenusEnabled = true;
+                settings.AreDevToolsEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = true;
+                settings.IsStatusBarEnabled = false;
+                settings.IsZoomControlEnabled = false;
+                settings.IsBuiltInErrorPageEnabled = true;
+                settings.IsPasswordAutosaveEnabled = false;
+                settings.IsGeneralAutofillEnabled = false;
+                settings.AreHostObjectsAllowed = false;
+                core.WebMessageReceived += OnWebMessageReceived;
+                core.NewWindowRequested += OnNewWindowRequested;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
+                if (IsDisposed) return;
+                ApplyTheme(_theme);
+                core.Navigate(StartUrl);
+                _started = true;
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                AppLog.Error("ERP workspace unavailable: WebView2 runtime not found.");
+                ShowFallback(() => Loc.T(
+                    "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("ERP workspace failed to start.", ex);
+                ShowFallback(() => Loc.F("The ERP workspace could not start. {0}", ex.Message));
+            }
         }
-        catch (WebView2RuntimeNotFoundException)
+        finally
         {
-            ShowFallback(() => Loc.T(
-                "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."));
-        }
-        catch (Exception ex)
-        {
-            ShowFallback(() => Loc.F("The ERP workspace could not start. {0}", ex.Message));
+            _starting = false;
         }
     }
 
@@ -256,8 +270,9 @@ internal sealed class ErpWorkspace : Panel
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
             root = doc.RootElement.Clone();
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            AppLog.Warn("ERP: malformed message from the page was ignored.", ex);
             return;
         }
         if (root.ValueKind != JsonValueKind.Object) return;

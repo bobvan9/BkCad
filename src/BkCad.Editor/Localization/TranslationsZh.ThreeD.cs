@@ -117,8 +117,6 @@ public static partial class TranslationsZh
         m["RECENT"] = "最近";
         m["No recent parts"] = "没有最近的零件";
         m["Evaluate"] = "评估";
-        m["Getting Started"] = "入门指南";
-        m["Getting Started is not available yet."] = "入门指南暂不可用。";
         m["Hide/Show"] = "隐藏/显示";
         m["Display Style"] = "显示样式";
         m["View Orientation"] = "视图方向";

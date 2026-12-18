@@ -56,6 +56,16 @@ public sealed class MailUuidTests
     }
 
     [Fact]
+    public void SubjectFromNameReadsTheBase64Tail()
+    {
+        var id = MailUuid.Synth(1700000000000, "<m@x>", 3);
+        var name = MailUuid.MailFilename(id, "产品 A/B?");
+        Assert.Equal("产品 A/B?", MailUuid.SubjectFromName(name));
+        Assert.Equal("", MailUuid.SubjectFromName(MailUuid.MailFilename(id, "")));
+        Assert.Null(MailUuid.SubjectFromName("plain"));
+    }
+
+    [Fact]
     public void MessageKeyTrims()
     {
         Assert.Equal("<id@x>", MailUuid.MessageKey("  <id@x> "));

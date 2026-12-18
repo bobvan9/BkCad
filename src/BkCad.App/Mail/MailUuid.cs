@@ -66,6 +66,23 @@ internal static class MailUuid
 
     public static string MailFilename(string uuid, string subject) => $"{uuid}--{Base64Url(subject)}";
 
+    /// <summary>The subject carried after `--` in a message file name, or null when it has none.</summary>
+    public static string? SubjectFromName(string name)
+    {
+        var sep = name.IndexOf("--", StringComparison.Ordinal);
+        if (sep < 0) return null;
+        var encoded = name[(sep + 2)..].Replace('-', '+').Replace('_', '/');
+        encoded = encoded.PadRight(encoded.Length + (4 - encoded.Length % 4) % 4, '=');
+        try
+        {
+            return Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The UTC day folder (`yyyy-MM-dd`) for a timestamp, as the web app derives it from the uuid.</summary>
     public static string DayFolder(long ms)
     {

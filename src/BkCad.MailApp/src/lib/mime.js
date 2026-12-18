@@ -27,6 +27,22 @@ export const decodeBytes = (bytes, charset) => {
   }
 };
 
+// Header bytes with no charset of their own. RFC 2047 words are ASCII and
+// name their charset; bare 8-bit bytes are what older mailers write. Most
+// senders write UTF-8; Chinese desktop clients write raw GBK, which read as
+// UTF-8 turns into replacement characters.
+const decodeHeaderBytes = (bytes) => {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder('gb18030', { fatal: true }).decode(bytes);
+    } catch {
+      return decodeBytes(bytes);
+    }
+  }
+};
+
 // One character per byte, used only to inspect ASCII MIME syntax. A charset
 // decoder cannot do this: even a Latin-1 TextDecoder remaps some byte values.
 const wireText = (value) => {
@@ -149,7 +165,7 @@ export const splitMessage = (raw) => {
   }
   const head = typeof raw === 'string' ? raw.slice(0, headEnd) : raw.subarray(0, headEnd);
   return {
-    head: typeof head === 'string' ? head : decodeBytes(head),
+    head: typeof head === 'string' ? head : decodeHeaderBytes(head),
     body: typeof raw === 'string' ? raw.slice(bodyStart) : raw.subarray(bodyStart),
     complete,
   };

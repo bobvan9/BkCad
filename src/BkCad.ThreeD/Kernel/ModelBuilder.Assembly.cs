@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using BkCad.Core;
 using BkCad.ThreeD.Model;
 using OCC.Core.gp;
 using Sh = OCC.Core.TopoDS.TopoDS_Shape;
@@ -247,8 +248,9 @@ public sealed partial class ModelBuilder
             if (rel.IsNegative() || Math.Abs(rel.ScaleFactor() - 1) > 1e-9) return null;
             return rel;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D: relative placement of assembly component failed; component is placed directly", err);
             return null;
         }
     }

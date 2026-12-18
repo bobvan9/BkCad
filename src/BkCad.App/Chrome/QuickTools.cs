@@ -13,8 +13,9 @@ internal static class QuickTools
         {
             Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn("ms-screenclip could not be started; trying SnippingTool.exe.", ex);
             Run("SnippingTool.exe");
         }
     }
@@ -31,9 +32,9 @@ internal static class QuickTools
         {
             Process.Start(new ProcessStartInfo(fileName) { UseShellExecute = true });
         }
-        catch
+        catch (Exception ex)
         {
-            // The tool is not installed; nothing else to do.
+            AppLog.Warn($"Could not start {fileName}.", ex);
         }
     }
 }

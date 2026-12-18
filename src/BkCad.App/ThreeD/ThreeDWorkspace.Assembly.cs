@@ -248,6 +248,7 @@ internal sealed partial class ThreeDWorkspace
         }
         catch (Exception e)
         {
+            AppLog.Error($"3D: could not load assembly part {name}.", e);
             RemoveToast(done);
             AddToast("error", "Could not open the part", e.Message);
             return;

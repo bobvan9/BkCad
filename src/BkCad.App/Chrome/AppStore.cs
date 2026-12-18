@@ -4,6 +4,7 @@
 // smoke harness so it never touches the real profile).
 
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Roam;
 using BkCad.Editor;
@@ -27,116 +28,122 @@ internal static class AppStore
     public static EditorSettings LoadSettings()
     {
         var s = new EditorSettings();
+        if (!TryReadText("settings.json", out var text)) return s;
         try
         {
-            var path = Path.Combine(Dir, "settings.json");
-            if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject saved) SettingsJson.Apply(saved, s);
+            if (JsonNode.Parse(text) is JsonObject saved) SettingsJson.Apply(saved, s);
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
-            // Missing or damaged: defaults.
+            AppLog.Warn("AppStore: settings.json is damaged; defaults used.", ex);
         }
         return s;
     }
 
-    public static void SaveSettings(EditorSettings s)
+    /// <summary>Saves the settings; returns false (already logged) when the profile folder could not be written.</summary>
+    public static bool SaveSettings(EditorSettings s)
     {
-        Write("settings.json", SettingsJson.ToJson(s).ToJsonString());
+        var saved = Write("settings.json", SettingsJson.ToJson(s).ToJsonString());
         RoamService.Shared.NotifyLocalChanged();
+        return saved;
     }
 
     public static ThemeMode LoadTheme()
     {
-        try
+        if (!TryReadText("theme.txt", out var text)) return ThemeMode.System;
+        return text.Trim() switch
         {
-            return File.ReadAllText(Path.Combine(Dir, "theme.txt")).Trim() switch
-            {
-                "light" => ThemeMode.Light,
-                "dark" => ThemeMode.Dark,
-                _ => ThemeMode.System,
-            };
-        }
-        catch
-        {
-            return ThemeMode.System;
-        }
+            "light" => ThemeMode.Light,
+            "dark" => ThemeMode.Dark,
+            _ => ThemeMode.System,
+        };
     }
 
-    public static void SaveTheme(ThemeMode mode)
+    public static bool SaveTheme(ThemeMode mode)
     {
-        Write("theme.txt", mode switch
+        var saved = Write("theme.txt", mode switch
         {
             ThemeMode.Light => "light",
             ThemeMode.Dark => "dark",
             _ => "system",
         });
         RoamService.Shared.NotifyLocalChanged();
+        return saved;
     }
 
     public static Lang LoadLanguage()
     {
-        try
-        {
-            return Loc.FromCode(File.ReadAllText(Path.Combine(Dir, "lang.txt")).Trim());
-        }
-        catch
-        {
-            // Follow the system UI language until the user picks one.
+        // Follow the system UI language until the user picks one.
+        if (!TryReadText("lang.txt", out var text))
             return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
                 ? Lang.Zh
                 : Lang.En;
-        }
+        return Loc.FromCode(text.Trim());
     }
 
-    public static void SaveLanguage(Lang lang)
+    public static bool SaveLanguage(Lang lang)
     {
-        Write("lang.txt", Loc.Code(lang));
+        var saved = Write("lang.txt", Loc.Code(lang));
         RoamService.Shared.NotifyLocalChanged();
+        return saved;
     }
 
-    public static string? LoadHotkey()
+    public static string? LoadHotkey() => TryReadText("hotkey.txt", out var text) ? text.Trim() : null;
+
+    public static bool SaveHotkey(string gesture)
     {
+        var saved = Write("hotkey.txt", gesture);
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    public static bool LoadTranslateEnabled() =>
+        !TryReadText("translate.txt", out var text) ||
+        !string.Equals(text.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+
+    public static bool SaveTranslateEnabled(bool enabled)
+    {
+        var saved = Write("translate.txt", enabled ? "on" : "off");
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    /// <summary>The turned-off feature modules (empty when every module is on).</summary>
+    public static List<string> LoadDisabledModules()
+    {
+        var keys = new List<string>();
+        // Missing or damaged: every module is on.
+        if (!TryReadText("modules.json", out var text)) return keys;
         try
         {
-            return File.ReadAllText(Path.Combine(Dir, "hotkey.txt")).Trim();
+            if (JsonNode.Parse(text) is JsonArray arr)
+                foreach (var n in arr)
+                    if (n is JsonValue v && v.TryGetValue<string>(out var key) && key != null) keys.Add(key);
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
-            return null;
+            AppLog.Warn("AppStore: modules.json is damaged; every module is on.", ex);
         }
+        return keys;
     }
 
-    public static void SaveHotkey(string gesture)
+    public static bool SaveDisabledModules(IEnumerable<string> keys)
     {
-        Write("hotkey.txt", gesture);
+        var arr = new JsonArray();
+        foreach (var key in keys) arr.Add(key);
+        var saved = Write("modules.json", arr.ToJsonString());
         RoamService.Shared.NotifyLocalChanged();
-    }
-
-    public static bool LoadTranslateEnabled()
-    {
-        try
-        {
-            return !string.Equals(File.ReadAllText(Path.Combine(Dir, "translate.txt")).Trim(), "off", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return true;
-        }
-    }
-
-    public static void SaveTranslateEnabled(bool enabled)
-    {
-        Write("translate.txt", enabled ? "on" : "off");
-        RoamService.Shared.NotifyLocalChanged();
+        return saved;
     }
 
     public static DockState LoadDock()
     {
         var s = new DockState();
+        // Missing or damaged: defaults.
+        if (!TryReadText("dock.json", out var text)) return s;
         try
         {
-            var path = Path.Combine(Dir, "dock.json");
-            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject saved) return s;
+            if (JsonNode.Parse(text) is not JsonObject saved) return s;
             if (saved["open"] is JsonArray arr)
                 foreach (var n in arr)
                     if (n is JsonValue v && v.TryGetValue<string>(out var id) && id != null) s.Open.Add(id);
@@ -144,14 +151,14 @@ internal static class AppStore
             if (saved["width"] is JsonValue wv && wv.TryGetValue<double>(out var w) && double.IsFinite(w))
                 s.Width = (int)Math.Round(w);
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
-            // Missing or damaged: defaults.
+            AppLog.Warn("AppStore: dock.json is damaged; defaults used.", ex);
         }
         return s;
     }
 
-    public static void SaveDock(DockState s)
+    public static bool SaveDock(DockState s)
     {
         var o = new JsonObject();
         var arr = new JsonArray();
@@ -159,19 +166,47 @@ internal static class AppStore
         o["open"] = arr;
         o["active"] = s.Active;
         o["width"] = s.Width;
-        Write("dock.json", o.ToJsonString());
+        return Write("dock.json", o.ToJsonString());
     }
 
-    private static void Write(string name, string text)
+    private static bool TryReadText(string name, out string text)
     {
+        text = "";
+        try
+        {
+            text = File.ReadAllText(Path.Combine(Dir, name));
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"AppStore: could not read {name}; defaults used.", ex);
+            return false;
+        }
+    }
+
+    private static bool Write(string name, string text)
+    {
+        var temp = Path.Combine(Dir, name + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(Path.Combine(Dir, name), text, Encoding.UTF8);
+            File.WriteAllText(temp, text, Encoding.UTF8);
+            File.Move(temp, Path.Combine(Dir, name), overwrite: true);
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // Storage failures are ignored in the reference too.
+            AppLog.Error($"AppStore: could not save {name}.", ex);
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"AppStore: temporary file for {name} could not be removed.", cleanup);
+            }
+            return false;
         }
     }
 }

@@ -28,6 +28,8 @@ internal static class MailErrors
         };
     }
 
+    public static bool IsAuthFailure(Exception ex) => ex is AuthenticationException or SaslException;
+
     public static SecureSocketOptions SocketOptions(string? security) => security switch
     {
         "none" => SecureSocketOptions.None,

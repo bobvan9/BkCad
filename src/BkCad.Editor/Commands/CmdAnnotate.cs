@@ -878,9 +878,9 @@ public static class CmdAnnotate
                         foreach (var piece in Tessellate.TessellateEntity(e, tol))
                             output.Add(new Curve { Pts = new List<double>(piece.Pts), Closed = piece.Closed, Id = top, Src = curved ? e : null });
                     }
-                    catch
+                    catch (Exception err)
                     {
-                        // skip
+                        Diagnostics.Report($"Tessellation for {e.Type} #{e.Id} failed", err);
                     }
                     return;
                 }
@@ -938,9 +938,9 @@ public static class CmdAnnotate
                 {
                     q = Nearest.ClosestPoint(c.Src!, x, y);
                 }
-                catch
+                catch (Exception err)
                 {
-                    // skip
+                    Diagnostics.Report($"Nearest point for {c.Src!.Type} #{c.Src.Id} failed", err);
                 }
                 if (q == null || Math.Sqrt((q.X - x) * (q.X - x) + (q.Y - y) * (q.Y - y)) > eps) continue;
                 // Nearest chord, and where along it the end falls.

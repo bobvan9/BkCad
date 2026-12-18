@@ -33,13 +33,39 @@ internal sealed class StartupChooserForm : Form
     private const float CssW = 680f;
     private const float CssH = 536f;
 
-    private const string OpenFilter =
+    private const string OpenFilterAll =
         "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
         "PDF documents (*.pdf)|*.pdf|" +
         "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|" +
         "3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|" +
         "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
         "All files (*.*)|*.*";
+
+    private const string FilterPdf = "PDF documents (*.pdf)|*.pdf";
+    private const string FilterDrawings = "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad";
+    private const string Filter3D = "3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl";
+    private const string FilterPictures = "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp";
+
+    /// <summary>The Open dialog filter, leaving out the file types whose module is off.</summary>
+    private static string OpenFilter()
+    {
+        var pdf = AppModules.IsEnabled(AppModule.Pdf);
+        var threeD = AppModules.IsEnabled(AppModule.ThreeD);
+        var pic = AppModules.IsEnabled(AppModule.Pic);
+        if (pdf && threeD && pic) return OpenFilterAll;
+        var all = new List<string>();
+        if (pdf) all.Add("*.pdf");
+        all.AddRange(new[] { "*.dwg", "*.dxf", "*.cad" });
+        if (threeD) all.AddRange(new[] { "*.step", "*.stp", "*.igs", "*.iges", "*.sldprt", "*.x_t", "*.stl", "*.bk3d", "*.json" });
+        if (pic) all.AddRange(new[] { "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.webp" });
+        var parts = new List<string> { Loc.F("Supported files ({0})|{0}", string.Join(";", all)) };
+        if (pdf) parts.Add(Loc.T(FilterPdf));
+        parts.Add(Loc.T(FilterDrawings));
+        if (threeD) parts.Add(Loc.T(Filter3D));
+        if (pic) parts.Add(Loc.T(FilterPictures));
+        parts.Add(Loc.T("All files (*.*)|*.*"));
+        return string.Join("|", parts);
+    }
 
     private static readonly Color EmailColor = UiTheme.Hex("#5b5bd6");
     private static readonly Color ErpColor = UiTheme.Hex("#0ea5e9");
@@ -51,8 +77,7 @@ internal sealed class StartupChooserForm : Form
     private static readonly Color NotepadColor = UiTheme.Hex("#c9780a");
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
-    private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open,
-        RectangleF Erp, RectangleF Email, RectangleF Screenshot, RectangleF ScreenTranslate, RectangleF Notepad, RectangleF Calculator);
+    private readonly record struct Slot(int Idx, RectangleF Rect);
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -108,8 +133,31 @@ internal sealed class StartupChooserForm : Form
         if (ClientSize != size) ClientSize = size;
     }
 
-    private static Layout BuildLayout(float w)
+    // The buttons of the three columns, top to bottom: actions (Open, ERP,
+    // EMAIL), New buttons and accessory tools. Buttons whose module is off
+    // are left out.
+    private static int[][] Columns()
     {
+        var left = new List<int> { 3 };
+        if (AppModules.IsEnabled(AppModule.Erp)) left.Add(9);
+        if (AppModules.IsEnabled(AppModule.Mail)) left.Add(8);
+        var mid = new List<int>();
+        if (AppModules.IsEnabled(AppModule.Pdf)) mid.Add(0);
+        mid.Add(1);
+        if (AppModules.IsEnabled(AppModule.Pic)) mid.Add(2);
+        var right = new List<int> { 4 };
+        if (AppModules.IsEnabled(AppModule.Translate)) right.Add(5);
+        right.Add(6);
+        right.Add(7);
+        return new[] { left.ToArray(), mid.ToArray(), right.ToArray() };
+    }
+
+    private static float StackHeight(int[] ids, float h, float gap) =>
+        ids.Length * h + Math.Max(0, ids.Length - 1) * gap;
+
+    private static List<Slot> BuildLayout(float w)
+    {
+        var cols = Columns();
         var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
         var x = (w - contentW) / 2f;
         const float colGap = 22f;
@@ -118,49 +166,37 @@ internal sealed class StartupChooserForm : Form
         // Far right: the accessory tools, stacked vertically.
         const float toolW = 136f, toolH = 32f, toolGap = 8f;
         var toolsX = x + contentW - toolW;
-        // Middle: the three New buttons, stacked vertically.
+        // Middle: the New buttons, stacked vertically.
         const float newW = 152f, newH = 44f, newGap = 10f;
         var newX = toolsX - colGap - newW;
-        var stackH = newH * 3 + newGap * 2;
         // Left: Open, ERP and EMAIL, the same size, stacked vertically. The
-        // right columns stay centred on this taller stack.
+        // right columns stay centred on this stack.
         const float mainH = 96f, mainGap = 10f;
-        var mainStackH = mainH * 3 + mainGap * 2;
-        var columnsTop = top + (mainStackH - stackH) / 2f;
-        var newPdf = new RectangleF(newX, columnsTop, newW, newH);
-        var new2D = new RectangleF(newX, columnsTop + newH + newGap, newW, newH);
-        var newPaint = new RectangleF(newX, columnsTop + (newH + newGap) * 2, newW, newH);
-        var toolsY = columnsTop + (stackH - (toolH * 4 + toolGap * 3)) / 2f;
-        var shot = new RectangleF(toolsX, toolsY, toolW, toolH);
-        var translate = new RectangleF(toolsX, toolsY + toolH + toolGap, toolW, toolH);
-        var notepad = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 2, toolW, toolH);
-        var calculator = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 3, toolW, toolH);
         var mainW = newX - colGap - x;
-        var open = new RectangleF(x, top, mainW, mainH);
-        var erp = new RectangleF(x, top + mainH + mainGap, mainW, mainH);
-        var email = new RectangleF(x, top + (mainH + mainGap) * 2, mainW, mainH);
-        return new Layout(newPdf, new2D, newPaint, open, erp, email, shot, translate, notepad, calculator);
+        var center = top + StackHeight(cols[0], mainH, mainGap) / 2f;
+
+        var slots = new List<Slot>();
+        void Stack(int[] ids, float bx, float bw, float bh, float gap)
+        {
+            var y = center - StackHeight(ids, bh, gap) / 2f;
+            foreach (var idx in ids)
+            {
+                slots.Add(new Slot(idx, new RectangleF(bx, y, bw, bh)));
+                y += bh + gap;
+            }
+        }
+        Stack(cols[0], x, mainW, mainH, mainGap);
+        Stack(cols[1], newX, newW, newH, newGap);
+        Stack(cols[2], toolsX, toolW, toolH, toolGap);
+        return slots;
     }
 
-    private Layout LayoutNow()
-    {
-        var s = ChromeStyle.Scale(this);
-        return BuildLayout(ClientSize.Width / s);
-    }
+    private List<Slot> LayoutNow() => BuildLayout(ClientSize.Width / ChromeStyle.Scale(this));
 
     private int HitIndex(PointF p)
     {
-        var layout = LayoutNow();
-        if (layout.NewPdf.Contains(p)) return 0;
-        if (layout.New2D.Contains(p)) return 1;
-        if (layout.NewPaint.Contains(p)) return 2;
-        if (layout.Open.Contains(p)) return 3;
-        if (layout.Erp.Contains(p)) return 9;
-        if (layout.Email.Contains(p)) return 8;
-        if (layout.Screenshot.Contains(p)) return 4;
-        if (layout.ScreenTranslate.Contains(p)) return 5;
-        if (layout.Notepad.Contains(p)) return 6;
-        if (layout.Calculator.Contains(p)) return 7;
+        foreach (var slot in LayoutNow())
+            if (slot.Rect.Contains(p)) return slot.Idx;
         return -1;
     }
 
@@ -172,9 +208,9 @@ internal sealed class StartupChooserForm : Form
         var h = ClientSize.Height / s;
         var theme = ThemeManager.Active;
         PaintBackdrop(g, theme, w, h);
-        var layout = BuildLayout(w);
-        var contentX = layout.Open.X;
-        var contentW = layout.Calculator.Right - contentX;
+        var slots = BuildLayout(w);
+        var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
+        var contentX = (w - contentW) / 2f;
 
         var logo = new RectangleF(contentX, 24, 30, 30);
         AppIcon.Draw(g, logo);
@@ -182,26 +218,57 @@ internal sealed class StartupChooserForm : Form
 
         ChromeStyle.Text(g, "Get started", ChromeStyle.Ui(21, bold: true), theme.Fg,
             new RectangleF(contentX, 70, contentW, 30));
-        ChromeStyle.Text(g, "Create a PDF, a drawing or a picture, or open an existing file.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+        ChromeStyle.Text(g, SubtitleLine(), ChromeStyle.Ui(12.5f), theme.FgMuted,
             new RectangleF(contentX, 104, contentW, 20));
         ChromeStyle.Text(g, "Opened files switch to the matching workspace automatically.", ChromeStyle.Ui(12.5f), theme.FgMuted,
             new RectangleF(contentX, 126, contentW, 20));
-        ChromeStyle.Text(g, "Supported: PDF, DWG/DXF/CAD, 3D formats, PNG/JPG/BMP/GIF/WebP.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+        ChromeStyle.Text(g, SupportedLine(), ChromeStyle.Ui(12.5f), theme.FgMuted,
             new RectangleF(contentX, 148, contentW, 20));
 
-        PaintButton(g, theme, layout.Open, "Open", "folder-open", true, 3);
-        PaintButton(g, theme, layout.Erp, "ERP", "monitor", false, 9, ErpColor);
-        PaintButton(g, theme, layout.Email, "EMAIL", "mail", false, 8, EmailColor);
-        PaintButton(g, theme, layout.NewPdf, "New PDF", "file-plus", false, 0, PdfColor);
-        PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", false, 1, DwgColor);
-        PaintButton(g, theme, layout.NewPaint, "New picture", "images", false, 2, PaintColor);
-        PaintToolButton(g, theme, layout.Screenshot, "Screenshot", "screenshot", 4, ShotColor);
-        PaintToolButton(g, theme, layout.ScreenTranslate, "Screen translate", "languages", 5, TranslateColor);
-        PaintToolButton(g, theme, layout.Notepad, "Notepad", "file-text", 6, NotepadColor);
-        PaintToolButton(g, theme, layout.Calculator, "Calculator", "calculator", 7, CalculatorColor);
+        foreach (var slot in slots)
+        {
+            switch (slot.Idx)
+            {
+                case 3: PaintButton(g, theme, slot.Rect, "Open", "folder-open", true, 3); break;
+                case 9: PaintButton(g, theme, slot.Rect, "ERP", "monitor", false, 9, ErpColor); break;
+                case 8: PaintButton(g, theme, slot.Rect, "EMAIL", "mail", false, 8, EmailColor); break;
+                case 0: PaintButton(g, theme, slot.Rect, "New PDF", "file-plus", false, 0, PdfColor); break;
+                case 1: PaintButton(g, theme, slot.Rect, "New DWG", "file-plus", false, 1, DwgColor); break;
+                case 2: PaintButton(g, theme, slot.Rect, "New picture", "images", false, 2, PaintColor); break;
+                case 4: PaintToolButton(g, theme, slot.Rect, "Screenshot", "screenshot", 4, ShotColor); break;
+                case 5: PaintToolButton(g, theme, slot.Rect, "Screen translate", "languages", 5, TranslateColor); break;
+                case 6: PaintToolButton(g, theme, slot.Rect, "Notepad", "file-text", 6, NotepadColor); break;
+                case 7: PaintToolButton(g, theme, slot.Rect, "Calculator", "calculator", 7, CalculatorColor); break;
+            }
+        }
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
             new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
+    }
+
+    // The two description lines name only the kinds whose module is on; with
+    // every module on they read exactly as before.
+    private static string SubtitleLine()
+    {
+        var pdf = AppModules.IsEnabled(AppModule.Pdf);
+        var pic = AppModules.IsEnabled(AppModule.Pic);
+        return Loc.T((pdf, pic) switch
+        {
+            (true, true) => "Create PDF, a drawing or a picture, or open an existing file.",
+            (true, false) => "Create PDF or a drawing, or open an existing file.",
+            (false, true) => "Create a drawing or a picture, or open an existing file.",
+            _ => "Create a drawing, or open an existing file.",
+        });
+    }
+
+    private static string SupportedLine()
+    {
+        var items = new List<string>();
+        if (AppModules.IsEnabled(AppModule.Pdf)) items.Add("PDF");
+        items.Add("DWG/DXF/CAD");
+        if (AppModules.IsEnabled(AppModule.ThreeD)) items.Add(Loc.T("3D formats"));
+        if (AppModules.IsEnabled(AppModule.Pic)) items.Add("PNG/JPG/BMP/GIF/WebP");
+        return Loc.F("Supported: {0}.", string.Join(Loc.IsZh ? "、" : ", ", items));
     }
 
     private static void PaintBackdrop(UiGraphics g, UiTheme theme, float w, float h)
@@ -442,50 +509,62 @@ internal sealed class StartupChooserForm : Form
         Activate();
     }
 
-    // Visual order for Tab: Open, ERP, EMAIL, then the New column, then the tools.
-    private static readonly int[] VisualOrder = { 3, 9, 8, 0, 1, 2, 4, 5, 6, 7 };
-
-    private static int ColumnOf(int idx) => idx switch { 3 or 9 or 8 => 0, <= 2 => 1, _ => 2 };
-    private static int RowOf(int idx) => idx switch { 3 => 0, 9 => 1, 8 => 2, <= 2 => idx, _ => idx - 4 };
-    private static int At(int col, int row) => col switch { 0 => row == 0 ? 3 : row == 1 ? 9 : 8, 1 => row, _ => 4 + row };
-
+    // Visual order for Tab: the left column, then the New column, then the tools.
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        var pos = Array.IndexOf(VisualOrder, _focus);
-        _focus = VisualOrder[(pos + dir + VisualOrder.Length) % VisualOrder.Length];
+        var order = Columns().SelectMany(column => column).ToArray();
+        var pos = Array.IndexOf(order, _focus);
+        if (pos < 0) pos = 0;
+        _focus = order[(pos + dir + order.Length) % order.Length];
         Invalidate();
     }
 
     private void MoveArrow(Keys key)
     {
         _keyboardFocus = true;
-        var col = ColumnOf(_focus);
-        var row = RowOf(_focus);
+        var cols = Columns();
+        var col = 0;
+        var row = 0;
+        var found = false;
+        for (var c = 0; c < cols.Length && !found; c++)
+            for (var r = 0; r < cols[c].Length; r++)
+                if (cols[c][r] == _focus)
+                {
+                    col = c;
+                    row = r;
+                    found = true;
+                }
+        if (!found) return;
         if (key is Keys.Up or Keys.Down)
         {
             var step = key == Keys.Down ? 1 : -1;
-            if (col == 2) _focus = At(2, (row + step + 4) % 4);
-            else if (col == 1) _focus = At(1, (row + step + 3) % 3);
-            else _focus = At(0, (row + step + 3) % 3);
+            var n = cols[col].Length;
+            row = ((row + step) % n + n) % n;
         }
         else
         {
-            var next = (col + (key == Keys.Right ? 1 : -1) + 3) % 3;
-            // The three left actions sit level with the three buttons of the middle column.
-            var nextRow = col switch
-            {
-                2 => next == 0 ? (row >= 2 ? 1 : 0) : Math.Min(row, 2),
-                _ => row,
-            };
-            _focus = At(next, nextRow);
+            col = (col + (key == Keys.Right ? 1 : -1) + cols.Length) % cols.Length;
+            row = Math.Min(row, cols[col].Length - 1);
         }
+        _focus = cols[col][row];
         Invalidate();
     }
+
+    private static bool Available(int idx) => idx switch
+    {
+        0 => AppModules.IsEnabled(AppModule.Pdf),
+        2 => AppModules.IsEnabled(AppModule.Pic),
+        5 => AppModules.IsEnabled(AppModule.Translate),
+        8 => AppModules.IsEnabled(AppModule.Mail),
+        9 => AppModules.IsEnabled(AppModule.Erp),
+        _ => true,
+    };
 
     private void RunAction(int idx)
     {
         if (IsDisposed) return;
+        if (!Available(idx)) return;
         if (idx == 0)
         {
             Finish(new StartupChoice(StartupKind.NewPdf));
@@ -525,7 +604,7 @@ internal sealed class StartupChooserForm : Form
         if (idx != 3) return;
         _hover = -1;
         Cursor = Cursors.Default;
-        var path = PickFile("Open File", OpenFilter);
+        var path = PickFile("Open File", OpenFilter());
         if (path == null)
         {
             Invalidate();
@@ -533,6 +612,13 @@ internal sealed class StartupChooserForm : Form
         }
         if (Program.ClassifyPath(path) is { } kind)
         {
+            if (Program.ModuleOf(kind) is { } module && !AppModules.IsEnabled(module))
+            {
+                Invalidate();
+                MessageBox.Show(this, Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module))),
+                    "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             Finish(new StartupChoice(kind, path));
             return;
         }

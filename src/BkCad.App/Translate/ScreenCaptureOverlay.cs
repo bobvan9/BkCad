@@ -161,9 +161,9 @@ internal static class ScreenCaptureOverlay
             {
                 _escRegistered = RegisterHotKey(_hwnd, EscHotkeyId, MOD_NOREPEAT, VK_ESCAPE);
             }
-            catch
+            catch (Exception ex)
             {
-                // Esc still works through the window's own key handling.
+                AppLog.Warn("Translate overlay: Esc hotkey could not be registered; window key handling still works.", ex);
             }
         }
 
@@ -198,7 +198,11 @@ internal static class ScreenCaptureOverlay
             if (_escRegistered)
             {
                 _escRegistered = false;
-                try { UnregisterHotKey(_hwnd, EscHotkeyId); } catch { }
+                try { UnregisterHotKey(_hwnd, EscHotkeyId); }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("Translate overlay: Esc hotkey could not be unregistered.", ex);
+                }
             }
             if (!_finished)
             {

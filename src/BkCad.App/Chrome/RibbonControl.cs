@@ -1616,16 +1616,6 @@ internal sealed class RibbonFlyout : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x20000;
-            return cp;
-        }
-    }
-
     protected override void OnPaint(PaintEventArgs e)
     {
         _ribbon.PaintFlyout(e.Graphics, Width, Height);
@@ -1677,16 +1667,6 @@ internal sealed class LayerMenuPopup : Form
         DoubleBuffered = true;
         BackColor = _theme.BgElev;
         _width = Math.Max(300, 300);
-    }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x20000;
-            return cp;
-        }
     }
 
     public static void Show(IRibbonHost host, Rectangle anchor, Action refresh)

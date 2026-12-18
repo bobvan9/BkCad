@@ -6,6 +6,7 @@
 
 using System.Globalization;
 using System.Text.RegularExpressions;
+using BkCad.Core;
 
 namespace BkCad.ThreeD.Platform;
 
@@ -29,8 +30,9 @@ public static class Theme
             var v = Files.LocalStorage?.GetItem(KEY);
             return v == "light" || v == "dark" ? v : "system";
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D theme: stored theme choice could not be read", err);
             return "system";
         }
     }
@@ -60,9 +62,9 @@ public static class Theme
             if (choice == "system") Files.LocalStorage?.RemoveItem(KEY);
             else Files.LocalStorage?.SetItem(KEY, choice);
         }
-        catch
+        catch (Exception err)
         {
-            // storage unavailable: still apply for this session
+            Diagnostics.Report("3D theme: theme choice could not be stored; applied for this session only", err);
         }
         ApplyTheme(choice);
     }

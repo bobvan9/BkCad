@@ -65,8 +65,9 @@ internal static partial class SvgIcons
                         pen.DashStyle = DashStyle.Custom;
                         pen.DashPattern = dash.Select(d => Math.Max(d, 0.01f) / sw).ToArray();
                     }
-                    catch (ArgumentException)
+                    catch (ArgumentException ex)
                     {
+                        AppLog.Warn("SVG icon dash pattern is invalid; stroke is drawn solid.", ex);
                         pen.DashStyle = DashStyle.Solid;
                     }
                 }

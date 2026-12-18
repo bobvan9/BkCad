@@ -123,6 +123,7 @@ internal sealed partial class ThreeDWorkspace
             }
             catch (Exception e)
             {
+                AppLog.Warn("3D: mass properties calculation failed.", e);
                 if (!replaced) AddToast("error", null, e.Message);
                 return;
             }

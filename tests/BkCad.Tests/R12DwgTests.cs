@@ -23,6 +23,9 @@ public class R12DwgTests
             var d = Dxf.ImportFile(path, report);
             // Shape fonts need no separate file; nothing else is referenced.
             Assert.Empty(report.MissingFonts);
+            // The unsupported SOLID record is skipped but reported.
+            Assert.Equal(1, report.SkippedEntities["SOLID"]);
+            Assert.Equal(1, report.SkippedEntityCount);
 
             Assert.Equal("레이어", d.Header.Clayer);
             Assert.Equal(5, d.Header.Ccolor);
@@ -601,6 +604,11 @@ public class R12DwgTests
         b.Double(0);
         b.Short(0); // dimstyle index
         PatchSize(b, start, sizePos);
+
+        // SOLID has no BkCad equivalent and is skipped, but must be reported.
+        b.Byte(11);
+        b.Byte(0);
+        b.Short(4);
     }
 
     private static void PatchSize(Buf b, int start, int sizePos) =>

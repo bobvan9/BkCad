@@ -4,6 +4,7 @@
 // virtual file system needs. Settings checks live here too.
 
 using System.Collections.Concurrent;
+using BkCad.Editor;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
@@ -15,6 +16,8 @@ internal sealed class ImapMailBackend : IMailBackend
 {
     private const int Slots = 6;
     private const int FetchBatch = 200;
+    private const int MetaBatch = 1000;
+    private const int EnvelopeBudget = 200;
     private const int MaxFolderDepth = 4;
     private const int TimeoutMs = 30000;
 
@@ -32,6 +35,7 @@ internal sealed class ImapMailBackend : IMailBackend
     private static readonly string[] SnoozedNames = { "Snoozed" };
 
     private readonly MailAccount _account;
+    private readonly int _recentLimit;
     private readonly SemaphoreSlim _slots = new(Slots, Slots);
     private readonly ConcurrentBag<Conn> _idle = new();
     private readonly object _mapLock = new();
@@ -46,15 +50,16 @@ internal sealed class ImapMailBackend : IMailBackend
 
     private sealed record FolderInfo(string Path, string Name, int Depth, FolderAttributes Attrs);
 
-    public ImapMailBackend(MailAccount account)
+    public ImapMailBackend(MailAccount account, int recentLimit = MailStorageSettings.DefaultRecentCount)
     {
         _account = account;
+        _recentLimit = Math.Clamp(recentLimit, MailStorageSettings.MinRecentCount, MailStorageSettings.MaxRecentCount);
     }
 
     // ---- public surface -------------------------------------------------
 
     public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, CancellationToken ct)
+        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct)
     {
         return RunAsync(async conn =>
         {
@@ -70,36 +75,80 @@ internal sealed class ImapMailBackend : IMailBackend
                 delta.Reset = reset;
                 var serverUids = new HashSet<uint>();
                 foreach (var u in all) serverUids.Add(u.Id);
+                // Only the newest messages of the folder are read; older ones
+                // stay on the server untouched, so a mailbox with tens of
+                // thousands of messages opens as quickly as a small one.
+                var window = MailRecentWindow.Pick(serverUids, _recentLimit);
                 var wanted = new List<uint>();
                 if (reset)
                 {
-                    wanted.AddRange(serverUids);
+                    wanted.AddRange(window);
                     wanted.Sort();
                 }
                 else
                 {
                     var known = new HashSet<uint>();
                     foreach (var k in knownUids) if (k != 0) known.Add(k);
-                    foreach (var u in serverUids) if (!known.Contains(u)) wanted.Add(u);
+                    foreach (var u in window) if (!known.Contains(u)) wanted.Add(u);
                     wanted.Sort();
-                    foreach (var k in known) if (!serverUids.Contains(k)) delta.Removed.Add(k);
+                    foreach (var k in known) if (!window.Contains(k)) delta.Removed.Add(k);
                 }
-                for (var i = 0; i < wanted.Count; i += FetchBatch)
+                if (wanted.Count == 0) return delta;
+                var total = wanted.Count;
+                var sliced = maxCount > 0 && total > maxCount;
+                if (sliced)
                 {
-                    var batch = wanted.Skip(i).Take(FetchBatch).Select(u => new UniqueId(u)).ToList();
+                    // One paced batch at a time, newest arrivals first; the
+                    // caller asks again for the rest (Remaining).
+                    delta.Remaining = total - maxCount;
+                    wanted = wanted.GetRange(total - maxCount, maxCount);
+                }
+                // Headers are what cost on a big fetch: the server answers an
+                // ENVELOPE fetch for 200 messages in about 3 s and throttles
+                // past a few thousand, while UID, date and size come back for
+                // 1000 messages in ~55 ms. When a large recent-message limit
+                // brings in more than EnvelopeBudget messages at once, only the
+                // newest EnvelopeBudget get their envelope -- the ones the first
+                // pages show -- the rest are listed with their date and size;
+                // the app reads a head for their subject when it needs one.
+                if (total <= EnvelopeBudget)
+                {
+                    delta.Added.AddRange(await DescribeWithEnvelopesAsync(f, wanted, ct).ConfigureAwait(false));
+                    return delta;
+                }
+                var metas = await DescribeMetaAsync(f, wanted, ct).ConfigureAwait(false);
+                if (metas.Count == 0) return delta;
+                metas.Sort((a, b) => a.Uid.CompareTo(b.Uid));
+                List<UniqueId> newest;
+                if (sliced)
+                {
+                    // With paced batches the EnvelopeBudget newest arrivals of
+                    // the folder are the ones whose headers are fetched, so the
+                    // batches that carry them come back with a subject.
+                    var withEnvelope = MailRecentWindow.Pick(window, EnvelopeBudget);
+                    newest = metas.Where(m => withEnvelope.Contains(m.Uid)).Select(m => new UniqueId(m.Uid)).ToList();
+                }
+                else
+                {
+                    newest = metas.OrderByDescending(m => m.Date ?? DateTimeOffset.MinValue)
+                        .Take(EnvelopeBudget).Select(m => new UniqueId(m.Uid)).ToList();
+                }
+                var envelopes = new Dictionary<uint, IMessageSummary>();
+                for (var i = 0; i < newest.Count; i += FetchBatch)
+                {
+                    var batch = newest.Skip(i).Take(FetchBatch).ToList();
                     var summaries = await f.FetchAsync(batch,
-                        MessageSummaryItems.UniqueId | MessageSummaryItems.InternalDate |
-                        MessageSummaryItems.Size | MessageSummaryItems.Envelope, ct).ConfigureAwait(false);
-                    var byUid = new Dictionary<uint, IMessageSummary>();
-                    foreach (var s in summaries) byUid[s.UniqueId.Id] = s;
-                    foreach (var u in batch)
-                    {
-                        if (!byUid.TryGetValue(u.Id, out var s)) continue;
-                        var date = s.InternalDate ?? s.Envelope?.Date;
-                        var ms = date?.ToUnixTimeMilliseconds() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        delta.Added.Add(new MailFetched(u.Id, MailUuid.MessageKey(s.Envelope?.MessageId),
-                            (long)(s.Size ?? 0), ms, s.Envelope?.Subject ?? ""));
-                    }
+                        MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope, ct).ConfigureAwait(false);
+                    foreach (var s in summaries) envelopes[s.UniqueId.Id] = s;
+                }
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                foreach (var m in metas)
+                {
+                    envelopes.TryGetValue(m.Uid, out var s);
+                    var date = m.Date ?? s?.Envelope?.Date;
+                    var ms = date?.ToUnixTimeMilliseconds() ?? now;
+                    delta.Added.Add(new MailFetched(m.Uid, MailUuid.MessageKey(s?.Envelope?.MessageId),
+                        m.Size, ms, MailText.RepairLatin1Gbk(s?.Envelope?.Subject ?? "")));
                 }
                 return delta;
             }
@@ -109,6 +158,44 @@ internal sealed class ImapMailBackend : IMailBackend
                 return new MailBoxDelta { Missing = true };
             }
         }, ct);
+    }
+
+    private static async Task<List<MailFetched>> DescribeWithEnvelopesAsync(IMailFolder f, List<uint> wanted, CancellationToken ct)
+    {
+        var added = new List<MailFetched>();
+        for (var i = 0; i < wanted.Count; i += FetchBatch)
+        {
+            var batch = wanted.Skip(i).Take(FetchBatch).Select(u => new UniqueId(u)).ToList();
+            var summaries = await f.FetchAsync(batch,
+                MessageSummaryItems.UniqueId | MessageSummaryItems.InternalDate |
+                MessageSummaryItems.Size | MessageSummaryItems.Envelope, ct).ConfigureAwait(false);
+            var byUid = new Dictionary<uint, IMessageSummary>();
+            foreach (var s in summaries) byUid[s.UniqueId.Id] = s;
+            foreach (var u in batch)
+            {
+                if (!byUid.TryGetValue(u.Id, out var s)) continue;
+                var date = s.InternalDate ?? s.Envelope?.Date;
+                var ms = date?.ToUnixTimeMilliseconds() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                added.Add(new MailFetched(u.Id, MailUuid.MessageKey(s.Envelope?.MessageId),
+                    (long)(s.Size ?? 0), ms, MailText.RepairLatin1Gbk(s.Envelope?.Subject ?? "")));
+            }
+        }
+        return added;
+    }
+
+    private static async Task<List<(uint Uid, DateTimeOffset? Date, long Size)>> DescribeMetaAsync(
+        IMailFolder f, List<uint> wanted, CancellationToken ct)
+    {
+        var metas = new List<(uint Uid, DateTimeOffset? Date, long Size)>();
+        for (var i = 0; i < wanted.Count; i += MetaBatch)
+        {
+            var batch = wanted.Skip(i).Take(MetaBatch).Select(u => new UniqueId(u)).ToList();
+            var summaries = await f.FetchAsync(batch,
+                MessageSummaryItems.UniqueId | MessageSummaryItems.InternalDate |
+                MessageSummaryItems.Size, ct).ConfigureAwait(false);
+            foreach (var s in summaries) metas.Add((s.UniqueId.Id, s.InternalDate, (long)(s.Size ?? 0)));
+        }
+        return metas;
     }
 
     public Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct)
@@ -173,6 +260,7 @@ internal sealed class ImapMailBackend : IMailBackend
                 }
                 catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
                 {
+                    AppLog.Warn($"Mail: could not search folder '{path}' for an existing message.", ex);
                 }
             }
             return 0u;
@@ -257,9 +345,9 @@ internal sealed class ImapMailBackend : IMailBackend
                 if (conn.Client.IsConnected)
                     await conn.Client.DisconnectAsync(true, CancellationToken.None).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Shutting down.
+                AppLog.Warn("Mail: IMAP connection could not be disconnected cleanly during dispose.", ex);
             }
             conn.Client.Dispose();
         }
@@ -274,13 +362,27 @@ internal sealed class ImapMailBackend : IMailBackend
         {
             await imap.ConnectAsync(account.ImapHost, account.ImapPort, MailErrors.SocketOptions(account.ImapSecurity), ct).ConfigureAwait(false);
             await IdentifyQuietAsync(imap, ct).ConfigureAwait(false);
-            await imap.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+            try
+            {
+                await imap.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (MailErrors.IsAuthFailure(ex))
+            {
+                throw new MailBackendException(Loc.T("The incoming (IMAP) server did not accept the user name or password."), null, ex);
+            }
             await imap.DisconnectAsync(true, ct).ConfigureAwait(false);
         }
         if (string.IsNullOrWhiteSpace(account.SmtpHost)) return;
         using var smtp = new MailKit.Net.Smtp.SmtpClient { Timeout = 20000 };
         await smtp.ConnectAsync(account.SmtpHost, account.SmtpPort, MailErrors.SocketOptions(account.SmtpSecurity), ct).ConfigureAwait(false);
-        await smtp.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+        try
+        {
+            await smtp.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (MailErrors.IsAuthFailure(ex))
+        {
+            throw new MailBackendException(Loc.T("The outgoing (SMTP) server did not accept the user name or password."), null, ex);
+        }
         await smtp.DisconnectAsync(true, ct).ConfigureAwait(false);
     }
 
@@ -354,9 +456,9 @@ internal sealed class ImapMailBackend : IMailBackend
         {
             conn.Client.Dispose();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // A dead connection has nothing left to say.
+            AppLog.Warn("Mail: IMAP client could not be disposed.", ex);
         }
     }
 
@@ -369,7 +471,7 @@ internal sealed class ImapMailBackend : IMailBackend
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Identification is a courtesy; some servers reject it.
+            AppLog.Warn("Mail: IMAP ID command was not accepted; continuing without it.", ex);
         }
     }
 
@@ -413,6 +515,7 @@ internal sealed class ImapMailBackend : IMailBackend
             }
             catch (Exception ex) when (ex is FolderNotFoundException or ImapCommandException)
             {
+                AppLog.Warn($"Mail: IMAP namespace '{ns}' could not be opened; skipping it.", ex);
                 continue;
             }
             var queue = new Queue<(IMailFolder Folder, int Depth)>();
@@ -428,6 +531,7 @@ internal sealed class ImapMailBackend : IMailBackend
                 }
                 catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
                 {
+                    AppLog.Warn($"Mail: subfolders of '{folder.FullName}' could not be listed.", ex);
                     continue;
                 }
                 foreach (var c in children)
@@ -518,6 +622,7 @@ internal sealed class ImapMailBackend : IMailBackend
                 }
                 catch (Exception ex) when (ex is ImapCommandException or FolderNotOpenException or ServiceNotConnectedException)
                 {
+                    AppLog.Warn("Mail: previously selected folder could not be closed cleanly before switching.", ex);
                 }
             }
             conn.Selected = null;

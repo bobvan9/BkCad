@@ -14,6 +14,9 @@ internal sealed class MailSession : IAsyncDisposable
 {
     private const long SyncThrottleMs = 2000;
     private const int MaxReadSlice = 512 * 1024;
+    /// <summary>Messages fetched per call: the first batch is listed, the rest follow paced.</summary>
+    internal const int SyncBatchSize = 10;
+    private static readonly TimeSpan SyncBatchPause = TimeSpan.FromSeconds(1);
 
     private static readonly Dictionary<string, string> BoxDirs = new(StringComparer.Ordinal)
     {
@@ -34,22 +37,32 @@ internal sealed class MailSession : IAsyncDisposable
     private readonly MailKvStore _kv;
     private readonly string _cacheDir;
     private readonly Func<byte[], CancellationToken, Task> _send;
+    private readonly int _batchSize;
+    private readonly TimeSpan _batchPause;
+    private readonly Action<string, int, bool>? _boxSynced;
+    private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly object _syncLock = new();
     private readonly Dictionary<string, long> _lastSync = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task> _pacing = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pacingWanted = new(StringComparer.Ordinal);
     private readonly string _mailRoot;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public MailSession(MailAccount account, string dataDir, IMailBackend? backend = null,
-        Func<byte[], CancellationToken, Task>? send = null)
+        Func<byte[], CancellationToken, Task>? send = null, int recentLimit = MailStorageSettings.DefaultRecentCount,
+        int batchSize = SyncBatchSize, TimeSpan? batchPause = null, Action<string, int, bool>? boxSynced = null)
     {
         _account = account;
         Directory.CreateDirectory(dataDir);
         _index = new MailIndexStore(Path.Combine(dataDir, "index.json"));
         _kv = new MailKvStore(Path.Combine(dataDir, "kv.json"));
         _cacheDir = Path.Combine(dataDir, "cache");
-        _backend = backend ?? new ImapMailBackend(account);
+        _backend = backend ?? new ImapMailBackend(account, recentLimit);
         _send = send ?? ((raw, ct) => MailSmtp.SendAsync(account, raw, ct));
+        _batchSize = Math.Max(0, batchSize);
+        _batchPause = batchPause ?? SyncBatchPause;
+        _boxSynced = boxSynced;
         _mailRoot = "/" + account.Email + "/.mail";
     }
 
@@ -172,6 +185,7 @@ internal sealed class MailSession : IAsyncDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The message is stored under its name regardless of its headers.
+            AppLog.Warn("Mail: message headers could not be parsed for the message key.", ex);
         }
 
         Directory.CreateDirectory(_cacheDir);
@@ -278,6 +292,7 @@ internal sealed class MailSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            AppLog.Warn($"Mail: cached message could not be deleted: {entry.Name}", ex);
         }
         return true;
     }
@@ -339,8 +354,23 @@ internal sealed class MailSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        Task[] pacing;
+        lock (_syncLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            pacing = _pacing.Values.ToArray();
+        }
+        _lifetime.Cancel();
+        if (pacing.Length > 0)
+        {
+            try { await Task.WhenAll(pacing).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Mail: paced sync batches did not stop within 2 s during dispose.", ex);
+            }
+        }
+        if (pacing.All(t => t.IsCompleted)) _lifetime.Dispose();
         await _backend.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -351,6 +381,9 @@ internal sealed class MailSession : IAsyncDisposable
         var now = Environment.TickCount64;
         lock (_syncLock)
         {
+            // A paced pass owns the folder's remaining batches; a listing
+            // meanwhile answers from the index as it stands.
+            if (!force && _pacing.ContainsKey(box)) return;
             if (!force && _lastSync.TryGetValue(box, out var at) && now - at < SyncThrottleMs) return;
         }
         await _syncGate.WaitAsync(ct).ConfigureAwait(false);
@@ -359,21 +392,98 @@ internal sealed class MailSession : IAsyncDisposable
             now = Environment.TickCount64;
             lock (_syncLock)
             {
+                if (!force && _pacing.ContainsKey(box)) return;
                 if (!force && _lastSync.TryGetValue(box, out var at) && now - at < SyncThrottleMs) return;
             }
-            var snapshot = _index.Read(d =>
-            {
-                var b = d.Box(box);
-                return (b.Folder, b.UidValidity, Uids: b.Entries.Where(e => e.Uid != 0).Select(e => e.Uid).ToList());
-            });
-            var delta = await _backend.SyncBoxAsync(box, snapshot.Folder, snapshot.UidValidity, snapshot.Uids, ct)
-                .ConfigureAwait(false);
-            ApplyDelta(box, delta);
-            lock (_syncLock) _lastSync[box] = Environment.TickCount64;
+            await SyncStepLockedAsync(box, ct).ConfigureAwait(false);
         }
         finally
         {
             _syncGate.Release();
+        }
+    }
+
+    /// <summary>One sync call against the backend; the caller holds <see cref="_syncGate"/>.</summary>
+    private async Task<MailBoxDelta?> SyncStepLockedAsync(string box, CancellationToken ct)
+    {
+        var snapshot = _index.Read(d =>
+        {
+            var b = d.Box(box);
+            return (b.Folder, b.UidValidity, Uids: b.Entries.Where(e => e.Uid != 0).Select(e => e.Uid).ToList());
+        });
+        var delta = await _backend.SyncBoxAsync(box, snapshot.Folder, snapshot.UidValidity, snapshot.Uids, _batchSize, ct)
+            .ConfigureAwait(false);
+        if (_disposed) return null;
+        ApplyDelta(box, delta);
+        lock (_syncLock)
+        {
+            _lastSync[box] = Environment.TickCount64;
+            if (delta.Remaining > 0) EnsurePacingLocked(box);
+        }
+        return delta;
+    }
+
+    private void EnsurePacingLocked(string box)
+    {
+        if (_disposed) return;
+        if (_pacing.ContainsKey(box))
+        {
+            // A pass is already finishing or running; it looks again before it ends.
+            _pacingWanted.Add(box);
+            return;
+        }
+        _pacing[box] = Task.Run(() => PaceBoxAsync(box));
+    }
+
+    /// <summary>
+    /// Reads what is left of a folder batch by batch with a pause in between,
+    /// so a large recent-message limit never holds up the first listing.
+    /// </summary>
+    private async Task PaceBoxAsync(string box)
+    {
+        var ct = _lifetime.Token;
+        try
+        {
+            while (true)
+            {
+                lock (_syncLock) _pacingWanted.Remove(box);
+                await Task.Delay(_batchPause, ct).ConfigureAwait(false);
+                MailBoxDelta? delta;
+                await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (_disposed) return;
+                    delta = await SyncStepLockedAsync(box, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _syncGate.Release();
+                }
+                if (delta == null) return;
+                try { _boxSynced?.Invoke(box, delta.Added.Count, delta.Remaining > 0); }
+                catch (Exception ex)
+                {
+                    AppLog.Error("Mail: a box-synced handler failed.", ex);
+                }
+                if (delta.Remaining <= 0) return;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            // A failed batch ends this pass; the next listing retries the rest.
+            AppLog.Warn($"Mail: sync pass for folder '{box}' failed.", ex);
+        }
+        finally
+        {
+            lock (_syncLock)
+            {
+                _pacing.Remove(box);
+                if (_pacingWanted.Remove(box) && !_disposed)
+                    _pacing[box] = Task.Run(() => PaceBoxAsync(box));
+            }
         }
     }
 
@@ -460,7 +570,7 @@ internal sealed class MailSession : IAsyncDisposable
         return new MailEntry
         {
             Id = id,
-            Name = MailUuid.MailFilename(id, f.Subject),
+            Name = MailUuid.MailFilename(id, MailText.RepairLatin1Gbk(f.Subject)),
             Day = MailUuid.DayFolder(ms),
             Ts = ms,
             Key = f.Key,

@@ -423,7 +423,7 @@ public sealed class PropertiesModel
 
     private PropRow EntityField(Drawing d, List<Entity> ents, FieldSpec f)
     {
-        var vals = ents.Select(e => Safe(f.Get, e)).ToList();
+        var vals = ents.Select(e => f.Get(e)).ToList();
         var same = vals.All(v => SameValue(v, vals[0]));
         var v = same ? vals[0] : null;
 
@@ -469,11 +469,6 @@ public sealed class PropertiesModel
             _ => throw new InvalidOperationException(f.Kind.ToString()),
         };
         return Row(f.Label, control);
-    }
-
-    private static object? Safe(Func<Entity, object?> get, Entity e)
-    {
-        try { return get(e); } catch { return double.NaN; }
     }
 
     private static bool SameValue(object? a, object? b) =>

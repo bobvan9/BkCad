@@ -15,11 +15,15 @@ internal static class ScreenTranslator
     /// <summary>The feature switch behind the tray menu's check item (persisted in translate.txt).</summary>
     public static bool Enabled => _enabled;
 
+    // The translate module switch in Options > General turns everything off
+    // regardless of the feature switch above.
+    private static bool ModuleOn => AppModules.IsEnabled(AppModule.Translate);
+
     /// <summary>Reads the saved switch state and applies it to the global shortcut.</summary>
     public static void Load()
     {
         _enabled = AppStore.LoadTranslateEnabled();
-        ScreenTranslateHotkey.SetEnabled(_enabled);
+        ScreenTranslateHotkey.SetEnabled(_enabled && ModuleOn);
     }
 
     /// <summary>
@@ -30,14 +34,15 @@ internal static class ScreenTranslator
     {
         _enabled = enabled;
         AppStore.SaveTranslateEnabled(enabled);
-        ScreenTranslateHotkey.SetEnabled(enabled);
-        return !enabled || ScreenTranslateHotkey.CurrentAvailable;
+        var active = enabled && ModuleOn;
+        ScreenTranslateHotkey.SetEnabled(active);
+        return !active || ScreenTranslateHotkey.CurrentAvailable;
     }
 
     /// <summary>Entry point from the global hotkey, the launch chooser and the options hotkey test.</summary>
     public static void Start()
     {
-        if (!_enabled || _picking) return;
+        if (!_enabled || !ModuleOn || _picking) return;
         _picking = true;
         var previous = _panel;
         _panel = null;
@@ -45,16 +50,41 @@ internal static class ScreenTranslator
         if (previous is { IsDisposed: false })
         {
             // Close the previous result first so it is neither hidden under nor baked into
-            // the new frozen snapshot; give the compositor a moment to repaint it away.
+            // the new frozen snapshot; wait for the compositor to actually render a frame
+            // without it before taking the snapshot.
             previous.Close();
             waitForRepaint = true;
         }
         _ = CaptureAsync(waitForRepaint);
     }
 
+    private static Task WaitForRepaintAsync()
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnRendering(object? sender, EventArgs e)
+        {
+            System.Windows.Media.CompositionTarget.Rendering -= OnRendering;
+            tcs.TrySetResult();
+        }
+        System.Windows.Media.CompositionTarget.Rendering += OnRendering;
+        // Rendering can be suspended (for example minimised): do not wait forever for a frame.
+        var fallback = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(150),
+        };
+        fallback.Tick += (_, _) =>
+        {
+            fallback.Stop();
+            System.Windows.Media.CompositionTarget.Rendering -= OnRendering;
+            tcs.TrySetResult();
+        };
+        fallback.Start();
+        return tcs.Task;
+    }
+
     private static async Task CaptureAsync(bool waitForRepaint)
     {
-        if (waitForRepaint) await Task.Delay(60);
+        if (waitForRepaint) await WaitForRepaintAsync();
         ScreenCapture? capture;
         try
         {

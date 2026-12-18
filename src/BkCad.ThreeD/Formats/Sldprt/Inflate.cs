@@ -3,6 +3,7 @@
 // keep-what-decoded semantics as the web stream it replaces.
 
 using System.IO.Compression;
+using BkCad.Core;
 
 namespace BkCad.ThreeD.Formats.Sldprt;
 
@@ -36,9 +37,9 @@ internal static class Inflate
         {
             throw;
         }
-        catch
+        catch (Exception err)
         {
-            // Truncated or followed by trailing bytes: keep what was decoded.
+            Diagnostics.Report($"SLDPRT: compressed stream is truncated or has trailing bytes; {output.Length} bytes were recovered", err);
             if (output.Length == 0) return null;
             return output.ToArray();
         }

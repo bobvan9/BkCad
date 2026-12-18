@@ -66,7 +66,7 @@ internal sealed class ThreeDCommandRegistry
         }
         catch (Exception e)
         {
-            Debug.WriteLine(e);
+            AppLog.Warn("3D command failed.", e);
         }
         Changed?.Invoke();
         return true;

@@ -99,12 +99,28 @@ internal sealed partial class TitleBarControl : Control
         PaintBar(e.Graphics, Width / s);
     }
 
+    // The mode switch lists the workspaces whose module is on; 2D is always
+    // there and the box hides when it is the only one left.
+    private static List<string> VisibleModeLabels()
+    {
+        var labels = new List<string>();
+        if (AppModules.IsEnabled(AppModule.Erp)) labels.Add("ERP");
+        if (AppModules.IsEnabled(AppModule.Pdf)) labels.Add("PDF");
+        if (AppModules.IsEnabled(AppModule.Pic)) labels.Add("PIC");
+        labels.Add("2D");
+        if (AppModules.IsEnabled(AppModule.ThreeD)) labels.Add("3D");
+        if (AppModules.IsEnabled(AppModule.Mail)) labels.Add("MAIL");
+        return labels;
+    }
+
     private static float ModeSwitchWidth(UiGraphics? g)
     {
+        var labels = VisibleModeLabels();
+        if (labels.Count <= 1) return 0f;
         var font = ChromeStyle.Ui(11, bold: true);
-        return ChromeStyle.Measure(g, "PDF", font).Width + ChromeStyle.Measure(g, "2D", font).Width +
-               ChromeStyle.Measure(g, "3D", font).Width + ChromeStyle.Measure(g, "PIC", font).Width +
-               ChromeStyle.Measure(g, "MAIL", font).Width + ChromeStyle.Measure(g, "ERP", font).Width + 112;
+        var width = 4f;
+        foreach (var label in labels) width += ChromeStyle.Measure(g, label, font).Width + 18;
+        return width;
     }
 
     private static float ModeSwitchWidth() => ModeSwitchWidth(null);
@@ -113,13 +129,33 @@ internal sealed partial class TitleBarControl : Control
     {
         var font = ChromeStyle.Ui(11, bold: true);
         float SegW(string label) => ChromeStyle.Measure(g, label, font).Width + 18;
-        var erpW = SegW("ERP");
-        var pdfW = SegW("PDF");
-        var picW = SegW("PIC");
-        var twoDW = SegW("2D");
-        var threeDW = SegW("3D");
-        var mailW = SegW("MAIL");
-        var box = new RectangleF(x, 6, erpW + pdfW + picW + twoDW + threeDW + mailW + 4, 28);
+        var pdfMode = _host.PdfMode;
+        var threeD = _host.ThreeDMode;
+        var pic = _host.PaintMode;
+        var mail = _host.MailMode;
+        var erp = _host.ErpMode;
+        var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click)>();
+        if (AppModules.IsEnabled(AppModule.Erp))
+            segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true)));
+        if (AppModules.IsEnabled(AppModule.Pdf))
+            segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true)));
+        if (AppModules.IsEnabled(AppModule.Pic))
+            segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true)));
+        segs.Add(("2D", !pdfMode && !threeD && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
+            () =>
+            {
+                if (pdfMode) _host.SetPdfMode(false);
+                else if (pic) _host.SetPaintMode(false);
+                else if (threeD) _host.SetThreeDMode(false);
+                else if (mail) _host.SetMailMode(false);
+                else if (erp) _host.SetErpMode(false);
+            }));
+        if (AppModules.IsEnabled(AppModule.ThreeD))
+            segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true)));
+        if (AppModules.IsEnabled(AppModule.Mail))
+            segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true)));
+        var widths = segs.Select(s => SegW(s.Label)).ToArray();
+        var box = new RectangleF(x, 6, widths.Sum() + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
         void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
@@ -131,33 +167,12 @@ internal sealed partial class TitleBarControl : Control
             _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
         }
 
-        var pdfMode = _host.PdfMode;
-        var threeD = _host.ThreeDMode;
-        var pic = _host.PaintMode;
-        var mail = _host.MailMode;
-        var erp = _host.ErpMode;
         var sx = x + 2;
-        Seg("ERP", sx, erpW, erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true));
-        sx += erpW;
-        Seg("PDF", sx, pdfW, pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true));
-        sx += pdfW;
-        Seg("PIC", sx, picW, pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true));
-        sx += picW;
-        Seg("2D", sx, twoDW, !pdfMode && !threeD && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
-            () =>
-            {
-                if (pdfMode) _host.SetPdfMode(false);
-                else if (pic) _host.SetPaintMode(false);
-                else if (threeD) _host.SetThreeDMode(false);
-                else if (mail) _host.SetMailMode(false);
-                else if (erp) _host.SetErpMode(false);
-            });
-        sx += twoDW;
-        Seg("3D", sx, threeDW, threeD, "mode:3d", "Switch to 3D",
-            () => _host.SetThreeDMode(true));
-        sx += threeDW;
-        Seg("MAIL", sx, mailW, mail, "mode:mail", "Switch to MAIL",
-            () => _host.SetMailMode(true));
+        for (var i = 0; i < segs.Count; i++)
+        {
+            Seg(segs[i].Label, sx, widths[i], segs[i].Active, segs[i].Tag, segs[i].Tip, segs[i].Click);
+            sx += widths[i];
+        }
         return box.Right;
     }
 

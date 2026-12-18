@@ -196,16 +196,8 @@ public static partial class CmdMisc
                     or EntityType.Spline or EntityType.Hatch or EntityType.Arc,
             });
             if (pick?.Entity is not { } pr) return;
-            double a = 0, p = 0;
-            try
-            {
-                a = Measure.AreaOf(pr.Ent);
-                p = Measure.LengthOf(pr.Ent) ?? 0;
-            }
-            catch
-            {
-                // unsupported
-            }
+            var a = Measure.AreaOf(pr.Ent);
+            var p = Measure.LengthOf(pr.Ent) ?? 0;
             ed.Ui.Log(Loc.F("Area = {0},  Perimeter = {1}", FormatArea(a, h), Units.FormatLinear(p, h)), "result");
             ed.Ui.Toast(Loc.F("Area {0}", FormatArea(a, h)));
             return;

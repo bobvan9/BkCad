@@ -1,7 +1,8 @@
-// Local mail storage rules: where the account index, cached sent copies and the
-// WebView2 profile live, and how the folder stays within its size limit. When
-// the limit is exceeded the oldest local cached copies are deleted; the server
-// mailbox is never touched and anything removed can be downloaded again.
+// Local mail storage and reading rules: where the account index, cached sent
+// copies and the WebView2 profile live, how many of the newest messages each
+// folder reads, and how the folder stays within its size limit. When the limit
+// is exceeded the oldest local cached copies are deleted; the server mailbox is
+// never touched and anything removed can be downloaded again.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -14,24 +15,31 @@ namespace BkCad.App.Mail;
 public sealed class MailStorageSettings
 {
     public const int DefaultLimitMb = 10 * 1024;
+    public const int DefaultRecentCount = 100;
+    public const int MinRecentCount = 1;
+    public const int MaxRecentCount = 10000;
 
     public string Folder { get; set; } = "";
     public int LimitMb { get; set; } = DefaultLimitMb;
+    public int RecentCount { get; set; } = DefaultRecentCount;
 
     public MailStorageSettings Clone() => new()
     {
         Folder = Folder,
         LimitMb = LimitMb,
+        RecentCount = RecentCount,
     };
 
     public MailStorageSettings Normalized() => new()
     {
         Folder = (Folder ?? "").Trim(),
         LimitMb = Math.Max(0, LimitMb),
+        RecentCount = RecentCount < MinRecentCount ? DefaultRecentCount : Math.Min(RecentCount, MaxRecentCount),
     };
 
     public bool SameAs(MailStorageSettings other) =>
         LimitMb == other.LimitMb &&
+        RecentCount == other.RecentCount &&
         string.Equals((Folder ?? "").Trim(), (other.Folder ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
@@ -53,7 +61,8 @@ internal static class MailStorageSettingsStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // Missing or damaged: defaults.
+            // Missing: defaults. Unreadable or damaged: defaults, recorded in the app log.
+            AppLog.Warn($"Mail storage settings could not be read: {path}; defaults used.", ex);
         }
         return new MailStorageSettings();
     }
@@ -185,7 +194,11 @@ internal static class MailStorageMigration
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt == 4) return;
+                if (attempt == 4)
+                {
+                    AppLog.Warn($"Mail: temporary folder could not be deleted: {dir}", ex);
+                    return;
+                }
                 Thread.Sleep(150 * (attempt + 1));
             }
         }
@@ -205,6 +218,7 @@ internal static class MailStorageMigration
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
+                    AppLog.Warn($"Mail: file could not be copied during storage migration: {file}", ex);
                     failed++;
                 }
             }
@@ -217,6 +231,7 @@ internal static class MailStorageMigration
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            AppLog.Warn($"Mail: folder could not be copied during storage migration: {source}", ex);
             failed++;
         }
     }
@@ -277,6 +292,7 @@ internal static class MailStorageQuota
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Locked or already gone; try the next oldest.
+                AppLog.Warn($"Mail quota: cached message could not be removed: {file.FullName}", ex);
             }
         }
         var after = Measure(layout);
@@ -296,10 +312,16 @@ internal static class MailStorageQuota
                     var info = new FileInfo(file);
                     if (info.Exists) total += info.Length;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn($"Mail quota: file size could not be read: {file}", ex);
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"Mail quota: folder could not be measured: {dir}", ex);
+        }
         return total;
     }
 
@@ -328,11 +350,17 @@ internal static class MailStorageQuota
                         if (at <= 0) at = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
                         ranked.Add((at, id, file));
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        AppLog.Warn($"Mail quota: cached file could not be inspected: {path}", ex);
+                    }
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"Mail quota: cache folders could not be enumerated: {layout.AccountsRoot}", ex);
+        }
         return ranked
             .OrderBy(item => item.At)
             .ThenBy(item => item.Id, StringComparer.Ordinal)
@@ -372,6 +400,7 @@ internal static class MailStorageQuota
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // No readable index: treat every cached copy as disposable.
+            AppLog.Warn($"Mail quota: mailbox index could not be read: {indexPath}", ex);
         }
         return ids;
     }

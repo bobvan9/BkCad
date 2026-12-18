@@ -83,6 +83,10 @@ public static partial class TranslationsZh
             "该快捷键已被其他程序占用，请换一个组合。";
 
         // Options dialog pages.
+        m["Modules"] = "模块";
+        m["Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening."] =
+            "关闭的模块将从工作区切换、启动页、托盘菜单和打开文件中隐藏。";
+        m["The {0} module is turned off in Options > General."] = "已在「选项 > 通用」中关闭 {0} 模块。";
         m["Email"] = "邮箱";
         m["Drafting settings..."] = "草图设置...";
         m["Object snap, snap and grid, polar tracking and dynamic input."] =

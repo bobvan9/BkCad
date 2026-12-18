@@ -271,7 +271,7 @@ public sealed class Editor
             }
             catch (Exception err)
             {
-                Console.Error.WriteLine(err);
+                Diagnostics.Report($"Command {def.Name} failed", err);
                 Ui.Log(Loc.F("{0}: {1}", Loc.T(def.Label ?? def.Name), err.Message), "error");
             }
             return;
@@ -304,7 +304,7 @@ public sealed class Editor
         }
         catch (Exception err)
         {
-            Console.Error.WriteLine(err);
+            Diagnostics.Report($"Command {def.Name} failed", err);
             Ui.Log(Loc.F("{0}: {1}", Loc.T(def.Label ?? def.Name), err.Message), "error");
         }
         finally
@@ -375,7 +375,7 @@ public sealed class Editor
         }
         catch (Exception err)
         {
-            Console.Error.WriteLine(err);
+            Diagnostics.Report($"Command {def.Name} failed", err);
         }
         finally
         {
@@ -1432,7 +1432,7 @@ public sealed class Editor
                 }
                 catch (Exception err)
                 {
-                    Console.Error.WriteLine(err);
+                    Diagnostics.Report("Preview generation failed", err);
                 }
             }
             // A rigid preview: the same objects drawn through a matrix (see Renderer.SetPreview).

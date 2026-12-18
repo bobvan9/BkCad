@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
+using BkCad.App;
 
 namespace System.Windows.Forms
 {
@@ -362,7 +363,11 @@ public class DrawItemEventArgs : EventArgs
         }
     }
 
-    public void DrawFocusRectangle() { }
+    public void DrawFocusRectangle()
+    {
+        using var pen = new Pen(ForeColor) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot };
+        Graphics.DrawRectangle(pen, Bounds.X + 1, Bounds.Y + 1, Math.Max(0, Bounds.Width - 2), Math.Max(0, Bounds.Height - 2));
+    }
 }
 
 public class PaintEventArgs : EventArgs
@@ -385,7 +390,6 @@ public class CreateParams
 {
     public int Style;
     public int ExStyle;
-    public int ClassStyle;
     public string? Caption;
     public string? ClassName;
 }
@@ -421,18 +425,6 @@ public static class DataFormats
 
 public class DpiChangedEventArgs : EventArgs
 {
-}
-
-public class LayoutEventArgs : EventArgs
-{
-    public LayoutEventArgs(Control? affectedControl, string? affectedProperty)
-    {
-        AffectedControl = affectedControl;
-        AffectedProperty = affectedProperty;
-    }
-
-    public Control? AffectedControl { get; }
-    public string? AffectedProperty { get; }
 }
 
 /// <summary>A DispatcherTimer with the WinForms Timer surface.</summary>
@@ -509,9 +501,9 @@ public static class Win32Screen
             var dpi = GetDpiForSystem();
             if (dpi >= 48) return dpi / 96.0;
         }
-        catch
+        catch (EntryPointNotFoundException)
         {
-            // Older Windows: assume 96 dpi.
+            // Older Windows without GetDpiForSystem: assume 96 dpi.
         }
         return 1.0;
     }
@@ -552,7 +544,10 @@ public sealed class Screen
             var dpi = Win32Screen.GetDpiForWindow(hwnd);
             if (dpi >= 48) scale = dpi / 96.0;
         }
-        catch { }
+        catch (EntryPointNotFoundException)
+        {
+            // Older Windows without GetDpiForWindow: keep 96 dpi.
+        }
         var mi = new Win32Screen.MONITORINFO { cbSize = Marshal.SizeOf<Win32Screen.MONITORINFO>() };
         var mon = Win32Screen.MonitorFromWindow(hwnd, 2);
         if (mon != IntPtr.Zero) Win32Screen.GetMonitorInfoW(mon, ref mi);
@@ -663,51 +658,53 @@ public static class Application
 
 public static class Clipboard
 {
-    public static void SetText(string text)
+    private const int ClipboardBusy = unchecked((int)0x800401D0);
+
+    private static T Retry<T>(Func<T> op)
     {
-        try { System.Windows.Clipboard.SetText(text); } catch { }
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return op();
+            }
+            catch (System.Runtime.InteropServices.COMException ex) when (attempt < 5 && ex.HResult == ClipboardBusy)
+            {
+                Thread.Sleep(25);
+            }
+        }
     }
 
-    public static string GetText()
-    {
-        try { return System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : ""; }
-        catch { return ""; }
-    }
+    private static void Retry(Action op) => Retry<object?>(() => { op(); return null; });
+
+    public static void SetText(string text) => Retry(() => System.Windows.Clipboard.SetText(text));
+
+    public static string GetText() =>
+        Retry(() => System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : "");
 
     public static bool ContainsText() => ContainsText(null);
 
-    public static bool ContainsText(string? format)
-    {
-        try { return System.Windows.Clipboard.ContainsText(); }
-        catch { return false; }
-    }
+    public static bool ContainsText(string? format) =>
+        Retry(() => System.Windows.Clipboard.ContainsText());
 
-    public static void SetDataObject(object data, bool copy)
-    {
-        try { System.Windows.Clipboard.SetDataObject(data, copy); } catch { }
-    }
+    public static void SetDataObject(object data, bool copy) =>
+        Retry(() => System.Windows.Clipboard.SetDataObject(data, copy));
 
-    public static bool ContainsImage()
-    {
-        try { return System.Windows.Clipboard.ContainsImage(); } catch { return false; }
-    }
+    public static bool ContainsImage() =>
+        Retry(() => System.Windows.Clipboard.ContainsImage());
 
-    public static Image? GetImage()
+    public static Image? GetImage() => Retry(() =>
     {
-        try
-        {
-            var src = System.Windows.Clipboard.GetImage();
-            if (src == null) return null;
-            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(src));
-            using var ms = new MemoryStream();
-            enc.Save(ms);
-            ms.Position = 0;
-            using var tmp = Image.FromStream(ms);
-            return new Bitmap(tmp);
-        }
-        catch { return null; }
-    }
+        var src = System.Windows.Clipboard.GetImage();
+        if (src == null) return null;
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(src));
+        using var ms = new MemoryStream();
+        enc.Save(ms);
+        ms.Position = 0;
+        using var tmp = Image.FromStream(ms);
+        return new Bitmap(tmp);
+    });
 }
 
 public static class MessageBox
@@ -795,7 +792,7 @@ public class FileDialogBase : IDisposable
     public bool RestoreDirectory { get; set; }
     public bool Multiselect { get; set; }
     public int FilterIndex { get; set; } = 1;
-    public string[] FileNames => FileName.Length == 0 ? Array.Empty<string>() : new[] { FileName };
+    public string[] FileNames { get; protected set; } = Array.Empty<string>();
 }
 
 public sealed class OpenFileDialog : FileDialogBase
@@ -819,8 +816,14 @@ public sealed class OpenFileDialog : FileDialogBase
             FilterIndex = Math.Max(1, FilterIndex),
         };
         var ok = d.ShowDialog(MessageBox.WindowOf(owner));
-        if (ok != true) return DialogResult.Cancel;
+        if (ok != true)
+        {
+            FileNames = Array.Empty<string>();
+            return DialogResult.Cancel;
+        }
+        FileNames = d.FileNames.ToArray();
         FileName = d.FileName;
+        FilterIndex = d.FilterIndex;
         return DialogResult.OK;
     }
 }
@@ -845,8 +848,14 @@ public sealed class SaveFileDialog : FileDialogBase
             FilterIndex = Math.Max(1, FilterIndex),
         };
         var ok = d.ShowDialog(MessageBox.WindowOf(owner));
-        if (ok != true) return DialogResult.Cancel;
+        if (ok != true)
+        {
+            FileNames = Array.Empty<string>();
+            return DialogResult.Cancel;
+        }
         FileName = d.FileName;
+        FileNames = new[] { FileName };
+        FilterIndex = d.FilterIndex;
         return DialogResult.OK;
     }
 }
@@ -891,11 +900,57 @@ public sealed class PrintDialog : IDisposable
 
     public DialogResult ShowDialog(object? owner)
     {
-        var d = new System.Windows.Controls.PrintDialog();
+        var d = new System.Windows.Controls.PrintDialog
+        {
+            UserPageRangeEnabled = AllowSomePages,
+            SelectedPagesEnabled = AllowSelection,
+            CurrentPageEnabled = false,
+        };
         if (d.ShowDialog() != true) return DialogResult.Cancel;
-        if (Document != null && d.PrintQueue is { } q)
-            Document.PrinterSettings.PrinterName = q.FullName;
+        if (Document != null)
+        {
+            var ps = Document.PrinterSettings;
+            if (d.PrintQueue is { } q) ps.PrinterName = q.FullName;
+            if (d.PrintTicket is { } ticket)
+            {
+                ApplyTicket(ps, ticket);
+            }
+            if (AllowSomePages && d.PageRangeSelection == System.Windows.Controls.PageRangeSelection.UserPages)
+            {
+                ps.PrintRange = System.Drawing.Printing.PrintRange.SomePages;
+                ps.FromPage = d.PageRange.PageFrom;
+                ps.ToPage = d.PageRange.PageTo;
+            }
+            else
+            {
+                ps.PrintRange = System.Drawing.Printing.PrintRange.AllPages;
+            }
+        }
         return DialogResult.OK;
+    }
+
+    private static void ApplyTicket(System.Drawing.Printing.PrinterSettings ps, System.Printing.PrintTicket ticket)
+    {
+        try
+        {
+            var copies = ticket.CopyCount;
+            if (copies is int n && n > 0) ps.Copies = (short)Math.Min(short.MaxValue, n);
+            var orientation = ticket.PageOrientation;
+            if (orientation is System.Printing.PageOrientation o)
+                ps.DefaultPageSettings.Landscape = o == System.Printing.PageOrientation.Landscape;
+            var duplex = ticket.Duplexing switch
+            {
+                System.Printing.Duplexing.OneSided => System.Drawing.Printing.Duplex.Simplex,
+                System.Printing.Duplexing.TwoSidedLongEdge => System.Drawing.Printing.Duplex.Horizontal,
+                System.Printing.Duplexing.TwoSidedShortEdge => System.Drawing.Printing.Duplex.Vertical,
+                _ => (System.Drawing.Printing.Duplex?)null,
+            };
+            if (duplex is { } d) ps.Duplex = d;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            AppLog.Warn("Print ticket could not be applied; printer name and page range only.", ex);
+        }
     }
 }
 }

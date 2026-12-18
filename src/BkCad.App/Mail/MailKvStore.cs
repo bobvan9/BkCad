@@ -28,6 +28,7 @@ internal sealed class MailKvStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // Missing or damaged: start empty.
+            AppLog.Warn($"Mail: key-value store could not be read: {path}; starting empty.", ex);
         }
         return new Dictionary<string, JsonElement>(StringComparer.Ordinal);
     }
@@ -44,6 +45,7 @@ internal sealed class MailKvStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A failed save must not take the UI down; the next write retries.
+            AppLog.Warn($"Mail: key-value store could not be saved: {_path}", ex);
         }
     }
 

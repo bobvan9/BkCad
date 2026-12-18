@@ -757,8 +757,6 @@ internal sealed class PaintCanvas : Control
         base.OnMouseLeave(e);
     }
 
-    protected override bool IsInputKey(Keys keyData) => keyData == Keys.Space || base.IsInputKey(keyData);
-
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Space)

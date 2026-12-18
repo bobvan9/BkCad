@@ -150,7 +150,7 @@ public sealed class RoamTests
         Assert.Equal("a@x.com", (string?)payload["mail"]!["active"]);
         var accounts = payload["mail"]!["accounts"]!.AsArray();
         Assert.Single(accounts);
-        Assert.Equal("pw1", (string?)accounts[0]!["password"]);
+        Assert.Null(accounts[0]!["password"]);
         Assert.Equal(143, (int)accounts[0]!["imapPort"]!);
         Assert.Equal("starttls", (string?)accounts[0]!["smtpSecurity"]);
 
@@ -209,7 +209,8 @@ public sealed class RoamTests
             var account = Assert.Single(book.Accounts);
             Assert.Equal("Ada", account.Name);
             Assert.Equal("login", account.Username);
-            Assert.Equal("pw1", account.Password);
+            // Passwords never roam: the account arrives without one and keeps any password already stored locally.
+            Assert.Equal("", account.Password);
             Assert.Equal("imap.x.com", account.ImapHost);
             Assert.Equal(143, account.ImapPort);
             Assert.Equal("starttls", account.ImapSecurity);
@@ -225,6 +226,77 @@ public sealed class RoamTests
             Environment.SetEnvironmentVariable("BKCad_DATA", previous);
             DeleteTempDir(other);
         }
+    }
+
+    [Fact]
+    public void ApplyKeepsLocalMailboxPassword()
+    {
+        var payload = BuildPayloadInFreshProfile(SaveSampleProfile);
+        using var scope = new DataDirScope();
+        var local = new MailAccountBook { ActiveEmail = "a@x.com" };
+        local.Accounts.Add(new MailAccount
+        {
+            Email = "a@x.com", Name = "Old", Password = "local-secret", ImapHost = "imap.x.com",
+        });
+        MailAccountStore.Save(local);
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var account = Assert.Single(MailAccountStore.Load().Accounts);
+        Assert.Equal("Ada", account.Name);
+        Assert.Equal("local-secret", account.Password);
+        Assert.Null(payload["mail"]!["accounts"]![0]!["password"]);
+    }
+
+    [Fact]
+    public void ApplyReportsWriteFailures()
+    {
+        var payload = BuildPayloadInFreshProfile(SaveSampleProfile);
+        using var scope = new DataDirScope();
+        // Make every AppStore write fail by turning one target file into a directory.
+        Directory.CreateDirectory(Path.Combine(scope.Dir, "theme.txt"));
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Failed);
+        Assert.False(result.Theme);
+        Assert.NotEqual(ThemeMode.Dark, AppStore.LoadTheme());
+    }
+
+    [Fact]
+    public async Task FailedPullDoesNotAdvanceWatermark()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        var cloud = BuildPayloadInFreshProfile(() =>
+        {
+            AppStore.SaveTheme(ThemeMode.Dark);
+            AppStore.SaveLanguage(Lang.Zh);
+        });
+        // Replace the theme file with a directory so the cloud theme cannot be written.
+        File.Delete(Path.Combine(scope.Dir, "theme.txt"));
+        Directory.CreateDirectory(Path.Combine(scope.Dir, "theme.txt"));
+        var handler = new FakeErpHandler { Respond = _ => Remote("t2", cloud) };
+        var service = NewService(handler);
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+
+        Assert.Equal(RoamManualResult.Failed, await service.DownloadNowAsync());
+
+        var state = RoamStateStore.Load();
+        Assert.Equal("t1", state.ServerUpdatedAt);
+        Assert.Equal(RoamPayload.Hash(local), state.LastHash);
+        var applied = Assert.Single(appliedResults);
+        Assert.True(applied.Failed);
+        Assert.True(applied.Language);
+        Assert.False(applied.Theme);
     }
 
     [Fact]

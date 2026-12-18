@@ -178,7 +178,21 @@ export const mayMatchSubject = (query, entry) =>
   !query.terms.some(term => term.field === 'subject' && entry.subject
     && !has(entry.subject, term.value));
 
-export const needsSearchRead = (query, entry) => needsIndex(query) && mayMatchSubject(query, entry);
+export const needsSearchRead = (query, entry) =>
+  (needsIndex(query) || (query.terms.some((term) => term.field === 'subject') && !entry.subject))
+  && mayMatchSubject(query, entry);
+
+/**
+ * Whether answering this query over these listed entries needs header reads.
+ * A subject-only query is answered by the filenames -- unless a message's
+ * filename carries no subject, which is how the host lists the older mail of
+ * a large folder (by date and size only); its subject can then only come
+ * from the head.
+ */
+export const needsIndexFor = (query, entries) =>
+  needsIndex(query)
+  || (query.terms.some((term) => term.field === 'subject')
+    && entries.some((entry) => entry.path && !entry.subject));
 
 // -- the header index -----------------------------------------------------------
 
@@ -186,8 +200,11 @@ export const needsSearchRead = (query, entry) => needsIndex(query) && mayMatchSu
 // would otherwise be most of the payload:
 //   [sender name, sender address, snippet, has attachment, date in seconds,
 //    recipients as [name, address] pairs, own message id, references,
-//    1 where the message is one this account sent]
+//    1 where the message is one this account sent, subject]
 const SNIPPET_CAP = 160;
+// The subject is normally in the filename; it is kept here for the messages
+// the host listed by date and size only, whose filename has none.
+const SUBJECT_CAP = 300;
 // Recipients kept per message: a row shows the first and a count, and search
 // matches any of them. A mailing list can carry hundreds, which have no
 // business in a cache that has to fit in a single key-value entry.
@@ -254,7 +271,7 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
     hydrate(message, { needsRecipients = false, needsThread = false } = {}) {
       const entry = entries[message.name];
       if (!Array.isArray(entry)) return false;
-      const [name, email, snippet, attachment, seconds, recipients, id, references, outgoing] = entry;
+      const [name, email, snippet, attachment, seconds, recipients, id, references, outgoing, subject] = entry;
       // A Sent row also needs its recipients marked as the account's own.
       // An entry written before that mark existed holds recipients nobody
       // can tell from the To line of received mail, so it is read again,
@@ -263,14 +280,21 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       if (needsThread && id === undefined) return false;
       if (needsThread && (id?.length >= ID_CAP || references?.some(ref => ref.length >= ID_CAP)
         || (recipients?.length ?? 0) >= RECIPIENT_CAP)) return false;
+      // An entry from before the subject was kept still paints a row whose
+      // filename carries one; a message whose filename has none can only be
+      // searched by subject once its head is read, so it is read again -- and
+      // written back with the subject.
+      if (subject === undefined && !message.subject) return false;
       message.from = { name: name || email || t('(unknown sender)'), email: email || '' };
       message.snippet = snippet || '';
       // Older cache tuples do not record whether these caps discarded data.
       // They remain useful for rows, but cannot prove a complete search.
       message.searchIncomplete = (snippet?.length ?? 0) >= SNIPPET_CAP
-        || (recipients?.length ?? 0) >= RECIPIENT_CAP;
+        || (recipients?.length ?? 0) >= RECIPIENT_CAP
+        || (subject?.length ?? 0) >= SUBJECT_CAP;
       message.hasAttachments = Boolean(attachment);
       if (seconds) message.date = new Date(seconds * 1000);
+      if (subject && !message.subject) message.subject = subject;
       if (recipients) {
         message.to = recipients.map(([who, address]) => ({ name: who, email: address }));
       }
@@ -344,13 +368,16 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
           String(message.messageId).slice(0, ID_CAP),
           keyReferences(message.references ?? []).map((id) => String(id).slice(0, ID_CAP)),
         );
-        // Present or absent, never a zero: an entry without the mark reads
-        // as received mail, which is also what every entry written before
-        // the mark existed is taken for.
-        if (outgoing) entry.push(1);
+        // 1 when this account sent the message, 0 otherwise: the flag holds
+        // its slot even when it is not set, so the subject after it does too.
+        // An entry from before the mark existed reads as received mail.
+        entry.push(outgoing ? 1 : 0);
       } else if (recipients) {
-        entry.push(recipients);
+        entry.push(recipients, undefined, undefined, undefined);
+      } else {
+        entry.push(null, undefined, undefined, undefined);
       }
+      entry.push((message.subject ?? '').slice(0, SUBJECT_CAP));
       if (!(message.name in entries)) count++;
       entries[message.name] = entry;
       dirty = true;

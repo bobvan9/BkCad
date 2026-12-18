@@ -50,6 +50,7 @@ internal static class Dwg12
         private readonly byte[] _data;
         private int _pos;
         private Encoding _encoding = Encoding.GetEncoding(1252);
+        private ImportReport? _report;
 
         private readonly Dictionary<string, TableDescriptor> _tables = new(StringComparer.OrdinalIgnoreCase);
         private Section _entitiesSection;
@@ -84,6 +85,7 @@ internal static class Dwg12
 
         public Drawing Read(ImportReport? report = null, string? drawingDirectory = null)
         {
+            _report = report;
             ReadFileHeader();
             ReadHeaderVariables();
             ReadLinetypes();
@@ -137,8 +139,9 @@ internal static class Dwg12
                 {
                     _encoding = Encoding.GetEncoding(CodePages[codePageIndex]);
                 }
-                catch (ArgumentException)
+                catch (ArgumentException err)
                 {
+                    Diagnostics.Report($"DWG code page index {codePageIndex} is unavailable; Windows-1252 is used", err);
                     _encoding = Encoding.GetEncoding(1252);
                 }
             }
@@ -523,7 +526,9 @@ internal static class Dwg12
                     if (activePolyline != null)
                     {
                         var header = ReadCommonHeader(type, flags);
-                        if (!(header.PaperSpace && target.IsModelSpace))
+                        if (header.PaperSpace && target.IsModelSpace)
+                            _report?.AddSkipped("Paper space objects");
+                        else
                             ReadVertex(header, activePolyline);
                     }
                     position = next;
@@ -543,7 +548,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var a = ReadPoint3D(header);
                         var b = ReadPoint3D(header);
                         if ((header.Options & 0x01) != 0) Skip(24);
@@ -554,7 +563,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var location = ReadPoint3D(header);
                         if ((header.Options & 0x01) != 0) Skip(24);
                         if ((header.Options & 0x02) != 0) ReadDouble();
@@ -565,7 +578,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var center = ReadPlanePoint(header);
                         var radius = ReadDouble();
                         if ((header.Options & 0x01) != 0) Skip(24);
@@ -576,7 +593,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var center = ReadPlanePoint(header);
                         var radius = ReadDouble();
                         var startAngle = ReadDouble();
@@ -593,7 +614,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var insert = ReadPlanePoint(header);
                         var height = ReadDouble();
                         var value = ReadVariableText();
@@ -628,7 +653,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var blockIndex = ReadInt16();
                         var insert = ReadPlanePoint(header);
                         var sx = 1.0;
@@ -657,7 +686,11 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var polylineFlags = (header.Options & 0x01) != 0 ? ReadByte() : (byte)0;
                         var startWidth = 0.0;
                         var endWidth = 0.0;
@@ -671,7 +704,11 @@ internal static class Dwg12
                         if ((header.Options & 0x100) != 0) ReadInt16();
 
                         // 3D polylines and meshes have no 2D polyline equivalent in BkCad.
-                        if ((polylineFlags & (8 | 16 | 64)) != 0) break;
+                        if ((polylineFlags & (8 | 16 | 64)) != 0)
+                        {
+                            _report?.AddSkipped("POLYLINE (3D/mesh)");
+                            break;
+                        }
                         var polyline = new PolylineEntity
                         {
                             Closed = (polylineFlags & 0x01) != 0,
@@ -685,12 +722,18 @@ internal static class Dwg12
                     {
                         var header = ReadCommonHeader(type, flags);
                         activePolyline = null;
-                        if (header.PaperSpace && target.IsModelSpace) break;
+                        if (header.PaperSpace && target.IsModelSpace)
+                        {
+                            _report?.AddSkipped("Paper space objects");
+                            break;
+                        }
                         var dim = ReadDimension(header);
                         if (dim != null) AddEntity(target, dim, header);
+                        else _report?.AddSkipped("DIMENSION (unsupported type)");
                         break;
                     }
                     default:
+                        _report?.AddSkipped(Enum.GetName(type) ?? $"Entity type {rawType}");
                         activePolyline = null;
                         break;
                 }
