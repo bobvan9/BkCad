@@ -44,6 +44,7 @@ const STRINGS = {
   "Refresh": "刷新",
   "Settings": "设置",
   "Account": "账号",
+  "Accounts": "邮箱账号",
   "Account settings…": "账号设置…",
   "Theme": "主题",
   "Density": "密度",

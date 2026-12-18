@@ -1,6 +1,6 @@
-// Mailbox account settings: the user's own mail address and the IMAP/SMTP
-// servers it signs in to. The password is stored per user with DPAPI; the
-// account file lives next to the other app settings under AppStore.Dir.
+// Mailbox account settings: the user's own mail addresses and the IMAP/SMTP
+// servers they sign in to. Passwords are stored per user with DPAPI; the
+// account list lives next to the other app settings under AppStore.Dir.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -45,62 +45,161 @@ internal sealed class MailAccountFile
     public string SmtpSecurity { get; set; } = "ssl";
 }
 
+internal sealed class MailAccountBook
+{
+    public List<MailAccount> Accounts { get; set; } = new();
+    public string ActiveEmail { get; set; } = "";
+
+    public MailAccount? Find(string? email) =>
+        string.IsNullOrWhiteSpace(email)
+            ? null
+            : Accounts.FirstOrDefault(a => string.Equals(a.Email, email.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    public MailAccount? Active => Find(ActiveEmail) ?? Accounts.FirstOrDefault();
+
+    public string ActiveKey => Active?.Email ?? "";
+
+    /// <summary>Trims fields, drops blank and duplicate emails, and fixes the active choice.</summary>
+    public void Normalize()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var kept = new List<MailAccount>();
+        foreach (var a in Accounts)
+        {
+            if (a == null) continue;
+            a.Email = (a.Email ?? "").Trim();
+            a.Name = (a.Name ?? "").Trim();
+            a.Username = (a.Username ?? "").Trim();
+            a.Password ??= "";
+            a.ImapHost = (a.ImapHost ?? "").Trim();
+            a.ImapPort = a.ImapPort is >= 1 and <= 65535 ? a.ImapPort : 993;
+            a.ImapSecurity = MailAccountStore.NormalizeSecurity(a.ImapSecurity);
+            a.SmtpHost = (a.SmtpHost ?? "").Trim();
+            a.SmtpPort = a.SmtpPort is >= 1 and <= 65535 ? a.SmtpPort : 465;
+            a.SmtpSecurity = MailAccountStore.NormalizeSecurity(a.SmtpSecurity);
+            if (a.Email.Length == 0 || !seen.Add(a.Email)) continue;
+            kept.Add(a);
+        }
+        Accounts = kept;
+        ActiveEmail = Find(ActiveEmail)?.Email ?? (kept.Count > 0 ? kept[0].Email : "");
+    }
+
+    public MailAccountBook Clone() => new()
+    {
+        Accounts = Accounts.Select(a => a.Clone()).ToList(),
+        ActiveEmail = ActiveEmail,
+    };
+}
+
 internal static class MailAccountStore
 {
     public static string Dir => Path.Combine(AppStore.Dir, "mail");
-    public static string FilePath => Path.Combine(Dir, "account.json");
+    public static string FilePath => Path.Combine(Dir, "accounts.json");
+    public static string LegacyFilePath => Path.Combine(Dir, "account.json");
 
-    /// <summary>The saved mailbox account, or null when none is set up (or it cannot be read).</summary>
-    public static MailAccount? Load()
+    private sealed class AccountsFile
+    {
+        public string Active { get; set; } = "";
+        public List<MailAccountFile> Accounts { get; set; } = new();
+    }
+
+    /// <summary>The saved accounts and the active one; an empty book when none is set up (or unreadable).</summary>
+    public static MailAccountBook Load()
     {
         try
         {
-            var file = JsonSerializer.Deserialize<MailAccountFile>(File.ReadAllText(FilePath));
-            if (file == null || string.IsNullOrWhiteSpace(file.Email)) return null;
-            var password = Unprotect(file.Password);
-            if (password == null) return null;
-            return new MailAccount
+            if (File.Exists(FilePath))
+                return FromFile(JsonSerializer.Deserialize<AccountsFile>(File.ReadAllText(FilePath))) ?? new MailAccountBook();
+            if (File.Exists(LegacyFilePath))
             {
-                Email = file.Email.Trim(),
-                Name = file.Name ?? "",
-                Username = file.Username ?? "",
-                Password = password,
-                ImapHost = file.ImapHost ?? "",
-                ImapPort = file.ImapPort,
-                ImapSecurity = NormalizeSecurity(file.ImapSecurity),
-                SmtpHost = file.SmtpHost ?? "",
-                SmtpPort = file.SmtpPort,
-                SmtpSecurity = NormalizeSecurity(file.SmtpSecurity),
-            };
+                var account = ToAccount(JsonSerializer.Deserialize<MailAccountFile>(File.ReadAllText(LegacyFilePath)));
+                var book = new MailAccountBook();
+                if (account != null)
+                {
+                    book.Accounts.Add(account);
+                    book.ActiveEmail = account.Email;
+                }
+                book.Normalize();
+                if (book.Accounts.Count > 0)
+                {
+                    try
+                    {
+                        Save(book);
+                        File.Delete(LegacyFilePath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+                return book;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
         {
-            return null;
+            return new MailAccountBook();
         }
+        return new MailAccountBook();
     }
 
-    public static void Save(MailAccount account)
+    private static MailAccountBook? FromFile(AccountsFile? file)
     {
-        Directory.CreateDirectory(Dir);
-        var file = new MailAccountFile
+        if (file == null) return null;
+        var book = new MailAccountBook { ActiveEmail = file.Active ?? "" };
+        foreach (var entry in file.Accounts ?? new List<MailAccountFile>())
         {
-            Email = account.Email.Trim(),
-            Name = account.Name,
-            Username = account.Username,
-            Password = Protect(account.Password),
-            ImapHost = account.ImapHost.Trim(),
-            ImapPort = account.ImapPort,
-            ImapSecurity = NormalizeSecurity(account.ImapSecurity),
-            SmtpHost = account.SmtpHost.Trim(),
-            SmtpPort = account.SmtpPort,
-            SmtpSecurity = NormalizeSecurity(account.SmtpSecurity),
+            var account = ToAccount(entry);
+            if (account != null) book.Accounts.Add(account);
+        }
+        book.Normalize();
+        return book;
+    }
+
+    private static MailAccount? ToAccount(MailAccountFile? file)
+    {
+        if (file == null || string.IsNullOrWhiteSpace(file.Email)) return null;
+        var password = Unprotect(file.Password);
+        if (password == null) return null;
+        return new MailAccount
+        {
+            Email = file.Email.Trim(),
+            Name = file.Name ?? "",
+            Username = file.Username ?? "",
+            Password = password,
+            ImapHost = file.ImapHost ?? "",
+            ImapPort = file.ImapPort,
+            ImapSecurity = NormalizeSecurity(file.ImapSecurity),
+            SmtpHost = file.SmtpHost ?? "",
+            SmtpPort = file.SmtpPort,
+            SmtpSecurity = NormalizeSecurity(file.SmtpSecurity),
         };
+    }
+
+    public static void Save(MailAccountBook book)
+    {
+        var copy = book.Clone();
+        copy.Normalize();
+        var file = new AccountsFile
+        {
+            Active = copy.ActiveEmail,
+            Accounts = copy.Accounts.Select(a => new MailAccountFile
+            {
+                Email = a.Email,
+                Name = a.Name,
+                Username = a.Username,
+                Password = Protect(a.Password),
+                ImapHost = a.ImapHost,
+                ImapPort = a.ImapPort,
+                ImapSecurity = NormalizeSecurity(a.ImapSecurity),
+                SmtpHost = a.SmtpHost,
+                SmtpPort = a.SmtpPort,
+                SmtpSecurity = NormalizeSecurity(a.SmtpSecurity),
+            }).ToList(),
+        };
+        Directory.CreateDirectory(Dir);
         var temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(file, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temp, FilePath, overwrite: true);
     }
 
-    public static string NormalizeSecurity(string? value) => value switch
+    public static string NormalizeSecurity(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
     {
         "starttls" => "starttls",
         "none" => "none",

@@ -144,6 +144,21 @@ const auth = {
   },
   async signOut() {},
   async getProfilePicture() { return null; },
+  /** Every mailbox account set up in BkCad, the current one marked. */
+  async listAccounts() {
+    try {
+      const result = await request('account.list');
+      return Array.isArray(result) ? result : [];
+    } catch {
+      return [];
+    }
+  },
+  /** Makes another configured account current; the app reloads into it. */
+  async switchAccount(email) {
+    const result = await request('account.switch', { email });
+    if (result?.switched) location.reload();
+    return result;
+  },
   /** The host's mailbox settings; reloads the app when the account moved. */
   async openAccountSettings() {
     const result = await request('account.settings');

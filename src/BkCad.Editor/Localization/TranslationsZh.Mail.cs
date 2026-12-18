@@ -36,6 +36,15 @@ public static partial class TranslationsZh
 
         // Account dialog.
         m["Mail account"] = "邮箱账号";
+        m["Mail accounts"] = "邮箱账号";
+        m["Accounts"] = "账号列表";
+        m["Add..."] = "添加...";
+        m["Edit..."] = "编辑...";
+        m["Remove"] = "移除";
+        m["Set as current"] = "设为当前";
+        m["current"] = "当前";
+        m["No accounts yet. Use Add... to set up a mailbox."] = "还没有邮箱账号，点击“添加...”设置邮箱。";
+        m["An account with this email address already exists."] = "已存在使用该邮箱地址的账号。";
         m["Account"] = "账号";
         m["Email address"] = "邮箱地址";
         m["Display name"] = "显示名称";

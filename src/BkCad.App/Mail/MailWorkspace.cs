@@ -49,7 +49,7 @@ internal sealed class MailWorkspace : Panel
     private readonly object _noticeLock = new();
     private readonly object _uiLock = new();
     private readonly List<(string Name, string? Folder)> _pendingCommands = new();
-    private MailAccount? _account;
+    private MailAccountBook _accounts = new();
     private MailStorageSettings _storageSettings = new();
     private MailSession? _session;
     private string _sessionKey = "";
@@ -86,11 +86,11 @@ internal sealed class MailWorkspace : Panel
 
     public MailWorkspace()
     {
-        try { _account = MailAccountStore.Load(); }
-        catch (Exception) { _account = null; }
+        try { _accounts = MailAccountStore.Load(); }
+        catch (Exception) { _accounts = new MailAccountBook(); }
         try { _storageSettings = MailStorageSettingsStore.Load(); }
         catch (Exception) { _storageSettings = new MailStorageSettings(); }
-        Title = TitleFor(_account);
+        Title = TitleFor(_accounts.Active);
         BackColor = ThemeManager.Active.BgApp;
         _fallback = new Label
         {
@@ -173,7 +173,7 @@ internal sealed class MailWorkspace : Panel
         if (_fallback.Visible) _fallback.Font = ChromeStyle.Ui(13);
         _ribbon.AccessibleName = Loc.T("Mail tools");
         _ribbon.RefreshState();
-        var title = TitleFor(_account);
+        var title = TitleFor(_accounts.Active);
         if (title != Title)
         {
             Title = title;
@@ -227,7 +227,7 @@ internal sealed class MailWorkspace : Panel
 
     private string BootScript()
     {
-        var account = _account;
+        var account = _accounts.Active;
         var boot = new Dictionary<string, object?>
         {
             ["account"] = account == null ? null : new { email = account.Email, name = account.DisplayName },
@@ -363,8 +363,43 @@ internal sealed class MailWorkspace : Panel
             {
                 case "account.whoami":
                 {
-                    var account = _account ?? throw new MailBackendException(Loc.T("No mailbox account is set up yet."));
+                    var account = _accounts.Active ?? throw new MailBackendException(Loc.T("No mailbox account is set up yet."));
                     ReplyOk(idRaw, AccountJson(account));
+                    break;
+                }
+                case "account.list":
+                {
+                    var active = _accounts.Active;
+                    ReplyOk(idRaw, _accounts.Accounts.Select(a => new Dictionary<string, object?>
+                    {
+                        ["email"] = a.Email,
+                        ["name"] = a.DisplayName,
+                        ["active"] = active != null && string.Equals(a.Email, active.Email, StringComparison.OrdinalIgnoreCase),
+                    }).ToList());
+                    break;
+                }
+                case "account.switch":
+                {
+                    var target = _accounts.Find(ReadString(p, "email"))
+                        ?? throw new MailBackendException(Loc.T("No mailbox account is set up yet."));
+                    var switched = !string.Equals(target.Email, _accounts.Active?.Email, StringComparison.OrdinalIgnoreCase);
+                    if (switched)
+                    {
+                        _accounts.ActiveEmail = target.Email;
+                        try { MailAccountStore.Save(_accounts); } catch (Exception) { }
+                        DropSession();
+                        UpdateTitle();
+                        if (_webView.CoreWebView2 is { } core)
+                        {
+                            try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
+                            catch (Exception) { }
+                        }
+                    }
+                    ReplyOk(idRaw, new Dictionary<string, object?>
+                    {
+                        ["switched"] = switched,
+                        ["account"] = AccountJson(target),
+                    });
                     break;
                 }
                 case "account.settings":
@@ -506,20 +541,24 @@ internal sealed class MailWorkspace : Panel
 
     private void UpdateTitle()
     {
-        var title = TitleFor(_account);
+        var title = TitleFor(_accounts.Active);
         if (title == Title) return;
         Title = title;
         TitleChanged?.Invoke(Title);
     }
 
-    private async Task ApplyDialogResultAsync(MailAccountDialogResult result, bool reloadAfter)
+    private async Task ApplyDialogResultAsync(MailAccountsDialogResult result, bool reloadAfter)
     {
         var nextStorage = result.Storage.Normalized();
         var oldStorage = _storageSettings;
         var storageChanged = !oldStorage.SameAs(nextStorage);
         var layoutChanged = storageChanged &&
             !MailStorageLayout.For(oldStorage).SameAs(MailStorageLayout.For(nextStorage));
-        _account = result.Account;
+        var nextBook = result.Book.Clone();
+        nextBook.Normalize();
+        _accounts = nextBook;
+        try { MailAccountStore.Save(_accounts); }
+        catch (Exception) { }
         if (layoutChanged)
         {
             await ApplyStorageLayoutAsync(nextStorage);
@@ -582,10 +621,10 @@ internal sealed class MailWorkspace : Panel
 
     private async Task HandleAccountSettingsAsync(string idRaw)
     {
-        var result = MailAccountDialog.Show(FindForm(), _account, _storageSettings);
+        var result = MailAccountsDialog.Show(FindForm(), _accounts, _storageSettings);
         if (result == null)
         {
-            var current = _account;
+            var current = _accounts.Active;
             ReplyOk(idRaw, new Dictionary<string, object?>
             {
                 ["cancelled"] = true,
@@ -597,17 +636,18 @@ internal sealed class MailWorkspace : Panel
         var layoutChanged = !MailStorageLayout.For(_storageSettings).SameAs(MailStorageLayout.For(result.Storage));
         await ApplyDialogResultAsync(result, reloadAfter: false);
         if (layoutChanged) return;
+        var active = _accounts.Active;
         ReplyOk(idRaw, new Dictionary<string, object?>
         {
             ["changed"] = true,
-            ["account"] = AccountJson(result.Account),
+            ["account"] = active == null ? null : AccountJson(active),
         });
     }
 
-    /// <summary>Opens the account dialog from the desktop window (title-bar File menu).</summary>
+    /// <summary>Opens the account manager from the desktop window (title-bar File menu).</summary>
     internal async void OpenAccountSettings(IWin32Window? owner)
     {
-        var result = MailAccountDialog.Show(owner, _account, _storageSettings);
+        var result = MailAccountsDialog.Show(owner, _accounts, _storageSettings);
         if (result == null) return;
         await ApplyDialogResultAsync(result, reloadAfter: true);
     }
@@ -616,7 +656,7 @@ internal sealed class MailWorkspace : Panel
 
     private MailSession? GetSession()
     {
-        var account = _account;
+        var account = _accounts.Active;
         if (account == null) return null;
         lock (_sessionLock)
         {

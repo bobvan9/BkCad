@@ -254,11 +254,16 @@ async function start() {
   // persistent subscription to run the handler that sends them.
   const canPush = Boolean(puter.notifications?.enable && puter.notifications?.status && puter.events?.onPersistent);
 
+  const accounts = await puter.auth.listAccounts?.() ?? [];
   const app = renderApp(root, {
     fs: puter.fs,
     mailPath,
     objectsPath,
     account: { username },
+    accounts,
+    onSwitchAccount: puter.auth.switchAccount
+      ? (email) => { puter.auth.switchAccount(email).catch(() => {}); }
+      : null,
     getProfilePicture: () => puter.auth.getProfilePicture?.(),
     drafts,
     settings,

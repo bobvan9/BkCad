@@ -54,15 +54,52 @@ public sealed class MailAccountTests
     }
 
     [Fact]
-    public void StoreProtectsPasswordAndRoundTrips()
+    public void BookNormalizeDropsDuplicatesAndFixesActive()
+    {
+        var book = new MailAccountBook();
+        book.Accounts.Add(new MailAccount { Email = " a@x.com ", ImapPort = 0 });
+        book.Accounts.Add(new MailAccount { Email = "A@X.COM" });
+        book.Accounts.Add(new MailAccount { Email = "  " });
+        book.Accounts.Add(new MailAccount
+        {
+            Email = "b@x.com", ImapPort = 143, ImapSecurity = "STARTTLS", SmtpPort = 0, SmtpSecurity = "bogus",
+        });
+        book.ActiveEmail = "missing@x.com";
+        book.Normalize();
+        Assert.Equal(2, book.Accounts.Count);
+        Assert.Equal("a@x.com", book.Accounts[0].Email);
+        Assert.Equal(993, book.Accounts[0].ImapPort);
+        Assert.Equal("a@x.com", book.ActiveEmail);
+        Assert.Equal("a@x.com", book.Active!.Email);
+        Assert.Equal("b@x.com", book.Accounts[1].Email);
+        Assert.Equal("starttls", book.Accounts[1].ImapSecurity);
+        Assert.Equal(465, book.Accounts[1].SmtpPort);
+        Assert.Equal("ssl", book.Accounts[1].SmtpSecurity);
+
+        book.ActiveEmail = "B@X.COM";
+        book.Normalize();
+        Assert.Equal("b@x.com", book.ActiveEmail);
+        Assert.Equal("b@x.com", book.Active!.Email);
+
+        var empty = new MailAccountBook { ActiveEmail = "gone" };
+        empty.Normalize();
+        Assert.Equal("", empty.ActiveEmail);
+        Assert.Null(empty.Active);
+    }
+
+    [Fact]
+    public void StoreProtectsPasswordsAndRoundTripsBook()
     {
         var dir = Path.Combine(Path.GetTempPath(), "bkcad_mail_tests", Guid.NewGuid().ToString("N"));
         var old = Environment.GetEnvironmentVariable("BKCad_DATA");
         try
         {
             Environment.SetEnvironmentVariable("BKCad_DATA", dir);
-            Assert.Null(MailAccountStore.Load());
-            var a = new MailAccount
+            var initial = MailAccountStore.Load();
+            Assert.Empty(initial.Accounts);
+            Assert.Null(initial.Active);
+            var book = new MailAccountBook { ActiveEmail = " u@x.com " };
+            book.Accounts.Add(new MailAccount
             {
                 Email = " u@x.com ",
                 Name = "Ada",
@@ -74,24 +111,80 @@ public sealed class MailAccountTests
                 SmtpHost = "smtp.x.com",
                 SmtpPort = 587,
                 SmtpSecurity = "starttls",
-            };
-            MailAccountStore.Save(a);
+            });
+            book.Accounts.Add(new MailAccount
+            {
+                Email = "second@y.com",
+                Name = "Bob",
+                Password = "other-pass",
+                ImapHost = "imap.y.com",
+                SmtpHost = "smtp.y.com",
+            });
+            MailAccountStore.Save(book);
             var raw = File.ReadAllText(MailAccountStore.FilePath);
             Assert.DoesNotContain("s3cret-pass", raw);
+            Assert.DoesNotContain("other-pass", raw);
 
             var loaded = MailAccountStore.Load();
-            Assert.NotNull(loaded);
-            Assert.Equal("u@x.com", loaded!.Email);
-            Assert.Equal("Ada", loaded.Name);
-            Assert.Equal("s3cret-pass", loaded.Password);
-            Assert.Equal("imap.x.com", loaded.ImapHost);
-            Assert.Equal("ssl", loaded.ImapSecurity);
-            Assert.Equal("smtp.x.com", loaded.SmtpHost);
-            Assert.Equal(587, loaded.SmtpPort);
-            Assert.Equal("starttls", loaded.SmtpSecurity);
+            Assert.Equal(2, loaded.Accounts.Count);
+            Assert.Equal("u@x.com", loaded.ActiveEmail);
+            var first = loaded.Active;
+            Assert.NotNull(first);
+            Assert.Equal("u@x.com", first!.Email);
+            Assert.Equal("Ada", first.Name);
+            Assert.Equal("s3cret-pass", first.Password);
+            Assert.Equal("imap.x.com", first.ImapHost);
+            Assert.Equal("ssl", first.ImapSecurity);
+            Assert.Equal("smtp.x.com", first.SmtpHost);
+            Assert.Equal(587, first.SmtpPort);
+            Assert.Equal("starttls", first.SmtpSecurity);
+
+            var second = loaded.Find("SECOND@Y.COM");
+            Assert.NotNull(second);
+            Assert.Equal("Bob", second!.Name);
+            Assert.Equal("other-pass", second.Password);
+            Assert.Equal(993, second.ImapPort);
 
             File.WriteAllText(MailAccountStore.FilePath, "{broken");
-            Assert.Null(MailAccountStore.Load());
+            var broken = MailAccountStore.Load();
+            Assert.Empty(broken.Accounts);
+            Assert.Null(broken.Active);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", old);
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void LegacySingleAccountFileMigratesIntoBook()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bkcad_mail_tests", Guid.NewGuid().ToString("N"));
+        var old = Environment.GetEnvironmentVariable("BKCad_DATA");
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", dir);
+            Directory.CreateDirectory(MailAccountStore.Dir);
+            File.WriteAllText(MailAccountStore.LegacyFilePath,
+                "{\"Email\":\"old@x.com\",\"Name\":\"Old\",\"Username\":\"\",\"Password\":\"\"," +
+                "\"ImapHost\":\"imap.old.com\",\"ImapPort\":993,\"ImapSecurity\":\"ssl\"," +
+                "\"SmtpHost\":\"smtp.old.com\",\"SmtpPort\":587,\"SmtpSecurity\":\"starttls\"}");
+            Assert.False(File.Exists(MailAccountStore.FilePath));
+
+            var book = MailAccountStore.Load();
+            Assert.Single(book.Accounts);
+            Assert.Equal("old@x.com", book.ActiveEmail);
+            Assert.Equal("old@x.com", book.Active!.Email);
+            Assert.Equal("Old", book.Active.Name);
+            Assert.Equal("imap.old.com", book.Active.ImapHost);
+            Assert.Equal(587, book.Active.SmtpPort);
+            Assert.True(File.Exists(MailAccountStore.FilePath));
+            Assert.False(File.Exists(MailAccountStore.LegacyFilePath));
+
+            var again = MailAccountStore.Load();
+            Assert.Single(again.Accounts);
+            Assert.Equal("old@x.com", again.ActiveEmail);
         }
         finally
         {
