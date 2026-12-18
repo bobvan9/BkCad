@@ -84,12 +84,9 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
     {
         if (id == "custom")
         {
-            using var cd = new ColorDialog { FullOpen = true, Color = Css(_app.Store.Doc.Color ?? "#000000") };
-            if (cd.ShowDialog(this) == DialogResult.OK)
-            {
-                var hex = "#" + (cd.Color.ToArgb() & 0xFFFFFF).ToString("x6");
-                ChangeColor(hex);
-            }
+            var picked = ColorPickerDialog.Pick(this, Css(_app.Store.Doc.Color ?? "#000000"));
+            if (picked is { } col)
+                ChangeColor("#" + (col.ToArgb() & 0xFFFFFF).ToString("x6"));
             return;
         }
         if (id.StartsWith("swatch:", StringComparison.Ordinal)

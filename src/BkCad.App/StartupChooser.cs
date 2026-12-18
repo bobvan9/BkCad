@@ -151,11 +151,7 @@ internal sealed class StartupChooserForm : Form
         var contentW = layout.Calculator.Right - contentX;
 
         var logo = new RectangleF(contentX, 24, 30, 30);
-        if (!AppIcon.Draw(g, logo))
-        {
-            ChromeStyle.Fill(g, logo, 7, theme.AccentStrong);
-            ChromeStyle.Icon(g, "logo", new RectangleF(logo.X + 5, logo.Y + 5, 20, 20), Color.White);
-        }
+        AppIcon.Draw(g, logo);
         ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(20, bold: true), theme.Fg, new RectangleF(logo.X + 40, 24, 240, 30));
 
         ChromeStyle.Text(g, "Get started", ChromeStyle.Ui(21, bold: true), theme.Fg,

@@ -100,7 +100,11 @@ internal static class ScreenCaptureOverlay
         private readonly Rectangle _bounds;
         private readonly WpfBitmapSource _snapshot;
         private readonly Layer _layer;
-        private readonly TaskCompletionSource<ScreenCapture?> _result = new();
+        // Asynchronous continuations: Finish()/Cancel() complete the result while the window
+        // is still tearing down, and the awaiting flow (which shows the translate panel) must
+        // not run inline inside the overlay's mouse handler.
+        private readonly TaskCompletionSource<ScreenCapture?> _result =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         private IntPtr _hwnd;
         private bool _escRegistered;
         private bool _dragging;

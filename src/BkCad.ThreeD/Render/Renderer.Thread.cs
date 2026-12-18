@@ -10,7 +10,7 @@
 // what the same call cost inline.
 //
 // OnFrame, OnCamera and RenderRequested fire on whichever thread produced the frame, so a host
-// that owns a UI thread has to marshal them back to it, as the WinForms viewport does.
+// that owns a UI thread has to marshal them back to it, as the desktop viewport does.
 
 using System.Runtime.InteropServices;
 

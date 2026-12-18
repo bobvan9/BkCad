@@ -324,6 +324,40 @@ public class RendererTests
     }
 
     [Fact]
+    public void DimmedFacesAndEdgesFadeTowardBackground()
+    {
+        var r = FrontRenderer();
+        r.SetModel(Quad(), 1, 1);
+        r.SetStates(new byte[] { 0 }, new byte[] { 0 });
+        r.Draw();
+        var plain = Pixel(r, 100, 80);
+        var plainEdge = Pixel(r, 100, 100);
+        r.SetStates(new byte[] { Renderer.STATE_DIMMED }, new byte[] { Renderer.STATE_DIMMED });
+        r.Draw();
+        var dimmed = Pixel(r, 100, 80);
+        var dimEdge = Pixel(r, 100, 100);
+        Assert.True(dimmed.G > plain.G + 0.2 && dimmed.B > plain.B + 0.2, $"a dimmed face should fade toward the white background: {plain} -> {dimmed}");
+        Assert.True(dimmed.R > plain.R, $"a dimmed face should stay red but paler: {plain} -> {dimmed}");
+        Assert.True(dimEdge.R > plainEdge.R + 0.2 && dimEdge.G > plainEdge.G + 0.2, $"a dimmed edge should fade too: {plainEdge} -> {dimEdge}");
+
+        // Selection and hover win over dimming.
+        r.SetStates(new byte[] { Renderer.STATE_SELECTED }, new byte[] { 0 });
+        r.Draw();
+        var selected = Pixel(r, 100, 80);
+        r.SetStates(new byte[] { Renderer.STATE_SELECTED | Renderer.STATE_DIMMED }, new byte[] { 0 });
+        r.Draw();
+        Assert.Equal(selected, Pixel(r, 100, 80));
+        Assert.True(selected.B > selected.R, $"selection should stay blue: {selected}");
+        r.SetStates(new byte[] { Renderer.STATE_HOVER }, new byte[] { 0 });
+        r.Draw();
+        var hovered = Pixel(r, 100, 80);
+        r.SetStates(new byte[] { Renderer.STATE_HOVER | Renderer.STATE_DIMMED }, new byte[] { 0 });
+        r.Draw();
+        Assert.Equal(hovered, Pixel(r, 100, 80));
+        Assert.True(hovered.G > plain.G + 0.15, $"hover should stay green: {hovered}");
+    }
+
+    [Fact]
     public void FaceColorOverridesModelColor()
     {
         var r = FrontRenderer();

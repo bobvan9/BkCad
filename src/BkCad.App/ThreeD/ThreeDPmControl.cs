@@ -1,6 +1,6 @@
 // Ported from reference/everything/src/parametric/src/app/pm.ts (AGPL-3.0-only).
 // The PropertyManager pane's control tree (sections, number/select/checkbox/flip
-// fields, pick list boxes) and its WinForms host.
+// fields, pick list boxes) and its WPF host.
 
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;

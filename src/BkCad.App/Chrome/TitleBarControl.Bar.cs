@@ -176,11 +176,7 @@ internal sealed partial class TitleBarControl
         }
 
         // .tb-brand: icon and workspace name (the name hides at ≤1240px).
-        if (!AppIcon.Draw(g, new RectangleF(x, 9, 22, 22)))
-        {
-            ChromeStyle.Fill(g, new RectangleF(x, 9, 22, 22), 5, accent);
-            ChromeStyle.Icon(g, "logo", new RectangleF(x + 3, 12, 16, 16), Color.White);
-        }
+        AppIcon.Draw(g, new RectangleF(x, 9, 22, 22));
         x += 22f;
         if (w > 1240)
         {

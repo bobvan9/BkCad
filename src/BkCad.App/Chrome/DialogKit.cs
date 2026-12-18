@@ -26,8 +26,8 @@ internal static class Dlg
 
     public static Font Font(bool bold = false, bool mono = false, float pt = 9f)
     {
-        var family = mono ? "Consolas" : Loc.IsZh ? "Microsoft YaHei UI" : "Segoe UI";
-        return new Font(family, pt, bold ? FontStyle.Bold : FontStyle.Regular);
+        if (mono) return new Font(ChromeStyle.UiFamily(mono: true), pt, bold ? FontStyle.Bold : FontStyle.Regular);
+        return UiFonts.Create(pt, bold, System.Drawing.GraphicsUnit.Point);
     }
 
     public static CheckBox Check(string text, bool value) => new()

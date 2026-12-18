@@ -8,8 +8,9 @@ namespace BkCad.App.Translate;
 
 internal static class ScreenTranslator
 {
-    private static bool _busy;
+    private static bool _picking;
     private static bool _enabled = true;
+    private static TranslatePanel? _panel;
 
     /// <summary>The feature switch behind the tray menu's check item (persisted in translate.txt).</summary>
     public static bool Enabled => _enabled;
@@ -33,53 +34,77 @@ internal static class ScreenTranslator
         return !enabled || ScreenTranslateHotkey.CurrentAvailable;
     }
 
-    /// <summary>Entry point from the tray menu, the launch chooser and the global hotkey.</summary>
+    /// <summary>Entry point from the global hotkey, the launch chooser and the options hotkey test.</summary>
     public static void Start()
     {
-        if (!_enabled || _busy) return;
-        _busy = true;
-        _ = RunAsync();
+        if (!_enabled || _picking) return;
+        _picking = true;
+        var previous = _panel;
+        _panel = null;
+        var waitForRepaint = false;
+        if (previous is { IsDisposed: false })
+        {
+            // Close the previous result first so it is neither hidden under nor baked into
+            // the new frozen snapshot; give the compositor a moment to repaint it away.
+            previous.Close();
+            waitForRepaint = true;
+        }
+        _ = CaptureAsync(waitForRepaint);
     }
 
-    private static async Task RunAsync()
+    private static async Task CaptureAsync(bool waitForRepaint)
     {
+        if (waitForRepaint) await Task.Delay(60);
+        ScreenCapture? capture;
         try
         {
-            var capture = await ScreenCaptureOverlay.PickAsync();
-            if (capture == null) return;
-            using var region = capture.Region;
-
-            var panel = new TranslatePanel(capture.ScreenRect);
-            panel.SetBusy("Recognizing text...");
-            panel.Show();
-
-            string original;
-            try
-            {
-                original = (await Task.Run(() => ScreenTextOcr.RecognizeAsync(region))).Trim();
-            }
-            catch (Exception ex)
-            {
-                panel.ShowError(ex is InvalidOperationException ? ex.Message : Loc.T("Text recognition failed."));
-                return;
-            }
-            if (original.Length == 0)
-            {
-                panel.ShowError(Loc.T("No text was recognized. Try selecting the text again."));
-                return;
-            }
-            panel.SetOriginal(original);
-            panel.RetryRequested = () => _ = TranslateIntoAsync(panel, original);
-            await TranslateIntoAsync(panel, original);
+            capture = await ScreenCaptureOverlay.PickAsync();
+        }
+        catch (Exception ex)
+        {
+            _picking = false;
+            MessageBox.Show(ErrorText(ex), "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _picking = false;
+        if (capture == null) return;
+        try
+        {
+            await TranslateCaptureAsync(capture);
         }
         catch (Exception ex)
         {
             MessageBox.Show(ErrorText(ex), "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally
+    }
+
+    private static async Task TranslateCaptureAsync(ScreenCapture capture)
+    {
+        using var region = capture.Region;
+        var panel = new TranslatePanel(capture.ScreenRect);
+        _panel = panel;
+        panel.SetBusy("Recognizing text...");
+        panel.Show();
+
+        string original;
+        try
         {
-            _busy = false;
+            original = (await Task.Run(() => ScreenTextOcr.RecognizeAsync(region))).Trim();
         }
+        catch (Exception ex)
+        {
+            panel.ShowError(ex is InvalidOperationException ? ex.Message : Loc.T("Text recognition failed."));
+            return;
+        }
+        if (panel.IsDisposed) return;
+        if (original.Length == 0)
+        {
+            panel.ShowError(Loc.T("No text was recognized. Try selecting the text again."));
+            return;
+        }
+        panel.SetOriginal(original);
+        panel.RetryRequested = () => _ = TranslateIntoAsync(panel, original);
+        await TranslateIntoAsync(panel, original);
     }
 
     private static async Task TranslateIntoAsync(TranslatePanel panel, string original)

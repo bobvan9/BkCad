@@ -1,8 +1,8 @@
 // S3: the render pump. What has to hold for a frame drawn on another thread is that it is the same
 // frame the UI thread would have drawn, that a pick still answers for the camera and batches the host
 // just set, that a resize republishes at the requested size, and that stopping the pump leaves the
-// renderer usable on the caller's thread. The last two are what the WinForms viewport relies on at
-// WM_SIZE and on teardown; the first two are what would silently cost picture quality.
+// renderer usable on the caller's thread. The last two are what the desktop viewport relies on at
+// resize and on teardown; the first two are what would silently cost picture quality.
 
 using System.Threading;
 using BkCad.ThreeD.Kernel;

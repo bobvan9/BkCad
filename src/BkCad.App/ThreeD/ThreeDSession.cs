@@ -1,4 +1,4 @@
-// The part session of the WinForms workspace: the rebuild pipeline
+// The part session of the desktop workspace: the rebuild pipeline
 // (document store -> kernel) run inline in this process.
 
 using BkCad.ThreeD;
@@ -11,7 +11,7 @@ namespace BkCad.App.ThreeD;
 /// <summary>A part opened from an assembly component: its first build reuses the component's
 /// geometry already built for the assembly (by the source builder, when given), in the
 /// component's placed coordinates.</summary>
-internal sealed record ComponentSource(AssemblyModel Assembly, string LeafId, Quat Rotation, Vec3 Offset, ModelBuilder? Source = null);
+internal sealed record ComponentSource(AssemblyModel Assembly, IReadOnlyList<string> LeafIds, Quat Rotation, Vec3 Offset, ModelBuilder? Source = null);
 
 internal sealed class ThreeDSession
 {
@@ -131,8 +131,8 @@ internal sealed class ThreeDSession
         if (input.Component is { } component)
         {
             if (component.Source != null)
-                builder.AdoptComponent(component.Source, component.Assembly, component.LeafId, component.Rotation, component.Offset);
-            if (builder.BuildComponent(component.Assembly, component.LeafId, component.Rotation, component.Offset, req) is { } adopted)
+                builder.AdoptComponent(component.Source, component.Assembly, component.LeafIds, component.Rotation, component.Offset);
+            if (builder.BuildComponent(component.Assembly, component.LeafIds, component.Rotation, component.Offset, req) is { } adopted)
                 return adopted;
         }
         return builder.Build(req);

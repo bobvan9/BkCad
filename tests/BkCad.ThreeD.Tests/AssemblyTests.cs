@@ -337,6 +337,113 @@ public class AssemblyTests
     }
 
     [Fact]
+    public void SubAssemblyPlacedShapeCoversItsLeaves()
+    {
+        var assembly = Sample();
+        var root = assembly.Root;
+        var sub = root.Children.Single(n => n.Name == "Sub");
+        Assert.True(root.HasAnyGeometry);
+        Assert.True(sub.HasAnyGeometry);
+        var shape = sub.PlacedShape();
+        Assert.NotNull(shape);
+        var box = Occ.Bbox(shape!)!.Value;
+        H.CloseTo(40, box.Min.X, 6);
+        H.CloseTo(110, box.Max.X, 6);
+        H.CloseTo(0, box.Min.Y, 6);
+        H.CloseTo(10, box.Max.Y, 6);
+        H.CloseTo(0, box.Min.Z, 6);
+        H.CloseTo(10, box.Max.Z, 6);
+        Assert.Equal(12, Occ.SubShapes(shape!, TopoKind.face).Count);
+
+        var leaf = root.Children.Single(n => n.Name == "A");
+        Assert.Same(leaf.WorldShape, leaf.PlacedShape());
+        var empty = Group("0/9", "Empty");
+        Assert.False(empty.HasAnyGeometry);
+        Assert.Null(empty.PlacedShape());
+    }
+
+    [Fact]
+    public void SubAssemblyOfTheAssemblyBuildOpensAsAStandAlonePart()
+    {
+        var assembly = Sample();
+        var b = new ModelBuilder();
+        b.BuildAssembly(assembly, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+        var sub = assembly.Root.Children.Single(n => n.Name == "Sub");
+        var leafIds = sub.LeafNodes().Where(l => l.HasGeometry).Select(l => l.Id).ToList();
+        Assert.Equal(new[] { "0/2/1", "0/2/2" }, leafIds);
+        var feature = new ImportFeature { Id = "imp", Name = "Import", Format = "step", Blob = "b1", FileName = "Sub.step" };
+        // The blob is not a STEP file: the sub-assembly must come from the assembly build, not the file.
+        var req = new BuildRequest
+        {
+            Features = new List<Feature> { feature },
+            Blobs = new Dictionary<string, string> { ["b1"] = "not a step" },
+            Quality = 1,
+        };
+
+        // A part window has its own builder: it adopts every leaf of the sub-assembly at once.
+        var partBuilder = new ModelBuilder();
+        Assert.False(partBuilder.AdoptComponent(b, assembly, new[] { "0/2/1", "0/9" }, Quat.Identity, Vec3.Zero));
+        Assert.Null(partBuilder.BuildComponent(assembly, leafIds, Quat.Identity, Vec3.Zero, req));
+        Assert.True(partBuilder.AdoptComponent(b, assembly, leafIds, Quat.Identity, Vec3.Zero));
+        var part = partBuilder.BuildComponent(assembly, leafIds, Quat.Identity, Vec3.Zero, req);
+        Assert.NotNull(part);
+        Assert.Equal(12, part!.Faces.Count);
+        Assert.Equal(Enumerable.Range(0, 12).Select(k => $"imp:i{k}"), part.Faces.Select(f => f.Name));
+        Assert.All(part.Faces, f => Assert.Equal("imp", f.Feature));
+        Assert.Equal(24, part.Edges.Count);
+        Assert.All(part.Edges, e => Assert.DoesNotContain(":0/2/1:", e.Name));
+        Assert.All(part.Edges, e => Assert.DoesNotContain(":0/2/2:", e.Name));
+        Assert.All(part.Edges, e => Assert.All(e.Name.Split('|'), n => n.Split('#')[0].StartsWith("imp:i")));
+        Assert.All(part.Edges, e => Assert.All(e.Faces, f => Assert.InRange(f, 0, part.Faces.Count - 1)));
+        Assert.True(part.Mesh!.VertexFace.All(f => f >= 0 && f < part.Faces.Count));
+        Assert.True(part.Mesh.EdgeIds.All(id => id >= 0 && id < part.Edges.Count));
+        Assert.True(part.Mesh.Indices.All(i => i < part.Mesh.Positions.Length / 3));
+        Assert.Equal(40, part.Bbox!.Min.X, 6);
+        Assert.Equal(110, part.Bbox.Max.X, 6);
+        Assert.Equal(0, part.Bbox.Min.Y, 6);
+        Assert.Equal(10, part.Bbox.Max.Y, 6);
+        H.CloseTo(2000, partBuilder.MassProperties()!.Volume, 6);
+
+        // Rebuilding the part from its document takes the same step and keeps the combined mesh.
+        var again = partBuilder.Build(req);
+        Assert.Same(part.Mesh, again.Mesh);
+        Assert.Equal(part.Faces.Select(f => f.Name), again.Faces.Select(f => f.Name));
+        Assert.Equal(part.Edges.Select(e => e.Name), again.Edges.Select(e => e.Name));
+        H.CloseTo(2000, partBuilder.MassProperties()!.Volume, 6);
+
+        // Another quality meshes the same named faces again.
+        var fine = partBuilder.Build(new BuildRequest { Features = req.Features, Blobs = req.Blobs, Quality = ModelBuilder.MaxQuality });
+        Assert.NotSame(part.Mesh, fine.Mesh);
+        Assert.Equal(part.Faces.Select(f => f.Name), fine.Faces.Select(f => f.Name));
+        Assert.Equal(part.Edges.Select(e => e.Name), fine.Edges.Select(e => e.Name));
+        Assert.True(fine.Mesh!.VertexFace.All(f => f >= 0 && f < fine.Faces.Count));
+        Assert.True(fine.Mesh.EdgeIds.All(id => id >= 0 && id < fine.Edges.Count));
+        H.CloseTo(2000, partBuilder.MassProperties()!.Volume, 6);
+
+        // A leaf that was never built (hidden in the assembly) blocks the adoption of the whole set.
+        var partial = new ModelBuilder();
+        partial.BuildAssembly(assembly, leaf => leaf.Id != "0/2/1", 1, Quat.Identity, Vec3.Zero, "f1");
+        var fresh = new ModelBuilder();
+        Assert.False(fresh.AdoptComponent(partial, assembly, leafIds, Quat.Identity, Vec3.Zero));
+        Assert.Null(fresh.BuildComponent(assembly, leafIds, Quat.Identity, Vec3.Zero, req));
+
+        // The STEP file OpenComponentAsync writes for the sub-assembly is a valid fallback document.
+        var subShape = sub.PlacedShape()!;
+        var step = Encoding.UTF8.GetString(Occ.WriteStepShape(subShape, "Sub"));
+        var fromFile = new ModelBuilder();
+        var built = fromFile.Build(new BuildRequest
+        {
+            Features = new List<Feature> { feature },
+            Blobs = new Dictionary<string, string> { ["b1"] = step },
+            Quality = 0,
+        });
+        Assert.True(built.Status[0].Ok, built.Status[0].Error);
+        H.CloseTo(2000, fromFile.MassProperties()!.Volume, 6);
+        Assert.Equal(40, built.Bbox!.Min.X, 6);
+        Assert.Equal(110, built.Bbox.Max.X, 6);
+    }
+
+    [Fact]
     public void ReadsTheProductStructureOfAStepAssembly()
     {
         var step = StepFixture("assembly-two-pins.stp");

@@ -781,10 +781,18 @@ Glyph data is padded to four bytes for fontkit's short loca subset offsets.
 vendor/cjk-display/NotoSansSC-Regular.ttf is the display fallback face for unembedded CJK
 fonts, assembled from these slices by scripts/cjk-display.mjs (see vendor/cjk-display/SOURCE.txt).
 
+public/fonts/NotoSansSC-Regular.otf and NotoSansSC-Bold.otf are the static Simplified Chinese
+subset OpenType faces (CFF, 400 and 700) of the same Noto CJK 2.004 release. They are the
+BkCad UI typeface on every surface (native shell and PDF app), bundled so machines without
+Noto Sans SC installed still render it:
+https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/SubsetOTF/SC/
+
 License: SIL Open Font License 1.1 (NotoSansCJK-OFL.txt).
 Upstream license: https://github.com/notofonts/noto-cjk/blob/Sans2.004/LICENSE
 
 SHA-256:
+faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9  public/fonts/NotoSansSC-Regular.otf
+c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0  public/fonts/NotoSansSC-Bold.otf
 d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964  upstream NotoSansSC-VF.ttf
 ac091cc8cd19e848202afc8fe6d3809b4526c8fdbdb4be82da20c4f785949591  upstream NotoSansTC-VF.ttf
 f4b373b226668ee33a6e54b02823dcd2d1209f17159f777421ae8c2275160369  upstream NotoSansJP-VF.ttf

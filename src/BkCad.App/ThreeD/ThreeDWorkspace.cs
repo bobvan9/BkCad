@@ -1,4 +1,4 @@
-// The 3D workspace: the WinForms port of the part-modeling window
+// The 3D workspace: the desktop port of the part-modeling window
 // (app.ts / shell.ts / fileops.ts): PropertyManager pane,
 // viewport HUD, toasts, status bar and file operations.
 
@@ -1096,11 +1096,16 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         if (item == null)
         {
-            if (!shift && !ctrl) _session.Selection.Clear();
+            if (!shift && !ctrl)
+            {
+                _session.Selection.Clear();
+                SyncTreeFromViewport(null, cleared: true);
+            }
             return;
         }
         if (shift || ctrl) _session.Selection.Toggle(item);
         else _session.Selection.Set(new List<SelItem> { item });
+        SyncTreeFromViewport(item, cleared: false);
     }
 
     private void OnViewportContextMenu(SelItem? item, Point screen)

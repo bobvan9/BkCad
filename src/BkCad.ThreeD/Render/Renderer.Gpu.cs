@@ -169,6 +169,12 @@ public sealed partial class Renderer
         var ids = mesh.EdgeIds;
         var state = _edgeStateData;
         var baseCol = Linear(Theme.Edge, 1f);
+        var bg = Srgb.ToLinear(Theme.Background);
+        var edge = Srgb.ToLinear(Theme.Edge);
+        var dimCol = new Vector4(
+            (float)(edge[0] + (bg[0] - edge[0]) * DimMix),
+            (float)(edge[1] + (bg[1] - edge[1]) * DimMix),
+            (float)(edge[2] + (bg[2] - edge[2]) * DimMix), 1f);
         var sel = Linear(Theme.Selection, 1f);
         var hover = Linear(Theme.Hover, 1f);
         for (var i = 0; i < segs; i++)
@@ -178,7 +184,9 @@ public sealed partial class Renderer
             _edgeCols[i] = (st & STATE_HIDDEN) != 0 ? HiddenEdge
                 : (st & STATE_SELECTED) != 0 ? sel
                 : (st & STATE_HOVER) != 0 ? hover
-                : onlyStates ? DepthOnly : baseCol;
+                : onlyStates ? DepthOnly
+                : (st & STATE_DIMMED) != 0 ? dimCol
+                : baseCol;
         }
         return _edgeCols;
     }
@@ -292,6 +300,7 @@ public sealed partial class Renderer
         var count = FaceCount(mesh);
         if (_gpuFaces.Length < count) _gpuFaces = new GpuFace[Math.Max(count, 16)];
         var model = Srgb.ToLinear(ModelColor ?? Theme.Model);
+        var bg = Srgb.ToLinear(Theme.Background);
         var sel = Srgb.ToLinear(Theme.Selection);
         var hover = Srgb.ToLinear(Theme.Hover);
         for (var f = 0; f < count; f++)
@@ -305,14 +314,19 @@ public sealed partial class Renderer
                 b = Srgb.ToLinear(_faceColorData[key + 2]);
             }
             var st = f < _faceStateData.Length ? _faceStateData[f] : (byte)0;
+            var tint = (st & STATE_SELECTED) != 0
+                ? new Vector4((float)sel[0], (float)sel[1], (float)sel[2], 0.62f)
+                : (st & STATE_HOVER) != 0
+                    ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
+                    : Vector4.Zero;
+            var dim = (st & STATE_DIMMED) != 0 && tint.W == 0
+                ? new Vector4((float)bg[0], (float)bg[1], (float)bg[2], (float)DimMix)
+                : Vector4.Zero;
             _gpuFaces[f] = new GpuFace
             {
                 Base = new Vector4((float)r, (float)g, (float)b, (st & STATE_HIDDEN) != 0 ? 0f : 1f),
-                Tint = (st & STATE_SELECTED) != 0
-                    ? new Vector4((float)sel[0], (float)sel[1], (float)sel[2], 0.62f)
-                    : (st & STATE_HOVER) != 0
-                        ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
-                        : Vector4.Zero,
+                Tint = tint,
+                Dim = dim,
             };
         }
         return _gpuFaces;

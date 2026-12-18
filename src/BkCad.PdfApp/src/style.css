@@ -1,3 +1,20 @@
+/* The bundled UI face (open-source Noto Sans SC / 思源黑体, one family for Chinese and Latin),
+   shipped in public/fonts so the interface keeps the same typeface as the native shell
+   (ChromeStyle.UiFamily) on every machine. */
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/NotoSansSC-Regular.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/NotoSansSC-Bold.otf') format('opentype');
+}
 :root {
   color-scheme: light;
   --page: #f9f9f7;
@@ -20,14 +37,10 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  /* Same family as the native shell (ChromeStyle.UiFamily); the PDF app UI is Chinese. */
   font-family:
-    Inter,
-    'Microsoft YaHei UI',
-    'Microsoft YaHei',
-    'PingFang SC',
     'Noto Sans SC',
-    -apple-system,
-    BlinkMacSystemFont,
+    'Microsoft YaHei UI',
     'Segoe UI',
     sans-serif;
   font-size: 14px;

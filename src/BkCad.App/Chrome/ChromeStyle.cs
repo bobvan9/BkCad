@@ -1,5 +1,5 @@
-// Shared drawing helpers for the custom chrome: DIP layout units, Segoe UI
-// and Cascadia Mono text, rounded boxes, tooltips.
+// Shared drawing helpers for the custom chrome: DIP layout units, the bundled
+// Noto Sans SC and Cascadia Mono text, rounded boxes, tooltips.
 
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -9,7 +9,7 @@ namespace BkCad.App.Chrome;
 
 internal static class ChromeStyle
 {
-    private static readonly Dictionary<(float, bool, bool, bool), Font> Fonts = new();
+    private static readonly Dictionary<(float, bool, bool), Font> Fonts = new();
     private static readonly Dictionary<(string, Font), SizeF> MeasureCache = new();
 
     /// <summary>Layout scale: WPF chrome already works in device-independent pixels.</summary>
@@ -26,15 +26,18 @@ internal static class ChromeStyle
 
     public static Font Ui(float px, bool bold = false, bool mono = false)
     {
-        var zh = Loc.IsZh;
-        if (Fonts.TryGetValue((px, bold, mono, zh), out var f)) return f;
-        var family = mono ? MonoFamily() : zh ? "Microsoft YaHei UI" : "Segoe UI";
-        f = new Font(family, px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
-        Fonts[(px, bold, mono, zh)] = f;
+        if (Fonts.TryGetValue((px, bold, mono), out var f)) return f;
+        f = mono
+            ? new Font(MonoFamily(), px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel)
+            : UiFonts.Create(px, bold, GraphicsUnit.Pixel);
+        Fonts[(px, bold, mono)] = f;
         return f;
     }
 
-    private static string MonoFamily()
+    /// <summary>The one UI font family for every text surface (native chrome, dialogs, panels, PDF web app).</summary>
+    public static string UiFamily(bool mono = false) => mono ? MonoFamily() : UiFonts.FamilyName;
+
+    public static string MonoFamily()
     {
         foreach (var name in new[] { "Cascadia Mono", "Consolas" })
         {
@@ -139,6 +142,13 @@ internal static class ChromeStyle
 
     public static void Icon(UiGraphics g, string name, RectangleF box, Color color) =>
         SvgIcons.Draw(g, name, box, color);
+
+    /// <summary>The vector colour chip used by the layer and property panels.</summary>
+    public static void Swatch(UiGraphics g, RectangleF r, Color fill)
+    {
+        Fill(g, r, 2.5f, fill);
+        Stroke(g, r, 2.5f, ThemeManager.Active.BorderStrong);
+    }
 
     public static RectangleF Center(RectangleF host, float w, float h) =>
         new(host.X + (host.Width - w) / 2, host.Y + (host.Height - h) / 2, w, h);

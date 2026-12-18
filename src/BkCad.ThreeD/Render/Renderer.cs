@@ -104,6 +104,11 @@ public sealed partial class Renderer
     public const byte STATE_HOVER = 1;
     public const byte STATE_SELECTED = 2;
     public const byte STATE_HIDDEN = 4;
+    /// <summary>Faded toward the viewport background when not selected or hovered.</summary>
+    public const byte STATE_DIMMED = 8;
+
+    /// <summary>How far a dimmed face or edge blends toward the background, in linear light.</summary>
+    internal const double DimMix = 0.72;
 
     // ---- public state ----
 
@@ -954,6 +959,7 @@ public sealed partial class Renderer
         HalfVector(ox0, oy0, oz0, out var ohx, out var ohy, out var ohz);
         // Per-triangle resolved colour/state, set in the triangle loop.
         var flatFill = false;
+        var dim = false;
         double fr = 0, fg = 0, fb = 0, fa = 1;
         var baseR = color[0]; var baseG = color[1]; var baseB = color[2];
         double tintR = 0, tintG = 0, tintB = 0, tintMix = 0;
@@ -969,6 +975,10 @@ public sealed partial class Renderer
             if (tintMix > 0)
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
+            }
+            if (dim)
+            {
+                cr += (bg[0] - cr) * DimMix; cg += (bg[1] - cg) * DimMix; cb += (bg[2] - cb) * DimMix;
             }
         }
 
@@ -1015,6 +1025,10 @@ public sealed partial class Renderer
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
             }
+            if (dim)
+            {
+                cr += (bg[0] - cr) * DimMix; cg += (bg[1] - cg) * DimMix; cb += (bg[2] - cb) * DimMix;
+            }
             return StorePixel(t, x, y, cr, cg, cb, alpha);
         }
 
@@ -1035,6 +1049,7 @@ public sealed partial class Renderer
                 st = fi < faceState.Length ? faceState[fi] : 0;
                 if ((st & STATE_HIDDEN) != 0) continue;
             }
+            dim = false;
             if (flat != 0)
             {
                 // Line styles: faces hide what is behind them in the background colour
@@ -1060,7 +1075,7 @@ public sealed partial class Renderer
                 flatFill = false;
                 if ((st & STATE_SELECTED) != 0) { tintR = sel[0]; tintG = sel[1]; tintB = sel[2]; tintMix = 0.62; }
                 else if ((st & STATE_HOVER) != 0) { tintR = hover[0]; tintG = hover[1]; tintB = hover[2]; tintMix = 0.45; }
-                else tintMix = 0;
+                else { tintMix = 0; dim = (st & STATE_DIMMED) != 0; }
             }
             var w0 = World(P, i0);
             var w1 = World(P, i1);
@@ -1158,6 +1173,7 @@ public sealed partial class Renderer
     private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null)
     {
         var edgeState = _edgeStateData;
+        var bg = Srgb.ToLinear(Theme.Background);
         var sel = Srgb.ToLinear(Theme.Selection);
         var hover = Srgb.ToLinear(Theme.Hover);
         var wDev = width * RasterDpr;
@@ -1209,6 +1225,10 @@ public sealed partial class Renderer
                 if ((st & STATE_HIDDEN) != 0) return false;
                 if ((st & STATE_SELECTED) != 0) { r = sel[0]; g = sel[1]; b = sel[2]; a = 1; }
                 else if ((st & STATE_HOVER) != 0) { r = hover[0]; g = hover[1]; b = hover[2]; a = 1; }
+                else if ((st & STATE_DIMMED) != 0)
+                {
+                    r += (bg[0] - r) * DimMix; g += (bg[1] - g) * DimMix; b += (bg[2] - b) * DimMix;
+                }
             }
             return StorePixel(t, x, y, r, g, b, a);
         }

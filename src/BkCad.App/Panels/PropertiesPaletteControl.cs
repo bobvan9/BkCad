@@ -2,7 +2,7 @@
 // shell around the fields; the field table itself is in
 // BkCad.Editor.Panels/PropertySpecs.cs, AGPL-3.0-only).
 //
-// WinForms side of the palette: a type chooser with Select all / Quick select,
+// Desktop side of the palette: a type chooser with Select all / Quick select,
 // collapsible sections, and one control per field kind. Commits follow the
 // reference inputs: Enter commits and re-renders (the same field keeps focus),
 // blur commits, Escape restores, rejected values flash and keep the old value.
@@ -398,7 +398,7 @@ public sealed class PropertiesPaletteControl : UserControl
                 >= 1 and <= 255 => Color.FromArgb(Colors.Palette[i].R, Colors.Palette[i].G, Colors.Palette[i].B),
                 _ => _t.BgPanel,
             };
-            b.Image = Swatch(color);
+            b.ImagePaint = (g, box) => ChromeStyle.Swatch(g, box, color);
             b.ImageAlign = ContentAlignment.MiddleLeft;
         }
         b.Click += (_, _) =>
@@ -409,16 +409,6 @@ public sealed class PropertiesPaletteControl : UserControl
             RefreshPanel(force: true);
         };
         return b;
-    }
-
-    private static Bitmap Swatch(Color color)
-    {
-        var bmp = new Bitmap(14, 14);
-        using var g = System.Drawing.Graphics.FromImage(bmp);
-        using var brush = new SolidBrush(color);
-        g.FillRectangle(brush, 0, 0, 13, 13);
-        g.DrawRectangle(Pens.Gray, 0, 0, 13, 13);
-        return bmp;
     }
 
     private static Control? FindFocused(Control root)

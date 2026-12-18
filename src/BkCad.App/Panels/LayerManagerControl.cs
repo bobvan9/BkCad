@@ -2,7 +2,7 @@
 // window; its data rules are in BkCad.Editor.Panels/LayerModel.cs,
 // AGPL-3.0-only).
 //
-// WinForms side of the layer manager: New/Delete/Set current, a search box,
+// Desktop side of the layer manager: New/Delete/Set current, a search box,
 // and one dense row per layer with the current mark, inline rename, the four
 // toggle buttons, color, linetype, lineweight, transparency and description.
 // Row controls commit through the model so messages and undo steps match the
@@ -307,7 +307,8 @@ public sealed class LayerManagerControl : UserControl
         color.FlatAppearance.MouseOverBackColor = _t.BgHover;
         color.FlatAppearance.MouseDownBackColor = _t.BgActive;
         var rgb = Colors.Palette[r.Color is >= 1 and <= 255 ? r.Color : 7];
-        color.Image = Swatch(Color.FromArgb(rgb.R, rgb.G, rgb.B));
+        var swatch = Color.FromArgb(rgb.R, rgb.G, rgb.B);
+        color.ImagePaint = (g, box) => ChromeStyle.Swatch(g, box, swatch);
         color.Click += (_, _) =>
         {
             var picked = AciColorPicker.Pick(this, r.Color, allowBy: false);
@@ -581,16 +582,6 @@ public sealed class LayerManagerControl : UserControl
             }
         };
         inp.Leave += (_, _) => Finish(true);
-    }
-
-    private static Bitmap Swatch(Color color)
-    {
-        var bmp = new Bitmap(14, 14);
-        using var g = System.Drawing.Graphics.FromImage(bmp);
-        using var brush = new SolidBrush(color);
-        g.FillRectangle(brush, 0, 0, 13, 13);
-        g.DrawRectangle(Pens.Gray, 0, 0, 13, 13);
-        return bmp;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
