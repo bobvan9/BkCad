@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.10":
+                return Loc.IsZh ? Zh_1_0_5_10 : En_1_0_5_10;
             case "1.0.5.9":
                 return Loc.IsZh ? Zh_1_0_5_9 : En_1_0_5_9;
             case "1.0.5.8":
@@ -55,6 +57,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_10 =
+        "• “选项”对话框改为选项卡式，所有工作区（2D、3D、PDF、PIC、MAIL、ERP）统一入口，按 常规 / 主题 / 翻译 / 2D / 3D / PDF / 邮箱 分页，每页管理一组设置。\n" +
+        "• 2D 页：交互与显示设置（双指滚动平移、光标下对象亮显、夹点大小、坐标系图标、命令行）以及“草图设置...”入口；3D 页：默认单位、图像质量和鼠标滚轮缩放方向；翻译页新增截屏翻译启用开关与快捷键设置；邮箱页可直接管理邮箱账号与本地存储；PDF 页为后续设置预留。\n" +
+        "• 3D 与其它工作区共用同一个设置对话框，不再使用单独的设置窗口。";
+
+    private const string En_1_0_5_10 =
+        "• The Options dialog is now tabbed and shared by every workspace (2D, 3D, PDF, PIC, MAIL, ERP), with General / Theme / Translate / 2D / 3D / PDF / Email pages that each own one group of settings.\n" +
+        "• 2D page: interaction and display settings (two-finger scroll panning, highlight objects under the cursor, grip size, coordinate system icon, command line) plus the Drafting settings... button; 3D page: default units, image quality and mouse wheel zoom direction; Translate page gains the screen translate switch and shortcut; Email page manages mailbox accounts and local storage directly; PDF page is reserved for future settings.\n" +
+        "• 3D shares the same Options dialog with the other workspaces instead of a separate settings window.";
 
     private const string Zh_1_0_5_9 =
         "• 新增 ERP 工作区：标题栏模式切换最前面加入 ERP，在窗口内打开公司 ERP 网站（bkerp.cn）；在 ERP 页面勾选“记住我”登录后，客户端会取得登录会话用于配置漫游。\n" +
