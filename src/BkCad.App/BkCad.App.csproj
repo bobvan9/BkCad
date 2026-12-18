@@ -12,10 +12,12 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BkCad.PdfUi.Tests" />
+    <InternalsVisibleTo Include="BkCad.Mail.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="MailKit" Version="4.15.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +32,11 @@
     <!-- The PDF editor web app (src/BkCad.PdfApp), served to the WebView2 workspace from pdf-app\. -->
     <Content Include="..\BkCad.PdfApp\dist\**\*"
              Link="pdf-app\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <!-- The mail web app (src/BkCad.MailApp), served to the WebView2 workspace from mail-app\. -->
+    <Content Include="..\BkCad.MailApp\dist\**\*"
+             Link="mail-app\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

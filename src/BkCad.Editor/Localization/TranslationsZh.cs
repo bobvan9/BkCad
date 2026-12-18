@@ -19,6 +19,7 @@ public static partial class TranslationsZh
         AddHelp(m);
         AddThreeD(m);
         AddPaint(m);
+        AddMail(m);
         return m;
     }
 

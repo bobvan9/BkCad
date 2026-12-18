@@ -12,6 +12,7 @@ using System.Drawing.Printing;
 using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
+using BkCad.App.Mail;
 using BkCad.App.Paint;
 using BkCad.App.Panels;
 using BkCad.App.Pdf;
@@ -92,6 +93,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private PaintWorkspace _paint = null!;
     private string _paintTitle = "Untitled.png";
     private bool _paintDirty;
+    private bool _mailMode;
+    private MailWorkspace _mail = null!;
+    private string _mailTitle = "Mail";
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
 
@@ -199,6 +203,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (_paintMode) _title.Invalidate();
         };
         Controls.Add(_paint);
+        _mail = new MailWorkspace { Visible = false };
+        _mail.TitleChanged += SetMailTitle;
+        _mailTitle = _mail.Title;
+        Controls.Add(_mail);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -330,6 +338,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_pdfMode) SetPdfMode(false);
         if (_paintMode) SetPaintMode(false);
         if (_threeDMode) SetThreeDMode(false);
+        if (_mailMode) SetMailMode(false);
         Activate(doc);
         return true;
     }
@@ -354,6 +363,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (_pdfMode) SetPdfMode(false);
             if (_paintMode) SetPaintMode(false);
             if (_threeDMode) SetThreeDMode(false);
+            if (_mailMode) SetMailMode(false);
             OpenPath(drawingPath);
         }
         else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
@@ -937,6 +947,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Text = (_paintDirty ? "* " : "") + _paintTitle + " - PIC";
             return;
         }
+        if (_mailMode)
+        {
+            _title.SetTitle(_mailTitle, false);
+            Text = _mailTitle + " - MAIL";
+            return;
+        }
         if (_threeDMode)
         {
             _threeD?.SyncChrome();
@@ -972,10 +988,19 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _title.Invalidate();
     }
 
+    private void SetMailTitle(string title)
+    {
+        _mailTitle = title;
+        if (!_mailMode) return;
+        UpdateTitle();
+        _title.Invalidate();
+    }
+
     public bool ThreeDMode => _threeDMode;
     ThreeDWorkspace ITitleHost.ThreeD => EnsureThreeD();
     public bool PdfMode => _pdfMode;
     public bool PaintMode => _paintMode;
+    public bool MailMode => _mailMode;
 
     // The 3D workspace owns a render thread and a GPU device, so a window
     // builds it only when it first shows 3D.
@@ -995,6 +1020,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _pdfMode = false;
             _paintMode = false;
+            _mailMode = false;
         }
         if (_threeDMode == threeD) return;
         _threeDMode = threeD;
@@ -1022,6 +1048,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _threeDMode = false;
             _paintMode = false;
+            _mailMode = false;
         }
         ArrangeChrome();
         if (pdf)
@@ -1046,11 +1073,37 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _pdfMode = false;
             _threeDMode = false;
+            _mailMode = false;
         }
         ArrangeChrome();
         if (paint)
         {
             _paint.Activate();
+            UpdateTitle();
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshThreeD();
+    }
+
+    public void SetMailMode(bool mail)
+    {
+        if (_mailMode == mail) return;
+        _mailMode = mail;
+        if (mail)
+        {
+            _pdfMode = false;
+            _threeDMode = false;
+            _paintMode = false;
+        }
+        ArrangeChrome();
+        if (mail)
+        {
+            _mail.Activate();
             UpdateTitle();
         }
         else
@@ -1670,6 +1723,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _threeD?.Invalidate();
         _pdfs?.OnLanguageChanged();
         _paint?.OnLanguageChanged();
+        _mail?.OnLanguageChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1693,6 +1747,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _threeD?.OnAppThemeChanged();
         _pdfs?.ApplyTheme(_themePref);
         _paint?.OnAppThemeChanged();
+        _mail?.ApplyTheme(_themePref);
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1742,6 +1797,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _workspace.Visible = false;
             _threeD?.Visible = false;
             _paint.Visible = false;
+            _mail.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _pdfs.Visible = true;
             _pdfs.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1759,6 +1815,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _status.Visible = false;
             _workspace.Visible = false;
             _threeD?.Visible = false;
+            _mail.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _paint.Visible = true;
             _paint.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1766,6 +1823,23 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         }
         _paint.Visible = false;
+
+        if (_mailMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _threeD?.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _mail.Visible = true;
+            _mail.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _mail.BringToFront();
+            return;
+        }
+        _mail.Visible = false;
 
         if (_threeDMode)
         {
@@ -2121,6 +2195,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
+        if (_mailMode)
+        {
+            var pk = keyData & Keys.KeyCode;
+            var pc = (keyData & Keys.Control) != 0;
+            var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
+            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
@@ -2448,7 +2531,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void OpenSearch()
     {
-        if (_pdfMode || _paintMode)
+        if (_pdfMode || _paintMode || _mailMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();
@@ -2470,6 +2553,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_paintMode)
         {
             ShortcutsDialog.ShowPicture(this);
+            return;
+        }
+        if (_mailMode)
+        {
+            var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
+            action?.Invoke();
             return;
         }
         if (ShowingThreeD)

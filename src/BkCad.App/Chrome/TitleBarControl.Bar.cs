@@ -32,7 +32,7 @@ internal sealed partial class TitleBarControl
 
     internal bool SearchFocused => _searchBox != null && _searchBox.Focused;
 
-    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.ThreeDMode ? "3D" : "2D";
+    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ThreeDMode ? "3D" : "2D";
 
     /// <summary>Keeps the 3D command search box and menus in step with the workspace.</summary>
     internal void RefreshThreeD()
