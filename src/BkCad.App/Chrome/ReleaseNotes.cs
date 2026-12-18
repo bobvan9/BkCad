@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.5":
+                return Loc.IsZh ? Zh_1_0_5_5 : En_1_0_5_5;
             case "1.0.5.4":
                 return Loc.IsZh ? Zh_1_0_5_4 : En_1_0_5_4;
             case "1.0.5.3":
@@ -45,6 +47,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_5 =
+        "• 新增 MAIL 邮件工作区：标题栏模式切换在 PIC / PDF / 2D / 3D 之后增加 MAIL，内置基于 Puter Mail 的邮件界面，通过 IMAP 收件、SMTP 发件；在“文件 → 账号设置...”中填写邮箱地址与收发服务器，密码用 Windows 数据保护加密保存。\n" +
+        "• 3D：评估 → 测量面板新增 9 个专用测量工具（点到点、点到线、点到面、线到线、线到面、面到面、半径、直径、角度），拾取时只选中对应类型的对象；点到面与线到面按面的法线方向计算距离。\n" +
+        "• 修复最大化窗口恢复为普通窗口后，PDF 或图片仍按最大化时的尺寸排版、显示区中的内容跑到窗口之外不再居中的问题（2D、3D 窗口由同一处修复一并解决）。";
+
+    private const string En_1_0_5_5 =
+        "• New MAIL workspace: the title-bar mode switcher gains MAIL after PIC / PDF / 2D / 3D. The bundled mail app (based on Puter Mail) reads mail over IMAP and sends over SMTP; set the mailbox address and servers under File → Account settings... and the password is stored encrypted with Windows data protection.\n" +
+        "• 3D: the Evaluate → Measure panel adds 9 dedicated measuring tools (point to point, point to line, point to face, line to line, line to face, face to face, radius, diameter, angle); picking only selects the matching entity types, and point-to-face and line-to-face distances are measured along the face normal.\n" +
+        "• Fixed PDF and image content staying laid out at its maximized size after a maximized window is restored to normal, which pushed it out of the window instead of keeping it centered (2D and 3D windows are fixed by the same change).";
 
     private const string Zh_1_0_5_4 =
         "• 修复 2D 图纸中直径 / 半径标注的导入位置错误：此前会把部分图纸（如 S13 FRONT.dwg）的图形范围撑大，打开后整张图缩成一个点、只剩两条交叉的标注线。\n" +
