@@ -28,12 +28,16 @@ internal sealed class AppWindows : IDisposable
         // Language must be applied before the tray menu is built: its labels
         // are read once at construction.
         Loc.Set(AppStore.LoadLanguage());
+        // Module switches come first too: the tray icon and the translate
+        // shortcut read them when they attach.
+        AppModules.Load();
         Current = this;
         // A window-less control that lives as long as the process: the pipe
         // listener and the roaming service marshal onto the UI thread through it.
         _marshal = new Control();
         _ = _marshal.Handle;
         _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
+        AppModules.Changed += OnModulesChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
     }
@@ -48,6 +52,11 @@ internal sealed class AppWindows : IDisposable
     {
         if (Program.ResolveStartup(args) is { } startup)
         {
+            if (ModuleOf(startup.Kind) is { } module && !AppModules.IsEnabled(module))
+            {
+                NotifyModuleOff(module);
+                return;
+            }
             OpenWindow(startup);
             return;
         }
@@ -57,6 +66,7 @@ internal sealed class AppWindows : IDisposable
     /// <summary>Called on the pipe listener thread when a later launch handed its command line over.</summary>
     public void OnSecondLaunch(string[] args)
     {
+        AppLog.Info($"Second launch: {AppLog.FormatArgs(args)}");
         try
         {
             _marshal.BeginInvoke(() => Dispatch(args));
@@ -71,6 +81,11 @@ internal sealed class AppWindows : IDisposable
     private void Dispatch(string[] args)
     {
         var startup = Program.ResolveStartup(args);
+        if (startup != null && ModuleOf(startup.Kind) is { } off && !AppModules.IsEnabled(off))
+        {
+            NotifyModuleOff(off, _lastActive);
+            return;
+        }
         if (_chooser is { IsDisposed: false } chooser)
         {
             if (startup != null) chooser.Accept(startup);
@@ -95,6 +110,11 @@ internal sealed class AppWindows : IDisposable
 
     private void OpenFromShell(StartupChoice startup)
     {
+        if (ModuleOf(startup.Kind) is { } module && !AppModules.IsEnabled(module))
+        {
+            NotifyModuleOff(module, _lastActive);
+            return;
+        }
         if (startup.Path is { Length: > 0 } path)
         {
             foreach (var form in _forms.ToArray())
@@ -105,6 +125,16 @@ internal sealed class AppWindows : IDisposable
             }
         }
         OpenWindow(startup);
+    }
+
+    private static AppModule? ModuleOf(StartupKind kind) => Program.ModuleOf(kind);
+
+    /// <summary>Says why a file or workspace did not open: its module is switched off.</summary>
+    internal static void NotifyModuleOff(AppModule module, IWin32Window? owner = null)
+    {
+        var text = Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module)));
+        if (owner != null) MessageBox.Show(owner, text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        else MessageBox.Show(text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     /// <summary>Shows the launch chooser and opens what it picks in a new window.</summary>
@@ -120,6 +150,7 @@ internal sealed class AppWindows : IDisposable
 
     public MainForm OpenWindow(StartupChoice choice)
     {
+        AppLog.Info(choice.Path is { Length: > 0 } path ? $"Open window: {choice.Kind} {path}" : $"Open window: {choice.Kind}");
         var form = new MainForm(choice);
         form.WindowState = FormWindowState.Maximized;
         if (_lastActive is { Visible: true } anchor)
@@ -142,6 +173,7 @@ internal sealed class AppWindows : IDisposable
     private void Forget(MainForm form)
     {
         _forms.Remove(form);
+        AppLog.Info($"Window closed ({_forms.Count} left).");
         if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
         if (_forms.Count == 0) ExitThread();
     }
@@ -198,6 +230,7 @@ internal sealed class AppWindows : IDisposable
     {
         if (_exiting) return;
         _exiting = true;
+        AppLog.Info("Exit requested.");
         try
         {
             var forms = _forms.ToArray();
@@ -241,6 +274,7 @@ internal sealed class AppWindows : IDisposable
     private void ApplyRoamedConfig(RoamApplyResult applied)
     {
         if (!applied.Any) return;
+        if (applied.Modules) AppModules.Load();
         if (applied.Language)
         {
             var lang = AppStore.LoadLanguage();
@@ -260,10 +294,17 @@ internal sealed class AppWindows : IDisposable
         RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
     }
 
+    private void OnModulesChanged()
+    {
+        // The translate shortcut follows the translate module switch.
+        ScreenTranslator.Load();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        AppModules.Changed -= OnModulesChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
         RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;

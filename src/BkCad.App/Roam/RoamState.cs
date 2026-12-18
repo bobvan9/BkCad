@@ -54,6 +54,7 @@ internal static class RoamStateStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
         {
+            AppLog.Warn("Roam: saved state could not be read; defaults used.", ex);
             return new RoamState();
         }
     }
@@ -77,7 +78,7 @@ internal static class RoamStateStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
         {
-            // Roaming state is best effort; a failed save never breaks the app.
+            AppLog.Error("Roam: state could not be saved.", ex);
         }
     }
 
@@ -98,6 +99,7 @@ internal static class RoamStateStore
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
+            AppLog.Warn("Roam: saved session token could not be decrypted on this PC.", ex);
             return "";
         }
     }

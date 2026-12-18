@@ -7,6 +7,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.RegularExpressions;
+using BkCad.Core;
 
 namespace BkCad.ThreeD.Formats.Sldprt;
 
@@ -114,9 +115,10 @@ public static class Container
             var limit = Math.Min(MAX_STREAM, MAX_TOTAL - total);
             byte[]? data;
             try { data = Inflate.InflateBytes(b, dataAt, (int)end - dataAt, raw: true, limit); }
-            catch
+            catch (Exception err)
             {
                 if (limit < MAX_STREAM) throw new SolidWorksError(TOO_LARGE);
+                Diagnostics.Report($"SLDPRT: chunk stream '{name}' could not be inflated", err);
                 data = null;
             }
             if (data == null) continue;
@@ -260,7 +262,10 @@ public static class Container
                 }
                 if (!streams.ContainsKey(e.Name)) { streams[e.Name] = data; total += data.Length; }
             }
-            catch { /* skip a damaged stream; the solid may live elsewhere */ }
+            catch (Exception err)
+            {
+                Diagnostics.Report($"SLDPRT: OLE2 stream '{e.Name}' is damaged and skipped", err);
+            }
         }
         return streams;
     }
@@ -287,9 +292,10 @@ public static class Container
                 var limit = MAX_TOTAL - total;
                 byte[]? data;
                 try { data = Inflate.InflateBytes(s, at, (int)(end - at), raw: false, Math.Min(2L * MAX_STREAM, limit)); }
-                catch
+                catch (Exception err)
                 {
                     if (limit < 2L * MAX_STREAM) throw new SolidWorksError(TOO_LARGE);
+                    Diagnostics.Report($"SLDPRT: transmit section at offset {g} in '{name}' could not be inflated", err);
                     data = null;
                 }
                 total += data?.Length ?? 0;

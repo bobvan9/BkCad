@@ -1,5 +1,5 @@
 // Tabbed Options dialog shared by every workspace: General, Theme, Translate,
-// 2D, 3D, PDF and Email pages, each owning one group of settings.
+// 2D, 3D and Email pages, each owning one group of settings.
 
 using System.Globalization;
 using BkCad.App.Mail;
@@ -18,15 +18,16 @@ internal sealed record SettingsDialogActions(
     Func<ThreeDSettings> GetThreeD,
     Action<ThreeDSettings> SetThreeD,
     Action<IWin32Window> OpenDrafting,
-    MailAccountBook? MailBook,
-    MailStorageSettings? MailStorage,
-    Action<MailAccountsDialogResult>? ApplyMail);
+    MailAccountBook MailBook,
+    MailStorageSettings MailStorage,
+    Action<MailAccountsDialogResult> ApplyMail);
 
 internal sealed class SettingsDialog : ShellDialog
 {
     private readonly SettingsDialogActions _actions;
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
+    private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly HotkeyBox _hotkey;
     private readonly Label? _hotkeyHint;
     private readonly CheckBox? _translateOn;
@@ -34,7 +35,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
     private readonly CheckBox? _zoom;
-    private readonly MailAccountsPanel? _mailPanel;
+    private readonly MailAccountsPanel _mailPanel;
     private readonly TabStrip _tabs;
     private readonly int _mailTabIndex;
 
@@ -43,14 +44,38 @@ internal sealed class SettingsDialog : ShellDialog
     {
         _actions = actions;
 
-        // General: language.
+        // General: language and the feature-module switches.
         _langEn = Dlg.Radio("English", Loc.Current == Lang.En);
         _langZh = Dlg.Radio("简体中文", Loc.Current == Lang.Zh);
         var langRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
         langRow.Controls.Add(_langEn);
         langRow.Controls.Add(_langZh);
         var langHint = Dlg.Label("Takes effect when you click OK.", muted: true);
-        var pageGeneral = Page(Section("Language", langRow, langHint));
+        var moduleGrid = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 2,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        for (var c = 0; c < 3; c++) moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        moduleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        moduleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var moduleIndex = 0;
+        foreach (var module in AppModules.All)
+        {
+            var check = Dlg.Check(AppModules.Label(module), AppModules.IsEnabled(module));
+            check.Margin = new Padding(0, 2, 8, 2);
+            _modules[module] = check;
+            moduleGrid.Controls.Add(check, moduleIndex % 3, moduleIndex / 3);
+            moduleIndex++;
+        }
+        var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
+        var pageGeneral = Page(
+            Section("Language", langRow, langHint),
+            Section("Modules", moduleGrid, moduleHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -120,21 +145,9 @@ internal sealed class SettingsDialog : ShellDialog
             Dlg.Field("Image quality", _quality),
             _zoom));
 
-        // PDF: reserved for PDF settings.
-        var pagePdf = Page(Section("PDF",
-            Dlg.Label("PDF settings are not available yet. They will be added here in future versions.", muted: true)));
-
         // Email: mailbox accounts and local storage.
-        Control pageEmail;
-        if (actions.MailBook != null && actions.MailStorage != null)
-        {
-            _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage);
-            pageEmail = _mailPanel;
-        }
-        else
-        {
-            pageEmail = Page(Section("Email", Dlg.Label("No mail settings are available.", muted: true)));
-        }
+        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage);
+        var pageEmail = _mailPanel;
 
         _tabs = new TabStrip();
         _tabs.AddTab("General", pageGeneral);
@@ -142,8 +155,7 @@ internal sealed class SettingsDialog : ShellDialog
         _tabs.AddTab("Translate", pageTranslate);
         _tabs.AddTab("2D", page2D);
         _tabs.AddTab("3D", page3D);
-        _tabs.AddTab("PDF", pagePdf);
-        _mailTabIndex = 6;
+        _mailTabIndex = _tabs.TabCount;
         _tabs.AddTab("Email", pageEmail);
         Add(_tabs);
 
@@ -228,7 +240,6 @@ internal sealed class SettingsDialog : ShellDialog
         }
 
         MailAccountsDialogResult? mail = null;
-        if (_mailPanel != null)
         {
             var result = _mailPanel.TryRead(out var error);
             if (result == null)
@@ -252,6 +263,9 @@ internal sealed class SettingsDialog : ShellDialog
             return false;
         }
 
+        var disabledModules = _modules.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
+        AppModules.Save(disabledModules);
+
         _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _actions.SetTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);
         if (_trackpad != null && _selPrev != null && _ucs != null && _cmd != null && _grip != null)
@@ -264,7 +278,7 @@ internal sealed class SettingsDialog : ShellDialog
             _actions.SetSetting("gripSize", Math.Max(3, Math.Min(12, grip)));
         }
         if (threeD != null) _actions.SetThreeD(threeD);
-        if (mail != null) _actions.ApplyMail?.Invoke(mail);
+        if (mail != null) _actions.ApplyMail(mail);
         return true;
     }
 }

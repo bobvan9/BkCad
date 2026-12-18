@@ -28,7 +28,11 @@ internal static class ScreenTextOcr
             if (_tried) return _engine;
             _tried = true;
             try { _engine = PickEngine(); }
-            catch { _engine = null; }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Screen OCR engine could not be created.", ex);
+                _engine = null;
+            }
             return _engine;
         }
     }

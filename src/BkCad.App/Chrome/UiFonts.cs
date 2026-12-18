@@ -58,8 +58,9 @@ internal static class UiFonts
             _collection = collection;
             return collection.Families[0];
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn("Bundled UI font could not be loaded; the installed family is used.", ex);
             return null;
         }
     }

@@ -6,6 +6,9 @@
 // window (or brings forward the window already showing it) and exits.
 // A headless screenshot is also available (`BkCad.App --screenshot out.png`).
 
+using System.Runtime.InteropServices;
+using System.Text;
+using BkCad.App.Chrome;
 using BkCad.Core;
 using BkCad.Rendering;
 using SkiaSharp;
@@ -17,6 +20,12 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        AppLog.Install();
+        // GB2312/GBK mail subjects and display names arrive as RFC 2047 words
+        // in those charsets; the .NET runtime only knows them once the code
+        // pages provider is registered, and MailKit caches the first lookup,
+        // so this has to happen before any message is fetched.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         if (args.Length >= 2 && args[0] == "--screenshot")
         {
             Environment.ExitCode = Screenshot(args[1]);
@@ -25,16 +34,27 @@ static class Program
         using var guard = SingleInstance.Acquire();
         if (guard == null)
         {
+            AppLog.Info($"Second launch: forwarding {AppLog.FormatArgs(args)}");
             SingleInstance.Forward(args);
             return;
         }
+        AppLog.Info($"BkCad {AppInfo.VersionText} starting (pid {Environment.ProcessId}, {RuntimeInformation.OSDescription}); args: {AppLog.FormatArgs(args)}");
         // Pull a newer cloud configuration before any window reads the local profile.
         BkCad.App.Roam.RoamService.Shared.StartupSync();
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) => AppLog.Crash("UI thread", e.Exception);
         using var windows = new AppWindows(app);
         guard.Listen(windows.OnSecondLaunch);
         windows.Start(args);
-        if (windows.WindowCount > 0) app.Run();
+        if (windows.WindowCount > 0)
+        {
+            app.Run();
+            AppLog.Info("BkCad exited.");
+        }
+        else
+        {
+            AppLog.Info("Startup cancelled: no window opened.");
+        }
     }
 
     internal static StartupChoice? ResolveStartup(string[] args)
@@ -57,6 +77,17 @@ static class Program
             ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" => StartupKind.OpenPaint,
             _ => null,
         };
+
+    /// <summary>The feature module a launch choice belongs to; null for 2D and the shell tools.</summary>
+    internal static AppModule? ModuleOf(StartupKind kind) => kind switch
+    {
+        StartupKind.Open3D => AppModule.ThreeD,
+        StartupKind.NewPdf or StartupKind.OpenPdf => AppModule.Pdf,
+        StartupKind.NewPaint or StartupKind.OpenPaint => AppModule.Pic,
+        StartupKind.Mail => AppModule.Mail,
+        StartupKind.Erp => AppModule.Erp,
+        _ => null,
+    };
 
     private static int Screenshot(string path)
     {

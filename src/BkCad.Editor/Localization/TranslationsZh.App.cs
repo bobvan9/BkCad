@@ -35,6 +35,7 @@ public static partial class TranslationsZh
         m["{0} could not be recovered because the copy kept on this computer is damaged."] =
             "{0} 无法恢复，因为本机保留的副本已损坏。";
         m["Opened {0} ({1:N0} objects)"] = "已打开 {0} ({1:N0} 个对象)";
+        m["Skipped unsupported objects: {0}"] = "已跳过不支持的对象：{0}";
         m["Missing fonts"] = "字体缺失";
         m["Missing fonts: {0}"] = "缺少字体：{0}";
         m["The drawing references fonts that are missing or cannot be loaded. Text is displayed with the built-in or system substitute font instead, so the appearance may differ from the original."] =
@@ -171,6 +172,7 @@ public static partial class TranslationsZh
         m["Skip This Version"] = "跳过此版本";
         m["Later"] = "稍后";
         m["Download"] = "前往下载";
+        m["Open Download Page"] = "打开下载页面";
         m["Updated to BkCad {0}"] = "已更新到 BkCad {0}";
         m["Previous version: {0}"] = "之前版本：{0}";
         m["Thanks for updating."] = "感谢更新。";

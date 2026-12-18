@@ -115,20 +115,30 @@ public static class Dxf
             {
                 // Layout blocks hold model/paper space itself; anonymous blocks
                 // (tables *T0, dynamic *U, ...) are what inserts point at.
-                if (record.Layout != null) continue;
+                if (record.Layout != null)
+                {
+                    // Layouts always carry a viewport framing model space; only
+                    // actual drawing content in paper space is worth reporting.
+                    if (record.Layout.IsPaperSpace)
+                    {
+                        var count = record.Entities.Count(e => e is not Viewport);
+                        if (count > 0) report?.AddSkipped("Paper space objects", count);
+                    }
+                    continue;
+                }
                 var block = new Block { Name = record.Name };
                 if (record.BlockEntity is { } be)
                 {
                     block.Bx = be.BasePoint.X;
                     block.By = be.BasePoint.Y;
                 }
-                foreach (var e in record.Entities)
-                    if (ImportEntity(e) is { } ent) block.Entities.Add(ent);
+                foreach (var e in record.Entities) ImportInto(e, block.Entities, report);
                 d.SetBlock(block.Name, block);
             }
 
             foreach (var e in doc.Entities)
-                if (ImportEntity(e) is { } ent) d.Add(ent);
+                foreach (var ent in ImportEntities(e, report))
+                    d.Add(ent);
         });
         d.ClearHistory();
         d.MarkSaved();
@@ -138,8 +148,29 @@ public static class Dxf
         return d;
     }
 
-    private static CoreEntity? ImportEntity(CadEntity e)
+    private static void ImportInto(CadEntity e, List<CoreEntity> target, ImportReport? report)
     {
+        foreach (var ent in ImportEntities(e, report)) target.Add(ent);
+    }
+
+    private static IEnumerable<CoreEntity> ImportEntities(CadEntity e, ImportReport? report)
+    {
+        if (ImportEntity(e, report) is { } ent) yield return ent;
+        if (e is not Insert ins) yield break;
+        // Attribute values belong to the insert and are drawn at their own
+        // positions; keep them as text so title-block values are not lost.
+        foreach (var attribute in ins.Attributes)
+        {
+            var text = ImportText(attribute);
+            ApplyCommon(attribute, text);
+            yield return text;
+        }
+    }
+
+    private static CoreEntity? ImportEntity(CadEntity e, ImportReport? report)
+    {
+        // Attribute definitions are templates inside block records, not geometry.
+        if (e is AttributeDefinition) return null;
         CoreEntity? ent = null;
         switch (e)
         {
@@ -202,26 +233,7 @@ public static class Dxf
                 ent = new PointEntity { X = p.Location.X, Y = p.Location.Y };
                 break;
             case CadText t:
-                ent = new CoreText
-                {
-                    X = t.InsertPoint.X, Y = t.InsertPoint.Y, H = t.Height, Rot = t.Rotation,
-                    Value = t.Value ?? "", Style = t.Style?.Name ?? "Standard",
-                    Halign = t.HorizontalAlignment switch
-                    {
-                        TextHorizontalAlignment.Center => "center",
-                        TextHorizontalAlignment.Right => "right",
-                        _ => "left",
-                    },
-                    Valign = t.VerticalAlignment switch
-                    {
-                        TextVerticalAlignmentType.Bottom => "bottom",
-                        TextVerticalAlignmentType.Middle => "middle",
-                        TextVerticalAlignmentType.Top => "top",
-                        _ => "baseline",
-                    },
-                    WidthFactor = t.WidthFactor != 0 ? t.WidthFactor : 1,
-                    Oblique = t.ObliqueAngle,
-                };
+                ent = ImportText(t);
                 break;
             case MText mt:
                 ent = new MTextEntity
@@ -260,9 +272,48 @@ public static class Dxf
                 ent = ImportDimension(dm);
                 break;
         }
-        if (ent == null) return null;
+        if (ent == null)
+        {
+            if (e is CadDimension dim)
+                report?.AddSkipped(dim switch
+                {
+                    DimensionAngular3Pt => "DIMENSION (angular, 3 points)",
+                    DimensionArc => "DIMENSION (arc length)",
+                    _ => "DIMENSION",
+                });
+            else
+                report?.AddSkipped(UnsupportedEntityName(e));
+            return null;
+        }
         ApplyCommon(e, ent);
         return ent;
+    }
+
+    private static CoreText ImportText(CadText t) => new()
+    {
+        X = t.InsertPoint.X, Y = t.InsertPoint.Y, H = t.Height, Rot = t.Rotation,
+        Value = t.Value ?? "", Style = t.Style?.Name ?? "Standard",
+        Halign = t.HorizontalAlignment switch
+        {
+            TextHorizontalAlignment.Center => "center",
+            TextHorizontalAlignment.Right => "right",
+            _ => "left",
+        },
+        Valign = t.VerticalAlignment switch
+        {
+            TextVerticalAlignmentType.Bottom => "bottom",
+            TextVerticalAlignmentType.Middle => "middle",
+            TextVerticalAlignmentType.Top => "top",
+            _ => "baseline",
+        },
+        WidthFactor = t.WidthFactor != 0 ? t.WidthFactor : 1,
+        Oblique = t.ObliqueAngle,
+    };
+
+    private static string UnsupportedEntityName(CadEntity e)
+    {
+        var name = e.ObjectName;
+        return string.IsNullOrWhiteSpace(name) ? e.GetType().Name : name;
     }
 
     private static SplineEntity ImportSpline(ACadSharp.Entities.Spline sp)
@@ -531,16 +582,21 @@ public static class Dxf
             layers[layer.Name] = cad;
         }
 
+        // Create every block record before filling any of them: an insert inside
+        // one block may reference a block defined later in the drawing.
+        var blockRecords = new List<(Block Block, CadBlockRecord Record)>(d.Blocks.Count);
         foreach (var b in d.Blocks.Values)
         {
             var record = new CadBlockRecord(b.Name);
             record.BlockEntity.BasePoint = new XYZ(b.Bx, b.By, 0);
+            doc.BlockRecords.Add(record);
+            blocks[b.Name] = record;
+            blockRecords.Add((b, record));
+        }
+        foreach (var (b, record) in blockRecords)
             foreach (var e in b.Entities)
                 if (ExportEntity(e, layers, linetypes, textStyles, blocks) is { } ce)
                     record.Entities.Add(ce);
-            doc.BlockRecords.Add(record);
-            blocks[b.Name] = record;
-        }
         foreach (var e in d.Entities)
             if (ExportEntity(e, layers, linetypes, textStyles, blocks) is { } ce)
                 doc.Entities.Add(ce);

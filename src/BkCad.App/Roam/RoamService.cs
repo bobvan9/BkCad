@@ -10,6 +10,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using BkCad.App.Mail;
 
 namespace BkCad.App.Roam;
 
@@ -108,9 +109,10 @@ internal sealed class RoamService
             Raise(() => SessionChanged?.Invoke(true, username));
             await SyncLockedAsync(firstLink: newAccount, ct).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Network or storage hiccups keep the session; the next change or startup sync retries.
+            // Keep the session; the next change or startup sync retries.
+            AppLog.Warn("Roam: sync after sign-in failed.", ex);
         }
         finally
         {
@@ -167,8 +169,9 @@ internal sealed class RoamService
             if (!connected) return false;
             return await SyncLockedAsync(firstLink: false, ct).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            AppLog.Warn("Roam: sync failed.", ex);
             return false;
         }
         finally
@@ -196,9 +199,9 @@ internal sealed class RoamService
             using var cts = new CancellationTokenSource(StartupTimeout);
             SyncLockedAsync(firstLink: false, cts.Token).GetAwaiter().GetResult();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Offline or slow network: startup never waits on roaming.
+            AppLog.Warn("Roam: startup sync failed; the app continues offline.", ex);
         }
         finally
         {
@@ -206,11 +209,7 @@ internal sealed class RoamService
         }
     }
 
-    private async Task SyncDebouncedAsync()
-    {
-        try { await SyncNowAsync().ConfigureAwait(false); }
-        catch (Exception) { }
-    }
+    private Task SyncDebouncedAsync() => SyncNowAsync();
 
     // Manual actions (ERP Tools menu) -----------------------------------------
 
@@ -237,13 +236,15 @@ internal sealed class RoamService
                 ? RoamManualResult.Ok
                 : RoamManualResult.Failed;
         }
-        catch (RoamUnauthorizedException)
+        catch (RoamUnauthorizedException ex)
         {
+            AppLog.Warn("Roam: upload rejected because the session expired.", ex);
             ClearExpired();
             return RoamManualResult.Failed;
         }
         catch (Exception ex) when (IsTransient(ex))
         {
+            AppLog.Warn("Roam: upload failed.", ex);
             return RoamManualResult.Failed;
         }
         finally
@@ -271,16 +272,19 @@ internal sealed class RoamService
             timeout.CancelAfter(RequestTimeout);
             var remote = await WithAuthAsync(state, token => _client.GetAsync(token, timeout.Token), timeout.Token).ConfigureAwait(false);
             if (remote == null) return RoamManualResult.NoCloudConfig;
-            await PullLockedAsync(state, remote).ConfigureAwait(false);
-            return RoamManualResult.Ok;
+            return await PullLockedAsync(state, remote).ConfigureAwait(false)
+                ? RoamManualResult.Ok
+                : RoamManualResult.Failed;
         }
-        catch (RoamUnauthorizedException)
+        catch (RoamUnauthorizedException ex)
         {
+            AppLog.Warn("Roam: download rejected because the session expired.", ex);
             ClearExpired();
             return RoamManualResult.Failed;
         }
         catch (Exception ex) when (IsTransient(ex))
         {
+            AppLog.Warn("Roam: download failed.", ex);
             return RoamManualResult.Failed;
         }
         finally
@@ -326,13 +330,15 @@ internal sealed class RoamService
             if (state.LastHash.Length == 0) UpdateState(state.Username, s => s.LastHash = localHash);
             return false;
         }
-        catch (RoamUnauthorizedException)
+        catch (RoamUnauthorizedException ex)
         {
+            AppLog.Warn("Roam: session expired during sync.", ex);
             ClearExpired();
             return false;
         }
         catch (Exception ex) when (IsTransient(ex))
         {
+            AppLog.Warn("Roam: sync request failed.", ex);
             return false;
         }
     }
@@ -378,9 +384,20 @@ internal sealed class RoamService
         try
         {
             var applied = RoamPayload.Apply(remote.Config);
+            if (applied.Failed)
+            {
+                // Some groups could not be written: keep the cloud watermark where it was so the next sync retries.
+                AppLog.Error("Roam: cloud configuration was only partially applied; the sync watermark was not advanced.");
+                Raise(() => Applied?.Invoke(applied));
+                return Task.FromResult(false);
+            }
             string newHash;
             try { newHash = RoamPayload.Hash(RoamPayload.Build()); }
-            catch (Exception) { newHash = RoamPayload.Hash(remote.Config); }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Roam: local payload could not be rebuilt after pull; remote hash used.", ex);
+                newHash = RoamPayload.Hash(remote.Config);
+            }
             lock (_stateLock)
             {
                 if (string.Equals(_state.Username, state.Username, StringComparison.OrdinalIgnoreCase))
@@ -392,12 +409,12 @@ internal sealed class RoamService
             }
             // Keep the guard up while the UI applies the result so the UI's own saves are not pushed back.
             Raise(() => Applied?.Invoke(applied));
+            return Task.FromResult(true);
         }
         finally
         {
             _applying = false;
         }
-        return Task.FromResult(true);
     }
 
     private void ClearExpired()
@@ -444,12 +461,15 @@ internal sealed class RoamService
     private static void Raise(Action action)
     {
         try { action(); }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            AppLog.Error("Roam: a configuration-change handler failed.", ex);
+        }
     }
 
     private static bool IsTransient(Exception ex) =>
         ex is HttpRequestException or OperationCanceledException or IOException or JsonException
-            or InvalidOperationException or FormatException;
+            or InvalidOperationException or FormatException or MailAccountStoreException;
 
     internal static bool IsValidUsername(string username) =>
         Regex.IsMatch(username, "^[a-z0-9][a-z0-9_.-]{0,63}$");

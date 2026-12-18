@@ -61,9 +61,9 @@ public static class PlotRecord
             {
                 Emit.EmitEntity(e, sink, ctx);
             }
-            catch
+            catch (Exception err)
             {
-                // Skip a broken entity; the rest of the plot still goes out.
+                Diagnostics.Report($"Plot recording for {e.Type} #{e.Id} failed; the entity is skipped", err);
             }
             groups.Add((bands.Of.GetValueOrDefault(id), sink.Items));
         }

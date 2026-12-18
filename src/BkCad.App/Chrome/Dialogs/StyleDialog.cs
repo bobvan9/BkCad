@@ -352,9 +352,9 @@ internal sealed class StyleDialog : ShellDialog
         {
             f.SetValue(o, Convert.ChangeType(v, f.FieldType, CultureInfo.InvariantCulture));
         }
-        catch
+        catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)
         {
-            // A combo option typed for another field is ignored.
+            AppLog.Warn($"Style dialog could not apply option value for '{key}'.", ex);
         }
     }
 

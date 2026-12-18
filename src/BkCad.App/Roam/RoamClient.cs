@@ -94,6 +94,7 @@ internal sealed class RoamClient
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            AppLog.Warn("Roam: token refresh response was not understood.", ex);
             return null;
         }
     }

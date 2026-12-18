@@ -261,7 +261,11 @@ internal static class ScreenTranslateHotkey
         if (_hwnd == IntPtr.Zero) return true;
         if (!g.IsValid) return false;
         if (!RegisterHotKey(_hwnd, HotkeyId, g.Modifiers | MOD_NOREPEAT, g.Key)) return false;
-        try { UnregisterHotKey(_hwnd, HotkeyId); } catch { }
+        try { UnregisterHotKey(_hwnd, HotkeyId); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Translate hotkey: test registration could not be unregistered.", ex);
+        }
         return true;
     }
 
@@ -275,8 +279,9 @@ internal static class ScreenTranslateHotkey
             _registered = true;
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn($"Translate hotkey: {g.Modifiers}+{g.Key} could not be registered.", ex);
             return false;
         }
     }
@@ -285,6 +290,10 @@ internal static class ScreenTranslateHotkey
     {
         if (!_registered) return;
         _registered = false;
-        try { UnregisterHotKey(_hwnd, HotkeyId); } catch { }
+        try { UnregisterHotKey(_hwnd, HotkeyId); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Translate hotkey: unregister failed.", ex);
+        }
     }
 }

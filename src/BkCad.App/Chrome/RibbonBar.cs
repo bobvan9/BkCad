@@ -917,16 +917,6 @@ internal sealed class RibbonBarFlyout : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x20000;
-            return cp;
-        }
-    }
-
     protected override void OnPaint(PaintEventArgs e) => _ribbon.PaintFlyout(e.Graphics, Width, Height);
 
     protected override void OnMouseMove(MouseEventArgs e)

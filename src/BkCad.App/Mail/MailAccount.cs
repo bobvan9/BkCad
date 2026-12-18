@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
+using BkCad.Editor;
 
 namespace BkCad.App.Mail;
 
@@ -50,6 +51,10 @@ internal sealed class MailAccountBook
 {
     public List<MailAccount> Accounts { get; set; } = new();
     public string ActiveEmail { get; set; } = "";
+
+    /// <summary>Accounts whose saved password could not be decrypted on this PC; their password is blank until re-entered.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int UnreadablePasswords { get; set; }
 
     public MailAccount? Find(string? email) =>
         string.IsNullOrWhiteSpace(email)
@@ -104,40 +109,71 @@ internal static class MailAccountStore
         public List<MailAccountFile> Accounts { get; set; } = new();
     }
 
-    /// <summary>The saved accounts and the active one; an empty book when none is set up (or unreadable).</summary>
+    /// <summary>The saved accounts and the active one; throws <see cref="MailAccountStoreException"/> when the file exists but cannot be read.</summary>
     public static MailAccountBook Load()
     {
-        try
+        if (File.Exists(FilePath))
         {
-            if (File.Exists(FilePath))
-                return FromFile(JsonSerializer.Deserialize<AccountsFile>(File.ReadAllText(FilePath))) ?? new MailAccountBook();
-            if (File.Exists(LegacyFilePath))
+            try
             {
-                var account = ToAccount(JsonSerializer.Deserialize<MailAccountFile>(File.ReadAllText(LegacyFilePath)));
-                var book = new MailAccountBook();
-                if (account != null)
-                {
-                    book.Accounts.Add(account);
-                    book.ActiveEmail = account.Email;
-                }
-                book.Normalize();
-                if (book.Accounts.Count > 0)
-                {
-                    try
-                    {
-                        Save(book);
-                        File.Delete(LegacyFilePath);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
-                return book;
+                return FromFile(JsonSerializer.Deserialize<AccountsFile>(File.ReadAllText(FilePath))) ?? new MailAccountBook();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
+            {
+                throw Corrupt(FilePath, ex);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
+        if (File.Exists(LegacyFilePath))
         {
-            return new MailAccountBook();
+            MailAccountFile? legacy;
+            try
+            {
+                legacy = JsonSerializer.Deserialize<MailAccountFile>(File.ReadAllText(LegacyFilePath));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or CryptographicException)
+            {
+                throw Corrupt(LegacyFilePath, ex);
+            }
+            var book = new MailAccountBook();
+            var account = ToAccount(legacy, out var unreadable);
+            if (account != null)
+            {
+                book.Accounts.Add(account);
+                book.ActiveEmail = account.Email;
+                if (unreadable) book.UnreadablePasswords++;
+            }
+            book.Normalize();
+            if (book.Accounts.Count > 0)
+            {
+                try
+                {
+                    Save(book);
+                    File.Delete(LegacyFilePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn("Mail: legacy account file could not be migrated.", ex);
+                }
+            }
+            return book;
         }
         return new MailAccountBook();
+    }
+
+    private static MailAccountStoreException Corrupt(string path, Exception cause)
+    {
+        var backup = path + ".damaged-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        try
+        {
+            if (File.Exists(path)) File.Copy(path, backup, overwrite: true);
+            AppLog.Error($"Mail account store is unreadable; a copy was kept at {backup}.", cause);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error($"Mail account store is unreadable and could not be backed up: {path}", cause);
+        }
+        return new MailAccountStoreException(
+            Loc.T("The mailbox account file could not be read. A copy of the damaged file has been kept next to it; set up the accounts again in the Email settings."), cause);
     }
 
     private static MailAccountBook? FromFile(AccountsFile? file)
@@ -146,18 +182,25 @@ internal static class MailAccountStore
         var book = new MailAccountBook { ActiveEmail = file.Active ?? "" };
         foreach (var entry in file.Accounts ?? new List<MailAccountFile>())
         {
-            var account = ToAccount(entry);
-            if (account != null) book.Accounts.Add(account);
+            var account = ToAccount(entry, out var unreadable);
+            if (account == null) continue;
+            book.Accounts.Add(account);
+            if (unreadable) book.UnreadablePasswords++;
         }
         book.Normalize();
         return book;
     }
 
-    private static MailAccount? ToAccount(MailAccountFile? file)
+    private static MailAccount? ToAccount(MailAccountFile? file, out bool unreadablePassword)
     {
+        unreadablePassword = false;
         if (file == null || string.IsNullOrWhiteSpace(file.Email)) return null;
         var password = Unprotect(file.Password);
-        if (password == null) return null;
+        if (password == null)
+        {
+            password = "";
+            unreadablePassword = true;
+        }
         return new MailAccount
         {
             Email = file.Email.Trim(),
@@ -225,9 +268,15 @@ internal static class MailAccountStore
         }
         catch (Exception ex) when (ex is FormatException or CryptographicException)
         {
+            AppLog.Warn("Mail: a stored account password could not be decrypted for this Windows user.", ex);
             return null;
         }
     }
+}
+
+internal sealed class MailAccountStoreException : Exception
+{
+    public MailAccountStoreException(string message, Exception inner) : base(message, inner) { }
 }
 
 internal sealed record MailServerSpec(string Host, int Port, string Security);
@@ -235,7 +284,10 @@ internal sealed record MailServerSpec(string Host, int Port, string Security);
 internal static class MailServerGuess
 {
     // Server settings commonly used by the large mail providers; any other
-    // domain is guessed as imap.<domain> / smtp.<domain>.
+    // domain defaults to Alibaba Mail (qiye.aliyun.com).
+    private static readonly MailServerSpec DefaultImap = new("imap.qiye.aliyun.com", 993, "ssl");
+    private static readonly MailServerSpec DefaultSmtp = new("smtp.qiye.aliyun.com", 465, "ssl");
+
     private static readonly Dictionary<string, (MailServerSpec Imap, MailServerSpec Smtp)> Known = new(StringComparer.OrdinalIgnoreCase)
     {
         ["qq.com"] = (new("imap.qq.com", 993, "ssl"), new("smtp.qq.com", 465, "ssl")),
@@ -274,9 +326,8 @@ internal static class MailServerGuess
     private static (MailServerSpec Imap, MailServerSpec Smtp) Guess(string? email)
     {
         var domain = Domain(email);
-        if (domain.Length == 0) return (new("imap.example.com", 993, "ssl"), new("smtp.example.com", 465, "ssl"));
-        if (Known.TryGetValue(domain, out var known)) return known;
-        return (new($"imap.{domain}", 993, "ssl"), new($"smtp.{domain}", 465, "ssl"));
+        if (domain.Length > 0 && Known.TryGetValue(domain, out var known)) return known;
+        return (DefaultImap, DefaultSmtp);
     }
 
     public static int DefaultImapPort(string security) => security == "ssl" ? 993 : 143;

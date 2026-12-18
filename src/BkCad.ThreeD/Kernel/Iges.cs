@@ -12,6 +12,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using BkCad.Core;
 using BkCad.ThreeD.Formats.Iges;
 using OCC.Core.Adaptor3d;
 using OCC.Core.BRep;
@@ -205,9 +206,9 @@ public static class Iges
                 return new MappedCurve { C = CurveData(bc), Map = Identity, Affine = true };
             }
         }
-        catch
+        catch (Exception err)
         {
-            // Fall through to interpolation.
+            Diagnostics.Report($"IGES: exact conversion of curve type {type} failed; interpolating", err);
         }
         return new MappedCurve { C = Nurbs.FitCurve(Ev, t0, t1, tol), Map = Identity, Affine = true };
     }
@@ -404,7 +405,11 @@ public static class Iges
 
         MappedSurface? m = null;
         try { m = Exact(); }
-        catch { m = null; }
+        catch (Exception err)
+        {
+            Diagnostics.Report($"IGES: exact conversion of surface type {ad.GetType()} failed; interpolating", err);
+            m = null;
+        }
         // The conversion must reproduce the face's surface (located faces of
         // swept surfaces, and anything unexpected, fall back to interpolation).
         if (m != null)
@@ -450,8 +455,9 @@ public static class Iges
             // Located edges and unexpected curves: the result must run between the edge's ends.
             if (Nurbs.Distance(c.Poles[0], Ev(f)) > tol * 10 || Nurbs.Distance(c.Poles[^1], Ev(l)) > tol * 10) c = null;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("IGES: exact edge curve conversion failed; interpolating", err);
             c = null;
         }
         return new EdgeCurve { Curve = c ?? Nurbs.FitCurve(Ev, f, l, tol) };
@@ -488,9 +494,9 @@ public static class Iges
                 var c = Nurbs.MapCurve(CurveData(bc), Map);
                 if (Nurbs.Distance(Nurbs.CurvePoint(c, c.Knots[0]), a) < ptol && Nurbs.Distance(Nurbs.CurvePoint(c, c.Knots[^1]), b) < ptol) return (c, a, b);
             }
-            catch
+            catch (Exception err)
             {
-                // Interpolate below.
+                Diagnostics.Report("IGES: parameter-space curve conversion failed; interpolating", err);
             }
         }
         return (FitPieces(Raw, Map, m, f, l, ptol), a, b);
@@ -689,8 +695,9 @@ public static class Iges
             if (solid == null || solid.IsNull()) return null;
             return Occ.VolumeOf(solid) > 0 ? solid : null;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("IGES: shell could not be made solid", err);
             return null;
         }
     }
@@ -723,7 +730,11 @@ public static class Iges
                 {
                     double shared = 0;
                     try { shared = Occ.VolumeOf(Occ.Common(items[j].S, items[i].S)); }
-                    catch { shared = 0; }
+                    catch (Exception err)
+                    {
+                        Diagnostics.Report("IGES: common volume of nested shells failed", err);
+                        shared = 0;
+                    }
                     isWithin = shared > items[i].V * 0.999;
                 }
                 else isWithin = within.Value;
@@ -782,9 +793,9 @@ public static class Iges
             var output = mk.Solid();
             if (output != null && !output.IsNull() && Math.Abs(Occ.VolumeOf(output) - want) <= 1e-6 * volume) return output;
         }
-        catch
+        catch (Exception err)
         {
-            // Cut them out below.
+            Diagnostics.Report("IGES: building a hollowed solid failed; cutting holes instead", err);
         }
         var body = solid;
         foreach (var h in holes) body = Occ.Cut(body, h.S);

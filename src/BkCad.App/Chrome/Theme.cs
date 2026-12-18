@@ -130,9 +130,9 @@ public static class ThemeManager
                 @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
             if (key?.GetValue("AppsUseLightTheme") is int v) return v == 0;
         }
-        catch
+        catch (Exception ex)
         {
-            // Registry unavailable: Windows default is light.
+            AppLog.Warn("System theme preference could not be read; light theme used.", ex);
         }
         return false;
     }

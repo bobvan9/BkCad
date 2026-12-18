@@ -874,8 +874,9 @@ public static class CmdDraw
                 var g = Spline.FromFitPoints(f, closed);
                 return g == null ? null : ed.Make(new SplineEntity { Degree = g.Degree, Ctrl = g.Ctrl, Knots = g.Knots, Fit = f, Closed = closed });
             }
-            catch
+            catch (Exception err)
             {
+                Diagnostics.Report("Spline from fit points failed", err);
                 return null;
             }
         }

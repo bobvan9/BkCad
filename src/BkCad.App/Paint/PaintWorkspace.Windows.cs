@@ -67,7 +67,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         {
             return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
         {
             return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }

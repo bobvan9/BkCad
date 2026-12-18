@@ -53,6 +53,22 @@ describe('reading messages without losing bytes', () => {
     expect(listInlineParts(body, headers)[0].bytes()).toEqual(payload);
   });
 
+  it('decodes raw GBK headers written by Chinese desktop mailers', async () => {
+    const subject = [0xb2, 0xfa, 0xc6, 0xb7, 0xbc, 0xec, 0xd1, 0xe9, 0xcd, 0xb3, 0xbc, 0xc6, 0xb1, 0xed];
+    const raw = bytes(
+      'From: ', [0xcd, 0xf5, 0xb1, 0xeb], ' <wb@example.com>\r\nSubject: ', subject,
+      '\r\nContent-Type: text/plain; charset=gb2312\r\n\r\n', [0xb2, 0xfa, 0xc6, 0xb7],
+    );
+    const { headers, body } = parse(raw);
+    expect(headers.get('subject')).toBe('产品检验统计表');
+    expect(headers.get('from')).toBe('王彪 <wb@example.com>');
+    expect(extractText(body, headers)).toBe('产品');
+    const patch = await enrichMessage({ read: async () => new Blob([raw]) }, { path: '/mail' });
+    expect(patch.subject).toBe('产品检验统计表');
+    expect(patch.from.name).toBe('王彪');
+    expect(patch.snippet).toBe('产品');
+  });
+
   it('keeps unencoded UTF-8 body text intact', () => {
     const { headers, body } = parse(bytes('Content-Type: text/plain; charset=utf-8\r\n\r\n日本語 📨'));
     expect(extractText(body, headers)).toBe('日本語 📨');

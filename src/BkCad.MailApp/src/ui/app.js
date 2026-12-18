@@ -47,7 +47,7 @@ import {
   PUTER_DOMAINS,
 } from '../lib/compose.js';
 import {
-  parseQuery, matchesQuery, needsIndex, needsSearchRead, mayMatchSubject, createSearchIndex,
+  parseQuery, matchesQuery, needsIndexFor, needsSearchRead, mayMatchSubject, createSearchIndex,
 } from '../lib/search.js';
 import {
   groupThreads, singleThread, makeThread, normalizeSubject, conversationHistory,
@@ -2943,6 +2943,12 @@ export function renderApp(root, ctx) {
   let lastResultKey = '';
   let searchBox = null;
   let searchStatus = '';
+  // Whether the running search has to read message heads to answer: set from
+  // the query and the listing when the search starts (needsIndexFor), because
+  // a subject-only query is answered by the filenames unless some filename
+  // carries no subject -- the host lists the older mail of a large folder by
+  // date and size only.
+  let headReadNeeded = false;
 
   /**
    * Whether an entry has been read successfully, or there is no file to read.
@@ -2955,8 +2961,8 @@ export function renderApp(root, ctx) {
   const searchState = () => ({
     total: searchEntries.length,
     indexed: indexedCount,
-    failed: needsIndex(query) ? unreadableCount : 0,
-    complete: !needsIndex(query) || indexedCount >= searchEntries.length,
+    failed: headReadNeeded ? unreadableCount : 0,
+    complete: !headReadNeeded || indexedCount >= searchEntries.length,
   });
 
   const updateSearchMeta = () => {
@@ -3000,7 +3006,7 @@ export function renderApp(root, ctx) {
     // Only immutable subject mismatches are excluded. Rebuild after folder
     // mutations; header progress and result-page navigation reuse this set.
     if (rescan) searchCandidates = searchEntries.filter(entry => mayMatchSubject(query, entry));
-    const indexNeeded = needsIndex(query);
+    const indexNeeded = headReadNeeded;
     indexedCount = indexNeeded ? searchEntries.length - searchCandidates.length : searchEntries.length;
     unreadableCount = 0;
     for (const entry of searchCandidates) {
@@ -3184,6 +3190,7 @@ export function renderApp(root, ctx) {
     results = [];
     indexedCount = 0;
     unreadableCount = 0;
+    headReadNeeded = false;
     if (!relist) {
       if (frame.classList.contains('reading')) closeReader({ focusRow: false });
       clearSelection();
@@ -3191,6 +3198,12 @@ export function renderApp(root, ctx) {
 
     if (!searching()) {
       searchStatus = '';
+      // A folder whose listing was outdated while the search was open -- a
+      // paced sync batch arrived for it -- is listed again before it shows.
+      if (!listed.has(mailbox().box)) {
+        await loadFolder();
+        return;
+      }
       renderList();
       return;
     }
@@ -3239,6 +3252,7 @@ export function renderApp(root, ctx) {
     searchEntries = entries;
     searchCandidates = candidates;
     searchStatus = '';
+    headReadNeeded = needsIndexFor(query, entries);
     if (relist) {
       // The listing built new entries for the same files. What was open or
       // ticked follows its file to the entry that replaced it, and goes if
@@ -3265,9 +3279,9 @@ export function renderApp(root, ctx) {
     }
     renderResults({ force: true, rescan: false });
 
-    // Subjects come from the filenames, so a subject-only query is already
-    // complete; anything else needs the heads read.
-    if (needsIndex(query)) buildIndex(candidates);
+    // Subjects come from the filenames, so a subject-only query over named
+    // messages is already complete; anything else needs the heads read.
+    if (headReadNeeded) buildIndex(candidates);
   };
 
   const renderList = () => {
@@ -4986,7 +5000,9 @@ export function renderApp(root, ctx) {
 
   /** Lists the current folder. Resolves to whether it was actually listed. */
   let folderLoadRevision = 0;
-  const loadFolder = async () => {
+  // How many folder loads are in flight, so a host sync notice waits its turn.
+  let folderLoads = 0;
+  const runFolderLoad = async () => {
     const box = mailbox();
     const revision = ++folderLoadRevision;
     const active = () => box === mailbox() && revision === folderLoadRevision && frame.isConnected;
@@ -5026,6 +5042,52 @@ export function renderApp(root, ctx) {
     else renderList();
     return !box.listError;
   };
+  const loadFolder = async () => {
+    folderLoads++;
+    try {
+      return await runFolderLoad();
+    } finally {
+      folderLoads--;
+    }
+  };
+
+  // The desktop host reads a folder from the mail server in batches: the
+  // newest few arrive with the first listing and older ones follow, paced,
+  // each batch announced as a `mail-sync` notice. The folder on screen is
+  // listed again for every batch without a loading placeholder; other folders
+  // are left for their next visit.
+  const HOST_SYNC_SETTLE_MS = 120;
+  const hostSyncDue = new Set();
+  let hostSyncTimer = null;
+  const onHostMailSync = (event) => {
+    const notice = event.detail;
+    if (notice?.kind !== 'mail-sync' || typeof notice.box !== 'string') return;
+    const boxId = notice.box;
+    if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
+    outdate(boxId);
+    if (view().box !== boxId || searching()) return;
+    hostSyncDue.add(boxId);
+    if (!hostSyncTimer) hostSyncTimer = setTimeout(flushHostSync, HOST_SYNC_SETTLE_MS);
+  };
+  const flushHostSync = () => {
+    hostSyncTimer = null;
+    if (!frame.isConnected) {
+      hostSyncDue.clear();
+      return;
+    }
+    for (const boxId of [...hostSyncDue]) {
+      if (view().box !== boxId || searching()) {
+        hostSyncDue.delete(boxId);
+        continue;
+      }
+      // A listing already in flight is about to finish; let it, then list again.
+      if (folderLoads > 0) continue;
+      hostSyncDue.delete(boxId);
+      loadFolder().catch(() => {});
+    }
+    if (hostSyncDue.size) hostSyncTimer = setTimeout(flushHostSync, 200);
+  };
+  globalThis.addEventListener?.('bkcad-host-notice', onHostMailSync, listening);
 
   // -- new mail ---------------------------------------------------------------
 
@@ -5401,7 +5463,7 @@ export function renderApp(root, ctx) {
         // folder was indexed before this message existed, so without this the
         // "searching 11 of 12" line never finished and the message matched
         // nothing but its own subject.
-        if (needsIndex(query)) indexMore(added);
+        if (headReadNeeded) indexMore(added);
         renderResults();
       } else if (optionsEl.isConnected) {
         shown = joinConversations(added);

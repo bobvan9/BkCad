@@ -6,8 +6,7 @@ using BkCad.Editor;
 namespace BkCad.App.Chrome;
 
 internal sealed record ReleaseInfo(
-    string Version, string Tag, string Name, string Notes, string Url,
-    string? AssetName, string? AssetUrl, long AssetSize);
+    string Version, string Tag, string Name, string Notes, string Url);
 
 internal sealed class UpdateState
 {
@@ -49,6 +48,7 @@ internal static class UpdateService
         var s = new UpdateState();
         try
         {
+            if (!File.Exists(StatePath)) return s;
             if (JsonNode.Parse(File.ReadAllText(StatePath)) is not JsonObject o) return s;
             s.LastRunVersion = Str(o, "lastRun");
             s.LastCheckUtc = Long(o, "lastCheckUtc");
@@ -58,15 +58,17 @@ internal static class UpdateService
             s.LatestUrl = Str(o, "latestUrl");
             s.SkippedVersion = Str(o, "skipped");
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            // Missing or damaged: start fresh.
+            AppLog.Warn("Update state could not be read; starting fresh.", ex);
         }
         return s;
     }
 
     public static void SaveState(UpdateState s)
     {
+        var path = StatePath;
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(AppStore.Dir);
@@ -80,11 +82,17 @@ internal static class UpdateService
                 ["latestUrl"] = s.LatestUrl,
                 ["skipped"] = s.SkippedVersion,
             };
-            File.WriteAllText(StatePath, o.ToJsonString());
+            File.WriteAllText(temp, o.ToJsonString());
+            File.Move(temp, path, overwrite: true);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Update bookkeeping is best effort.
+            AppLog.Warn("Update state could not be saved.", ex);
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn("Update state: temporary file could not be removed.", cleanup);
+            }
         }
     }
 
@@ -114,9 +122,9 @@ internal static class UpdateService
         {
             return await FetchFeedAsync(AppInfo.MirrorReleaseApi, MirrorTimeout);
         }
-        catch
+        catch (Exception ex)
         {
-            // Mirror unreachable or blocked: fall back to GitHub Releases.
+            AppLog.Warn("Update mirror is unreachable; falling back to GitHub Releases.", ex);
         }
         return await FetchFeedAsync(AppInfo.LatestReleaseApi, Http.Timeout);
     }
@@ -142,24 +150,7 @@ internal static class UpdateService
         var notes = Str(o, "body").Replace("\r\n", "\n").Trim();
         var url = Str(o, "html_url");
         if (url.Length == 0) url = AppInfo.ReleasesUrl;
-        string? assetName = null, assetUrl = null;
-        long assetSize = 0;
-        if (o["assets"] is JsonArray assets)
-            foreach (var a in assets.OfType<JsonObject>())
-            {
-                var name = Str(a, "name");
-                var link = Str(a, "browser_download_url");
-                if (link.Length == 0) continue;
-                var preferred = name.Contains("win-x64", StringComparison.OrdinalIgnoreCase);
-                if (assetUrl == null || preferred)
-                {
-                    assetName = name;
-                    assetUrl = link;
-                    assetSize = a["size"] is JsonValue sv && sv.TryGetValue<long>(out var n) ? n : 0;
-                    if (preferred) break;
-                }
-            }
-        return new ReleaseInfo(version.ToString(4), tag, Str(o, "name"), notes, url, assetName, assetUrl, assetSize);
+        return new ReleaseInfo(version.ToString(4), tag, Str(o, "name"), notes, url);
     }
 
     /// <summary>Runs once after the main window appears: post-update notice, then the daily check.</summary>
@@ -186,9 +177,10 @@ internal static class UpdateService
         {
             release = await FetchLatestAsync();
         }
-        catch
+        catch (Exception ex)
         {
-            // Offline or throttled: stay silent and try again on the next day's launch.
+            // Offline or throttled: stay silent to the user and try again on the next day's launch.
+            AppLog.Warn("Automatic update check failed; will retry on the next launch.", ex);
             var retry = LoadState();
             retry.LastRunVersion = current;
             retry.LastCheckUtc = now;

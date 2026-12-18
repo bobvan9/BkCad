@@ -234,8 +234,9 @@ public static class PdfExport
                     data = Deflate(bytes);
                     compressed = true;
                 }
-                catch
+                catch (Exception err)
                 {
+                    Diagnostics.Report("PDF content compression failed; uncompressed content is written", err);
                     data = bytes;
                 }
             }

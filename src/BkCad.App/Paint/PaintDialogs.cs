@@ -503,8 +503,9 @@ internal sealed class PaintExportDialog : PaintDialogBase
             var r = _measure(LooseOptions());
             _info = Loc.F("Result: {0} × {1} px, {2}", r.W, r.H, PaintWorkspace.FormatBytes(r.Bytes));
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Warn("PIC: export size preview could not be calculated.", ex);
             _info = "";
         }
         Relayout();

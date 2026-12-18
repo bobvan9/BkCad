@@ -30,7 +30,7 @@ internal sealed class UpdateDialog : ThreeDFormDialog
             notes,
             new FootSpec("Skip This Version", "skip"),
             new FootSpec("Later", "later"),
-            new FootSpec("Download", "download", primary: true));
+            new FootSpec("Open Download Page", "download", primary: true));
     }
 
     public static UpdateDialog WhatsNew(string version, string previous, string notes)

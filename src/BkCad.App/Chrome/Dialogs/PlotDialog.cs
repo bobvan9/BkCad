@@ -66,9 +66,9 @@ internal static class PlotStore
                 st.Lineweights = dto.Lineweights;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // A broken settings file falls back to the defaults.
+            AppLog.Warn("Plot settings could not be read; defaults used.", ex);
         }
         if (!(st.PaperMm > 0)) st.PaperMm = 1;
         if (!(st.Units > 0)) st.Units = 100;
@@ -86,9 +86,9 @@ internal static class PlotStore
             File.WriteAllText(FilePath, JsonSerializer.Serialize(dto, Json));
             RoamService.Shared.NotifyLocalChanged();
         }
-        catch
+        catch (Exception ex)
         {
-            // Saving the dialog's last choices is best effort.
+            AppLog.Warn("Plot settings could not be saved.", ex);
         }
     }
 }
@@ -401,7 +401,7 @@ internal sealed class PlotDialog : ShellDialog
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine(ex);
+                AppLog.Warn("Plot preview rendering failed.", ex);
             }
             using var pen = new SKPaint
             {

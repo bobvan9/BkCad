@@ -34,13 +34,17 @@ internal static class WpfText
                 lock (Families) Families[key] = f;
                 return f;
             }
-            catch
+            catch (Exception ex)
             {
-                // fall through to the name lookup
+                AppLog.Warn("Bundled WPF font could not be loaded by path; falling back to the family name.", ex);
             }
         }
         try { f = new WpfFontFamily(name); }
-        catch { f = new WpfFontFamily(ChromeStyle.UiFamily()); }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"WPF font family '{name}' could not be created; using the UI family.", ex);
+            f = new WpfFontFamily(ChromeStyle.UiFamily());
+        }
         lock (Families) Families[key] = f;
         return f;
     }

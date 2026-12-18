@@ -6,6 +6,7 @@
 // file is written in millimetres.
 
 using System.Globalization;
+using BkCad.Core;
 
 namespace BkCad.ThreeD.Formats.Sldprt;
 
@@ -262,6 +263,9 @@ public static class SldprtStep
 
         var items = new List<int>();
         foreach (var pt in parts) items.AddRange(EmitBodies(w, pt.Graph, pt.Bodies, tol, res));
+        foreach (var pt in parts)
+            foreach (var problem in pt.Graph.Problems)
+                if (!res.Problems.Contains(problem)) res.Problems.Add(problem);
 
         var sb = new System.Text.StringBuilder();
         foreach (var ch in name)
@@ -357,7 +361,12 @@ public static class SldprtStep
         {
             if (!curveCache.TryGetValue(n.Id, out var c))
             {
-                try { c = Geom.MakeCurve(g, n); } catch { c = null; }
+                try { c = Geom.MakeCurve(g, n); }
+                catch (Exception err)
+                {
+                    g.AddProblem($"curve {n.Id}: {err.Message}");
+                    c = null;
+                }
                 curveCache[n.Id] = c;
             }
             return c;
@@ -635,8 +644,10 @@ public static class SldprtStep
                     }
                 }
             }
-            catch
+            catch (Exception err)
             {
+                g.AddProblem($"surface {s.Id}: {err.Message}");
+                Diagnostics.Report($"SLDPRT: surface {s.Id} ({s.Name}) could not be converted", err);
                 r = null;
             }
             surfIds[s.Id] = r;

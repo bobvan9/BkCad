@@ -343,6 +343,8 @@ internal sealed class TabStrip : TableLayoutPanel
         Controls.Add(_host, 0, 1);
     }
 
+    public int TabCount => _tabs.Count;
+
     public void AddTab(string title, Control panel)
     {
         var t = ThemeManager.Active;

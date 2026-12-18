@@ -76,17 +76,7 @@ internal sealed class MenuPopup : Form
         Padding = new Padding(0);
     }
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x20000; // CS_DROPSHADOW
-            return cp;
-        }
-    }
-
-    public static MenuPopup? ShowMenu(Form owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
+    public static MenuPopup? ShowMenu(Form? owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
         UiTheme? theme = null, Action<int>? onNavigate = null, bool focusLast = false)
     {
         CloseAll();

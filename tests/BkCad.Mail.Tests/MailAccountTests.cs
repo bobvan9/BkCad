@@ -16,10 +16,10 @@ public sealed class MailAccountTests
         Assert.Equal(new MailServerSpec("smtp.office365.com", 587, "starttls"), MailServerGuess.GuessSmtp("u@outlook.com"));
         Assert.Equal("imap.mail.me.com", MailServerGuess.GuessImap("u@icloud.com").Host);
         Assert.Equal(new MailServerSpec("smtp.mail.me.com", 587, "starttls"), MailServerGuess.GuessSmtp("u@me.com"));
-        Assert.Equal(new MailServerSpec("imap.corp.example", 993, "ssl"), MailServerGuess.GuessImap("u@corp.example"));
-        Assert.Equal(new MailServerSpec("smtp.corp.example", 465, "ssl"), MailServerGuess.GuessSmtp("u@corp.example"));
-        Assert.Equal("imap.example.com", MailServerGuess.GuessImap("").Host);
-        Assert.Equal("smtp.example.com", MailServerGuess.GuessSmtp(null).Host);
+        Assert.Equal(new MailServerSpec("imap.qiye.aliyun.com", 993, "ssl"), MailServerGuess.GuessImap("u@corp.example"));
+        Assert.Equal(new MailServerSpec("smtp.qiye.aliyun.com", 465, "ssl"), MailServerGuess.GuessSmtp("u@corp.example"));
+        Assert.Equal(new MailServerSpec("imap.qiye.aliyun.com", 993, "ssl"), MailServerGuess.GuessImap(""));
+        Assert.Equal(new MailServerSpec("smtp.qiye.aliyun.com", 465, "ssl"), MailServerGuess.GuessSmtp(null));
     }
 
     [Fact]
@@ -146,9 +146,12 @@ public sealed class MailAccountTests
             Assert.Equal(993, second.ImapPort);
 
             File.WriteAllText(MailAccountStore.FilePath, "{broken");
-            var broken = MailAccountStore.Load();
-            Assert.Empty(broken.Accounts);
-            Assert.Null(broken.Active);
+            var ex = Assert.Throws<MailAccountStoreException>(() => MailAccountStore.Load());
+            Assert.Contains("could not be read", ex.Message);
+            var backups = Directory.GetFiles(MailAccountStore.Dir, "accounts.json.damaged-*");
+            Assert.Single(backups);
+            Assert.Equal("{broken", File.ReadAllText(backups[0]));
+            Assert.Equal("{broken", File.ReadAllText(MailAccountStore.FilePath));
         }
         finally
         {

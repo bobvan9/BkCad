@@ -91,7 +91,6 @@ internal sealed partial class ThreeDWorkspace
             ("Help", () => new List<MenuItem>
             {
                 M("shortcuts"),
-                new() { Label = "Getting Started", Icon = MenuIcon.FromName(ThreeDIcon("help")), Action = ShowGettingStarted },
                 new() { Label = "Check for updates...", Icon = MenuIcon.FromName(ThreeDIcon("download")), Action = () => _host.RunAppCommand("CHECK_UPDATES") },
                 Sep(), M("about"),
             }),
@@ -108,11 +107,5 @@ internal sealed partial class ThreeDWorkspace
             Icon = MenuIcon.FromName(ThreeDIcon("device")),
             Action = () => { _ = OpenLocationAsync(r.Location, r.Name); },
         }).ToList();
-    }
-
-    private void ShowGettingStarted()
-    {
-        // The help task pane is not ported yet.
-        AddToast("info", null, Loc.T("Getting Started is not available yet."), null, 2500);
     }
 }

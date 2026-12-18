@@ -27,7 +27,7 @@ internal sealed class MailAccountDialog : ShellDialog
     private MailAccountDialog(MailAccount? current, IEnumerable<string>? takenEmails)
         : base("Mail account", 560)
     {
-        var c = current ?? new MailAccount();
+        var c = current ?? NewAccountDefaults();
         _takenEmails = new HashSet<string>(takenEmails ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         _loading = true;
 
@@ -88,6 +88,21 @@ internal sealed class MailAccountDialog : ShellDialog
 
         Action("Cancel", primary: false);
         _saveButton = Footer("Save", OnSave);
+    }
+
+    private static MailAccount NewAccountDefaults()
+    {
+        var imap = MailServerGuess.GuessImap(null);
+        var smtp = MailServerGuess.GuessSmtp(null);
+        return new MailAccount
+        {
+            ImapHost = imap.Host,
+            ImapPort = imap.Port,
+            ImapSecurity = imap.Security,
+            SmtpHost = smtp.Host,
+            SmtpPort = smtp.Port,
+            SmtpSecurity = smtp.Security,
+        };
     }
 
     private static ComboBox SecurityCombo(string? security) => Dlg.Combo(new[]

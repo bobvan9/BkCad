@@ -351,9 +351,9 @@ public sealed class BlockLibraryControl : UserControl
                 {
                     Preview.Draw(canvas, _drawing, _block.Entities, cssWidth, ThumbH, fg);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // A broken block gets a blank thumbnail.
+                    AppLog.Warn("Block preview rendering failed.", ex);
                 }
                 canvas.Flush();
             }

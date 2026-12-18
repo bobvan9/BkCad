@@ -1,7 +1,8 @@
 // The roaming payload: the parts of the local BkCad profile that travel
 // between PCs (editor settings, theme, UI language, translate hotkey/switch,
-// plot defaults and mail accounts). Webview profiles, window sessions,
-// recovery files, 3D local storage and the update cache stay on the PC.
+// plot defaults, mail accounts and the feature-module switches). Webview
+// profiles, window sessions, recovery files, 3D local storage and the update
+// cache stay on the PC.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -23,8 +24,12 @@ internal sealed class RoamApplyResult
     public bool Translate;
     public bool Plot;
     public bool Mail;
+    public bool Modules;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || Plot || Mail;
+    /// <summary>At least one group could not be written; the caller must not advance its sync watermark.</summary>
+    public bool Failed;
+
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || Plot || Mail || Modules;
 }
 
 internal static class RoamPayload
@@ -47,6 +52,7 @@ internal static class RoamPayload
         ["translate"] = AppStore.LoadTranslateEnabled(),
         ["plot"] = ReadPlot(),
         ["mail"] = BuildMail(),
+        ["modules"] = BuildModules(),
     };
 
     /// <summary>Stable SHA-256 (upper-case hex) of the payload's canonical JSON text.</summary>
@@ -59,83 +65,116 @@ internal static class RoamPayload
         var result = new RoamApplyResult();
         if (payload["schema"] is JsonValue sv && sv.TryGetValue<int>(out var schema) && schema > Schema)
             return result;
+        var failed = false;
 
         if (payload["settings"] is JsonObject settings)
         {
             var s = new EditorSettings();
             SettingsJson.Apply(settings, s);
-            AppStore.SaveSettings(s);
-            result.Settings = true;
+            result.Settings = AppStore.SaveSettings(s);
+            if (!result.Settings) failed = true;
         }
 
         if (ReadString(payload, "theme") is { } theme && theme is "light" or "dark" or "system")
         {
-            AppStore.SaveTheme(theme switch
+            result.Theme = AppStore.SaveTheme(theme switch
             {
                 "light" => ThemeMode.Light,
                 "dark" => ThemeMode.Dark,
                 _ => ThemeMode.System,
             });
-            result.Theme = true;
+            if (!result.Theme) failed = true;
         }
 
         if (ReadString(payload, "lang") is { } lang && lang is "zh" or "en")
         {
-            AppStore.SaveLanguage(lang == "zh" ? Lang.Zh : Lang.En);
-            result.Language = true;
+            result.Language = AppStore.SaveLanguage(lang == "zh" ? Lang.Zh : Lang.En);
+            if (!result.Language) failed = true;
         }
 
         if (payload.ContainsKey("hotkey"))
         {
             var hotkey = ReadString(payload, "hotkey");
             if (!string.IsNullOrEmpty(hotkey) && HotkeyGesture.TryParse(hotkey, out var gesture))
-                AppStore.SaveHotkey(gesture.Format());
+                result.Hotkey = AppStore.SaveHotkey(gesture.Format());
             else
-                Delete("hotkey.txt");
-            result.Hotkey = true;
+                result.Hotkey = Delete("hotkey.txt");
+            if (!result.Hotkey) failed = true;
         }
 
         if (payload["translate"] is JsonValue tv && tv.TryGetValue<bool>(out var translate))
         {
-            AppStore.SaveTranslateEnabled(translate);
-            result.Translate = true;
+            result.Translate = AppStore.SaveTranslateEnabled(translate);
+            if (!result.Translate) failed = true;
         }
 
         if (payload.ContainsKey("plot"))
         {
-            if (payload["plot"] is JsonObject plot) Write("plot.json", plot.ToJsonString());
-            else Delete("plot.json");
-            result.Plot = true;
+            result.Plot = payload["plot"] is JsonObject plot ? Write("plot.json", plot.ToJsonString()) : Delete("plot.json");
+            if (!result.Plot) failed = true;
         }
 
         if (payload["mail"] is JsonObject mail)
         {
-            var book = new MailAccountBook { ActiveEmail = ReadString(mail, "active") ?? "" };
-            if (mail["accounts"] is JsonArray accounts)
+            // Mailbox passwords never travel through the cloud; accounts from another
+            // PC keep the password already stored on this PC for the same address.
+            MailAccountBook? existing = null;
+            try
             {
-                foreach (var node in accounts)
+                existing = MailAccountStore.Load();
+            }
+            catch (MailAccountStoreException ex)
+            {
+                AppLog.Error("Roam: the local mailbox account file is unreadable; cloud mail settings were not applied.", ex);
+                failed = true;
+            }
+            if (existing != null)
+            {
+                var book = new MailAccountBook { ActiveEmail = ReadString(mail, "active") ?? "" };
+                if (mail["accounts"] is JsonArray accounts)
                 {
-                    if (node is not JsonObject a) continue;
-                    book.Accounts.Add(new MailAccount
+                    foreach (var node in accounts)
                     {
-                        Email = ReadString(a, "email") ?? "",
-                        Name = ReadString(a, "name") ?? "",
-                        Username = ReadString(a, "username") ?? "",
-                        Password = ReadString(a, "password") ?? "",
-                        ImapHost = ReadString(a, "imapHost") ?? "",
-                        ImapPort = ReadInt(a, "imapPort", 993),
-                        ImapSecurity = ReadString(a, "imapSecurity") ?? "ssl",
-                        SmtpHost = ReadString(a, "smtpHost") ?? "",
-                        SmtpPort = ReadInt(a, "smtpPort", 465),
-                        SmtpSecurity = ReadString(a, "smtpSecurity") ?? "ssl",
-                    });
+                        if (node is not JsonObject a) continue;
+                        var email = ReadString(a, "email") ?? "";
+                        book.Accounts.Add(new MailAccount
+                        {
+                            Email = email,
+                            Name = ReadString(a, "name") ?? "",
+                            Username = ReadString(a, "username") ?? "",
+                            Password = existing.Find(email)?.Password ?? "",
+                            ImapHost = ReadString(a, "imapHost") ?? "",
+                            ImapPort = ReadInt(a, "imapPort", 993),
+                            ImapSecurity = ReadString(a, "imapSecurity") ?? "ssl",
+                            SmtpHost = ReadString(a, "smtpHost") ?? "",
+                            SmtpPort = ReadInt(a, "smtpPort", 465),
+                            SmtpSecurity = ReadString(a, "smtpSecurity") ?? "ssl",
+                        });
+                    }
+                }
+                try
+                {
+                    MailAccountStore.Save(book);
+                    result.Mail = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+                {
+                    AppLog.Error("Roam: could not save the mailbox accounts.", ex);
+                    failed = true;
                 }
             }
-            try { MailAccountStore.Save(book); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException) { }
-            result.Mail = true;
         }
 
+        if (payload["modules"] is JsonArray modules)
+        {
+            var keys = new List<string>();
+            foreach (var node in modules)
+                if (node is JsonValue mv && mv.TryGetValue<string>(out var key) && key != null) keys.Add(key);
+            result.Modules = AppStore.SaveDisabledModules(AppModules.Normalize(keys));
+            if (!result.Modules) failed = true;
+        }
+
+        result.Failed = failed;
         return result;
     }
 
@@ -152,8 +191,16 @@ internal static class RoamPayload
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            AppLog.Warn("Roam: local plot settings could not be read for the cloud payload.", ex);
             return null;
         }
+    }
+
+    private static JsonArray BuildModules()
+    {
+        var arr = new JsonArray();
+        foreach (var key in AppModules.Normalize(AppStore.LoadDisabledModules())) arr.Add(key);
+        return arr;
     }
 
     private static JsonObject BuildMail()
@@ -167,7 +214,6 @@ internal static class RoamPayload
                 ["email"] = account.Email,
                 ["name"] = account.Name,
                 ["username"] = account.Username,
-                ["password"] = account.Password,
                 ["imapHost"] = account.ImapHost,
                 ["imapPort"] = account.ImapPort,
                 ["imapSecurity"] = account.ImapSecurity,
@@ -195,23 +241,40 @@ internal static class RoamPayload
         return fallback;
     }
 
-    private static void Write(string name, string text)
+    private static bool Write(string name, string text)
     {
+        var temp = Path.Combine(AppStore.Dir, name + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             Directory.CreateDirectory(AppStore.Dir);
-            File.WriteAllText(Path.Combine(AppStore.Dir, name), text, Encoding.UTF8);
+            File.WriteAllText(temp, text, Encoding.UTF8);
+            File.Move(temp, Path.Combine(AppStore.Dir, name), overwrite: true);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error($"Roam: could not write {name}.", ex);
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"Roam: could not delete temporary file {temp}.", cleanup);
+            }
+            return false;
+        }
     }
 
-    private static void Delete(string name)
+    private static bool Delete(string name)
     {
         try
         {
             var path = Path.Combine(AppStore.Dir, name);
             if (File.Exists(path)) File.Delete(path);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error($"Roam: could not delete {name}.", ex);
+            return false;
+        }
     }
 }

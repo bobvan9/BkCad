@@ -62,6 +62,13 @@ public static partial class TranslationsZh
         m["Enter the IMAP server address."] = "请输入 IMAP 服务器地址。";
         m["Port numbers must be between 1 and 65535."] = "端口号必须在 1 到 65535 之间。";
 
+        // Reading settings.
+        m["Reading"] = "读取";
+        m["Recent messages to read"] = "读取最近的邮件数";
+        m["Each folder only reads its newest messages; older messages stay on the mail server."] =
+            "每个文件夹只读取最新的这么多封邮件，更早的邮件保留在邮件服务器上。";
+        m["Enter a number from {0} to {1}."] = "请输入 {0} 到 {1} 之间的整数。";
+
         // Local storage settings.
         m["Local storage"] = "本地存储";
         m["Storage folder"] = "存放文件夹";
@@ -79,6 +86,8 @@ public static partial class TranslationsZh
 
         // Connection and request errors.
         m["The mail server did not accept the user name or password."] = "邮件服务器未接受用户名或密码。";
+        m["The incoming (IMAP) server did not accept the user name or password."] = "收件服务器 (IMAP) 未接受用户名或密码。";
+        m["The outgoing (SMTP) server did not accept the user name or password."] = "发件服务器 (SMTP) 未接受用户名或密码。";
         m["The folder does not exist on the mail server."] = "邮件服务器上不存在该文件夹。";
         m["The mail server could not be reached. Check the server address and your network connection."] =
             "无法连接邮件服务器。请检查服务器地址和网络连接。";

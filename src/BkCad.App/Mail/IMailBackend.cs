@@ -38,6 +38,23 @@ internal sealed class MailBoxDelta
     public bool Reset;
     public List<MailFetched> Added = new();
     public List<uint> Removed = new();
+    /// <summary>Messages left for the next call because of the caller's batch limit.</summary>
+    public int Remaining;
+}
+
+/// <summary>The newest messages of a folder by arrival order (IMAP UIDs grow with arrival).</summary>
+internal static class MailRecentWindow
+{
+    public static HashSet<uint> Pick(IReadOnlyCollection<uint> serverUids, int limit)
+    {
+        var take = Math.Clamp(limit, 1, int.MaxValue);
+        if (take >= serverUids.Count) return new HashSet<uint>(serverUids);
+        var sorted = serverUids.ToArray();
+        Array.Sort(sorted);
+        var window = new HashSet<uint>();
+        for (var i = sorted.Length - take; i < sorted.Length; i++) window.Add(sorted[i]);
+        return window;
+    }
 }
 
 internal interface IMailBackend : IAsyncDisposable
@@ -45,10 +62,13 @@ internal interface IMailBackend : IAsyncDisposable
     /// <summary>
     /// Lists what changed in a folder since the index's <paramref name="knownUids"/>.
     /// <paramref name="folder"/> and <paramref name="uidValidity"/> are what the index
-    /// recorded (null/0 for a folder it has never synced).
+    /// recorded (null/0 for a folder it has never synced). When <paramref name="maxCount"/>
+    /// is above zero at most that many messages are summarised per call, newest
+    /// arrivals first, and <see cref="MailBoxDelta.Remaining"/> counts what is left
+    /// for the next call; zero summarises everything at once.
     /// </summary>
     Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, CancellationToken ct);
+        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct);
 
     /// <summary>Bytes at <paramref name="offset"/> (up to <paramref name="count"/>) of a message.</summary>
     Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct);

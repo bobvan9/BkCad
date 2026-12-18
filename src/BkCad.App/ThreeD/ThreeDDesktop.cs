@@ -30,9 +30,9 @@ internal static class ThreeDDesktop
             {
                 Directory.Move(legacyDir, StoreDir);
             }
-            catch
+            catch (Exception ex)
             {
-                // Leave the old folder in place if it cannot be moved right now.
+                AppLog.Warn($"3D: legacy folder {legacyDir} could not be moved to {StoreDir}.", ex);
             }
         }
         Directory.CreateDirectory(StoreDir);
@@ -46,8 +46,9 @@ internal static class ThreeDDesktop
                 Directory.CreateDirectory(PartsDir);
                 return Task.FromResult<IOpfsDirectory?>(new DesktopOpfsDir(PartsDir));
             }
-            catch
+            catch (Exception ex)
             {
+                AppLog.Error("3D: the parts folder could not be created.", ex);
                 return Task.FromResult<IOpfsDirectory?>(null);
             }
         };
@@ -64,9 +65,9 @@ internal static class ThreeDDesktop
                 if (!File.Exists(target)) File.Move(path, target);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Leave any file that cannot be renamed now; Files still reads the old extension.
+            AppLog.Warn("3D: some legacy part files could not be renamed.", ex);
         }
     }
 }
@@ -105,9 +106,9 @@ internal sealed class DesktopLocalStorage : ILocalStorage
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // A damaged file reads as an empty store, like a fresh browser profile.
+            AppLog.Warn($"3D: local storage {path} could not be read; starting empty.", ex);
         }
     }
 
@@ -124,9 +125,9 @@ internal sealed class DesktopLocalStorage : ILocalStorage
             File.WriteAllText(tmp, obj.ToJsonString(), Encoding.UTF8);
             File.Move(tmp, path, true);
         }
-        catch
+        catch (Exception ex)
         {
-            // Storage failures leave the in-memory copy in use for this session.
+            AppLog.Error($"3D: local storage {path} could not be saved.", ex);
         }
     }
 

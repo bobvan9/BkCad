@@ -52,6 +52,31 @@ internal sealed class MailIndexStore
     {
         _path = path;
         _data = Load(path);
+        if (RepairSubjects(_data)) SaveLocked();
+    }
+
+    /// <summary>
+    /// Entries synced before raw GBK header bytes were repaired carry a
+    /// Latin-1 subject in their file name ("²úÆ·¼ìÑéÍ³¼Æ±í"). The name is
+    /// what lists, threads and search read, so fix it once and persist it.
+    /// </summary>
+    private static bool RepairSubjects(MailIndexData data)
+    {
+        var changed = false;
+        foreach (var b in data.Boxes.Values)
+        {
+            foreach (var e in b.Entries)
+            {
+                var subject = MailUuid.SubjectFromName(e.Name);
+                if (subject == null) continue;
+                var repaired = MailText.RepairLatin1Gbk(subject);
+                if (repaired == subject) continue;
+                var sep = e.Name.IndexOf("--", StringComparison.Ordinal);
+                e.Name = e.Name[..(sep + 2)] + MailUuid.Base64Url(repaired);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static MailIndexData Load(string path)
@@ -69,6 +94,7 @@ internal sealed class MailIndexStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // Missing or damaged: rebuild from the server.
+            AppLog.Warn($"Mail: index could not be read: {path}; rebuilding from the server.", ex);
         }
         return new MailIndexData();
     }
@@ -85,6 +111,7 @@ internal sealed class MailIndexStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The next change saves again.
+            AppLog.Warn($"Mail: index could not be saved: {_path}", ex);
         }
     }
 

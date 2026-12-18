@@ -25,21 +25,34 @@ public sealed class MailStorageTests
         var missing = MailStorageSettingsStore.Load(path);
         Assert.Equal("", missing.Folder);
         Assert.Equal(10 * 1024, missing.LimitMb);
+        Assert.Equal(100, missing.RecentCount);
 
         MailStorageSettingsStore.Save(new MailStorageSettings
         {
             Folder = "  D:\\MailData  ",
             LimitMb = 512,
+            RecentCount = 250,
         }, path);
         var loaded = MailStorageSettingsStore.Load(path);
         Assert.Equal("D:\\MailData", loaded.Folder);
         Assert.Equal(512, loaded.LimitMb);
-        Assert.True(loaded.SameAs(new MailStorageSettings { Folder = "d:\\maildata", LimitMb = 512 }));
-        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 0 }));
+        Assert.Equal(250, loaded.RecentCount);
+        Assert.True(loaded.SameAs(new MailStorageSettings { Folder = "d:\\maildata", LimitMb = 512, RecentCount = 250 }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 0, RecentCount = 250 }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 512, RecentCount = 100 }));
 
-        var clamped = new MailStorageSettings { Folder = "", LimitMb = -3 }.Normalized();
+        var clamped = new MailStorageSettings { Folder = "", LimitMb = -3, RecentCount = 0 }.Normalized();
         Assert.Equal(0, clamped.LimitMb);
         Assert.Equal("", clamped.Folder);
+        Assert.Equal(100, clamped.RecentCount);
+        Assert.Equal(50, new MailStorageSettings { RecentCount = 50 }.Normalized().RecentCount);
+        Assert.Equal(10000, new MailStorageSettings { RecentCount = 999999 }.Normalized().RecentCount);
+
+        // A profile saved before the reading limit existed opens on the default.
+        File.WriteAllText(path, "{\"Folder\":\"\",\"LimitMb\":1024}");
+        var older = MailStorageSettingsStore.Load(path);
+        Assert.Equal(1024, older.LimitMb);
+        Assert.Equal(100, older.RecentCount);
     }
 
     [Fact]

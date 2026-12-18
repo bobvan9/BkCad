@@ -18,6 +18,7 @@
 // frame already has.
 
 using System.Numerics;
+using BkCad.Core;
 using BkCad.ThreeD.Kernel;
 
 namespace BkCad.ThreeD.Render;
@@ -296,9 +297,9 @@ public sealed partial class Renderer
             _gpuGradient = new GpuGradientPass(gpu);
             return true;
         }
-        catch
+        catch (Exception err)
         {
-            // A driver that throws here throws every frame; the rasteriser finishes this one.
+            Diagnostics.Report("3D GPU: device initialisation failed; software rasteriser is used", err);
             ReleaseGpu();
             _gpuFaster ??= false;
             return false;

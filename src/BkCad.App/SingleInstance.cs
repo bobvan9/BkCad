@@ -59,9 +59,9 @@ internal sealed class SingleInstance : IDisposable
                     if (string.IsNullOrEmpty(line)) continue;
                     if (JsonSerializer.Deserialize<string[]>(line) is { } args) received(args);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // A broken or malformed message: keep listening for the next launch.
+                    AppLog.Warn("Second-launch message could not be read; continuing to listen.", ex);
                     Thread.Sleep(100);
                 }
             }
@@ -100,8 +100,9 @@ internal sealed class SingleInstance : IDisposable
             {
                 // The listener closed between launches: retry.
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
+                AppLog.Warn("Second launch: argument pipe is not accessible.", ex);
                 return false;
             }
             if (Environment.TickCount64 >= deadline) return false;

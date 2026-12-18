@@ -6,13 +6,33 @@ namespace BkCad.Io;
 public sealed class ImportReport
 {
     private readonly List<string> _missingFonts = new();
+    private readonly Dictionary<string, int> _skipped = new(StringComparer.OrdinalIgnoreCase);
+    private int _skippedCount;
 
     /// <summary>Font files used text styles refer to that are missing or cannot be loaded.</summary>
     public IReadOnlyList<string> MissingFonts => _missingFonts;
 
+    /// <summary>Objects left out during import because BkCad has no equivalent for them, with their counts.</summary>
+    public IReadOnlyDictionary<string, int> SkippedEntities => _skipped;
+
+    /// <summary>Total number of skipped objects across all kinds.</summary>
+    public int SkippedEntityCount => _skippedCount;
+
+    /// <summary>The skipped kinds with counts, e.g. "SOLID ×2, 3DFACE ×1".</summary>
+    public string SkippedSummary => string.Join(", ", _skipped.Select(p => $"{p.Key} ×{p.Value}"));
+
     internal void AddMissingFont(string name)
     {
         if (!_missingFonts.Contains(name, StringComparer.OrdinalIgnoreCase)) _missingFonts.Add(name);
+    }
+
+    internal void AddSkipped(string kind, int count = 1)
+    {
+        if (count <= 0) return;
+        if (string.IsNullOrWhiteSpace(kind)) kind = "Unknown";
+        _skipped.TryGetValue(kind, out var existing);
+        _skipped[kind] = existing + count;
+        _skippedCount += count;
     }
 }
 

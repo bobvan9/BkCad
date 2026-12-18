@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using BkCad.Core;
 using BkCad.ThreeD.Model;
 
 namespace BkCad.ThreeD.Platform;
@@ -202,8 +203,9 @@ public static class Files
         {
             return await GetOpfsDir();
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: OPFS directory unavailable", err);
             return null;
         }
     }
@@ -230,8 +232,9 @@ public static class Files
             }
             return rows;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: parts index could not be read or parsed", err);
             return new List<FileIndexRow>();
         }
     }
@@ -279,8 +282,9 @@ public static class Files
                 Ls.SetItem(key, value);
                 return true;
             }
-            catch
+            catch (Exception err)
             {
+                Diagnostics.Report($"3D storage: could not store '{key}'", err);
                 return false;
             }
         }
@@ -333,7 +337,10 @@ public static class Files
         if (persistAsked) return;
         persistAsked = true;
         if (PersistStorage == null) return;
-        _ = PersistStorage().ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        _ = PersistStorage().ContinueWith(t =>
+        {
+            if (t.Exception is { } err) Diagnostics.Report("3D storage: persistent storage request failed", err.GetBaseException());
+        }, TaskContinuationOptions.OnlyOnFaulted);
     }
 
     private static async Task<byte[]> LocalRead(string id)
@@ -439,9 +446,9 @@ public static class Files
         {
             SendSaveMessage?.Invoke(new SaveChannelMessage("saved", Location: location));
         }
-        catch
+        catch (Exception err)
         {
-            /* other tabs are not told */
+            Diagnostics.Report("3D storage: saved notification to other windows failed", err);
         }
     }
 
@@ -505,9 +512,9 @@ public static class Files
         {
             SendSaveMessage?.Invoke(new SaveChannelMessage("deleted", Location: location));
         }
-        catch
+        catch (Exception err)
         {
-            /* other tabs are not told */
+            Diagnostics.Report("3D storage: deleted notification to other windows failed", err);
         }
     }
 
@@ -537,9 +544,9 @@ public static class Files
                     Size = info.Length,
                 });
             }
-            catch
+            catch (Exception err)
             {
-                /* a path that cannot be read is left out of the list */
+                Diagnostics.Report($"3D storage: recent file {r.Location.Path} could not be read and is left out of the list", err);
             }
         }
         return outp.OrderByDescending(e => Or0(e.Modified)).ToList();
@@ -570,15 +577,16 @@ public static class Files
                 {
                     if (JsonNode.Parse(await f.Text()) is JsonObject parsed && JsonUtil.Str(parsed["name"]) is string pn && pn.Length > 0) name = pn;
                 }
-                catch
+                catch (Exception err)
                 {
-                    /* listed all the same: opening it says what is wrong */
+                    Diagnostics.Report($"3D storage: metadata of stored part '{file}' could not be parsed", err);
                 }
                 found.Add(new FileIndexRow { Id = m.Groups[1].Value, Name = name, Modified = f.LastModified, Size = f.Size });
             }
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: could not list stored part files", err);
             return index;
         }
         if (found.Count > 0) WriteIndex(index.Concat(found).ToList());
@@ -617,8 +625,9 @@ public static class Files
             }
             return rows;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: recent parts list could not be read or parsed", err);
             return new List<RecentPart>();
         }
     }
@@ -644,9 +653,9 @@ public static class Files
         {
             StoreLocally(RECENT_KEY, RecentToJson(RecentParts().Where(r => !SameLocation(r.Location, location)).ToList()));
         }
-        catch
+        catch (Exception err)
         {
-            /* storage unavailable */
+            Diagnostics.Report("3D storage: could not update the recent parts list", err);
         }
     }
 
@@ -746,7 +755,7 @@ public static class Files
                 }
                 catch
                 {
-                    /* the previous step's failure does not stop the queue */
+                    /* the previous step's failure does not stop the queue; that step's caller has already seen it */
                 }
                 return await fn().ConfigureAwait(false);
             }
@@ -766,8 +775,9 @@ public static class Files
             await WriteFile(dir, OwnRecovery, text);
             return true;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: recovery copy could not be written", err);
             return false;
         }
     });
@@ -782,8 +792,13 @@ public static class Files
             var fh = await dir.GetFileHandle(OwnRecovery, false);
             return await (await fh.GetFile()).Text();
         }
-        catch
+        catch (Exception err) when (IsMissing(err))
         {
+            return null;
+        }
+        catch (Exception err)
+        {
+            Diagnostics.Report("3D storage: recovery copy could not be read", err);
             return null;
         }
     });
@@ -823,8 +838,9 @@ public static class Files
             ls.SetItem(own, text);
             return true;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: recovery copy could not be stored on unload", err);
             return false;
         }
     }
@@ -839,9 +855,9 @@ public static class Files
             {
                 Ls.RemoveItem(UnloadKey(file));
             }
-            catch
+            catch (Exception err)
             {
-                /* storage unavailable */
+                Diagnostics.Report($"3D storage: unload recovery copy for {file} could not be removed", err);
             }
         }
         return Queued<object?>(async () =>
@@ -851,9 +867,12 @@ public static class Files
                 var dir = await OpfsDir();
                 if (dir != null) await dir.RemoveEntry(file);
             }
-            catch
+            catch (Exception err) when (IsMissing(err))
             {
-                /* nothing to clear */
+            }
+            catch (Exception err)
+            {
+                Diagnostics.Report($"3D storage: recovery copy {file} could not be removed", err);
             }
             return null;
         });
@@ -866,8 +885,9 @@ public static class Files
             var node = JsonNode.Parse(text);
             return node is JsonObject o && JsonUtil.Number(o["savedAt"]) is double t && double.IsFinite(t) ? t : 0;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: malformed unload recovery timestamp", err);
             return 0;
         }
     }
@@ -887,8 +907,9 @@ public static class Files
         {
             held = await l.Request($"{LOCK_PREFIX}{id}", true);
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"3D storage: recovery lock request for {id} failed", err);
             return () => { };
         }
         if (held == null) return null;
@@ -904,8 +925,9 @@ public static class Files
         {
             if (Locks != null) held = new HashSet<string>(await Locks.QueryHeld() ?? new List<string>());
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D storage: held recovery locks could not be queried", err);
             held = null;
         }
         var outp = new List<(string File, string Text, double At)>();
@@ -925,9 +947,9 @@ public static class Files
                 }
             }
         }
-        catch
+        catch (Exception err)
         {
-            /* listing failed: nothing to offer */
+            Diagnostics.Report("3D storage: leftover recovery copies could not be listed", err);
         }
         // Copies written while a tab closed: they replace an older copy of the same tab.
         try
@@ -947,9 +969,9 @@ public static class Files
                 else if (at > SavedAtOf(outp[other].Text)) outp[other] = (file, text, at);
             }
         }
-        catch
+        catch (Exception err)
         {
-            /* storage unavailable */
+            Diagnostics.Report("3D storage: unload recovery copies could not be read", err);
         }
         return outp.OrderByDescending(o => o.At).Select(o => new OrphanRecovery(o.File, o.Text)).ToList();
     }

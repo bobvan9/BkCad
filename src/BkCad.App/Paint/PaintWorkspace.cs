@@ -266,6 +266,7 @@ internal sealed partial class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
+            AppLog.Error($"Could not open picture: {path}", ex);
             MessageBox.Show(FindForm(), Loc.F("Could not open the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
@@ -273,6 +274,7 @@ internal sealed partial class PaintWorkspace : Panel
         if (_history != null) AddWindow();
         // A picture opened from disk or the shell starts as a pure viewing page, until Edit.
         LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: true);
+        AppLog.Info($"Opened picture: {path}");
     }
 
     public bool Save()
@@ -328,10 +330,12 @@ internal sealed partial class PaintWorkspace : Panel
             _savedState = _history!.Current;
             RefreshStatus();
             NotifyTitle();
+            AppLog.Info($"Saved picture: {path}");
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            AppLog.Error($"Could not save picture: {path}", ex);
             MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
@@ -404,9 +408,11 @@ internal sealed partial class PaintWorkspace : Panel
         try
         {
             File.WriteAllBytes(save.FileName, EncodeExport(flat, o));
+            AppLog.Info($"Exported picture: {save.FileName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            AppLog.Error($"Could not export picture: {save.FileName}", ex);
             MessageBox.Show(FindForm(), Loc.F("Could not save the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -452,6 +458,7 @@ internal sealed partial class PaintWorkspace : Panel
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
             {
+                AppLog.Warn($"PIC: picture could not be compressed: {file}", ex);
                 failed++;
             }
         }
@@ -539,6 +546,7 @@ internal sealed partial class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException)
         {
+            AppLog.Error("PIC: pictures could not be merged.", ex);
             MessageBox.Show(FindForm(), Loc.F("Could not merge the pictures. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -709,7 +717,7 @@ internal sealed partial class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
-            // The clipboard is busy or unavailable; the picture stays unchanged.
+            AppLog.Warn("PIC: clipboard copy failed; the clipboard may be busy.", ex);
         }
     }
 
@@ -728,7 +736,7 @@ internal sealed partial class PaintWorkspace : Panel
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
-            // The clipboard is busy or holds no bitmap.
+            AppLog.Warn("PIC: clipboard paste failed; the clipboard may be busy or hold no bitmap.", ex);
         }
     }
 
@@ -801,8 +809,6 @@ internal sealed partial class PaintWorkspace : Panel
     }
 
     // Keyboard --------------------------------------------------------------
-
-    public bool HandleDialogKey(Keys keyData) => false;
 
     public bool HandleKey(Keys keyData)
     {

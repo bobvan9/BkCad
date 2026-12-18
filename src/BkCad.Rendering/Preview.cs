@@ -33,9 +33,9 @@ public static class Preview
             {
                 Emit.EmitEntity(e, sink, ctx);
             }
-            catch
+            catch (Exception err)
             {
-                // A block with one bad entity still gets a thumbnail.
+                Diagnostics.Report($"Preview entity {e.Type} #{e.Id} failed", err);
             }
         }
         return sink.Items;

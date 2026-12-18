@@ -301,5 +301,90 @@ public class DxfFileTests
         }
     }
 
+    [Fact]
+    public void ExportResolvesBlocksDefinedAfterTheInsertingBlock()
+    {
+        var d = new Drawing();
+        d.Transaction("Test", () =>
+        {
+            var outer = new BkCad.Core.Block { Name = "OUTER" };
+            outer.Entities.Add(new InsertEntity { Name = "INNER", X = 2, Y = 3 });
+            d.SetBlock("OUTER", outer);
+            var inner = new BkCad.Core.Block { Name = "INNER" };
+            inner.Entities.Add(new LineEntity { X1 = 0, Y1 = 0, X2 = 4, Y2 = 0 });
+            d.SetBlock("INNER", inner);
+            d.Add(new InsertEntity { Name = "OUTER", X = 10, Y = 20 });
+        });
+        var path = Path.Combine(Path.GetTempPath(), $"bk-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            Dxf.ExportFile(d, path);
+            var r = Dxf.ImportFile(path);
+            var nested = Assert.Single(r.Blocks["OUTER"].Entities.OfType<InsertEntity>());
+            Assert.Equal("INNER", nested.Name);
+            Assert.Equal(2, nested.X, 9);
+            Assert.Equal(3, nested.Y, 9);
+            Assert.IsType<LineEntity>(Assert.Single(r.Blocks["INNER"].Entities));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ReportsUnsupportedEntitiesAndKeepsInsertAttributes()
+    {
+        var doc = new CadDocument();
+        doc.Entities.Add(new ACadSharp.Entities.Solid
+        {
+            FirstCorner = new XYZ(0, 0, 0),
+            SecondCorner = new XYZ(1, 0, 0),
+            ThirdCorner = new XYZ(1, 1, 0),
+            FourthCorner = new XYZ(0, 1, 0),
+            Layer = doc.Layers["0"],
+        });
+        var block = new BlockRecord("TITLE");
+        block.Entities.Add(new CadLine(new XYZ(0, 0, 0), new XYZ(5, 0, 0)));
+        doc.BlockRecords.Add(block);
+        var insert = new Insert(block)
+        {
+            InsertPoint = new XYZ(10, 20, 0),
+            XScale = 1,
+            YScale = 1,
+            ZScale = 1,
+        };
+        insert.Attributes.Add(new ACadSharp.Entities.AttributeEntity
+        {
+            InsertPoint = new XYZ(11, 22, 0),
+            Height = 2.5,
+            Value = "A-01",
+            Tag = "SHEET",
+            Layer = doc.Layers["0"],
+        });
+        doc.Entities.Add(insert);
+
+        var path = Path.Combine(Path.GetTempPath(), $"bk-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            using (var writer = new ACadSharp.IO.DxfWriter(path, doc)) writer.Write();
+            var report = new ImportReport();
+            var r = Dxf.ImportFile(path, report);
+
+            Assert.Equal(1, report.SkippedEntities["SOLID"]);
+            Assert.True(report.SkippedEntityCount == 1, report.SkippedSummary);
+            Assert.Contains("SOLID", report.SkippedSummary);
+            Assert.Single(r.Entities.OfType<InsertEntity>());
+            var attribute = Assert.Single(r.Entities.OfType<TextEntity>());
+            Assert.Equal("A-01", attribute.Value);
+            Assert.Equal(11, attribute.X, 9);
+            Assert.Equal(22, attribute.Y, 9);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static int Count(IEnumerable<Entity> entities, Func<Entity, bool> match) => entities.Count(match);
 }

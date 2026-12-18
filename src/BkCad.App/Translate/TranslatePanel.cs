@@ -403,7 +403,15 @@ internal sealed class TranslatePanel : Form
     private void Copy(string text, string id)
     {
         if (text.Length == 0) return;
-        Clipboard.SetText(text);
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            AppLog.Warn("Clipboard copy failed.", ex);
+            return;
+        }
         _copied = id;
         _copiedTimer.Stop();
         _copiedTimer.Start();

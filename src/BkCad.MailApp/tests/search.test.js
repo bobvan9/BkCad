@@ -215,6 +215,28 @@ describe('createSearchIndex', () => {
     expect(listed.from.name).toBe('Ana Petrova');
   });
 
+  it('keeps the subject for a message whose filename carries none', () => {
+    const storage = memoryStorage();
+    const index = createSearchIndex('me', storage);
+    index.add(entry({ subject: 'Quarterly invoice' }));
+    index.flush();
+    const listed = { name: 'a--x', subject: '' };
+    expect(createSearchIndex('me', storage).hydrate(listed)).toBe(true);
+    expect(listed.subject).toBe('Quarterly invoice');
+  });
+
+  it('reads again an entry from before subjects were kept, unless the filename names it', () => {
+    const storage = memoryStorage();
+    storage.setItem('puter-mail:index:me', JSON.stringify({
+      'a--x': ['Ana Petrova', 'ana@x.co', 'snippet', 0, 0, null, '<id@x>', [], 0],
+    }));
+    const index = createSearchIndex('me', storage);
+    expect(index.hydrate({ name: 'a--x', subject: '' })).toBe(false);
+    const named = { name: 'a--x', subject: 'From the filename' };
+    expect(index.hydrate(named)).toBe(true);
+    expect(named.subject).toBe('From the filename');
+  });
+
   it('does not write until it is flushed', () => {
     const { storage, index } = indexed();
     expect(createSearchIndex('me', storage).size).toBe(0);

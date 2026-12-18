@@ -5,6 +5,7 @@
 
 using System.Text;
 using System.Text.Json.Nodes;
+using BkCad.Core;
 
 namespace BkCad.Io;
 
@@ -50,8 +51,9 @@ public sealed class RecoveryStore
             File.Move(tmp, path, overwrite: true);
             return true;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not store record '{r.Id}'", err);
             return false;
         }
     }
@@ -63,8 +65,9 @@ public sealed class RecoveryStore
             var path = PathFor(id);
             return File.Exists(path) ? FromJson(Parse(path)) : null;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not read record '{id}'", err);
             return null;
         }
     }
@@ -80,8 +83,9 @@ public sealed class RecoveryStore
                 if (FromJson(Parse(path)) is { } r) list.Add(r);
             return list;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not list records in {_docsDir}", err);
             return null;
         }
     }
@@ -92,9 +96,9 @@ public sealed class RecoveryStore
         {
             File.Delete(PathFor(id));
         }
-        catch
+        catch (Exception err)
         {
-            // Ignored, as in the reference.
+            Diagnostics.Report($"Recovery: could not delete record '{id}'", err);
         }
     }
 
@@ -113,8 +117,9 @@ public sealed class RecoveryStore
             File.Move(tmp, _sessionPath, overwrite: true);
             return true;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not save session to {_sessionPath}", err);
             return false;
         }
     }
@@ -136,8 +141,9 @@ public sealed class RecoveryStore
             var active = o["active"] is JsonValue av && av.TryGetValue<string>(out var a) ? a : null;
             return (true, new RecoverySession { Docs = docs, Active = active });
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not read session from {_sessionPath}", err);
             return (false, null);
         }
     }
@@ -150,8 +156,9 @@ public sealed class RecoveryStore
         {
             return JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report($"Recovery: could not parse {path}", err);
             return null;
         }
     }
@@ -199,8 +206,9 @@ public sealed class RecoveryStore
                 SavedAt = o["savedAt"]?.GetValue<long>() ?? 0,
             };
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("Recovery: malformed record fields", err);
             return null;
         }
     }

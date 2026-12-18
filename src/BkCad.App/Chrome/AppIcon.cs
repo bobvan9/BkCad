@@ -22,9 +22,9 @@ internal static class AppIcon
                 using var s = typeof(AppIcon).Assembly.GetManifestResourceStream(IconResource);
                 if (s != null) _small = new Icon(s, new Size(48, 48));
             }
-            catch
+            catch (Exception ex)
             {
-                // A missing icon is cosmetic only.
+                AppLog.Warn("App icon resource could not be loaded.", ex);
             }
             return _small;
         }

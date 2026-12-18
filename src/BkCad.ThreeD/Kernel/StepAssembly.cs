@@ -2,6 +2,7 @@
 // through OpenCascade's XCAF application document.
 
 using System.Text;
+using BkCad.Core;
 using OCC.Core.IFSelect;
 using OCC.Core.Quantity;
 using OCC.Core.STEPCAFControl;
@@ -166,7 +167,8 @@ public sealed class AssemblyModel
         {
             if (temp != null)
             {
-                try { File.Delete(temp); } catch { /* best effort */ }
+                try { File.Delete(temp); }
+                catch (Exception err) { Diagnostics.Report($"3D: could not delete temporary file {temp}", err); }
             }
         }
     }
@@ -297,8 +299,9 @@ public sealed class AssemblyModel
             if (!label.FindAttribute(TDataStd_Name.GetID(), ref attr) || attr == null) return "";
             return TDataStd_GenericExtString.DownCast(attr)?.Get() ?? "";
         }
-        catch
+        catch (Exception err)
         {
+            Diagnostics.Report("3D: assembly component name could not be read", err);
             return "";
         }
     }

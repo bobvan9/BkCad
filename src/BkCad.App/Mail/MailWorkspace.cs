@@ -55,6 +55,8 @@ internal sealed class MailWorkspace : Panel
     private string _sessionKey = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _started;
+    private bool _starting;
+    private string? _pendingNotice;
     private bool _pageReady;
     private bool _commandsReady;
     private long _quotaCheckedAt;
@@ -86,10 +88,13 @@ internal sealed class MailWorkspace : Panel
 
     public MailWorkspace()
     {
-        try { _accounts = MailAccountStore.Load(); }
-        catch (Exception) { _accounts = new MailAccountBook(); }
+        LoadAccounts();
         try { _storageSettings = MailStorageSettingsStore.Load(); }
-        catch (Exception) { _storageSettings = new MailStorageSettings(); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail storage settings could not be loaded; defaults used.", ex);
+            _storageSettings = new MailStorageSettings();
+        }
         Title = TitleFor(_accounts.Active);
         BackColor = ThemeManager.Active.BgApp;
         _fallback = new Label
@@ -109,6 +114,26 @@ internal sealed class MailWorkspace : Panel
         Resize += (_, _) => LayoutChrome();
         ApplyTheme(_theme);
         LayoutChrome();
+    }
+
+    private void LoadAccounts()
+    {
+        try
+        {
+            _accounts = MailAccountStore.Load();
+            if (_accounts.UnreadablePasswords > 0)
+            {
+                AppLog.Warn($"Mail: {_accounts.UnreadablePasswords} account password(s) could not be decrypted on this PC.");
+                _pendingNotice = Loc.F("The password of {0} mailbox account(s) could not be read on this PC. Enter the password again in the mailbox account settings.",
+                    _accounts.UnreadablePasswords);
+            }
+        }
+        catch (MailAccountStoreException ex)
+        {
+            _accounts = new MailAccountBook();
+            AppLog.Error("Mail accounts could not be loaded.", ex);
+            _pendingNotice = ex.Message;
+        }
     }
 
     private void CreateWebView()
@@ -157,6 +182,11 @@ internal sealed class MailWorkspace : Panel
     public void Activate()
     {
         LayoutChrome();
+        if (_pendingNotice is { } notice)
+        {
+            _pendingNotice = null;
+            MessageBox.Show(FindForm(), notice, Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
         _ = EnsureStartedAsync();
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
@@ -185,8 +215,7 @@ internal sealed class MailWorkspace : Panel
     /// <summary>Re-reads the account book after a roamed configuration replaced it.</summary>
     internal void ReloadAccountsFromStore()
     {
-        try { _accounts = MailAccountStore.Load(); }
-        catch (Exception) { _accounts = new MailAccountBook(); }
+        LoadAccounts();
         DropSession();
         UpdateTitle();
         if (_webView.CoreWebView2 is { } core) _ = ReloadWithBootScriptAsync(core);
@@ -198,9 +227,16 @@ internal sealed class MailWorkspace : Panel
         // Scripts registered on document creation persist and run in order, so
         // the new language is registered last and wins, as an account change does.
         try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
-        catch (Exception) { return; }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not register the boot script.", ex);
+            return;
+        }
         try { core.Reload(); }
-        catch (Exception) { }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: reload failed.", ex);
+        }
     }
 
     public void ApplyTheme(ThemeMode mode)
@@ -249,64 +285,75 @@ internal sealed class MailWorkspace : Panel
 
     private async Task EnsureStartedAsync()
     {
-        if (_started) return;
-        _started = true;
-        var assets = Path.Combine(AppContext.BaseDirectory, "mail-app");
-        if (!File.Exists(Path.Combine(assets, "index.html")))
-        {
-            ShowFallback(Loc.T("The mail component is missing. Reinstall BkCad to restore it."));
-            return;
-        }
+        if (_started || _starting) return;
+        _starting = true;
         try
         {
-            var layout = MailStorageLayout.For(_storageSettings);
-            var dataDir = layout.WebViewDir;
-            Directory.CreateDirectory(dataDir);
-            var env = await SharedEnvironmentAsync(dataDir);
-            if (IsDisposed) return;
-            await _webView.EnsureCoreWebView2Async(env);
-            if (IsDisposed) return;
-            if (_webView.CoreWebView2 is not { } core) return;
-            _fallback.Visible = false;
-            _webView.Visible = true;
-            _ribbon.Visible = true;
-            LayoutChrome();
-            lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
-            ResetUiState();
-            core.NavigationStarting += (_, _) =>
+            var assets = Path.Combine(AppContext.BaseDirectory, "mail-app");
+            if (!File.Exists(Path.Combine(assets, "index.html")))
             {
+                AppLog.Error("Mail workspace unavailable: mail-app/index.html is missing.");
+                ShowFallback(Loc.T("The mail component is missing. Reinstall BkCad to restore it."));
+                return;
+            }
+            try
+            {
+                var layout = MailStorageLayout.For(_storageSettings);
+                var dataDir = layout.WebViewDir;
+                Directory.CreateDirectory(dataDir);
+                var env = await SharedEnvironmentAsync(dataDir);
+                if (IsDisposed) return;
+                await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed) return;
+                if (_webView.CoreWebView2 is not { } core) return;
+                _fallback.Visible = false;
+                _webView.Visible = true;
+                _ribbon.Visible = true;
+                LayoutChrome();
                 lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
                 ResetUiState();
-            };
-            var settings = core.Settings;
-            settings.AreDefaultContextMenusEnabled = false;
-            settings.AreDevToolsEnabled = false;
-            settings.AreBrowserAcceleratorKeysEnabled = false;
-            settings.IsStatusBarEnabled = false;
-            settings.IsZoomControlEnabled = false;
-            settings.IsBuiltInErrorPageEnabled = false;
-            settings.IsPasswordAutosaveEnabled = false;
-            settings.IsGeneralAutofillEnabled = false;
-            settings.AreHostObjectsAllowed = false;
-            core.SetVirtualHostNameToFolderMapping(VirtualHost, assets,
-                CoreWebView2HostResourceAccessKind.Allow);
-            core.WebMessageReceived += OnWebMessageReceived;
-            core.NewWindowRequested += (_, e) => e.Handled = true;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
-            if (IsDisposed) return;
-            ApplyTheme(_theme);
-            _quotaTimer.Start();
-            core.Navigate(StartUrl);
-            _ = EnforceQuotaAsync(force: true);
+                core.NavigationStarting += (_, _) =>
+                {
+                    lock (_noticeLock) { _pageReady = false; _commandsReady = false; }
+                    ResetUiState();
+                };
+                var settings = core.Settings;
+                settings.AreDefaultContextMenusEnabled = false;
+                settings.AreDevToolsEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = false;
+                settings.IsStatusBarEnabled = false;
+                settings.IsZoomControlEnabled = false;
+                settings.IsBuiltInErrorPageEnabled = false;
+                settings.IsPasswordAutosaveEnabled = false;
+                settings.IsGeneralAutofillEnabled = false;
+                settings.AreHostObjectsAllowed = false;
+                core.SetVirtualHostNameToFolderMapping(VirtualHost, assets,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.WebMessageReceived += OnWebMessageReceived;
+                core.NewWindowRequested += (_, e) => e.Handled = true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
+                if (IsDisposed) return;
+                ApplyTheme(_theme);
+                _quotaTimer.Start();
+                core.Navigate(StartUrl);
+                _started = true;
+                _ = EnforceQuotaAsync(force: true);
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                AppLog.Error("Mail workspace unavailable: WebView2 runtime not found.");
+                ShowFallback(Loc.T(
+                    "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the mail workspace."));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Mail workspace failed to start.", ex);
+                ShowFallback(Loc.F("The mail workspace could not start. {0}", ex.Message));
+            }
         }
-        catch (WebView2RuntimeNotFoundException)
+        finally
         {
-            ShowFallback(Loc.T(
-                "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the mail workspace."));
-        }
-        catch (Exception ex)
-        {
-            ShowFallback(Loc.F("The mail workspace could not start. {0}", ex.Message));
+            _starting = false;
         }
     }
 
@@ -344,8 +391,9 @@ internal sealed class MailWorkspace : Panel
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
             root = doc.RootElement.Clone();
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            AppLog.Warn("Mail: malformed message from the page was ignored.", ex);
             return;
         }
         if (root.ValueKind != JsonValueKind.Object) return;
@@ -396,14 +444,27 @@ internal sealed class MailWorkspace : Panel
                     var switched = !string.Equals(target.Email, _accounts.Active?.Email, StringComparison.OrdinalIgnoreCase);
                     if (switched)
                     {
-                        _accounts.ActiveEmail = target.Email;
-                        try { MailAccountStore.Save(_accounts); } catch (Exception) { }
+                        var nextBook = _accounts.Clone();
+                        nextBook.ActiveEmail = target.Email;
+                        try
+                        {
+                            MailAccountStore.Save(nextBook);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+                        {
+                            AppLog.Error("Mail: could not save the active account.", ex);
+                            throw new MailBackendException(Loc.F("Could not save the mailbox settings: {0}", ex.Message));
+                        }
+                        _accounts = nextBook;
                         DropSession();
                         UpdateTitle();
                         if (_webView.CoreWebView2 is { } core)
                         {
                             try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
-                            catch (Exception) { }
+                            catch (Exception ex)
+                            {
+                                AppLog.Warn("Mail: could not register the boot script for the switched account.", ex);
+                            }
                         }
                     }
                     ReplyOk(idRaw, new Dictionary<string, object?>
@@ -533,12 +594,13 @@ internal sealed class MailWorkspace : Panel
                     break;
             }
         }
-        catch (Exception ex) when (ex is MailBackendException backend)
+        catch (MailBackendException backend)
         {
             ReplyError(idRaw, backend.Message, backend.Code);
         }
         catch (Exception ex)
         {
+            AppLog.Error($"Mail request '{type}' failed.", ex);
             ReplyError(idRaw, MailErrors.Describe(ex));
         }
     }
@@ -567,9 +629,16 @@ internal sealed class MailWorkspace : Panel
             !MailStorageLayout.For(oldStorage).SameAs(MailStorageLayout.For(nextStorage));
         var nextBook = result.Book.Clone();
         nextBook.Normalize();
+        try
+        {
+            MailAccountStore.Save(nextBook);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            AppLog.Error("Mail: could not save the account book.", ex);
+            throw new MailBackendException(Loc.F("Could not save the mailbox settings: {0}", ex.Message));
+        }
         _accounts = nextBook;
-        try { MailAccountStore.Save(_accounts); }
-        catch (Exception) { }
         if (layoutChanged)
         {
             await ApplyStorageLayoutAsync(nextStorage);
@@ -578,9 +647,16 @@ internal sealed class MailWorkspace : Panel
         }
         if (storageChanged)
         {
+            try
+            {
+                MailStorageSettingsStore.Save(nextStorage);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Error("Mail: could not save the storage settings.", ex);
+                throw new MailBackendException(Loc.F("Could not save the mail storage settings: {0}", ex.Message));
+            }
             _storageSettings = nextStorage;
-            try { MailStorageSettingsStore.Save(nextStorage); }
-            catch (Exception) { }
             _ = EnforceQuotaAsync(force: true);
         }
         DropSession();
@@ -588,7 +664,7 @@ internal sealed class MailWorkspace : Panel
         if (_webView.CoreWebView2 is { } core)
         {
             try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
-            catch (Exception) { }
+            catch (Exception ex) { AppLog.Warn("Mail: could not register the boot script.", ex); }
         }
         if (reloadAfter) Reload();
     }
@@ -609,25 +685,61 @@ internal sealed class MailWorkspace : Panel
             Controls.Remove(oldView);
             oldView.Dispose();
         }
-        catch (Exception) { }
-        try
+        catch (Exception ex)
         {
-            await Task.Delay(300).ConfigureAwait(true);
-            await Task.Run(() => MailStorageMigration.Migrate(from, to)).ConfigureAwait(true);
+            AppLog.Warn("Mail: could not dispose the old web view before moving storage.", ex);
         }
-        catch (Exception)
+        var migration = new MailMigrationResult(0, 0);
+        for (var attempt = 0; attempt < 6; attempt++)
         {
-            // Keep going on the new folder; unmigrated files stay in the old one.
+            try
+            {
+                migration = await Task.Run(() => MailStorageMigration.Migrate(from, to)).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn("Mail: storage migration attempt failed.", ex);
+                migration = new MailMigrationResult(0, 1);
+            }
+            if (migration.FailedFiles == 0) break;
+            if (attempt < 5) await Task.Delay(300 * (attempt + 1)).ConfigureAwait(true);
+        }
+        if (migration.FailedFiles > 0)
+        {
+            AppLog.Error($"Mail: storage migration failed; {migration.FailedFiles} file(s) could not be copied from {from.Root} to {to.Root}. The old folder stays in use.");
+            RestartMailView();
+            if (wasStarted && !IsDisposed) await EnsureStartedAsync();
+            if (!IsDisposed) _ = EnforceQuotaAsync(force: true);
+            throw new MailBackendException(Loc.F(
+                "Could not move the mail data to the new folder: {0} file(s) could not be copied. The old folder is still in use.",
+                migration.FailedFiles));
         }
         _storageSettings = next;
-        try { MailStorageSettingsStore.Save(next); }
-        catch (Exception) { }
+        var storageSaveFailed = false;
+        try
+        {
+            MailStorageSettingsStore.Save(next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("Mail: mail data was moved, but the storage settings could not be saved.", ex);
+            storageSaveFailed = true;
+        }
+        RestartMailView();
+        if (storageSaveFailed && FindForm() is { } form)
+            MessageBox.Show(form,
+                Loc.T("The mail data was moved, but the new storage folder could not be saved in the settings file. It stays active until the app closes."),
+                Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        if (wasStarted && !IsDisposed) await EnsureStartedAsync();
+        if (!IsDisposed) _ = EnforceQuotaAsync(force: true);
+    }
+
+    private void RestartMailView()
+    {
         CreateWebView();
         _ribbon.Visible = true;
         LayoutChrome();
         ApplyTheme(_theme);
-        if (wasStarted && !IsDisposed) await EnsureStartedAsync();
-        if (!IsDisposed) _ = EnforceQuotaAsync(force: true);
     }
 
     private async Task HandleAccountSettingsAsync(string idRaw)
@@ -660,7 +772,16 @@ internal sealed class MailWorkspace : Panel
     {
         var result = MailAccountsDialog.Show(owner, _accounts, _storageSettings);
         if (result == null) return;
-        await ApplyDialogResultAsync(result, reloadAfter: true);
+        try
+        {
+            await ApplyDialogResultAsync(result, reloadAfter: true);
+        }
+        catch (Exception ex) when (ex is MailBackendException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            AppLog.Error("Mail: could not apply account settings.", ex);
+            MessageBox.Show(owner, ex is MailBackendException ? ex.Message : Loc.F("Could not save the mailbox settings: {0}", ex.Message),
+                Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     internal (MailAccountBook Book, MailStorageSettings Storage) SettingsSnapshot() =>
@@ -669,7 +790,16 @@ internal sealed class MailWorkspace : Panel
     /// <summary>Applies the mailbox settings edited on the Options dialog's Email page.</summary>
     internal async void ApplyAccountsFromDialog(MailAccountsDialogResult result)
     {
-        await ApplyDialogResultAsync(result, reloadAfter: _started);
+        try
+        {
+            await ApplyDialogResultAsync(result, reloadAfter: _started);
+        }
+        catch (Exception ex) when (ex is MailBackendException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            AppLog.Error("Mail: could not apply account settings from the Options dialog.", ex);
+            MessageBox.Show(FindForm(), ex is MailBackendException ? ex.Message : Loc.F("Could not save the mailbox settings: {0}", ex.Message),
+                Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     // Session ----------------------------------------------------------------
@@ -680,12 +810,13 @@ internal sealed class MailWorkspace : Panel
         if (account == null) return null;
         lock (_sessionLock)
         {
-            var key = SessionKey(account);
+            var key = SessionKey(account, _storageSettings.RecentCount);
             if (_session != null && _sessionKey == key) return _session;
             if (_session != null) DropSessionLocked();
             _sessionKey = key;
             var dir = MailStorageLayout.For(_storageSettings).AccountDir(account.Email);
-            _session = new MailSession(account, dir);
+            _session = new MailSession(account, dir,
+                recentLimit: _storageSettings.RecentCount, boxSynced: OnBoxSynced);
             return _session;
         }
     }
@@ -705,12 +836,42 @@ internal sealed class MailWorkspace : Panel
         _sessionKey = "";
         if (old != null) _ = Task.Run(async () =>
         {
-            try { await old.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+            try { await old.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { AppLog.Warn("Mail: session dispose failed.", ex); }
         });
     }
 
-    private static string SessionKey(MailAccount a) => string.Join('\n', a.Email, a.Username, a.Password,
-        a.ImapHost, a.ImapPort, a.ImapSecurity, a.SmtpHost, a.SmtpPort, a.SmtpSecurity);
+    /// <summary>A paced sync batch landed: asks the page to list that folder again.</summary>
+    private void OnBoxSynced(string box, int added, bool more)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => OnBoxSynced(box, added, more)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                AppLog.Warn("Mail: sync notice was dropped because the workspace is closing.", ex);
+            }
+            return;
+        }
+        if (IsDisposed) return;
+        lock (_noticeLock)
+        {
+            if (!_pageReady) return;
+            try
+            {
+                PostRaw($"{{\"type\":\"notice\",\"kind\":\"mail-sync\",\"box\":{JsonSerializer.Serialize(box)},\"added\":{added},\"more\":{(more ? "true" : "false")}}}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Mail: sync notice could not be posted to the page.", ex);
+            }
+        }
+    }
+
+    private static string SessionKey(MailAccount a, int recentCount) => string.Join('\n', a.Email, a.Username, a.Password,
+        a.ImapHost, a.ImapPort, a.ImapSecurity, a.SmtpHost, a.SmtpPort, a.SmtpSecurity,
+        recentCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     // Storage quota ----------------------------------------------------------
 
@@ -732,16 +893,19 @@ internal sealed class MailWorkspace : Panel
                 if (_webView.CoreWebView2 is { } core)
                 {
                     try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
-                    catch (Exception) { }
+                    catch (Exception ex)
+                    {
+                        AppLog.Warn("Mail: WebView disk cache could not be cleared while enforcing the quota.", ex);
+                    }
                 }
                 if (!IsDisposed)
                     result = await Task.Run(() => MailStorageQuota.Enforce(settings));
             }
             if (result.Trimmed) QueueTrimNotice(result.RemovedCount);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Storage enforcement is best-effort; never break the mail app for it.
+            AppLog.Warn("Mail: storage quota enforcement failed.", ex);
         }
         finally
         {
@@ -893,7 +1057,10 @@ internal sealed class MailWorkspace : Panel
             if (s != null)
             {
                 try { s.DisposeAsync().AsTask().Wait(500); }
-                catch (Exception) { }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("Mail: session did not finish disposing within 500 ms.", ex);
+                }
             }
             _uploads.Clear();
             _webView.Dispose();

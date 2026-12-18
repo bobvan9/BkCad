@@ -5,6 +5,7 @@
 // B-reps (186) and subfigure instances (408) are read; curves and points on
 // their own are not bodies and are left out.
 
+using BkCad.Core;
 using static BkCad.ThreeD.Formats.Iges.IgesConvert;
 
 namespace BkCad.ThreeD.Formats.Iges;
@@ -763,7 +764,11 @@ public static class IgesConvert
             if (cptr != 0)
             {
                 try { return curves(cptr, m); }
-                catch (Exception) { if (bptr == 0 || nurbs == null) throw; }
+                catch (Exception err)
+                {
+                    if (bptr == 0 || nurbs == null) throw;
+                    Diagnostics.Report($"IGES: model-space boundary curve {cptr} of boundary {de} failed; parameter-space curve is used", err);
+                }
             }
             if (bptr == 0 || nurbs == null) throw new IgesError("a boundary has no curve");
             var output = new List<Curve3>();

@@ -48,8 +48,6 @@ public sealed class Painter
     public Camera Camera { get; }
     public HashSet<string> Warnings { get; } = new();
 
-    private static bool _warned;
-
     public Painter(Camera camera) => Camera = camera;
 
     /// <summary>Render context for the current view; also reused by the editor for previews and picks.</summary>
@@ -196,11 +194,7 @@ public sealed class Painter
         }
         catch (Exception err)
         {
-            if (!_warned)
-            {
-                _warned = true;
-                System.Diagnostics.Debug.WriteLine($"Could not draw entity {ent.Id}: {err}");
-            }
+            Diagnostics.Report($"Paint entity {ent.Type} #{ent.Id} failed", err);
         }
         return sink.Items;
     }
@@ -218,9 +212,9 @@ public sealed class Painter
             {
                 Emit.EmitEntity(e, sink, ctx);
             }
-            catch (Exception)
+            catch (Exception err)
             {
-                // Bounds are advisory; a bad entity is skipped like in RecordEntity.
+                Diagnostics.Report($"Extents for {e.Type} #{e.Id} failed", err);
             }
         }
         return sink.Bounds;

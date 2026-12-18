@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using BkCad.App;
 using BkCad.App.Ui;
 
 namespace System.Windows.Forms
@@ -105,16 +106,28 @@ internal sealed class FormSurface : Panel
 public class Form : Window, IWin32Window, IDisposable
 {
     private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
     private const int WS_SYSMENU = 0x00080000;
     private const int WS_MINIMIZEBOX = 0x00020000;
     private const int WS_MAXIMIZEBOX = 0x00010000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_APPWINDOW = 0x00040000;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WM_SETICON = 0x0080;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -300,7 +313,16 @@ public class Form : Window, IWin32Window, IDisposable
 
     public new System.Windows.Forms.FlowDirection FlowDirection { get; set; } = System.Windows.Forms.FlowDirection.LeftToRight;
 
-    public string? AccessibleName { get; set; }
+    public string? AccessibleName
+    {
+        get => _accessibleName;
+        set
+        {
+            _accessibleName = value;
+            System.Windows.Automation.AutomationProperties.SetName(this, value ?? "");
+        }
+    }
+    private string? _accessibleName;
 
     public bool ContainsFocus => IsKeyboardFocusWithin;
 
@@ -324,9 +346,9 @@ public class Form : Window, IWin32Window, IDisposable
                         value.Handle, Int32Rect.Empty,
                         System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
             }
-            catch
+            catch (Exception ex)
             {
-                // Icon conversion is best-effort.
+                AppLog.Warn("Window icon could not be converted for WPF.", ex);
             }
         }
     }
@@ -530,7 +552,7 @@ public class Form : Window, IWin32Window, IDisposable
                 var dpi = VisualTreeHelper.GetDpi(_surface);
                 return (int)Math.Round(96 * dpi.DpiScaleX);
             }
-            catch
+            catch (InvalidOperationException)
             {
                 return 96;
             }
@@ -610,8 +632,6 @@ public class Form : Window, IWin32Window, IDisposable
     // ---- keyboard ----------------------------------------------------------
 
     protected virtual bool ProcessCmdKey(ref Message msg, Keys keyData) => false;
-
-    protected virtual bool ProcessDialogKey(Keys keyData) => false;
 
     protected virtual CreateParams CreateParams => new();
 
@@ -694,9 +714,9 @@ public class Form : Window, IWin32Window, IDisposable
             {
                 if (w0.IsLoaded || new WindowInteropHelper(w0).Handle != IntPtr.Zero) base.Owner = w0;
             }
-            catch
+            catch (InvalidOperationException ex)
             {
-                // Owner not attachable; fall back to an ownerless dialog.
+                AppLog.Warn("Dialog owner could not be attached; showing as an ownerless dialog.", ex);
             }
         }
         if (WindowStartupLocation == WindowStartupLocation.CenterOwner && Owner == null)
@@ -718,16 +738,15 @@ public class Form : Window, IWin32Window, IDisposable
 
     public void Show(object? owner)
     {
-        if (ShowWithoutActivation) ShowActivated = false;
         if (owner is Window w0 && !ReferenceEquals(w0, this))
         {
             try
             {
                 if (w0.IsLoaded || new WindowInteropHelper(w0).Handle != IntPtr.Zero) base.Owner = w0;
             }
-            catch
+            catch (InvalidOperationException ex)
             {
-                // ignore owner attach failure
+                AppLog.Warn("Window owner could not be attached.", ex);
             }
         }
         Show();
@@ -748,9 +767,9 @@ public class Form : Window, IWin32Window, IDisposable
             {
                 if (IsVisible || _loadedOnce) Close();
             }
-            catch
+            catch (Exception ex)
             {
-                // ignore close failures during dispose
+                AppLog.Warn("Window could not be closed cleanly during dispose.", ex);
             }
             _surface.Dispose();
         }
@@ -767,17 +786,15 @@ public class Form : Window, IWin32Window, IDisposable
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         _handleCreated = true;
-        try
+        var cp = CreateParams;
+        if (ShowWithoutActivation || (cp.ExStyle & WS_EX_NOACTIVATE) != 0)
         {
-            var cp = CreateParams;
-            if ((cp.ExStyle & 0x08000000) != 0) ShowActivated = false; // WS_EX_NOACTIVATE
-            if ((cp.ExStyle & 0x00000080) != 0) ShowInTaskbar = false; // WS_EX_TOOLWINDOW
-            System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(WndProcHook);
+            ShowActivated = false;
+            cp.ExStyle |= WS_EX_NOACTIVATE;
         }
-        catch
-        {
-            // CreateParams/WndProc hooks are best-effort.
-        }
+        if ((cp.ExStyle & WS_EX_TOOLWINDOW) != 0) ShowInTaskbar = false;
+        ApplyCreateParams(hwnd, cp);
+        System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(WndProcHook);
         OnHandleCreated(EventArgs.Empty);
         OnWindowSourceInitialized(hwnd);
         ApplyStyleBits();
@@ -799,28 +816,57 @@ public class Form : Window, IWin32Window, IDisposable
         }
     }
 
+    private static void ApplyCreateParams(IntPtr hwnd, CreateParams cp)
+    {
+        var changed = false;
+        if (cp.ExStyle != 0)
+        {
+            var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+            var next = ex | (uint)cp.ExStyle;
+            if ((cp.ExStyle & WS_EX_TOOLWINDOW) != 0) next &= ~(long)WS_EX_APPWINDOW;
+            if (next != ex)
+            {
+                SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(next));
+                changed = true;
+            }
+        }
+        if (cp.Style != 0)
+        {
+            var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+            var next = style | (uint)cp.Style;
+            if (next != style)
+            {
+                SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(next));
+                changed = true;
+            }
+        }
+        if (changed) RefreshWindowFrame(hwnd);
+    }
+
+    private static void RefreshWindowFrame(IntPtr hwnd) =>
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
     private void ApplyStyleBits()
     {
         if (!_handleCreated) return;
         var hwnd = Hwnd;
         if (hwnd == IntPtr.Zero) return;
-        try
+        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        var next = style;
+        if (!_minimizeBox) next &= ~(long)WS_MINIMIZEBOX;
+        if (!_maximizeBox) next &= ~(long)WS_MAXIMIZEBOX;
+        if (!_controlBox) next &= ~(long)WS_SYSMENU;
+        if (!_showIcon) next &= ~(long)WS_SYSMENU;
+        if (next != style)
         {
-            var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
-            if (!_minimizeBox) style &= ~(long)WS_MINIMIZEBOX;
-            if (!_maximizeBox) style &= ~(long)WS_MAXIMIZEBOX;
-            if (!_controlBox) style &= ~(long)WS_SYSMENU;
-            if (!_showIcon) style &= ~(long)WS_SYSMENU;
-            SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
-            if (!_showIcon)
-            {
-                SendMessage(hwnd, WM_SETICON, IntPtr.Zero, IntPtr.Zero);
-                SendMessage(hwnd, WM_SETICON, new IntPtr(1), IntPtr.Zero);
-            }
+            SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(next));
+            RefreshWindowFrame(hwnd);
         }
-        catch
+        if (!_showIcon)
         {
-            // Style tweaks are best-effort.
+            SendMessage(hwnd, WM_SETICON, IntPtr.Zero, IntPtr.Zero);
+            SendMessage(hwnd, WM_SETICON, new IntPtr(1), IntPtr.Zero);
         }
     }
 
@@ -903,7 +949,8 @@ public class Form : Window, IWin32Window, IDisposable
             _formClosing = false;
             _disposed = true;
             _handleCreated = false;
-            try { _surface.Dispose(); } catch { }
+            try { _surface.Dispose(); }
+            catch (ObjectDisposedException) { }
         }
     }
 

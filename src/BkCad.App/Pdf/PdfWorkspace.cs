@@ -37,6 +37,7 @@ internal sealed class PdfWorkspace : Panel
     private ThemeMode _theme = ThemeMode.System;
     private bool _ready;
     private bool _started;
+    private bool _starting;
     private bool _wantFocus;
     private TaskCompletionSource<bool>? _saveWait;
 
@@ -212,48 +213,59 @@ internal sealed class PdfWorkspace : Panel
 
     private async void EnsureStarted()
     {
-        if (_started) return;
-        _started = true;
-        var assets = Path.Combine(AppContext.BaseDirectory, "pdf-app");
-        if (!File.Exists(Path.Combine(assets, "index.html")))
-        {
-            ShowFallback(Loc.T("The PDF component is missing. Reinstall BkCad to restore it."));
-            return;
-        }
+        if (_started || _starting) return;
+        _starting = true;
         try
         {
-            var dataDir = Path.Combine(AppStore.Dir, "pdf-webview");
-            Directory.CreateDirectory(dataDir);
-            var env = await SharedEnvironmentAsync(dataDir);
-            if (IsDisposed) return;
-            await _webView.EnsureCoreWebView2Async(env);
-            if (IsDisposed) return;
-            var core = _webView.CoreWebView2;
-            var settings = core.Settings;
-            settings.AreDefaultContextMenusEnabled = false;
-            settings.AreDevToolsEnabled = false;
-            settings.AreBrowserAcceleratorKeysEnabled = false;
-            settings.IsStatusBarEnabled = false;
-            settings.IsZoomControlEnabled = false;
-            settings.IsBuiltInErrorPageEnabled = false;
-            settings.IsPasswordAutosaveEnabled = false;
-            settings.IsGeneralAutofillEnabled = false;
-            settings.AreHostObjectsAllowed = false;
-            core.SetVirtualHostNameToFolderMapping(VirtualHost, assets,
-                CoreWebView2HostResourceAccessKind.Allow);
-            core.WebMessageReceived += OnWebMessageReceived;
-            core.NewWindowRequested += (_, e) => e.Handled = true;
-            ApplyTheme(_theme);
-            core.Navigate(StartUrl);
+            var assets = Path.Combine(AppContext.BaseDirectory, "pdf-app");
+            if (!File.Exists(Path.Combine(assets, "index.html")))
+            {
+                AppLog.Error("PDF workspace unavailable: pdf-app/index.html is missing.");
+                ShowFallback(Loc.T("The PDF component is missing. Reinstall BkCad to restore it."));
+                return;
+            }
+            try
+            {
+                var dataDir = Path.Combine(AppStore.Dir, "pdf-webview");
+                Directory.CreateDirectory(dataDir);
+                var env = await SharedEnvironmentAsync(dataDir);
+                if (IsDisposed) return;
+                await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed) return;
+                var core = _webView.CoreWebView2;
+                var settings = core.Settings;
+                settings.AreDefaultContextMenusEnabled = false;
+                settings.AreDevToolsEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = false;
+                settings.IsStatusBarEnabled = false;
+                settings.IsZoomControlEnabled = false;
+                settings.IsBuiltInErrorPageEnabled = false;
+                settings.IsPasswordAutosaveEnabled = false;
+                settings.IsGeneralAutofillEnabled = false;
+                settings.AreHostObjectsAllowed = false;
+                core.SetVirtualHostNameToFolderMapping(VirtualHost, assets,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                core.WebMessageReceived += OnWebMessageReceived;
+                core.NewWindowRequested += (_, e) => e.Handled = true;
+                ApplyTheme(_theme);
+                core.Navigate(StartUrl);
+                _started = true;
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                AppLog.Error("PDF workspace unavailable: WebView2 runtime not found.");
+                ShowFallback(Loc.T(
+                    "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use PDF files."));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("PDF workspace failed to start.", ex);
+                ShowFallback(Loc.F("The PDF workspace could not start. {0}", ex.Message));
+            }
         }
-        catch (WebView2RuntimeNotFoundException)
+        finally
         {
-            ShowFallback(Loc.T(
-                "The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use PDF files."));
-        }
-        catch (Exception ex)
-        {
-            ShowFallback(Loc.F("The PDF workspace could not start. {0}", ex.Message));
+            _starting = false;
         }
     }
 
@@ -289,8 +301,9 @@ internal sealed class PdfWorkspace : Panel
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
             root = doc.RootElement.Clone();
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            AppLog.Warn("PDF: malformed message from the page was ignored.", ex);
             return;
         }
         if (root.ValueKind != JsonValueKind.Object) return;
@@ -309,6 +322,7 @@ internal sealed class PdfWorkspace : Panel
         if (type == "ready")
         {
             _ready = true;
+            AppLog.Info("PDF workspace ready.");
             while (_pendingPosts.Count > 0) Post(_pendingPosts.Dequeue());
             if (_wantFocus && Visible) _webView.Focus();
         }
@@ -391,6 +405,7 @@ internal sealed class PdfWorkspace : Panel
         }
         catch (Exception ex)
         {
+            AppLog.Warn($"PDF request {type} failed: {ex.GetType().Name}: {ex.Message}");
             ReplyError(idRaw, DescribeError(ex));
         }
     }
@@ -441,7 +456,11 @@ internal sealed class PdfWorkspace : Panel
         foreach (var path in dlg.FileNames)
         {
             long size = 0;
-            try { size = new FileInfo(path).Length; } catch (IOException) { }
+            try { size = new FileInfo(path).Length; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"PDF: file size could not be read for {path}.", ex);
+            }
             result.Add(new Dictionary<string, object>
             {
                 ["path"] = path,
@@ -456,7 +475,11 @@ internal sealed class PdfWorkspace : Panel
     {
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (offset == 0 && path.Length > 0) CurrentPath = path;
+        if (offset == 0 && path.Length > 0)
+        {
+            if (!SamePath(CurrentPath, path)) AppLog.Info($"Opened PDF: {path}");
+            CurrentPath = path;
+        }
         if (offset > 0) fs.Seek(offset, SeekOrigin.Begin);
         var buffer = new byte[length];
         var total = 0;
@@ -528,12 +551,18 @@ internal sealed class PdfWorkspace : Panel
             else
                 File.Move(save.TempPath, save.TargetPath);
         }
-        catch
+        catch (Exception ex)
         {
-            try { File.Delete(save.TempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { File.Delete(save.TempPath); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"PDF: temporary save file could not be removed: {save.TempPath}", cleanup);
+            }
+            AppLog.Warn($"PDF save failed; error rethrown to the caller for {save.TargetPath}.", ex);
             throw;
         }
         CurrentPath = save.TargetPath;
+        AppLog.Info($"Saved PDF: {save.TargetPath}");
         return new Dictionary<string, object>
         {
             ["path"] = save.TargetPath,
@@ -544,8 +573,16 @@ internal sealed class PdfWorkspace : Panel
     private void AbortSave(string token)
     {
         if (!_saves.Remove(token, out var save)) return;
-        try { save.Stream.Dispose(); } catch (IOException) { }
-        try { File.Delete(save.TempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try { save.Stream.Dispose(); }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"PDF: aborted save stream could not be disposed: {save.TargetPath}", ex);
+        }
+        try { File.Delete(save.TempPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"PDF: aborted save file could not be removed: {save.TempPath}", ex);
+        }
     }
 
     private object RenameFile(string path, string name)
