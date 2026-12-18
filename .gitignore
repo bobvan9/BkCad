@@ -17,5 +17,8 @@ reference/
 # PDF editor web app dependencies (npm install); the built dist/ is bundled into BkCad.App.
 src/BkCad.PdfApp/node_modules/
 
+# Mail web app dependencies (npm install); the built dist/ is bundled into BkCad.App.
+src/BkCad.MailApp/node_modules/
+
 # Scratch
 shot*.png

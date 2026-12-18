@@ -1,0 +1,539 @@
+// The IMAP side of the mailbox: a small pool of signed-in ImapClient
+// connections, server folder resolution (by special-use attribute, then by
+// well-known name), delta sync by UID, and the individual operations the
+// virtual file system needs. Settings checks live here too.
+
+using System.Collections.Concurrent;
+using MailKit;
+using MailKit.Net.Imap;
+using MailKit.Search;
+using MimeKit;
+
+namespace BkCad.App.Mail;
+
+internal sealed class ImapMailBackend : IMailBackend
+{
+    private const int Slots = 6;
+    private const int FetchBatch = 200;
+    private const int MaxFolderDepth = 4;
+    private const int TimeoutMs = 30000;
+
+    private static readonly Dictionary<string, string[]> CreateNames = new(StringComparer.Ordinal)
+    {
+        ["sent"] = new[] { "Sent", "Sent Items" },
+        ["archive"] = new[] { "Archive" },
+        ["trash"] = new[] { "Trash", "Deleted Items" },
+        ["snoozed"] = new[] { "Snoozed" },
+    };
+
+    private static readonly string[] SentNames = { "Sent", "Sent Items", "Sent Messages", "Sent Mail", "已发送", "已发送邮件" };
+    private static readonly string[] ArchiveNames = { "Archive", "Archives", "归档", "已归档" };
+    private static readonly string[] TrashNames = { "Trash", "Deleted Items", "Deleted Messages", "Deleted", "已删除", "已删除邮件", "垃圾箱", "废纸篓" };
+    private static readonly string[] SnoozedNames = { "Snoozed" };
+
+    private readonly MailAccount _account;
+    private readonly SemaphoreSlim _slots = new(Slots, Slots);
+    private readonly ConcurrentBag<Conn> _idle = new();
+    private readonly object _mapLock = new();
+    private Dictionary<string, string>? _folderMap;
+    private bool _disposed;
+
+    private sealed class Conn
+    {
+        public ImapClient Client = null!;
+        public IMailFolder? Selected;
+    }
+
+    private sealed record FolderInfo(string Path, string Name, int Depth, FolderAttributes Attrs);
+
+    public ImapMailBackend(MailAccount account)
+    {
+        _account = account;
+    }
+
+    // ---- public surface -------------------------------------------------
+
+    public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
+        IReadOnlyCollection<uint> knownUids, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+        {
+            try
+            {
+                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false);
+                if (path == null) return new MailBoxDelta { Missing = true };
+                var f = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+                var validity = f.UidValidity;
+                var all = await f.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
+                var delta = new MailBoxDelta { Folder = path, UidValidity = validity };
+                var reset = validity != uidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
+                delta.Reset = reset;
+                var serverUids = new HashSet<uint>();
+                foreach (var u in all) serverUids.Add(u.Id);
+                var wanted = new List<uint>();
+                if (reset)
+                {
+                    wanted.AddRange(serverUids);
+                    wanted.Sort();
+                }
+                else
+                {
+                    var known = new HashSet<uint>();
+                    foreach (var k in knownUids) if (k != 0) known.Add(k);
+                    foreach (var u in serverUids) if (!known.Contains(u)) wanted.Add(u);
+                    wanted.Sort();
+                    foreach (var k in known) if (!serverUids.Contains(k)) delta.Removed.Add(k);
+                }
+                for (var i = 0; i < wanted.Count; i += FetchBatch)
+                {
+                    var batch = wanted.Skip(i).Take(FetchBatch).Select(u => new UniqueId(u)).ToList();
+                    var summaries = await f.FetchAsync(batch,
+                        MessageSummaryItems.UniqueId | MessageSummaryItems.InternalDate |
+                        MessageSummaryItems.Size | MessageSummaryItems.Envelope, ct).ConfigureAwait(false);
+                    var byUid = new Dictionary<uint, IMessageSummary>();
+                    foreach (var s in summaries) byUid[s.UniqueId.Id] = s;
+                    foreach (var u in batch)
+                    {
+                        if (!byUid.TryGetValue(u.Id, out var s)) continue;
+                        var date = s.InternalDate ?? s.Envelope?.Date;
+                        var ms = date?.ToUnixTimeMilliseconds() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        delta.Added.Add(new MailFetched(u.Id, MailUuid.MessageKey(s.Envelope?.MessageId),
+                            (long)(s.Size ?? 0), ms, s.Envelope?.Subject ?? ""));
+                    }
+                }
+                return delta;
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                return new MailBoxDelta { Missing = true };
+            }
+        }, ct);
+    }
+
+    public Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct)
+    {
+        if (count <= 0 || offset < 0) return Task.FromResult(Array.Empty<byte>());
+        return RunAsync(async conn =>
+        {
+            try
+            {
+                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false)
+                    ?? throw MailBackendException.NotFound("The message's folder does not exist.");
+                var f = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+                if (offset > int.MaxValue) return Array.Empty<byte>();
+                using var stream = await f.GetStreamAsync(new UniqueId(uid), (int)offset, count, ct).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms, ct).ConfigureAwait(false);
+                return ms.ToArray();
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                throw MailBackendException.NotFound("The message's folder does not exist.");
+            }
+            catch (MessageNotFoundException ex)
+            {
+                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
+            }
+            catch (ImapCommandException ex) when (ex.Response == ImapCommandResponse.No)
+            {
+                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
+            }
+        }, ct);
+    }
+
+    public Task<uint> AppendAsync(string box, byte[] raw, DateTimeOffset date, string key, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+        {
+            MimeMessage mime;
+            try
+            {
+                mime = MimeMessage.Load(new MemoryStream(raw));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new MailBackendException("The message could not be prepared for the mail server.", "invalid_message", ex);
+            }
+            var path = await FolderPathAsync(conn.Client, box, create: true, ct).ConfigureAwait(false)
+                ?? throw new MailBackendException("The destination folder could not be created.");
+            var folder = conn.Client.GetFolder(path);
+            var uid = await folder.AppendAsync(mime, MessageFlags.Seen, date, ct).ConfigureAwait(false);
+            if (uid is { IsValid: true } u) return u.Id;
+            if (!string.IsNullOrEmpty(key))
+            {
+                try
+                {
+                    var f = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+                    var found = await f.SearchAsync(SearchQuery.HeaderContains("Message-ID", key), ct).ConfigureAwait(false);
+                    uint last = 0;
+                    foreach (var id in found) if (id.Id > last) last = id.Id;
+                    if (last != 0) return last;
+                }
+                catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
+                {
+                }
+            }
+            return 0u;
+        }, ct);
+    }
+
+    public Task<uint> MoveAsync(string fromBox, uint uid, string toBox, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+        {
+            try
+            {
+                var fromPath = await FolderPathAsync(conn.Client, fromBox, create: false, ct).ConfigureAwait(false)
+                    ?? throw MailBackendException.NotFound("The message's folder does not exist.");
+                var toPath = await FolderPathAsync(conn.Client, toBox, create: true, ct).ConfigureAwait(false)
+                    ?? throw new MailBackendException("The destination folder could not be created.");
+                if (string.Equals(fromPath, toPath, StringComparison.Ordinal)) return uid;
+                var from = await OpenFolderAsync(conn, fromPath, FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+                var to = conn.Client.GetFolder(toPath);
+                var result = await from.MoveToAsync(new UniqueId(uid), to, ct).ConfigureAwait(false);
+                return result is { IsValid: true } r ? r.Id : 0u;
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                throw MailBackendException.NotFound("The folder does not exist.");
+            }
+            catch (MessageNotFoundException ex)
+            {
+                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
+            }
+        }, ct);
+    }
+
+    public Task DeleteAsync(string box, uint uid, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+        {
+            try
+            {
+                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false)
+                    ?? throw MailBackendException.NotFound("The message's folder does not exist.");
+                var f = await OpenFolderAsync(conn, path, FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+                var id = new UniqueId(uid);
+                await f.AddFlagsAsync(id, MessageFlags.Deleted, true, ct).ConfigureAwait(false);
+                try
+                {
+                    await f.ExpungeAsync(new[] { id }, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is ImapCommandException or NotSupportedException)
+                {
+                    await f.ExpungeAsync(ct).ConfigureAwait(false);
+                }
+                return true;
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                throw MailBackendException.NotFound("The message's folder does not exist.");
+            }
+            catch (MessageNotFoundException ex)
+            {
+                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
+            }
+        }, ct);
+    }
+
+    public Task<string> EnsureFolderAsync(string box, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+            (await FolderPathAsync(conn.Client, box, create: true, ct).ConfigureAwait(false))!, ct);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        while (_idle.TryTake(out var conn))
+        {
+            try
+            {
+                if (conn.Client.IsConnected)
+                    await conn.Client.DisconnectAsync(true, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Shutting down.
+            }
+            conn.Client.Dispose();
+        }
+    }
+
+    // ---- settings check -------------------------------------------------
+
+    /// <summary>Signs in to the account's IMAP server (and SMTP when configured); throws on failure.</summary>
+    public static async Task VerifyAsync(MailAccount account, CancellationToken ct)
+    {
+        using (var imap = new ImapClient { Timeout = 20000 })
+        {
+            await imap.ConnectAsync(account.ImapHost, account.ImapPort, MailErrors.SocketOptions(account.ImapSecurity), ct).ConfigureAwait(false);
+            await IdentifyQuietAsync(imap, ct).ConfigureAwait(false);
+            await imap.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+            await imap.DisconnectAsync(true, ct).ConfigureAwait(false);
+        }
+        if (string.IsNullOrWhiteSpace(account.SmtpHost)) return;
+        using var smtp = new MailKit.Net.Smtp.SmtpClient { Timeout = 20000 };
+        await smtp.ConnectAsync(account.SmtpHost, account.SmtpPort, MailErrors.SocketOptions(account.SmtpSecurity), ct).ConfigureAwait(false);
+        await smtp.AuthenticateAsync(account.EffectiveUsername, account.Password, ct).ConfigureAwait(false);
+        await smtp.DisconnectAsync(true, ct).ConfigureAwait(false);
+    }
+
+    // ---- connection pool ------------------------------------------------
+
+    private async Task<T> RunAsync<T>(Func<Conn, Task<T>> action, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var attempt = 0;
+        while (true)
+        {
+            await _slots.WaitAsync(ct).ConfigureAwait(false);
+            Conn? conn = null;
+            var healthy = false;
+            try
+            {
+                conn = await BorrowAsync(ct).ConfigureAwait(false);
+                var result = await action(conn).ConfigureAwait(false);
+                healthy = true;
+                return result;
+            }
+            catch (Exception ex) when (attempt == 0 && MailErrors.IsTransient(ex, ct))
+            {
+                attempt++;
+            }
+            catch (Exception ex)
+            {
+                if (ex is MailBackendException) throw;
+                if (ex is OperationCanceledException && ct.IsCancellationRequested) throw;
+                throw new MailBackendException(MailErrors.Describe(ex), null, ex);
+            }
+            finally
+            {
+                if (conn != null)
+                {
+                    if (healthy) _idle.Add(conn);
+                    else Drop(conn);
+                }
+                _slots.Release();
+            }
+        }
+    }
+
+    private async Task<Conn> BorrowAsync(CancellationToken ct)
+    {
+        while (_idle.TryTake(out var idle))
+        {
+            if (idle.Client.IsConnected) return idle;
+            Drop(idle);
+        }
+        var client = new ImapClient { Timeout = TimeoutMs };
+        var conn = new Conn { Client = client };
+        try
+        {
+            await client.ConnectAsync(_account.ImapHost, _account.ImapPort,
+                MailErrors.SocketOptions(_account.ImapSecurity), ct).ConfigureAwait(false);
+            await IdentifyQuietAsync(client, ct).ConfigureAwait(false);
+            await client.AuthenticateAsync(_account.EffectiveUsername, _account.Password, ct).ConfigureAwait(false);
+            return conn;
+        }
+        catch
+        {
+            Drop(conn);
+            throw;
+        }
+    }
+
+    private static void Drop(Conn conn)
+    {
+        try
+        {
+            conn.Client.Dispose();
+        }
+        catch (Exception)
+        {
+            // A dead connection has nothing left to say.
+        }
+    }
+
+    private static async Task IdentifyQuietAsync(ImapClient client, CancellationToken ct)
+    {
+        if (!client.Capabilities.HasFlag(ImapCapabilities.Id)) return;
+        try
+        {
+            await client.IdentifyAsync(new ImapImplementation { Name = "BkCad", Version = AppInfo.VersionText }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Identification is a courtesy; some servers reject it.
+        }
+    }
+
+    // ---- folders --------------------------------------------------------
+
+    private void InvalidateFolderMap()
+    {
+        lock (_mapLock) _folderMap = null;
+    }
+
+    private async Task<string?> FolderPathAsync(ImapClient client, string box, bool create, CancellationToken ct)
+    {
+        if (box == "inbox") return client.Inbox.FullName;
+        string? path;
+        bool haveMap;
+        lock (_mapLock)
+        {
+            haveMap = _folderMap != null;
+            path = haveMap && _folderMap!.TryGetValue(box, out var p) ? p : null;
+        }
+        if (path != null) return path;
+        if (!haveMap || create)
+        {
+            await RebuildFolderMapAsync(client, ct).ConfigureAwait(false);
+            lock (_mapLock) path = _folderMap != null && _folderMap.TryGetValue(box, out var p2) ? p2 : null;
+            if (path != null) return path;
+        }
+        if (!create) return null;
+        return await CreateFolderAsync(client, box, ct).ConfigureAwait(false);
+    }
+
+    private async Task RebuildFolderMapAsync(ImapClient client, CancellationToken ct)
+    {
+        var folders = new List<FolderInfo>();
+        foreach (var ns in client.PersonalNamespaces)
+        {
+            IMailFolder root;
+            try
+            {
+                root = client.GetFolder(ns);
+            }
+            catch (Exception ex) when (ex is FolderNotFoundException or ImapCommandException)
+            {
+                continue;
+            }
+            var queue = new Queue<(IMailFolder Folder, int Depth)>();
+            queue.Enqueue((root, 0));
+            while (queue.Count > 0)
+            {
+                var (folder, depth) = queue.Dequeue();
+                if (depth >= MaxFolderDepth) continue;
+                IList<IMailFolder> children;
+                try
+                {
+                    children = await folder.GetSubfoldersAsync(false, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
+                {
+                    continue;
+                }
+                foreach (var c in children)
+                {
+                    if ((c.Attributes & FolderAttributes.NonExistent) != 0) continue;
+                    folders.Add(new FolderInfo(c.FullName, c.Name, depth, c.Attributes));
+                    if ((c.Attributes & FolderAttributes.HasChildren) != 0)
+                        queue.Enqueue((c, depth + 1));
+                }
+            }
+        }
+
+        bool Named(FolderInfo f, string[] names) =>
+            names.Any(n => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(f.Path, n, StringComparison.OrdinalIgnoreCase));
+
+        string? Pick(Func<FolderInfo, bool> match) =>
+            folders.Where(match)
+                .OrderBy(f => f.Depth)
+                .ThenBy(f => f.Path, StringComparer.Ordinal)
+                .Select(f => f.Path)
+                .FirstOrDefault();
+
+        var picked = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["inbox"] = null,
+            ["sent"] = Pick(f => (f.Attrs & FolderAttributes.Sent) != 0) ?? Pick(f => Named(f, SentNames)),
+            ["archive"] = Pick(f => (f.Attrs & FolderAttributes.Archive) != 0) ?? Pick(f => Named(f, ArchiveNames)),
+            ["trash"] = Pick(f => (f.Attrs & FolderAttributes.Trash) != 0) ?? Pick(f => Named(f, TrashNames)),
+            ["snoozed"] = Pick(f => Named(f, SnoozedNames)),
+        };
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in picked)
+            if (kv.Value != null) map[kv.Key] = kv.Value;
+        lock (_mapLock)
+        {
+            _folderMap = map;
+        }
+    }
+
+    private async Task<string> CreateFolderAsync(ImapClient client, string box, CancellationToken ct)
+    {
+        if (!CreateNames.TryGetValue(box, out var names))
+            throw new MailBackendException("The folder cannot be created.");
+        if (client.PersonalNamespaces.Count == 0)
+            throw new MailBackendException("The mail server did not report where folders can be created.");
+        var root = client.GetFolder(client.PersonalNamespaces[0]);
+        Exception? last = null;
+        foreach (var name in names)
+        {
+            try
+            {
+                var created = await root.CreateAsync(name, true, ct).ConfigureAwait(false);
+                lock (_mapLock)
+                {
+                    _folderMap ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    _folderMap[box] = created.FullName;
+                }
+                return created.FullName;
+            }
+            catch (ImapCommandException ex)
+            {
+                last = ex;
+            }
+        }
+        throw new MailBackendException(MailErrors.Describe(last!), null, last);
+    }
+
+    private async Task<IMailFolder> OpenFolderAsync(Conn conn, string path, FolderAccess access, CancellationToken ct)
+    {
+        IMailFolder folder;
+        if (conn.Selected != null && string.Equals(conn.Selected.FullName, path, StringComparison.Ordinal))
+        {
+            folder = conn.Selected;
+            if (folder.IsOpen)
+            {
+                if (access == FolderAccess.ReadOnly || folder.Access == FolderAccess.ReadWrite) return folder;
+                await folder.CloseAsync(false, ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            if (conn.Selected != null && conn.Selected.IsOpen)
+            {
+                try
+                {
+                    await conn.Selected.CloseAsync(false, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is ImapCommandException or FolderNotOpenException or ServiceNotConnectedException)
+                {
+                }
+            }
+            conn.Selected = null;
+            folder = conn.Client.GetFolder(path);
+        }
+        try
+        {
+            await folder.OpenAsync(access, ct).ConfigureAwait(false);
+        }
+        catch (FolderNotFoundException)
+        {
+            conn.Selected = null;
+            InvalidateFolderMap();
+            throw;
+        }
+        conn.Selected = folder;
+        return folder;
+    }
+}

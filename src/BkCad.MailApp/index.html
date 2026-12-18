@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>BkCad Mail</title>
+  <meta name="description" content="Email inside BkCad." />
+  <meta name="theme-color" content="#f8fafd" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" />
+  <link rel="icon" href="./favicon-16x16.png" type="image/png" sizes="16x16" />
+  <link rel="icon" href="./favicon-32x32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="./favicon-48x48.png" type="image/png" sizes="48x48" />
+  <script>
+    // Apply the saved theme before first paint to avoid a flash.
+    (() => {
+      try {
+        const t = localStorage.getItem('puter-mail:theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    })();
+  </script>
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <div class="gate"><div class="gate-inner">
+      <div class="loading-placeholder loading-boot" role="status" aria-label="Loading Mail">
+        <span class="sr-only">Loading Mail</span>
+        <div class="skeleton-shapes" aria-hidden="true">
+          <span class="skeleton-line skeleton-long"></span>
+          <span class="skeleton-line skeleton-long"></span>
+          <span class="skeleton-line skeleton-short"></span>
+        </div>
+      </div>
+    </div></div>
+  </div>
+</body>
+</html>

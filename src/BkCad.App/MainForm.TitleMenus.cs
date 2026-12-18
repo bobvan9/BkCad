@@ -19,6 +19,7 @@ public sealed partial class MainForm
     {
         if (_pdfMode) return PdfTitleMenus();
         if (_paintMode) return PicTitleMenus();
+        if (_mailMode) return MailTitleMenus();
         if (ShowingThreeD) return _threeD!.TitleMenus();
         return CadTitleMenus();
     }
@@ -27,6 +28,7 @@ public sealed partial class MainForm
     {
         if (_pdfMode) return PdfTitleQuick(width);
         if (_paintMode) return PicTitleQuick(width);
+        if (_mailMode) return MailTitleQuick(width);
         if (ShowingThreeD) return ThreeDTitleQuick(width);
         return CadTitleQuick(width);
     }
@@ -37,6 +39,7 @@ public sealed partial class MainForm
         {
             if (_pdfMode) return _pdfDirty ? "Edited" : _pdf.CurrentPath != null ? "Saved" : "";
             if (_paintMode) return _paintDirty ? "Edited" : _paint.FilePath != null ? "Saved" : "";
+            if (_mailMode) return "";
             if (ShowingThreeD) return _threeD!.Dirty ? "Edited" : _threeD.HasLocation ? "Saved" : "";
             if (_doc == null) return "";
             return _doc.Drawing.Modified ? "Edited" : _doc.Ed.File != null ? "Saved" : "";
@@ -528,6 +531,38 @@ public sealed partial class MainForm
             items.Add(new("UNDO", "undo", "Undo", "Ctrl+Z", _paint.CanUndo, _paint.Undo));
             items.Add(new("REDO", "redo", "Redo", "Ctrl+Y", _paint.CanRedo, _paint.Redo));
         }
+        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
+        return items;
+    }
+
+    // MAIL -------------------------------------------------------------------
+
+    private (string Label, Func<List<MenuItem>> Items)[] MailTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    {
+        ("File", () => new List<MenuItem>
+        {
+            new() { Label = "Account settings...", Icon = MenuIcon.FromName("user"), Action = OpenMailAccountSettings },
+            new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Action = () => _mail.Reload() },
+        }),
+        ("Tools", () => new List<MenuItem> { OptionsItem() }),
+        ("Help", () =>
+        {
+            var items = new List<MenuItem> { Sep() };
+            items.AddRange(AppHelpItems());
+            items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
+            return items;
+        }),
+    };
+
+    private void OpenMailAccountSettings() => _mail.OpenAccountSettings(this);
+
+    private List<TitleQuick> MailTitleQuick(float width)
+    {
+        var items = new List<TitleQuick>
+        {
+            new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),
+            new("REFRESH", "refresh", "Refresh", null, true, () => _mail.Reload()),
+        };
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
