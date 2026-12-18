@@ -91,6 +91,26 @@ public static class Document
         var color = JsonUtil.Str(obj["color"]);
         if (color is null || !Regex.IsMatch(color, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)) color = "#b8c4d2";
         obj["color"] = color;
+        // Older files only stored the colour, which was always used; keep that as an explicit override.
+        var colorOverride = JsonUtil.Bool(obj["colorOverride"])
+            ?? !string.Equals(color, "#b8c4d2", StringComparison.OrdinalIgnoreCase);
+        if (colorOverride) obj["colorOverride"] = true;
+        else obj.Remove("colorOverride");
+        if (obj["nodeColors"] is JsonObject rawNodeColors)
+        {
+            var nodeColors = new JsonObject();
+            foreach (var kv in rawNodeColors)
+            {
+                if (kv.Key.Length == 0 || JsonUtil.Str(kv.Value) is not { } hex || !Regex.IsMatch(hex, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)) continue;
+                nodeColors[kv.Key] = hex.ToLowerInvariant();
+            }
+            if (nodeColors.Count > 0) obj["nodeColors"] = nodeColors;
+            else obj.Remove("nodeColors");
+        }
+        else
+        {
+            obj.Remove("nodeColors");
+        }
         foreach (var k in new[] { "created", "modified" })
         {
             var t = JsonUtil.Number(obj[k]);
@@ -341,6 +361,8 @@ public static class Document
         copy.Decimals = doc.Decimals;
         copy.Material = doc.Material;
         copy.Color = doc.Color;
+        copy.ColorOverride = doc.ColorOverride;
+        copy.NodeColors = doc.NodeColors is null ? null : new Dictionary<string, string>(doc.NodeColors);
         copy.Features = doc.Features;
         copy.Blobs = blobs;
         copy.NextId = doc.NextId;

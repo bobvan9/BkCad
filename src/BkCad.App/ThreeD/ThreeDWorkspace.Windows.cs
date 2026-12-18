@@ -49,6 +49,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public string DisplayStyle = DisplayStyles.ShadedEdges;
         public SectionPlane? Section;
         public string? TreeSelectedId;
+        public bool TreeSelectionMuted;
         public bool ShowStart;
     }
 
@@ -97,7 +98,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             {
                 win.DocumentVersion++;
                 _openRequest?.Cancel();
-                win.ShownColor = win.Session.Store.Doc.Color ?? "";
+                win.ShownColor = ColorKeyOf(win.Session.Store.Doc);
             }
             if (reason != "saved") win.Revision++;
             win.Stale = true;
@@ -167,7 +168,11 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         w.DisplayStyle = _viewport.Renderer.DisplayStyle;
         w.Section = _viewport.Renderer.Section;
         w.ShowStart = _start.Visible;
-        if (w.Assembly != null && _tree != null) w.TreeSelectedId = _tree.SelectedId;
+        if (w.Assembly != null && _tree != null)
+        {
+            w.TreeSelectedId = _tree.SelectedId;
+            w.TreeSelectionMuted = _treeHighlightMuted;
+        }
         w.StatusText = _statusText;
     }
 
@@ -205,7 +210,23 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             _pm.Unmount();
             LayoutTree();
         }
-        if (_tree != null && _assembly != null) _tree.SetSelection(w.TreeSelectedId);
+        if (_tree != null && _assembly != null)
+        {
+            _syncingTreeSelection = true;
+            try
+            {
+                _tree.SetSelection(w.TreeSelectedId);
+            }
+            finally
+            {
+                _syncingTreeSelection = false;
+            }
+            _treeHighlightMuted = w.TreeSelectionMuted;
+        }
+        else
+        {
+            _treeHighlightMuted = false;
+        }
         if (w.ShowStart) ShowStartCard(); else HideStartCard();
         if (w.Stale)
         {

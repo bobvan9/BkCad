@@ -397,7 +397,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         if (reason != "saved") _revision++;
         if (reason != "load" && _start.Visible) HideStartCard();
-        if ((_session.Store.Doc.Color ?? "") != _shownColor) ApplyModelColor();
+        if (ColorKeyOf(_session.Store.Doc) != _shownColor) ApplyModelColor();
         if (!_loading && !_closingPanel) RebuildNow();
         SyncChrome();
         _commands.NotifyChanged();
@@ -412,9 +412,21 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.RefreshStates();
     }
 
+    /// <summary>Everything in the document that decides face colours, so a store change knows
+    /// whether the view's colours need reapplying.</summary>
+    internal static string ColorKeyOf(PartDocument doc)
+    {
+        var sb = new StringBuilder(doc.Color ?? "");
+        sb.Append(doc.ColorOverride ? "|1" : "|0");
+        if (doc.NodeColors is { Count: > 0 } nodes)
+            foreach (var kv in nodes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value);
+        return sb.ToString();
+    }
+
     private void ApplyModelColor()
     {
-        _shownColor = _session.Store.Doc.Color ?? "";
+        _shownColor = ColorKeyOf(_session.Store.Doc);
         _viewport.ApplyModelColor();
     }
 

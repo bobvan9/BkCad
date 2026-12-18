@@ -107,6 +107,12 @@ public class PartDocument
     public int Decimals { get; set; } = 2;
     public MaterialRef? Material { get; set; }
     public string Color { get; set; } = "#b8c4d2";
+    /// <summary>True when <see cref="Color"/> was chosen in Appearance and overrides colors imported with the file.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ColorOverride { get; set; }
+    /// <summary>Appearance colors of assembly components or sub-assemblies, keyed by assembly node id; the deepest match wins.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? NodeColors { get; set; }
     public List<Feature> Features { get; set; } = new();
     /// <summary>Large payloads (imported geometry) kept out of undo snapshots.</summary>
     public Dictionary<string, string> Blobs { get; set; } = new();

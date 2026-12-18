@@ -394,9 +394,10 @@ internal sealed class AssemblyTreeControl : Control
         ExpandedChanged?.Invoke();
     }
 
+    /// <summary>Always notifies, even for the row already selected: clicking that row again is how a
+    /// viewport pick (which mutes the component highlight) hands the highlight back to the tree.</summary>
     private void Select(AssemblyNode node)
     {
-        if (_selectedId == node.Id) return;
         _selectedId = node.Id;
         Invalidate();
         SelectionChanged?.Invoke();

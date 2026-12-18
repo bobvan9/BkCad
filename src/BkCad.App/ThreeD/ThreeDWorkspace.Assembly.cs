@@ -16,6 +16,10 @@ namespace BkCad.App.ThreeD;
 internal sealed partial class ThreeDWorkspace
 {
     private AssemblyTreeControl? _tree;
+    private bool _syncingTreeSelection;
+    /// <summary>Set while the tree selection follows a viewport pick: the row shows selected but the
+    /// view keeps only the picked face, without highlighting its component or ghosting the rest.</summary>
+    private bool _treeHighlightMuted;
 
     private void WireAssemblyHooks()
     {
@@ -35,14 +39,22 @@ internal sealed partial class ThreeDWorkspace
         return items is { Count: > 0 };
     }
 
+    internal bool HasAssembly => _assembly != null;
+
     private AssemblyNode? SelectedAssemblyNode()
     {
         if (_assembly == null || _tree?.SelectedId is not { } id) return null;
         return FindNode(_assembly.Root, id);
     }
 
+    /// <summary>The part or sub-assembly selected in the assembly tree, which Appearance colours on
+    /// its own; null when nothing is selected, so Appearance colours the whole part.</summary>
+    internal AssemblyNode? AppearanceTarget() =>
+        _assembly == null ? null : SelectedAssemblyNode() is { HasAnyGeometry: true } node ? node : null;
+
     private void OnTreeSelectionChanged()
     {
+        _treeHighlightMuted = _syncingTreeSelection;
         _commands?.NotifyChanged();
         if (_assembly != null) _viewport.RefreshStates();
     }
@@ -58,7 +70,7 @@ internal sealed partial class ThreeDWorkspace
     /// it on every mouse move.</summary>
     private List<SelItem>? AssemblyHighlightItems()
     {
-        if (_assembly == null || SelectedAssemblyNode() is not { } node) return null;
+        if (_treeHighlightMuted || _assembly == null || SelectedAssemblyNode() is not { } node) return null;
         var faces = _session.Faces;
         var edges = _session.Edges;
         if (_treeHighlightVersion == _session.BuildVersion && _treeHighlightId == node.Id &&
@@ -100,20 +112,31 @@ internal sealed partial class ThreeDWorkspace
         return null;
     }
 
-    /// <summary>Highlights in the tree the component the view picked (or clears the tree selection
-    /// when the pick selected nothing), expanding and scrolling the component into view.</summary>
+    /// <summary>Marks in the tree the component the view picked (or clears the tree selection when
+    /// the pick selected nothing), expanding and scrolling the component into view.</summary>
     private void SyncTreeFromViewport(SelItem? item, bool cleared)
     {
-        // The tree belongs to the assembly pane; on other ribbon tabs and in panels the view's
-        // selection stays its own.
-        if (_tree == null || _assembly == null || _panel != null || _ribbonTab != "assembly") return;
-        if (cleared)
+        if (_assembly == null) return;
+        // The tree belongs to the assembly pane; on other ribbon tabs and in panels only the view's
+        // own selection changes, and any component highlight left over from the tree steps aside.
+        if (_tree != null && _panel == null && _ribbonTab == "assembly")
         {
-            _tree.ResetSelection();
-            return;
+            _syncingTreeSelection = true;
+            try
+            {
+                if (cleared) _tree.ResetSelection();
+                else if (AssemblyLeafOf(item) is { } leaf) _tree.SelectAndReveal(leaf);
+                else _tree.ResetSelection();
+            }
+            finally
+            {
+                _syncingTreeSelection = false;
+            }
         }
-        if (AssemblyLeafOf(item) is { } leaf) _tree.SelectAndReveal(leaf);
-        else _tree.ResetSelection();
+        // The tree selection follows the view here, so it only marks the row: the view keeps the
+        // picked face instead of highlighting the whole component and ghosting the others.
+        _treeHighlightMuted = true;
+        _viewport.RefreshStates();
     }
 
     /// <summary>The assembly leaf that owns the picked face, edge or vertex.</summary>
@@ -158,7 +181,12 @@ internal sealed partial class ThreeDWorkspace
         win.Expanded.Clear();
         if (assembly != null) win.Expanded.Add(assembly.Root.Id);
         win.TreeSelectedId = null;
-        if (ReferenceEquals(win, _active)) _tree?.ResetSelection();
+        win.TreeSelectionMuted = false;
+        if (ReferenceEquals(win, _active))
+        {
+            _tree?.ResetSelection();
+            _treeHighlightMuted = false;
+        }
     }
 
     private void OnAssemblyVisibilityChanged()

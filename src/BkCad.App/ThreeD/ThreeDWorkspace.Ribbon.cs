@@ -48,6 +48,7 @@ internal sealed partial class ThreeDWorkspace
                     Panel("Display",
                         ("style:shadedEdges", true), ("style:shaded", true), ("style:wireframe", true),
                         ("style:hiddenRemoved", false), ("style:hiddenVisible", false), ("perspective", false)),
+                    Panel("Appearance", ("appearance", true)),
                 },
             },
             new()
@@ -56,6 +57,7 @@ internal sealed partial class ThreeDWorkspace
                 Panels =
                 {
                     Panel("Components", ("assemblyOpenPart", true), ("assemblyToggleVisible", true), ("assemblyShowAll", true)),
+                    Panel("Appearance", ("appearance", true)),
                     Panel("Structure", ("assemblyExpandAll", true), ("assemblyCollapseAll", true)),
                     Panel("Navigate", ("assemblyBack", true)),
                 },
