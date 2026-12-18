@@ -31,6 +31,18 @@ internal sealed class FormSurface : Panel
 
     public FormSurface(Form form) => OwnerForm = form;
 
+    // Unlike WPF controls, a WinForms panel never sizes its frame: the client area is fixed by
+    // the window. WPF arranges a stretched child at its unclipped desired size when it exceeds
+    // the slot, so the content-driven size (from children's explicit bounds) must not exceed
+    // the client area, or a restored window keeps its previous maximized content size.
+    protected override WpfSize MeasureOverride(WpfSize availableSize)
+    {
+        var desired = base.MeasureOverride(availableSize);
+        if (!double.IsInfinity(availableSize.Width)) desired.Width = Math.Min(desired.Width, availableSize.Width);
+        if (!double.IsInfinity(availableSize.Height)) desired.Height = Math.Min(desired.Height, availableSize.Height);
+        return desired;
+    }
+
     protected override void OnPaint(UiGraphics g)
     {
         OwnerForm.RaisePaint(g);
