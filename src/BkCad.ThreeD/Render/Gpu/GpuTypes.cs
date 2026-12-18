@@ -21,16 +21,15 @@ internal struct GpuVertex
     public const int Stride = 32;
 }
 
-/// <summary>One mesh face: linear base colour, then the selection/hover tint and its mix, then the
-/// dim fade colour (background rgb) and its mix.</summary>
+/// <summary>One mesh face: linear base colour with its opacity (0 hidden, 1 opaque, in between a
+/// ghost the pass blends over what is behind it), then the selection/hover tint and its mix.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuFace
 {
     public Vector4 Base;
     public Vector4 Tint;
-    public Vector4 Dim;
 
-    public const int Stride = 48;
+    public const int Stride = 32;
 }
 
 /// <summary>The per-frame constants of the shaded pass.</summary>

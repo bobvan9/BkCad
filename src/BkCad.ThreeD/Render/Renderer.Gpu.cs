@@ -112,7 +112,7 @@ public sealed partial class Renderer
             var bg = Srgb.ToLinear(Theme.Background);
             _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
         }
-        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip));
+        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip), FaceCount(mesh));
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
         _facesOnGpu = true;
         return true;
@@ -137,7 +137,15 @@ public sealed partial class Renderer
         if (onlyStates && !EdgeStateAny()) return false;
         if (onlyStates == false && !ShowEdges) return false;
         var k = GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgePull(mesh), clip);
-        _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates), segs, k, BuildEdgePulls(mesh, segs));
+        _gpuEdges!.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates, 0), segs, k, BuildEdgePulls(mesh, segs));
+        // Ghost edges blend in a second draw after the opaque ones, which is DrawSoftware's pass
+        // order: the opaque overlay is in the target first and the ghost quads blend over it. They
+        // test against the ghost depth, so only edges on the surface that won the blend show.
+        if (!onlyStates && GhostEdgeAny())
+        {
+            _gpuEdges.Render(_gpu!, mesh.EdgePositions, BuildEdgeCols(mesh, segs, onlyStates, 1), segs, k,
+                BuildEdgePulls(mesh, segs), ghostDepth: true);
+        }
         // Where the section plane cuts the body, drawn like an edge and only for this style, which is
         // the block's own rule in DrawSoftware. Its points lie in the plane, so no discard applies.
         if (onlyStates) return true;
@@ -161,31 +169,35 @@ public sealed partial class Renderer
     }
 
     /// <summary>The per-segment colour DrawSegs' Frag resolves: the theme's edge colour, a state
-    /// override, or nothing but depth. A hidden edge gets a negative alpha so the shader discards it,
-    /// because the rasteriser skips those before it writes colour or depth.</summary>
-    private Vector4[] BuildEdgeCols(MeshData mesh, int segs, bool onlyStates)
+    /// override, or nothing but depth. Hidden edges and the segments a pass leaves to the other draw
+    /// get a negative alpha so the shader discards them, because the rasteriser skips those before it
+    /// writes colour or depth. Pass 0 is the opaque draw (ghost segments left out), pass 1 the ghost
+    /// segments alone.</summary>
+    private Vector4[] BuildEdgeCols(MeshData mesh, int segs, bool onlyStates, int pass = 0)
     {
         if (_edgeCols.Length < segs) _edgeCols = new Vector4[Math.Max(segs, 64)];
         var ids = mesh.EdgeIds;
         var state = _edgeStateData;
         var baseCol = Linear(Theme.Edge, 1f);
-        var bg = Srgb.ToLinear(Theme.Background);
-        var edge = Srgb.ToLinear(Theme.Edge);
-        var dimCol = new Vector4(
-            (float)(edge[0] + (bg[0] - edge[0]) * DimMix),
-            (float)(edge[1] + (bg[1] - edge[1]) * DimMix),
-            (float)(edge[2] + (bg[2] - edge[2]) * DimMix), 1f);
+        var ghostCol = Linear(Theme.Edge, (float)DimAlpha);
         var sel = Linear(Theme.Selection, 1f);
         var hover = Linear(Theme.Hover, 1f);
         for (var i = 0; i < segs; i++)
         {
             var id = ids != null && i * 2 < ids.Length ? (int)(ids[i * 2] + 0.5f) : 0;
             var st = id >= 0 && id < state.Length ? state[id] : (byte)0;
+            var ghost = (st & STATE_HIDDEN) == 0 && (st & (STATE_SELECTED | STATE_HOVER)) == 0 &&
+                (st & STATE_DIMMED) != 0;
+            if (pass == 1)
+            {
+                _edgeCols[i] = ghost ? ghostCol : HiddenEdge;
+                continue;
+            }
             _edgeCols[i] = (st & STATE_HIDDEN) != 0 ? HiddenEdge
                 : (st & STATE_SELECTED) != 0 ? sel
                 : (st & STATE_HOVER) != 0 ? hover
                 : onlyStates ? DepthOnly
-                : (st & STATE_DIMMED) != 0 ? dimCol
+                : ghost ? HiddenEdge
                 : baseCol;
         }
         return _edgeCols;
@@ -294,13 +306,13 @@ public sealed partial class Renderer
     }
 
     /// <summary>The face records DrawMesh resolves per triangle: base colour, then the selection or
-    /// hover tint, with a cleared base alpha standing for the face it skips entirely.</summary>
+    /// hover tint. The base alpha is the face's opacity: 0 skips it as hidden, 1 draws it opaque and
+    /// an in-between value is a ghost face that the pass blends over what is behind it.</summary>
     private GpuFace[] BuildGpuFaces(MeshData mesh)
     {
         var count = FaceCount(mesh);
         if (_gpuFaces.Length < count) _gpuFaces = new GpuFace[Math.Max(count, 16)];
         var model = Srgb.ToLinear(ModelColor ?? Theme.Model);
-        var bg = Srgb.ToLinear(Theme.Background);
         var sel = Srgb.ToLinear(Theme.Selection);
         var hover = Srgb.ToLinear(Theme.Hover);
         for (var f = 0; f < count; f++)
@@ -319,14 +331,12 @@ public sealed partial class Renderer
                 : (st & STATE_HOVER) != 0
                     ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
                     : Vector4.Zero;
-            var dim = (st & STATE_DIMMED) != 0 && tint.W == 0
-                ? new Vector4((float)bg[0], (float)bg[1], (float)bg[2], (float)DimMix)
-                : Vector4.Zero;
+            var ghost = (st & STATE_DIMMED) != 0 && tint.W == 0;
             _gpuFaces[f] = new GpuFace
             {
-                Base = new Vector4((float)r, (float)g, (float)b, (st & STATE_HIDDEN) != 0 ? 0f : 1f),
+                Base = new Vector4((float)r, (float)g, (float)b,
+                    (st & STATE_HIDDEN) != 0 ? 0f : ghost ? (float)DimAlpha : 1f),
                 Tint = tint,
-                Dim = dim,
             };
         }
         return _gpuFaces;

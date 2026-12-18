@@ -63,7 +63,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
                 dot(w, float4(g0.w, g1.w, g2.w, g3.w)));
         }
 
-        StructuredBuffer<float4> uFaces : register(t0);   // per face: base rgb, alpha; tint rgb, mix; dim rgb, mix
+        StructuredBuffer<float4> uFaces : register(t0);   // per face: base rgb, opacity; tint rgb, mix
 
         struct VIn
         {
@@ -109,9 +109,16 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
         }
 
-        float4 PS_MAIN(VOut i, bool front : SV_IsFrontFace) : SV_Target
+        // DrawMesh's two shaded passes: ghost = false draws the opaque faces (alpha 1), ghost = true
+        // the ghost faces (0 < alpha < 1). A hidden face (alpha 0) and a face of the other pass are
+        // discarded before shading or depth, which is how one face table feeds both draws.
+        float4 Shade(VOut i, bool front, bool ghost)
         {
             if (uL2Clip.w > 0.5 && dot(i.wp, uClip.xyz) + uClip.w > 0) discard;
+
+            float4 base0 = uFaces[i.f * 2];
+            if (base0.a <= 0.0) discard;
+            if (ghost ? base0.a >= 1.0 : base0.a < 1.0) discard;
 
             float nl = length(i.vn);
             float3 n = nl > 0 ? i.vn / nl : float3(0.0, 0.0, 0.0);
@@ -168,25 +175,34 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float envK = uK4.z * (uK2.y + (1.0 - uK2.y) * u5);
             float3 env = envK * (lerp(uK6.rgb, uK5.rgb, ek) + sun);
 
-            float4 base0 = uFaces[i.f * 3];
-            // Renderer.DrawMesh skips a STATE_HIDDEN face, so it must neither shade nor write depth
-            // here; the face record's alpha is how the pass is told about it.
-            if (base0.a < 0.5) discard;
-            float4 tint = uFaces[i.f * 3 + 1];
-            float4 dim = uFaces[i.f * 3 + 2];
+            float4 tint = uFaces[i.f * 2 + 1];
             float3 c = base0.rgb * gloss + spec + env;
             c += (tint.rgb - c) * tint.w;
-            c += (dim.rgb - c) * dim.w;
-            return float4(Enc(c.r), Enc(c.g), Enc(c.b), 1.0);
+            return float4(Enc(c.r), Enc(c.g), Enc(c.b), ghost ? base0.a : 1.0);
+        }
+
+        float4 PS_OPAQUE(VOut i, bool front : SV_IsFrontFace) : SV_Target
+        {
+            return Shade(i, front, false);
+        }
+
+        float4 PS_GHOST(VOut i, bool front : SV_IsFrontFace) : SV_Target
+        {
+            return Shade(i, front, true);
         }
         """;
 
     private readonly ID3D11VertexShader vs;
     private readonly ID3D11PixelShader ps;
+    private readonly ID3D11PixelShader psGhost;
     private readonly ID3D11InputLayout layout;
     private readonly ID3D11Buffer consts;
     private readonly ID3D11RasterizerState raster;
     private readonly ID3D11DepthStencilState depthState;
+    private readonly ID3D11DepthStencilState depthGhostPre;
+    private readonly ID3D11DepthStencilState depthGhost;
+    private readonly ID3D11BlendState blendGhost;
+    private readonly ID3D11BlendState blendKeep;
     private GpuVertex[] scratch = Array.Empty<GpuVertex>();
     private ID3D11Buffer? verts;
     private ID3D11Buffer? indices;
@@ -204,9 +220,11 @@ internal sealed unsafe class GpuMeshPass : IDisposable
     {
         var device = gpu.Device;
         var vsCode = Compiler.Compile(Hlsl, "VS_MAIN", "meshpass.hlsl", "vs_5_0", ShaderFlags.None, EffectFlags.None);
-        var psCode = Compiler.Compile(Hlsl, "PS_MAIN", "meshpass.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
+        var psCode = Compiler.Compile(Hlsl, "PS_OPAQUE", "meshpass.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
+        var psGhostCode = Compiler.Compile(Hlsl, "PS_GHOST", "meshpass.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
         vs = device.CreateVertexShader(vsCode.Span);
         ps = device.CreatePixelShader(psCode.Span);
+        psGhost = device.CreatePixelShader(psGhostCode.Span);
         layout = device.CreateInputLayout(
             new[]
             {
@@ -248,15 +266,43 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             DepthFunc = ComparisonFunction.LessEqual,
             StencilEnable = false,
         });
+        // The ghost pass runs on the ghost depth, which starts as a copy of the opaque depth. The
+        // prepass writes the nearest ghost surface in front of it (depth only), and the blended draw
+        // keeps only that surface and writes no depth, so a pixel is blended once and a selected
+        // face behind the ghost survives the pass.
+        depthGhostPre = device.CreateDepthStencilState(new DepthStencilDescription
+        {
+            DepthEnable = true,
+            DepthWriteMask = DepthWriteMask.All,
+            DepthFunc = ComparisonFunction.LessEqual,
+            StencilEnable = false,
+        });
+        depthGhost = device.CreateDepthStencilState(new DepthStencilDescription
+        {
+            DepthEnable = true,
+            DepthWriteMask = DepthWriteMask.Zero,
+            DepthFunc = ComparisonFunction.LessEqual,
+            StencilEnable = false,
+        });
+        // Source alpha over destination colour; the alpha channel keeps the target's byte, which is
+        // what the rasteriser's packed opaque pixels hold.
+        blendGhost = device.CreateBlendState(
+            new BlendDescription(Blend.SourceAlpha, Blend.InverseSourceAlpha, Blend.Zero, Blend.One));
+        // Zero source over one destination leaves the target untouched while the prepass' pixel
+        // shader still discards faces that do not belong to the ghost pass.
+        blendKeep = device.CreateBlendState(
+            new BlendDescription(Blend.Zero, Blend.One, Blend.Zero, Blend.One));
     }
 
-    /// <summary>Draws one model's faces into the device's target, depth included.</summary>
-    public void Render(GpuDevice gpu, MeshData mesh, GpuFace[] faces, GpuFrame frameConstants)
+    /// <summary>Draws one model's faces into the device's target, depth included: opaque faces first,
+    /// then the ghost faces blended over them when the table carries any.</summary>
+    public void Render(GpuDevice gpu, MeshData mesh, GpuFace[] faces, GpuFrame frameConstants, int faceCount = -1)
     {
         var ctx = gpu.Context;
         var vertexCount = mesh.Positions.Length / 3;
-        if (vertexCount == 0 || mesh.Indices.Length < 3 || faces.Length == 0) return;
-        EnsureBuffers(gpu, vertexCount, mesh.Indices.Length, faces.Length);
+        var used = faceCount < 0 ? faces.Length : Math.Min(faceCount, faces.Length);
+        if (vertexCount == 0 || mesh.Indices.Length < 3 || used == 0) return;
+        EnsureBuffers(gpu, vertexCount, mesh.Indices.Length, used);
 
         // Only the frame constants and the face records change when the camera moves, so the vertex
         // arrays are rebuilt when the mesh or one of its arrays is a different object. A MeshData is
@@ -268,7 +314,14 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             boundMesh = mesh; boundPos = mesh.Positions; boundIdx = mesh.Indices;
             drawn = mesh.Indices.Length - mesh.Indices.Length % 3;
         }
-        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, Math.Min(faces.Length, faceCap / 3))));
+        var upload = Math.Min(used, faceCap / 2);
+        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, upload)));
+        var ghosts = false;
+        for (var i = 0; i < upload && !ghosts; i++)
+        {
+            var a = faces[i].Base.W;
+            ghosts = a > 0f && a < 1f;
+        }
 
         var f = frameConstants;
         gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuFrame, byte>(ref f), GpuFrame.Size));
@@ -292,6 +345,24 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         ctx.PSSetConstantBuffer(0, consts);
         ctx.PSSetShaderResource(0, facesView!);
         ctx.DrawIndexed((uint)drawn, 0, 0);
+        if (ghosts)
+        {
+            // Nearest ghost surface only, blended once per pixel: the prepass over the copied opaque
+            // depth keeps the frontmost ghost in front of opaque geometry, and the second draw colors
+            // only what that depth kept. Blending every ghost triangle accumulates (front and back of
+            // each shell, parts nested behind each other) until the assembly is opaque again.
+            gpu.CopyDepthToGhost();
+            ctx.OMSetRenderTargets(gpu.RenderTarget, gpu.GhostDepth);
+            ctx.OMSetDepthStencilState(depthGhostPre, 0);
+            ctx.OMSetBlendState(blendKeep);
+            ctx.PSSetShader(psGhost, null, 0);
+            ctx.DrawIndexed((uint)drawn, 0, 0);
+
+            ctx.OMSetDepthStencilState(depthGhost, 0);
+            ctx.OMSetBlendState(blendGhost);
+            ctx.PSSetShader(psGhost, null, 0);
+            ctx.DrawIndexed((uint)drawn, 0, 0);
+        }
     }
 
     /// <summary>Face records for a uniform base colour and no selection tint: the shape the
@@ -301,7 +372,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         var count = 1;
         foreach (var f in mesh.VertexFace) count = Math.Max(count, (int)(f + 0.5f) + 1);
         var faces = new GpuFace[count];
-        Array.Fill(faces, new GpuFace { Base = baseLinear, Tint = Vector4.Zero, Dim = Vector4.Zero });
+        var opaque = new Vector4(baseLinear.X, baseLinear.Y, baseLinear.Z, 1f);
+        Array.Fill(faces, new GpuFace { Base = opaque, Tint = Vector4.Zero });
         return faces;
     }
 
@@ -322,9 +394,9 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             indices = Dynamic(device, BindFlags.IndexBuffer, indexCap * 4);
             boundMesh = null;
         }
-        if (faceBuf is null || faceCount * 3 > faceCap)
+        if (faceBuf is null || faceCount * 2 > faceCap)
         {
-            faceCap = Math.Max(Round(faceCount * 3), faceCap * 2);
+            faceCap = Math.Max(Round(faceCount * 2), faceCap * 2);
             Dispose(ref faceBuf);
             facesView?.Dispose();
             faceBuf = gpu.Structured(faceCap);
@@ -381,11 +453,16 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         indices?.Dispose();
         faceBuf?.Dispose();
         layout.Dispose();
+        psGhost.Dispose();
         ps.Dispose();
         vs.Dispose();
         consts.Dispose();
         raster.Dispose();
+        depthGhostPre.Dispose();
+        depthGhost.Dispose();
         depthState.Dispose();
+        blendGhost.Dispose();
+        blendKeep.Dispose();
         facesView = null;
         verts = null;
         indices = null;
