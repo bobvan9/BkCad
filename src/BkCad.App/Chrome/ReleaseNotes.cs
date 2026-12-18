@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.7":
+                return Loc.IsZh ? Zh_1_0_5_7 : En_1_0_5_7;
             case "1.0.5.6":
                 return Loc.IsZh ? Zh_1_0_5_6 : En_1_0_5_6;
             case "1.0.5.5":
@@ -49,6 +51,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_7 =
+        "• 启动页新增 EMAIL 按钮：位于“打开”正下方，与“打开”同尺寸，点击直接进入 MAIL 邮件工作区。\n" +
+        "• 启动页换新配色：打开、EMAIL、新建 PDF / DWG / 图片和四个辅助工具按钮分别使用淡彩底色、彩色图标徽章和同色文字，打开保持蓝色渐变主按钮，背景加入柔和渐变光晕；浅色与深色主题均已适配。";
+
+    private const string En_1_0_5_7 =
+        "• The startup page adds an EMAIL button directly below Open, the same size as Open, which opens the MAIL workspace right away.\n" +
+        "• The startup page has a fresh colour scheme: Open, EMAIL, New PDF / DWG / picture and the four accessory tools each get tinted backgrounds, coloured icon badges and matching labels, Open stays the blue gradient primary button, and the backdrop gains soft gradient glows; both light and dark themes are covered.";
 
     private const string Zh_1_0_5_6 =
         "• MAIL 邮件工作区界面中文化，并新增与其它工作区一致的标题栏菜单（文件 / 编辑 / 视图 / 工具 / 帮助）和功能区工具栏（主页 / 视图）：可写信、回复、转发、切换文件夹、搜索、全选与全部标为已读，支持 Ctrl+N、Ctrl+F、F5 等快捷键。\n" +
