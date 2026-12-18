@@ -700,8 +700,22 @@ export function renderApp(root, ctx) {
         image.src = picture;
       }).catch(() => {});
     }
+    const accounts = Array.isArray(ctx.accounts) ? ctx.accounts : [];
+    const manyAccounts = accounts.length > 1;
     attachMenu(accountBtn, () => [
       { header: username || t('No mailbox account was set up.') },
+      manyAccounts && { separator: true },
+      manyAccounts && { header: t('Accounts') },
+      ...(manyAccounts ? accounts.map((a) => ({
+        label: a.email,
+        sub: a.name && a.name !== a.email ? a.name : null,
+        icon: 'user',
+        checked: Boolean(a.active),
+        onSelect: () => {
+          if (!a.active) ctx.onSwitchAccount?.(a.email);
+        },
+      })) : []),
+      manyAccounts && { separator: true },
       ctx.onAccountSettings && {
         label: 'Account settings…', icon: 'settings', onSelect: ctx.onAccountSettings,
       },

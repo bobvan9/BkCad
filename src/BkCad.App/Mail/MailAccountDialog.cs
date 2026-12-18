@@ -1,6 +1,6 @@
-// The mailbox account dialog: the user's own mail address and the IMAP/SMTP
-// servers it signs in to. Saving checks the sign-in first; the password is
-// stored with DPAPI by MailAccountStore.
+// One mailbox account: the user's own mail address and the IMAP/SMTP servers
+// it signs in to. Saving checks the sign-in first; the caller adds the account
+// to MailAccountBook and MailAccountStore stores it with DPAPI.
 
 using System.Globalization;
 using BkCad.App.Chrome;
@@ -8,15 +8,12 @@ using BkCad.Editor;
 
 namespace BkCad.App.Mail;
 
-internal sealed record MailAccountDialogResult(MailAccount Account, MailStorageSettings Storage);
-
 internal sealed class MailAccountDialog : ShellDialog
 {
     private readonly TextBox _email, _name, _username, _password;
     private readonly TextBox _imapHost, _imapPort, _smtpHost, _smtpPort;
     private readonly ComboBox _imapSec, _smtpSec;
-    private readonly TextBox _storageFolder, _storageLimit;
-    private readonly MailStorageSettings _currentStorage;
+    private readonly HashSet<string> _takenEmails;
     private readonly Label _message;
     private readonly Button _saveButton;
     private bool _loading, _auto, _busy;
@@ -27,14 +24,11 @@ internal sealed class MailAccountDialog : ShellDialog
     /// <summary>The account that was saved and verified, or null when the dialog was cancelled.</summary>
     internal MailAccount? Saved { get; private set; }
 
-    /// <summary>The local storage settings chosen when the dialog was saved.</summary>
-    internal MailStorageSettings? SavedStorage { get; private set; }
-
-    private MailAccountDialog(MailAccount? current, MailStorageSettings storage)
+    private MailAccountDialog(MailAccount? current, IEnumerable<string>? takenEmails)
         : base("Mail account", 560)
     {
         var c = current ?? new MailAccount();
-        _currentStorage = storage.Clone().Normalized();
+        _takenEmails = new HashSet<string>(takenEmails ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         _loading = true;
 
         _email = Dlg.Input(c.Email);
@@ -52,27 +46,6 @@ internal sealed class MailAccountDialog : ShellDialog
         _imapSecValue = Dlg.SelectedValue<string>(_imapSec) ?? "ssl";
         _smtpSecValue = Dlg.SelectedValue<string>(_smtpSec) ?? "ssl";
 
-        _storageFolder = Dlg.Input(_currentStorage.Folder);
-        _storageLimit = Dlg.Input(_currentStorage.LimitMb.ToString(CultureInfo.InvariantCulture), 120);
-        var browse = Dlg.SmallButton("Browse...");
-        browse.Margin = new Padding(6, 3, 0, 3);
-        browse.Click += (_, _) => PickStorageFolder();
-        var folderRow = new TableLayoutPanel
-        {
-            ColumnCount = 2,
-            RowCount = 1,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0),
-        };
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        folderRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _storageFolder.Dock = DockStyle.Fill;
-        folderRow.Controls.Add(_storageFolder, 0, 0);
-        folderRow.Controls.Add(browse, 1, 0);
-
         Add(Dlg.Section("Account",
             Dlg.Field("Email address", _email),
             Dlg.Field("Display name", _name),
@@ -86,11 +59,6 @@ internal sealed class MailAccountDialog : ShellDialog
             Dlg.Field("SMTP server", _smtpHost),
             Dlg.Field("Port", _smtpPort),
             Dlg.Field("Encryption", _smtpSec)));
-        Add(Dlg.Section("Local storage",
-            Dlg.Field("Storage folder", folderRow,
-                Loc.F("Leave empty for the default folder ({0}).", AppStore.Dir)),
-            Dlg.Field("Size limit (MB)", _storageLimit,
-                "0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay.")));
 
         _message = new Label
         {
@@ -129,32 +97,11 @@ internal sealed class MailAccountDialog : ShellDialog
         new ComboOption("none", "None"),
     }, MailAccountStore.NormalizeSecurity(security));
 
-    internal static MailAccountDialogResult? Show(IWin32Window? owner, MailAccount? current, MailStorageSettings storage)
+    internal static MailAccount? Show(IWin32Window? owner, MailAccount? current, IEnumerable<string>? takenEmails = null)
     {
-        using var dlg = new MailAccountDialog(current, storage);
+        using var dlg = new MailAccountDialog(current, takenEmails);
         dlg.ShowDialog(owner);
-        return dlg.Saved == null || dlg.SavedStorage == null
-            ? null
-            : new MailAccountDialogResult(dlg.Saved, dlg.SavedStorage);
-    }
-
-    private void PickStorageFolder()
-    {
-        var initial = _storageFolder.Text.Trim();
-        if (initial.Length > 0)
-        {
-            try { initial = MailStorageLayout.NormalizeFolder(initial); }
-            catch (Exception) { initial = ""; }
-        }
-        if (initial.Length == 0 || !Directory.Exists(initial)) initial = AppStore.Dir;
-        using var folder = new FolderBrowserDialog
-        {
-            Description = Loc.T("Choose the folder for local mail storage"),
-            UseDescriptionForTitle = true,
-            SelectedPath = initial,
-        };
-        if (folder.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(folder.SelectedPath))
-            _storageFolder.Text = folder.SelectedPath;
+        return dlg.Saved;
     }
 
     private void OnEmailChanged()
@@ -245,6 +192,11 @@ internal sealed class MailAccountDialog : ShellDialog
             error = Loc.T("Enter your email address.");
             return null;
         }
+        if (_takenEmails.Contains(email))
+        {
+            error = Loc.T("An account with this email address already exists.");
+            return null;
+        }
         var imapHost = _imapHost.Text.Trim();
         if (imapHost.Length == 0)
         {
@@ -280,40 +232,6 @@ internal sealed class MailAccountDialog : ShellDialog
     private static bool TryPort(string text, out int port) =>
         int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
 
-    private MailStorageSettings? ReadStorage(out string error)
-    {
-        error = "";
-        var folder = _storageFolder.Text.Trim();
-        if (folder.Length > 0)
-        {
-            try
-            {
-                folder = MailStorageLayout.NormalizeFolder(folder);
-                Directory.CreateDirectory(folder);
-                var probe = Path.Combine(folder, ".bkcad-write-test-" + Guid.NewGuid().ToString("N"));
-                using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-                or NotSupportedException or System.Security.SecurityException)
-            {
-                error = Loc.F("The storage folder cannot be used. {0}", ex.Message);
-                return null;
-            }
-        }
-        if (!int.TryParse(_storageLimit.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit) || limit < 0)
-        {
-            error = Loc.T("The size limit must be 0 (no limit) or a whole number of megabytes.");
-            return null;
-        }
-        var storage = new MailStorageSettings { Folder = folder, LimitMb = limit };
-        if (!MailStorageMigration.Validate(MailStorageLayout.For(_currentStorage), MailStorageLayout.For(storage), out var storageError))
-        {
-            error = storageError ?? Loc.T("The mail storage folder cannot be inside the folder already in use.");
-            return null;
-        }
-        return storage;
-    }
-
     private void ShowMessage(string text, bool danger)
     {
         _message.Text = text;
@@ -330,12 +248,6 @@ internal sealed class MailAccountDialog : ShellDialog
             ShowMessage(error, danger: true);
             return;
         }
-        var storage = ReadStorage(out error);
-        if (storage == null)
-        {
-            ShowMessage(error, danger: true);
-            return;
-        }
         _busy = true;
         _saveButton.Enabled = false;
         ShowMessage(Loc.T("Testing connection..."), danger: false);
@@ -346,9 +258,7 @@ internal sealed class MailAccountDialog : ShellDialog
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
                 await ImapMailBackend.VerifyAsync(account, cts.Token).ConfigureAwait(false);
             });
-            MailAccountStore.Save(account);
             Saved = account;
-            SavedStorage = storage;
             DialogResult = DialogResult.OK;
             Close();
         }
