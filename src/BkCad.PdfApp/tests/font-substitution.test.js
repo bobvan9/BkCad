@@ -5,6 +5,7 @@ import {
   fontInfoByKey,
   fontKey,
   genericFallback,
+  isStandardFont,
   localFontSources,
   resolveFontSubstitution,
 } from '../src/core/font-substitution.js';
@@ -67,6 +68,26 @@ describe('font substitution', () => {
     expect(findFontInfo(infos, ['STSong-Light', 'STSongStd-Light'])).toBe(song);
     expect(findFontInfo(infos, ['Helvetica'])).toBe(HELVETICA);
     expect(findFontInfo(infos, ['Missing'])).toBeNull();
+  });
+
+  it('recognises the standard 14 fonts and their PDF.js aliases', () => {
+    for (const name of [
+      'Helvetica',
+      'ABCDEF+Helvetica-Bold',
+      'Helvetica-Oblique',
+      'Arial',
+      'Arial-BoldMT',
+      'ArialNarrow',
+      'Times-Roman',
+      'TimesNewRomanPSMT',
+      'Courier',
+      'CourierNew-Bold',
+      'Symbol',
+      'ZapfDingbats',
+    ])
+      expect(isStandardFont(name), name).toBe(true);
+    for (const name of ['STSong-Light', 'Calibri', 'Arial Rounded MT Bold', 'HelveticaClone', ''])
+      expect(isStandardFont(name), name).toBe(false);
   });
 
   it('reads quoted and spaced local faces, and matches names the way PDF.js does', () => {
