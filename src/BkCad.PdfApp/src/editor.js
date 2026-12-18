@@ -51,6 +51,7 @@ import {
 import {
   findFontInfo,
   fontInfoByKey,
+  isStandardFont,
   resolveFontSubstitution,
 } from './core/font-substitution.js';
 import { createAccessibilityReport } from './accessibility-report.js';
@@ -13694,7 +13695,7 @@ export function createEditor({
   async function showMissingFontsNotice(doc) {
     let fonts = [];
     try {
-      fonts = listFonts(doc).filter((font) => !font.embedded);
+      fonts = listFonts(doc).filter((font) => !font.embedded && !isStandardFont(font.name));
     } catch {
       fonts = [];
     }

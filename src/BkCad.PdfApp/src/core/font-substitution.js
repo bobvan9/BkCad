@@ -34,6 +34,38 @@ export function fontKey(name) {
     .toLowerCase();
 }
 
+// PDF's standard 14 fonts plus the names PDF.js maps onto them (Arial, TimesNewRoman, ...).
+// Every reader supplies these itself, so a file that leaves them unembedded needs no notice.
+const STANDARD_FONT_KEYS = new Set(
+  [
+    'Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic',
+    'Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique',
+    'Helvetica-Italic', 'Helvetica-BoldItalic', 'HelveticaLTStd-Bold',
+    'Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique',
+    'Courier-Italic', 'Courier-BoldItalic',
+    'Symbol', 'Symbol-Bold', 'Symbol-Italic', 'Symbol-BoldItalic',
+    'ZapfDingbats',
+    'Arial', 'Arial-Bold', 'Arial-Italic', 'Arial-BoldItalic',
+    'ArialMT', 'Arial-BoldMT', 'Arial-ItalicMT', 'Arial-BoldItalicMT',
+    'Arial-BoldMT-Bold', 'Arial-ItalicMT-Italic', 'Arial-BoldItalicMT-BoldItalic',
+    'ArialNarrow', 'ArialNarrow-Bold', 'ArialNarrow-Italic', 'ArialNarrow-BoldItalic',
+    'ArialBlack', 'ArialBlack-Bold', 'ArialBlack-Italic', 'ArialBlack-BoldItalic',
+    'Arial-Black', 'Arial-Black-Bold', 'Arial-Black-Italic', 'Arial-Black-BoldItalic',
+    'ArialUnicodeMS', 'ArialUnicodeMS-Bold', 'ArialUnicodeMS-Italic', 'ArialUnicodeMS-BoldItalic',
+    'CourierNew', 'CourierNew-Bold', 'CourierNew-Italic', 'CourierNew-BoldItalic',
+    'CourierNewPSMT', 'CourierNewPS-BoldMT', 'CourierNewPS-ItalicMT', 'CourierNewPS-BoldItalicMT',
+    'TimesNewRoman', 'TimesNewRoman-Bold', 'TimesNewRoman-Italic', 'TimesNewRoman-BoldItalic',
+    'TimesNewRomanPS', 'TimesNewRomanPS-Bold', 'TimesNewRomanPS-Italic', 'TimesNewRomanPS-BoldItalic',
+    'TimesNewRomanPSMT', 'TimesNewRomanPSMT-Bold', 'TimesNewRomanPSMT-Italic',
+    'TimesNewRomanPSMT-BoldItalic', 'TimesNewRomanPS-BoldMT', 'TimesNewRomanPS-BoldItalicMT',
+    'TimesNewRomanPS-ItalicMT',
+  ].map(fontKey),
+);
+
+export function isStandardFont(name) {
+  return STANDARD_FONT_KEYS.has(fontKey(name));
+}
+
 export function localFontSources(src) {
   const sources = [];
   for (const match of String(src || '').matchAll(/local\(([^)]*)\)/g)) {

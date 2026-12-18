@@ -25,6 +25,7 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("PDF windows") };
         _active = CreateWindow();
         _windows.Add(_active);
+        _active.Visible = true;
         Controls.Add(_tabs);
         Controls.Add(_active);
         Resize += (_, _) => LayoutChrome();

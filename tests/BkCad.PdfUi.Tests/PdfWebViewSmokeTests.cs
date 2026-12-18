@@ -127,6 +127,7 @@ public sealed class PdfWebViewSmokeTests
         }
         Assert.NotNull(core);
         var web = core!;
+        Assert.True(pdf.Visible, "The active PDF workspace must be visible");
 
         var external = new List<string>();
         web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -197,14 +198,17 @@ public sealed class PdfWebViewSmokeTests
             Assert.True(v.GetProperty("pageControlsVisible").GetBoolean(), viewerRaw);
         }
 
+        // Helvetica is a standard 14 font every reader substitutes itself, so the notice skips it;
+        // the non-standard unembedded face still brings the notice up.
         var notice = await ReadFontNoticeAsync(web);
-        for (var i = 0; i < 40 && (notice.Hidden || !notice.Text.Contains("Helvetica → Arial", StringComparison.Ordinal)); i++)
+        for (var i = 0; i < 40 && (notice.Hidden || !notice.Text.Contains("BkCadDemoSans", StringComparison.Ordinal)); i++)
         {
             await Task.Delay(150);
             notice = await ReadFontNoticeAsync(web);
         }
         Assert.False(notice.Hidden, "The unembedded-font notice did not appear");
-        Assert.Contains("Helvetica → Arial", notice.Text);
+        Assert.Contains("BkCadDemoSans", notice.Text);
+        Assert.DoesNotContain("Helvetica", notice.Text);
         Assert.Contains("未嵌入的字体", notice.Text);
         var dismissed = await EvalTextAsync(web, """
             (() => {
@@ -423,9 +427,10 @@ public sealed class PdfWebViewSmokeTests
         {
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
             "<< /Length 44 >>\nstream\nBT /F1 18 Tf 30 110 Td (Bridge Test) Tj ET\nendstream",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /BkCadDemoSans >>",
         };
         var sb = new StringBuilder("%PDF-1.4\n");
         var offsets = new List<int>();

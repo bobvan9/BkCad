@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.3":
+                return Loc.IsZh ? Zh_1_0_5_3 : En_1_0_5_3;
             case "1.0.5.2":
                 return Loc.IsZh ? Zh_1_0_5_2 : En_1_0_5_2;
             case "1.0.5.1":
@@ -41,6 +43,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_3 =
+        "• 修复 PDF 打开后页面区域显示一片空白的问题。\n" +
+        "• PDF：未嵌入的 Helvetica、Times、Courier 等标准 14 字体不再弹出“未嵌入字体”提示；其他未嵌入字体仍会提示实际使用的替代字体。";
+
+    private const string En_1_0_5_3 =
+        "• Fixed the PDF page area showing blank after opening a PDF.\n" +
+        "• PDF: unembedded standard 14 fonts such as Helvetica, Times and Courier no longer raise the unembedded-font notice; other unembedded fonts still list the substitute font in use.";
 
     private const string Zh_1_0_5_2 =
         "• 界面全面现代化：应用标志改为矢量绘制（标题栏、启动页、关于与更新内容窗口），缩放不再发糊；图层管理器与特性面板的颜色色块改为矢量绘制。\n" +
