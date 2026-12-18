@@ -127,32 +127,48 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void LoadSettings()
     {
+        _settings = LoadStoredSettings();
+        _session.Settings = _settings;
+    }
+
+    /// <summary>Reads the saved 3D settings from the local store (defaults when missing or damaged).</summary>
+    internal static Settings LoadStoredSettings()
+    {
         try
         {
             var text = Files.LocalStorage?.GetItem("3d:settings") ?? Files.LocalStorage?.GetItem("threed:settings");
             if (!string.IsNullOrEmpty(text))
-            {
-                var node = JsonNode.Parse(text);
-                _settings = AppSettings.NormalizeSettings(node, AppSettings.Default);
-            }
+                return AppSettings.NormalizeSettings(JsonNode.Parse(text), AppSettings.Default);
         }
         catch (Exception e)
         {
             Debug.WriteLine(e);
         }
-        _session.Settings = _settings;
+        return AppSettings.Default;
     }
 
-    private void SaveSettings()
+    private void SaveSettings() => SaveStoredSettings(_settings);
+
+    internal static void SaveStoredSettings(Settings settings)
     {
         try
         {
-            Files.StoreLocally("3d:settings", JsonSerializer.Serialize(_settings, CamelJson));
+            Files.StoreLocally("3d:settings", JsonSerializer.Serialize(settings, CamelJson));
         }
         catch (Exception e)
         {
             Debug.WriteLine(e);
         }
+    }
+
+    /// <summary>The live 3D settings, or the stored copy when the workspace has not been activated yet.</summary>
+    internal Settings SettingsSnapshot => _settings;
+
+    /// <summary>Applies settings edited in the Options dialog to the live viewport and saves them.</summary>
+    internal void ApplyDialogSettings(Settings next)
+    {
+        ChangeSettings(_ => next);
+        SaveSettings();
     }
 
     private void ApplySettingsToViewport()

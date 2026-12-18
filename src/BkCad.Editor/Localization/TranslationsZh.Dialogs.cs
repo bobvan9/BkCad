@@ -82,6 +82,15 @@ public static partial class TranslationsZh
         m["This shortcut is already in use by another application. Choose a different one."] =
             "该快捷键已被其他程序占用，请换一个组合。";
 
+        // Options dialog pages.
+        m["Email"] = "邮箱";
+        m["Drafting settings..."] = "草图设置...";
+        m["Object snap, snap and grid, polar tracking and dynamic input."] =
+            "对象捕捉、捕捉和栅格、极轴追踪与动态输入。";
+        m["PDF settings are not available yet. They will be added here in future versions."] =
+            "暂无 PDF 设置，后续版本会在此添加。";
+        m["No mail settings are available."] = "暂无邮件设置。";
+
         // Text styles / dimension styles.
         m["\"{0}\" is used by {1} object{2} or style{3} and cannot be deleted."] =
             "“{0}”正被 {1} 个对象或样式使用，无法删除。";

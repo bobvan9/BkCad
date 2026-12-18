@@ -1,48 +1,68 @@
-// Ported from reference/everything/src/cad/src/ui/dialogs.js settingsDialog
-// (AGPL-3.0-only): theme preference, interaction and display toggles. The
-// general variant (theme and language only) is the Options dialog of the PDF
-// and PIC workspaces.
+// Tabbed Options dialog shared by every workspace: General, Theme, Translate,
+// 2D, 3D, PDF and Email pages, each owning one group of settings.
 
 using System.Globalization;
+using BkCad.App.Mail;
 using BkCad.App.Translate;
 using BkCad.Editor;
+using BkCad.ThreeD.Model;
+using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App.Chrome;
 
+/// <summary>The shell callbacks and 3D/mail snapshots the Options dialog edits.</summary>
+internal sealed record SettingsDialogActions(
+    Action<string, object> SetSetting,
+    Action<ThemeMode> SetTheme,
+    Action<Lang> SetLanguage,
+    Func<ThreeDSettings> GetThreeD,
+    Action<ThreeDSettings> SetThreeD,
+    Action<IWin32Window> OpenDrafting,
+    MailAccountBook? MailBook,
+    MailStorageSettings? MailStorage,
+    Action<MailAccountsDialogResult>? ApplyMail);
+
 internal sealed class SettingsDialog : ShellDialog
 {
-    private readonly Action<string, object>? _set;
-    private readonly Action<ThemeMode> _setTheme;
-    private readonly Action<Lang> _setLanguage;
+    private readonly SettingsDialogActions _actions;
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
     private readonly HotkeyBox _hotkey;
     private readonly Label? _hotkeyHint;
+    private readonly CheckBox? _translateOn;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
+    private readonly ComboBox? _units, _quality;
+    private readonly CheckBox? _zoom;
+    private readonly MailAccountsPanel? _mailPanel;
+    private readonly TabStrip _tabs;
+    private readonly int _mailTabIndex;
 
-    private SettingsDialog(EditorSettings? s, ThemeMode theme, Action<string, object>? set, Action<ThemeMode> setTheme,
-        Action<Lang> setLanguage)
-        : base("Options", 440)
+    private SettingsDialog(EditorSettings s, ThemeMode theme, SettingsDialogActions actions)
+        : base("Options", 580)
     {
-        _set = set;
-        _setTheme = setTheme;
-        _setLanguage = setLanguage;
+        _actions = actions;
 
-        _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
-        _light = Dlg.Radio("Light", theme == BkCad.App.Chrome.ThemeMode.Light);
-        _dark = Dlg.Radio("Dark", theme == BkCad.App.Chrome.ThemeMode.Dark);
-        var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
-        foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
-        var hint = Dlg.Label("System follows the device setting.", muted: true);
-
+        // General: language.
         _langEn = Dlg.Radio("English", Loc.Current == Lang.En);
         _langZh = Dlg.Radio("简体中文", Loc.Current == Lang.Zh);
         var langRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
         langRow.Controls.Add(_langEn);
         langRow.Controls.Add(_langZh);
         var langHint = Dlg.Label("Takes effect when you click OK.", muted: true);
+        var pageGeneral = Page(Section("Language", langRow, langHint));
 
+        // Theme.
+        _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
+        _light = Dlg.Radio("Light", theme == BkCad.App.Chrome.ThemeMode.Light);
+        _dark = Dlg.Radio("Dark", theme == BkCad.App.Chrome.ThemeMode.Dark);
+        var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
+        foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
+        var themeHint = Dlg.Label("System follows the device setting.", muted: true);
+        var pageTheme = Page(Section("Theme", themeRow, themeHint));
+
+        // Translate: feature switch and global shortcut.
+        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
         _hotkey = new HotkeyBox(ScreenTranslateHotkey.Current) { Margin = new Padding(0), Dock = DockStyle.Top, Height = 24 };
         var resetHotkey = Dlg.SmallButton("Reset");
         resetHotkey.Margin = new Padding(6, 0, 0, 0);
@@ -63,37 +83,106 @@ internal sealed class SettingsDialog : ShellDialog
         hotkeyRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         hotkeyRow.Controls.Add(_hotkey, 0, 0);
         hotkeyRow.Controls.Add(resetHotkey, 1, 0);
-
-        Add(Dlg.Section("Theme", themeRow, hint));
-        Add(Dlg.Section("Language", langRow, langHint));
-        Add(Dlg.Section("Screen translate",
+        var pageTranslate = Page(Section("Screen translate",
+            _translateOn,
             Dlg.Field("Shortcut", hotkeyRow, "Click the box and press a new key combination.", out _hotkeyHint)));
-        if (s != null && set != null)
+
+        // 2D: editor interaction and display settings.
+        _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
+        _selPrev = Dlg.Check("Highlight objects under the cursor", s.SelPreview);
+        _grip = Dlg.Input(s.GripSize.ToString("0.####", CultureInfo.InvariantCulture), 90);
+        _ucs = Dlg.Check("Show the coordinate system icon", s.ShowUcs);
+        _cmd = Dlg.Check("Show the command line", s.ShowCmdLine);
+        var openDrafting = Dlg.SmallButton("Drafting settings...");
+        openDrafting.Click += (_, _) => _actions.OpenDrafting(this);
+        var draftingRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        draftingRow.Controls.Add(openDrafting);
+        var draftingHint = Dlg.Label("Object snap, snap and grid, polar tracking and dynamic input.", muted: true);
+        var page2D = Page(
+            Section("Interaction", _trackpad, _selPrev, Dlg.Field("Grip size (px)", _grip)),
+            Section("Display", _ucs, _cmd),
+            Section("Drafting aids", draftingRow, draftingHint));
+
+        // 3D: default units, image quality and zoom direction.
+        var threeD = actions.GetThreeD();
+        _units = Dlg.Combo(
+            Units.UNIT_SYSTEMS.Values.Select(u => new ComboOption(u.Id.ToString(), u.Label)),
+            threeD.DefaultUnits, 260);
+        _quality = Dlg.Combo(new[]
         {
-            _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
-            _selPrev = Dlg.Check("Highlight objects under the cursor", s.SelPreview);
-            _grip = Dlg.Input(s.GripSize.ToString("0.####", CultureInfo.InvariantCulture), 90);
-            _ucs = Dlg.Check("Show the coordinate system icon", s.ShowUcs);
-            _cmd = Dlg.Check("Show the command line", s.ShowCmdLine);
-            Add(Dlg.Section("Interaction", _trackpad, _selPrev, Dlg.Field("Grip size (px)", _grip)));
-            Add(Dlg.Section("Display", _ucs, _cmd));
+            new ComboOption(0, "Fast (coarse tessellation)"),
+            new ComboOption(1, "Normal"),
+            new ComboOption(2, "Fine (smooth curves)"),
+        }, threeD.Quality, 260);
+        _zoom = Dlg.Check("Reverse mouse wheel zoom direction", threeD.InvertZoom);
+        var page3D = Page(Section("Display",
+            Dlg.Field("Default units", _units),
+            Dlg.Field("Image quality", _quality),
+            _zoom));
+
+        // PDF: reserved for PDF settings.
+        var pagePdf = Page(Section("PDF",
+            Dlg.Label("PDF settings are not available yet. They will be added here in future versions.", muted: true)));
+
+        // Email: mailbox accounts and local storage.
+        Control pageEmail;
+        if (actions.MailBook != null && actions.MailStorage != null)
+        {
+            _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage);
+            pageEmail = _mailPanel;
         }
+        else
+        {
+            pageEmail = Page(Section("Email", Dlg.Label("No mail settings are available.", muted: true)));
+        }
+
+        _tabs = new TabStrip();
+        _tabs.AddTab("General", pageGeneral);
+        _tabs.AddTab("Theme", pageTheme);
+        _tabs.AddTab("Translate", pageTranslate);
+        _tabs.AddTab("2D", page2D);
+        _tabs.AddTab("3D", page3D);
+        _tabs.AddTab("PDF", pagePdf);
+        _mailTabIndex = 6;
+        _tabs.AddTab("Email", pageEmail);
+        Add(_tabs);
 
         Action("Cancel", primary: false);
         Action("OK", primary: true, Apply);
     }
 
-    public static void Show(IWin32Window owner, EditorSettings settings, ThemeMode theme,
-        Action<string, object> setSetting, Action<ThemeMode> setTheme, Action<Lang> setLanguage)
+    private static TableLayoutPanel Section(string title, params Control[] children)
     {
-        using var dlg = new SettingsDialog(settings, theme, setSetting, setTheme, setLanguage);
-        dlg.ShowDialog(owner);
+        var section = Dlg.Section(title, children);
+        section.Margin = new Padding(0, 0, 0, 8);
+        return section;
     }
 
-    /// <summary>Theme and language only: the Options dialog of the PDF and PIC workspaces.</summary>
-    public static void ShowOptions(IWin32Window owner, ThemeMode theme, Action<ThemeMode> setTheme, Action<Lang> setLanguage)
+    private static TableLayoutPanel Page(params Control[] children)
     {
-        using var dlg = new SettingsDialog(null, theme, null, setTheme, setLanguage);
+        var page = new TableLayoutPanel
+        {
+            ColumnCount = 1,
+            RowCount = 0,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+        };
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (var child in children)
+        {
+            child.Dock = DockStyle.Top;
+            page.RowCount++;
+            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            page.Controls.Add(child, 0, page.RowCount - 1);
+        }
+        return page;
+    }
+
+    public static void Show(IWin32Window owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
+    {
+        using var dlg = new SettingsDialog(settings, theme, actions);
         dlg.ShowDialog(owner);
     }
 
@@ -126,22 +215,56 @@ internal sealed class SettingsDialog : ShellDialog
 
     private bool Apply()
     {
+        ThreeDSettings? threeD = null;
+        if (_units != null && _quality != null && _zoom != null)
+        {
+            var current = _actions.GetThreeD();
+            threeD = current with
+            {
+                DefaultUnits = Dlg.SelectedValue<string>(_units) ?? current.DefaultUnits,
+                Quality = _quality.SelectedItem is ComboOption q && q.Value is int quality ? quality : current.Quality,
+                InvertZoom = _zoom.Checked,
+            };
+        }
+
+        MailAccountsDialogResult? mail = null;
+        if (_mailPanel != null)
+        {
+            var result = _mailPanel.TryRead(out var error);
+            if (result == null)
+            {
+                _mailPanel.ShowError(error);
+                _tabs.Select(_mailTabIndex);
+                return false;
+            }
+            if (_mailPanel.HasChanges(result)) mail = result;
+            else _mailPanel.ClearError();
+        }
+
+        var wasEnabled = ScreenTranslator.Enabled;
+        var enable = _translateOn?.Checked ?? wasEnabled;
+        if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
         if (!ScreenTranslateHotkey.CommitEdit(_hotkey.Gesture))
         {
+            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
             MessageBox.Show(this, Loc.T("This shortcut is already in use by another application. Choose a different one."),
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
-        _setLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
-        _setTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);
-        if (_set == null || _trackpad == null || _selPrev == null || _ucs == null || _cmd == null || _grip == null)
-            return true;
-        _set("trackpadPan", _trackpad.Checked);
-        _set("selPreview", _selPrev.Checked);
-        _set("showUcs", _ucs.Checked);
-        _set("showCmdLine", _cmd.Checked);
-        var grip = double.TryParse(_grip.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v != 0 ? v : 5;
-        _set("gripSize", Math.Max(3, Math.Min(12, grip)));
+
+        _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
+        _actions.SetTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);
+        if (_trackpad != null && _selPrev != null && _ucs != null && _cmd != null && _grip != null)
+        {
+            _actions.SetSetting("trackpadPan", _trackpad.Checked);
+            _actions.SetSetting("selPreview", _selPrev.Checked);
+            _actions.SetSetting("showUcs", _ucs.Checked);
+            _actions.SetSetting("showCmdLine", _cmd.Checked);
+            var grip = double.TryParse(_grip.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v != 0 ? v : 5;
+            _actions.SetSetting("gripSize", Math.Max(3, Math.Min(12, grip)));
+        }
+        if (threeD != null) _actions.SetThreeD(threeD);
+        if (mail != null) _actions.ApplyMail?.Invoke(mail);
         return true;
     }
 }
