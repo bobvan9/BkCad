@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.9":
+                return Loc.IsZh ? Zh_1_0_5_9 : En_1_0_5_9;
             case "1.0.5.8":
                 return Loc.IsZh ? Zh_1_0_5_8 : En_1_0_5_8;
             case "1.0.5.7":
@@ -53,6 +55,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_9 =
+        "• 新增 ERP 工作区：标题栏模式切换最前面加入 ERP，在窗口内打开公司 ERP 网站（bkerp.cn）；在 ERP 页面勾选“记住我”登录后，客户端会取得登录会话用于配置漫游。\n" +
+        "• 新增配置漫游：登录 ERP 后，设置、主题、语言、快捷键、截屏翻译开关、打印默认设置和邮箱账号自动同步到云端，在其它电脑登录同一账号即可恢复；启动时自动同步，修改后自动上传，ERP 工作区的“工具”菜单也可手动上传本地配置或下载云端配置。\n" +
+        "• 启动页在“打开”与 EMAIL 之间新增 ERP 按钮，三个按钮同样大小、上下排列，点击直接进入 ERP 工作区。\n" +
+        "• 标题栏模式切换顺序调整为 ERP / PDF / PIC / 2D / 3D / MAIL。\n" +
+        "• 安装程序在升级前先关闭正在运行的 BkCad，不再出现文件被占用、需要重启的提示。";
+
+    private const string En_1_0_5_9 =
+        "• New ERP workspace: an ERP segment at the start of the title-bar mode switcher opens the company ERP site (bkerp.cn) in the window; after signing in on the ERP page with Remember me, the app receives the sign-in session for configuration roaming.\n" +
+        "• New configuration roaming: once signed in to ERP, settings, theme, language, hotkey, the translate switch, plot defaults and mail accounts sync to the cloud automatically and are restored on another PC signed in to the same account; syncing runs at startup and uploads after changes, and the Tools menu of the ERP workspace can upload the local config or download the cloud config by hand.\n" +
+        "• The launch page adds an ERP button between Open and EMAIL; the three buttons share one size in a stack and ERP opens the ERP workspace directly.\n" +
+        "• The title-bar mode switcher is now ordered ERP / PDF / PIC / 2D / 3D / MAIL.\n" +
+        "• Setup closes a running BkCad before upgrading, so the files-in-use restart prompt no longer appears.";
 
     private const string Zh_1_0_5_8 =
         "• 邮件工作区支持多个邮箱账号：“文件 → 账号设置...”打开账号管理，可添加、编辑、移除账号并设为当前，本地存放文件夹与大小上限由所有账号共用。\n" +
