@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.6":
+                return Loc.IsZh ? Zh_1_0_5_6 : En_1_0_5_6;
             case "1.0.5.5":
                 return Loc.IsZh ? Zh_1_0_5_5 : En_1_0_5_5;
             case "1.0.5.4":
@@ -47,6 +49,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_6 =
+        "• MAIL 邮件工作区界面中文化，并新增与其它工作区一致的标题栏菜单（文件 / 编辑 / 视图 / 工具 / 帮助）和功能区工具栏（主页 / 视图）：可写信、回复、转发、切换文件夹、搜索、全选与全部标为已读，支持 Ctrl+N、Ctrl+F、F5 等快捷键。\n" +
+        "• 未配置邮箱账号时直接进入邮件列表（空收件箱），不再显示账号提示或欢迎页；点击“写信”或账号设置会打开邮箱账号对话框。\n" +
+        "• 邮箱账号设置新增“本地存储”：可指定本地邮件存放文件夹和大小上限（默认 10 GB，0 为不限制）；超出上限时只删除最早缓存的本地邮件副本，服务器上的邮件不受影响；修改存放文件夹时自动迁移已有账号数据与本地配置。";
+
+    private const string En_1_0_5_6 =
+        "• The MAIL workspace is now localized in Chinese and gets title-bar menus (File / Edit / View / Tools / Help) and a ribbon toolbar (Home / View) matching the other workspaces: compose, reply, forward, switch folders, search, select all and mark all as read, with Ctrl+N, Ctrl+F, F5 and other shortcuts.\n" +
+        "• With no mailbox account set up, the workspace opens directly on the empty inbox list instead of an account prompt or welcome page; Compose or Account settings opens the mailbox account dialog.\n" +
+        "• Mailbox account settings gain Local storage: choose the folder for local mail data and a size limit (default 10 GB, 0 for no limit). When the limit is exceeded, only the oldest locally cached message copies are deleted; messages on the mail server stay. Changing the folder migrates existing account data and local profile automatically.";
 
     private const string Zh_1_0_5_5 =
         "• 新增 MAIL 邮件工作区：标题栏模式切换在 PIC / PDF / 2D / 3D 之后增加 MAIL，内置基于 Puter Mail 的邮件界面，通过 IMAP 收件、SMTP 发件；在“文件 → 账号设置...”中填写邮箱地址与收发服务器，密码用 Windows 数据保护加密保存。\n" +
