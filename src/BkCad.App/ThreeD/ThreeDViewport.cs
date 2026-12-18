@@ -268,23 +268,11 @@ internal sealed class ThreeDViewport : Control
         renderer.RequestRender();
     }
 
-    /// <summary>Feeds the colors the STEP file assigned to faces. A face without one keeps the part
-    /// color, which stays the base for the whole body.</summary>
+    /// <summary>Feeds each face's colour: the file's own, the Appearance colour of the whole part, or
+    /// the Appearance colour of its assembly component or sub-assembly (see FaceColors).</summary>
     private void ApplyFaceColors()
     {
-        var faces = session.Faces;
-        byte[]? rgba = null;
-        for (var i = 0; i < faces.Count; i++)
-        {
-            var col = faces[i].Color;
-            if (col == null || col.Length < 4 || col[3] == 0) continue;
-            rgba ??= new byte[faces.Count * 4];
-            rgba[i * 4] = col[0];
-            rgba[i * 4 + 1] = col[1];
-            rgba[i * 4 + 2] = col[2];
-            rgba[i * 4 + 3] = 255;
-        }
-        renderer.SetFaceColors(rgba ?? Array.Empty<byte>());
+        renderer.SetFaceColors(FaceColors.Resolve(session.Store.Doc, session.Assembly, session.Faces));
     }
 
     public void RefreshStates(bool hoverOnly = false)

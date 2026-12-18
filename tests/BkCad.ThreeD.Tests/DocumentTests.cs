@@ -257,6 +257,74 @@ public class DocumentTests
         Assert.Equal(4, doc.NextId);
     }
 
+    [Fact]
+    public void TreatsAnOlderNonDefaultColorAsAnExplicitOverrideAndSanitizesComponentColors()
+    {
+        var node = NewDocNode();
+        node["color"] = "#ff0000";
+        node["nodeColors"] = JsonNode.Parse("""{"0/1":"#00FF00","":"#123456","0/2":"red","0/3":5,"0/4":"#11223344"}""");
+        var doc = Document.ParseDocument(node.ToJsonString());
+        Assert.Equal("#ff0000", doc.Color);
+        Assert.True(doc.ColorOverride);
+        Assert.Equal("#00ff00", doc.NodeColors!["0/1"]);
+        Assert.Single(doc.NodeColors!);
+        var saved = (JsonObject)JsonNode.Parse(Document.SerializeDocument(doc))!;
+        Assert.True(JsonUtil.Bool(saved["colorOverride"]));
+        Assert.Equal("#00ff00", JsonUtil.Str(saved["nodeColors"]!["0/1"]));
+
+        // An explicit flag wins over what the colour alone would suggest.
+        var explicitOff = NewDocNode();
+        explicitOff["color"] = "#ff0000";
+        explicitOff["colorOverride"] = false;
+        Assert.False(Document.ParseDocument(explicitOff.ToJsonString()).ColorOverride);
+        var explicitOn = NewDocNode();
+        explicitOn["colorOverride"] = true;
+        explicitOn["nodeColors"] = 5;
+        var on = Document.ParseDocument(explicitOn.ToJsonString());
+        Assert.True(on.ColorOverride);
+        Assert.Null(on.NodeColors);
+
+        var plain = Document.ParseDocument(NewDocNode().ToJsonString());
+        Assert.False(plain.ColorOverride);
+        Assert.Null(plain.NodeColors);
+        var plainSaved = (JsonObject)JsonNode.Parse(Document.SerializeDocument(plain))!;
+        Assert.False(plainSaved.ContainsKey("colorOverride"));
+        Assert.False(plainSaved.ContainsKey("nodeColors"));
+    }
+
+    [Fact]
+    public void KeepsAppearanceColorsWhenTheFileLeavesOutUnusedImportBlobs()
+    {
+        var doc = Document.NewDocument();
+        doc.Blobs["unused"] = "x";
+        doc.Color = "#123456";
+        doc.ColorOverride = true;
+        doc.NodeColors = new() { ["0/1"] = "#abcdef" };
+        var used = Document.WithUsedBlobs(doc);
+        Assert.NotSame(doc, used);
+        Assert.True(used.ColorOverride);
+        Assert.Equal("#123456", used.Color);
+        Assert.Equal("#abcdef", used.NodeColors!["0/1"]);
+        used.NodeColors["0/2"] = "#000000";
+        Assert.Single(doc.NodeColors!);
+    }
+
+    [Fact]
+    public void UndoesAndRedoesComponentColors()
+    {
+        var st = new DocStore(Document.NewDocument());
+        st.Change("Appearance", d =>
+        {
+            d.NodeColors ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            d.NodeColors["0/2"] = "#ff0000";
+        });
+        Assert.Equal("#ff0000", st.Doc.NodeColors!["0/2"]);
+        st.Undo();
+        Assert.Null(st.Doc.NodeColors);
+        st.Redo();
+        Assert.Equal("#ff0000", st.Doc.NodeColors!["0/2"]);
+    }
+
     // ---- restorable editing sessions ----
 
     [Fact]

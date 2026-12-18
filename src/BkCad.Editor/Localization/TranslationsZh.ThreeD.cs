@@ -314,6 +314,8 @@ public static partial class TranslationsZh
         m["Enter a name."] = "请输入名称。";
         m["Enter a whole number of decimal places from 0 to 6."] = "请输入 0 到 6 之间的整数小数位数。";
         m["Part colour"] = "零件颜色";
+        m["Reset colour"] = "恢复默认颜色";
+        m["Select a part or sub-assembly in the assembly tree to colour only it."] = "在装配树中选中某个零件或子装配体，即可仅为其染色。";
         m["Custom colour"] = "自定义颜色";
         m["Light steel"] = "浅钢色";
         m["Silver"] = "银色";
