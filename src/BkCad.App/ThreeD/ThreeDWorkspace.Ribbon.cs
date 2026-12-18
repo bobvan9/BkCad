@@ -29,7 +29,11 @@ internal sealed partial class ThreeDWorkspace
                 Id = "evaluate", Label = "Evaluate",
                 Panels =
                 {
-                    Panel("Measure", ("measure", true), ("quickMeasure", true)),
+                    Panel("Measure",
+                        ("measure", true), ("quickMeasure", true),
+                        ("measurePointToPoint", false), ("measurePointToLine", false), ("measurePointToFace", false),
+                        ("measureLineToLine", false), ("measureLineToFace", false), ("measureFaceToFace", false),
+                        ("measureRadius", false), ("measureDiameter", false), ("measureAngle", false)),
                     Panel("Analysis", ("massProperties", true), ("sectionView", true)),
                     Panel("Appearance", ("material", true), ("appearance", true)),
                     Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),

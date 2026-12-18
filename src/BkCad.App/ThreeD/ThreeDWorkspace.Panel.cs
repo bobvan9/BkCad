@@ -67,6 +67,8 @@ internal sealed partial class ThreeDWorkspace
             Vertex = f.Vertex,
             Plane = f.Plane,
             PlanarOnly = f.PlanarOnly,
+            RadiusOnly = f.RadiusOnly,
+            LinearOnly = f.LinearOnly,
         };
     }
 

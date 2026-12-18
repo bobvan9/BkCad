@@ -306,6 +306,27 @@ internal sealed partial class ThreeDWorkspace
             "Measure the part's length, width, height, volume and weight in one click.",
             "measure dimensions size bounding box volume weight mass",
             enabled: () => _session.Bbox != null);
+        void MeasureToolCmd(string id, MeasureTool tool, string desc, string keywords) =>
+            Cmd(id, MeasureToolInfo.Title(tool), () => OpenPanel(new MeasureToolPanel(this, tool)), MeasureToolInfo.Icon(tool), null,
+                desc, keywords, enabled: () => _session.Bbox != null && In3d());
+        MeasureToolCmd("measurePointToPoint", MeasureTool.PointToPoint,
+            "Measure the distance between two vertices.", "measure distance point point vertex vertices");
+        MeasureToolCmd("measurePointToLine", MeasureTool.PointToLine,
+            "Measure the distance from a vertex to an edge.", "measure distance point line vertex edge");
+        MeasureToolCmd("measurePointToFace", MeasureTool.PointToFace,
+            "Measure the normal distance from a vertex to a planar face.", "measure distance point face vertex planar");
+        MeasureToolCmd("measureLineToLine", MeasureTool.LineToLine,
+            "Measure the distance and angle between two edges.", "measure distance angle line edge");
+        MeasureToolCmd("measureLineToFace", MeasureTool.LineToFace,
+            "Measure the normal distance and angle between an edge and a planar face.", "measure distance angle line edge face planar");
+        MeasureToolCmd("measureFaceToFace", MeasureTool.FaceToFace,
+            "Measure the distance and angle between two planar faces.", "measure distance angle face planar");
+        MeasureToolCmd("measureRadius", MeasureTool.Radius,
+            "Measure the radius of a circular edge, cylinder or sphere.", "radius circle arc cylinder sphere round");
+        MeasureToolCmd("measureDiameter", MeasureTool.Diameter,
+            "Measure the diameter of a circular edge, cylinder or sphere.", "diameter circle arc cylinder sphere round");
+        MeasureToolCmd("measureAngle", MeasureTool.Angle,
+            "Measure the angle between two line edges, two planar faces, or an edge and a planar face.", "angle line edge face planar");
         Cmd("massProperties", "Mass Properties", () => { _ = MassPropertiesAsync(); }, "massProperties", null,
             "Volume, mass, centre of mass and inertia.", "volume weight inertia center of mass", enabled: () => _session.Bbox != null);
         Cmd("sectionView", "Section View", () =>

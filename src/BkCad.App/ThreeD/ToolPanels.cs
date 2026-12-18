@@ -225,33 +225,7 @@ internal sealed class MeasurePanel : PropertyPanel
         _out?.SetRows(lines);
     }
 
-    private void ShowLeader(Vec3? a, Vec3? b)
-    {
-        var r = app.Renderer;
-        if (a is not Vec3 va || b is not Vec3 vb || Vec.Dist(va, vb) < 1e-9)
-        {
-            r.SetLines("measure", null);
-            r.SetPoints("measure", null);
-            return;
-        }
-        float[] Pos() => new[] { (float)va.X, (float)va.Y, (float)va.Z, (float)vb.X, (float)vb.Y, (float)vb.Z };
-        r.SetLines("measure", new LineBatch
-        {
-            Positions = Pos(),
-            Colors = new byte[] { 240, 130, 30, 255 },
-            Width = 2,
-            Depth = "always",
-            Order = 20,
-        });
-        r.SetPoints("measure", new PointBatch
-        {
-            Positions = Pos(),
-            Colors = new byte[] { 240, 130, 30, 255, 240, 130, 30, 255 },
-            SizeStyle = new float[] { 7, 1, 7, 1 },
-            Depth = "always",
-            Order = 20,
-        });
-    }
+    private void ShowLeader(Vec3? a, Vec3? b) => MeasureUi.ShowLeader(app, a, b);
 
     public override bool Ok() => true;
 
