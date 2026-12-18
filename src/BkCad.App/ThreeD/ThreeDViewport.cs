@@ -617,6 +617,15 @@ internal sealed class ThreeDViewport : Control
         var hitDist = hit?.Point is Vec3 hp ? Vec.Dot(Vec.Sub(hp, ray.O), ray.D) : double.PositiveInfinity;
         if (hit != null && hit.Kind == "face" && f.PlanarOnly
             && (hit.Index < 0 || hit.Index >= session.Faces.Count || session.Faces[hit.Index].Normal == null)) hit = null;
+        if (hit != null && f.RadiusOnly)
+        {
+            if (hit.Kind == "face" && (hit.Index < 0 || hit.Index >= session.Faces.Count
+                || session.Faces[hit.Index].Radius is not double fr || fr == 0)) hit = null;
+            else if (hit.Kind == "edge" && (hit.Index < 0 || hit.Index >= session.Edges.Count
+                || session.Edges[hit.Index].Radius is not double er || er == 0)) hit = null;
+        }
+        if (hit != null && hit.Kind == "edge" && f.LinearOnly
+            && (hit.Index < 0 || hit.Index >= session.Edges.Count || session.Edges[hit.Index].Dir == null)) hit = null;
         // Origin and axes first: tiny targets.
         if (f.Plane && ShowOrigin)
         {

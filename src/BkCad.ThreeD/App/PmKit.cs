@@ -16,6 +16,10 @@ public sealed class PickFilter
     public bool Plane { get; set; }
     /// <summary>Only planar faces count as faces.</summary>
     public bool PlanarOnly { get; set; }
+    /// <summary>Only faces and edges with a radius (cylinders, spheres, circles) count.</summary>
+    public bool RadiusOnly { get; set; }
+    /// <summary>Only edges with a direction (straight lines) count as edges.</summary>
+    public bool LinearOnly { get; set; }
 }
 
 public sealed class UnitContext

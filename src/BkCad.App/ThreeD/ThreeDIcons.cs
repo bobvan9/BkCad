@@ -136,6 +136,17 @@ internal static class ThreeDIcons
         ["quickMeasure"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) +
                            P("M3 21h18") + P("M3 21l2-1.5M3 21l2 1.5M21 21l-2-1.5M21 21l-2 1.5", "thin"),
         ["smartDimension"] = P("M4 6v12M20 6v12") + P("M4 12h16") + P("M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5") + P("M9.5 5.5h5", "thin"),
+        ["measurePointToPoint"] = C(5, 19, 2.2, "f") + C(19, 5, 2.2, "f") + DASH("M7 17L17 7", "2.5 2"),
+        ["measurePointToLine"] = P("M7 5L21 19") + C(5, 17, 2.2, "f") + DASH("M5 17L12 10", "2.2 1.8"),
+        ["measurePointToFace"] = P("M3 19l6-9h12l-6 9z", "a") + C(12, 3.4, 2.2, "f") + DASH("M12 6V13.5", "2 1.6"),
+        ["measureLineToLine"] = P("M4 8L18 4") + P("M6 18L20 14") + DASH("M10 6.8V16.2", "2 1.6"),
+        ["measureLineToFace"] = P("M4 20l6-8h12l-6 8z", "a") + P("M5 7L19 4") + DASH("M12 6.3V12", "2 1.6"),
+        ["measureFaceToFace"] = P("M4 9l5-5h11l-5 5z", "a") + P("M4 21l5-5h11l-5 5z", "a") +
+                                DASH("M12 9.5V15.5", "1.8 1.6") + P("M10.3 11.2L12 9.5l1.7 1.7M10.3 13.8L12 15.5l1.7-1.7", "thin"),
+        ["measureRadius"] = C(12, 12, 8) + C(12, 12, 2.1, "f") + P("M12 12L17.7 6.3") + P("M15.2 7.2l2.5-.9-.9 2.5", "thin"),
+        ["measureDiameter"] = C(12, 12, 8) + P("M6.3 17.7L17.7 6.3") +
+                             P("M6.3 17.7l2.4-.3M6.3 17.7l.3-2.4M17.7 6.3l-2.4.3M17.7 6.3l-.3 2.4", "thin"),
+        ["measureAngle"] = P("M4 19H21") + P("M4 19L19 5") + P("M12 19A8 8 0 0 0 9.85 13.54", "thin") + C(4, 19, 2, "f"),
 
         // The 3 x 3 dot grid of the Apps launcher.
         ["apps"] = string.Concat(new[] { 5.0, 12.0, 19.0 }.SelectMany(y => new[] { 5.0, 12.0, 19.0 }.Select(x => C(x, y, 2, "f")))),
