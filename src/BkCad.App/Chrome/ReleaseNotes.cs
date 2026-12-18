@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.8":
+                return Loc.IsZh ? Zh_1_0_5_8 : En_1_0_5_8;
             case "1.0.5.7":
                 return Loc.IsZh ? Zh_1_0_5_7 : En_1_0_5_7;
             case "1.0.5.6":
@@ -51,6 +53,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_8 =
+        "• 邮件工作区支持多个邮箱账号：“文件 → 账号设置...”打开账号管理，可添加、编辑、移除账号并设为当前，本地存放文件夹与大小上限由所有账号共用。\n" +
+        "• 邮件页右上角的账号菜单列出所有账号，点击即可切换当前邮箱（只有一个账号时菜单保持不变）。";
+
+    private const string En_1_0_5_8 =
+        "• The mail workspace supports multiple mailbox accounts: File → Account settings... opens the account manager, where accounts can be added, edited, removed and made current, with the local storage folder and size limit shared by all accounts.\n" +
+        "• The account menu at the top right of the mail page lists every account; clicking one switches the current mailbox (with a single account the menu stays as before).";
 
     private const string Zh_1_0_5_7 =
         "• 启动页新增 EMAIL 按钮：位于“打开”正下方，与“打开”同尺寸，点击直接进入 MAIL 邮件工作区。\n" +
