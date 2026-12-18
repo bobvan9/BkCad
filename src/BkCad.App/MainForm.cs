@@ -390,6 +390,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetPaintMode(true);
             _paint.OpenPath(picturePath);
         }
+        else if (startup.Kind == StartupKind.Mail)
+        {
+            SetMailMode(true);
+        }
     }
 
     // Session (process-wide) ------------------------------------------------
