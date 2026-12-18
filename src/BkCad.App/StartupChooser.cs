@@ -1,6 +1,7 @@
-// Launch chooser: shown before the main window. The Open and EMAIL buttons
-// lead on the left; the three New buttons and the accessory tools (screenshot,
-// screen translate, notepad, calculator) sit in two vertical columns on the right.
+// Launch chooser: shown before the main window. The Open, ERP and EMAIL
+// buttons lead on the left; the three New buttons and the accessory tools
+// (screenshot, screen translate, notepad, calculator) sit in two vertical
+// columns on the right.
 
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
@@ -22,6 +23,7 @@ internal enum StartupKind
     NewPaint,
     OpenPaint,
     Mail,
+    Erp,
 }
 
 internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
@@ -29,7 +31,7 @@ internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
 internal sealed class StartupChooserForm : Form
 {
     private const float CssW = 680f;
-    private const float CssH = 430f;
+    private const float CssH = 536f;
 
     private const string OpenFilter =
         "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
@@ -40,6 +42,7 @@ internal sealed class StartupChooserForm : Form
         "All files (*.*)|*.*";
 
     private static readonly Color EmailColor = UiTheme.Hex("#5b5bd6");
+    private static readonly Color ErpColor = UiTheme.Hex("#0ea5e9");
     private static readonly Color PdfColor = UiTheme.Hex("#e5484d");
     private static readonly Color DwgColor = UiTheme.Hex("#0b8fd6");
     private static readonly Color PaintColor = UiTheme.Hex("#1ea66b");
@@ -49,7 +52,7 @@ internal sealed class StartupChooserForm : Form
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
     private readonly record struct Layout(RectangleF NewPdf, RectangleF New2D, RectangleF NewPaint, RectangleF Open,
-        RectangleF Email, RectangleF Screenshot, RectangleF ScreenTranslate, RectangleF Notepad, RectangleF Calculator);
+        RectangleF Erp, RectangleF Email, RectangleF Screenshot, RectangleF ScreenTranslate, RectangleF Notepad, RectangleF Calculator);
 
     private int _hover = -1;
     private int _pressed = -1;
@@ -119,10 +122,10 @@ internal sealed class StartupChooserForm : Form
         const float newW = 152f, newH = 44f, newGap = 10f;
         var newX = toolsX - colGap - newW;
         var stackH = newH * 3 + newGap * 2;
-        // Left: Open and EMAIL, the same size, stacked vertically. The right
-        // columns stay centred on this taller stack.
+        // Left: Open, ERP and EMAIL, the same size, stacked vertically. The
+        // right columns stay centred on this taller stack.
         const float mainH = 96f, mainGap = 10f;
-        var mainStackH = mainH * 2 + mainGap;
+        var mainStackH = mainH * 3 + mainGap * 2;
         var columnsTop = top + (mainStackH - stackH) / 2f;
         var newPdf = new RectangleF(newX, columnsTop, newW, newH);
         var new2D = new RectangleF(newX, columnsTop + newH + newGap, newW, newH);
@@ -134,8 +137,9 @@ internal sealed class StartupChooserForm : Form
         var calculator = new RectangleF(toolsX, toolsY + (toolH + toolGap) * 3, toolW, toolH);
         var mainW = newX - colGap - x;
         var open = new RectangleF(x, top, mainW, mainH);
-        var email = new RectangleF(x, top + mainH + mainGap, mainW, mainH);
-        return new Layout(newPdf, new2D, newPaint, open, email, shot, translate, notepad, calculator);
+        var erp = new RectangleF(x, top + mainH + mainGap, mainW, mainH);
+        var email = new RectangleF(x, top + (mainH + mainGap) * 2, mainW, mainH);
+        return new Layout(newPdf, new2D, newPaint, open, erp, email, shot, translate, notepad, calculator);
     }
 
     private Layout LayoutNow()
@@ -151,6 +155,7 @@ internal sealed class StartupChooserForm : Form
         if (layout.New2D.Contains(p)) return 1;
         if (layout.NewPaint.Contains(p)) return 2;
         if (layout.Open.Contains(p)) return 3;
+        if (layout.Erp.Contains(p)) return 9;
         if (layout.Email.Contains(p)) return 8;
         if (layout.Screenshot.Contains(p)) return 4;
         if (layout.ScreenTranslate.Contains(p)) return 5;
@@ -185,6 +190,7 @@ internal sealed class StartupChooserForm : Form
             new RectangleF(contentX, 148, contentW, 20));
 
         PaintButton(g, theme, layout.Open, "Open", "folder-open", true, 3);
+        PaintButton(g, theme, layout.Erp, "ERP", "monitor", false, 9, ErpColor);
         PaintButton(g, theme, layout.Email, "EMAIL", "mail", false, 8, EmailColor);
         PaintButton(g, theme, layout.NewPdf, "New PDF", "file-plus", false, 0, PdfColor);
         PaintButton(g, theme, layout.New2D, "New DWG", "file-plus", false, 1, DwgColor);
@@ -436,12 +442,12 @@ internal sealed class StartupChooserForm : Form
         Activate();
     }
 
-    // Visual order for Tab: Open, EMAIL, then the New column, then the tools.
-    private static readonly int[] VisualOrder = { 3, 8, 0, 1, 2, 4, 5, 6, 7 };
+    // Visual order for Tab: Open, ERP, EMAIL, then the New column, then the tools.
+    private static readonly int[] VisualOrder = { 3, 9, 8, 0, 1, 2, 4, 5, 6, 7 };
 
-    private static int ColumnOf(int idx) => idx switch { 3 or 8 => 0, <= 2 => 1, _ => 2 };
-    private static int RowOf(int idx) => idx switch { 3 => 0, 8 => 1, <= 2 => idx, _ => idx - 4 };
-    private static int At(int col, int row) => col switch { 0 => row == 0 ? 3 : 8, 1 => row, _ => 4 + row };
+    private static int ColumnOf(int idx) => idx switch { 3 or 9 or 8 => 0, <= 2 => 1, _ => 2 };
+    private static int RowOf(int idx) => idx switch { 3 => 0, 9 => 1, 8 => 2, <= 2 => idx, _ => idx - 4 };
+    private static int At(int col, int row) => col switch { 0 => row == 0 ? 3 : row == 1 ? 9 : 8, 1 => row, _ => 4 + row };
 
     private void MoveFocus(int dir)
     {
@@ -461,19 +467,15 @@ internal sealed class StartupChooserForm : Form
             var step = key == Keys.Down ? 1 : -1;
             if (col == 2) _focus = At(2, (row + step + 4) % 4);
             else if (col == 1) _focus = At(1, (row + step + 3) % 3);
-            else _focus = At(0, (row + step + 2) % 2);
+            else _focus = At(0, (row + step + 3) % 3);
         }
         else
         {
             var next = (col + (key == Keys.Right ? 1 : -1) + 3) % 3;
-            // The stacked left actions line up with the top and bottom of the middle column.
+            // The three left actions sit level with the three buttons of the middle column.
             var nextRow = col switch
             {
-                0 when next == 1 => row == 0 ? 0 : 2,
-                0 when next == 2 => row == 0 ? 0 : 3,
-                1 when next == 0 => row == 2 ? 1 : 0,
-                2 when next == 0 => row >= 2 ? 1 : 0,
-                2 => Math.Min(row, 2),
+                2 => next == 0 ? (row >= 2 ? 1 : 0) : Math.Min(row, 2),
                 _ => row,
             };
             _focus = At(next, nextRow);
@@ -492,6 +494,11 @@ internal sealed class StartupChooserForm : Form
         if (idx == 8)
         {
             Finish(new StartupChoice(StartupKind.Mail));
+            return;
+        }
+        if (idx == 9)
+        {
+            Finish(new StartupChoice(StartupKind.Erp));
             return;
         }
         if (idx == 1)

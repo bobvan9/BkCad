@@ -5,6 +5,7 @@
 
 using System.Text;
 using System.Text.Json.Nodes;
+using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -38,8 +39,11 @@ internal static class AppStore
         return s;
     }
 
-    public static void SaveSettings(EditorSettings s) =>
+    public static void SaveSettings(EditorSettings s)
+    {
         Write("settings.json", SettingsJson.ToJson(s).ToJsonString());
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     public static ThemeMode LoadTheme()
     {
@@ -58,12 +62,16 @@ internal static class AppStore
         }
     }
 
-    public static void SaveTheme(ThemeMode mode) => Write("theme.txt", mode switch
+    public static void SaveTheme(ThemeMode mode)
     {
-        ThemeMode.Light => "light",
-        ThemeMode.Dark => "dark",
-        _ => "system",
-    });
+        Write("theme.txt", mode switch
+        {
+            ThemeMode.Light => "light",
+            ThemeMode.Dark => "dark",
+            _ => "system",
+        });
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     public static Lang LoadLanguage()
     {
@@ -80,7 +88,11 @@ internal static class AppStore
         }
     }
 
-    public static void SaveLanguage(Lang lang) => Write("lang.txt", Loc.Code(lang));
+    public static void SaveLanguage(Lang lang)
+    {
+        Write("lang.txt", Loc.Code(lang));
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     public static string? LoadHotkey()
     {
@@ -94,7 +106,11 @@ internal static class AppStore
         }
     }
 
-    public static void SaveHotkey(string gesture) => Write("hotkey.txt", gesture);
+    public static void SaveHotkey(string gesture)
+    {
+        Write("hotkey.txt", gesture);
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     public static bool LoadTranslateEnabled()
     {
@@ -108,7 +124,11 @@ internal static class AppStore
         }
     }
 
-    public static void SaveTranslateEnabled(bool enabled) => Write("translate.txt", enabled ? "on" : "off");
+    public static void SaveTranslateEnabled(bool enabled)
+    {
+        Write("translate.txt", enabled ? "on" : "off");
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     public static DockState LoadDock()
     {

@@ -28,6 +28,8 @@ internal interface ITitleHost
     void SetPaintMode(bool paint);
     bool MailMode { get; }
     void SetMailMode(bool mail);
+    bool ErpMode { get; }
+    void SetErpMode(bool erp);
 
     /// <summary>The title-bar menus of the active workspace (File, Edit, View, Tools, Help).</summary>
     (string Label, Func<List<MenuItem>> Items)[] TitleMenus();
@@ -102,7 +104,7 @@ internal sealed partial class TitleBarControl : Control
         var font = ChromeStyle.Ui(11, bold: true);
         return ChromeStyle.Measure(g, "PDF", font).Width + ChromeStyle.Measure(g, "2D", font).Width +
                ChromeStyle.Measure(g, "3D", font).Width + ChromeStyle.Measure(g, "PIC", font).Width +
-               ChromeStyle.Measure(g, "MAIL", font).Width + 94;
+               ChromeStyle.Measure(g, "MAIL", font).Width + ChromeStyle.Measure(g, "ERP", font).Width + 112;
     }
 
     private static float ModeSwitchWidth() => ModeSwitchWidth(null);
@@ -110,12 +112,14 @@ internal sealed partial class TitleBarControl : Control
     private float ModeSwitch(UiGraphics g, UiTheme theme, float x)
     {
         var font = ChromeStyle.Ui(11, bold: true);
-        var pdfW = ChromeStyle.Measure(g, "PDF", font).Width + 18;
-        var twoDW = ChromeStyle.Measure(g, "2D", font).Width + 18;
-        var threeDW = ChromeStyle.Measure(g, "3D", font).Width + 18;
-        var picW = ChromeStyle.Measure(g, "PIC", font).Width + 18;
-        var mailW = ChromeStyle.Measure(g, "MAIL", font).Width + 18;
-        var box = new RectangleF(x, 6, pdfW + twoDW + threeDW + picW + mailW + 4, 28);
+        float SegW(string label) => ChromeStyle.Measure(g, label, font).Width + 18;
+        var erpW = SegW("ERP");
+        var pdfW = SegW("PDF");
+        var picW = SegW("PIC");
+        var twoDW = SegW("2D");
+        var threeDW = SegW("3D");
+        var mailW = SegW("MAIL");
+        var box = new RectangleF(x, 6, erpW + pdfW + picW + twoDW + threeDW + mailW + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
         void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
@@ -131,19 +135,28 @@ internal sealed partial class TitleBarControl : Control
         var threeD = _host.ThreeDMode;
         var pic = _host.PaintMode;
         var mail = _host.MailMode;
-        Seg("PIC", x + 2, picW, pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true));
-        Seg("PDF", x + 2 + picW, pdfW, pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true));
-        Seg("2D", x + 2 + picW + pdfW, twoDW, !pdfMode && !threeD && !pic && !mail, "mode:2d", "Switch to 2D",
+        var erp = _host.ErpMode;
+        var sx = x + 2;
+        Seg("ERP", sx, erpW, erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true));
+        sx += erpW;
+        Seg("PDF", sx, pdfW, pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true));
+        sx += pdfW;
+        Seg("PIC", sx, picW, pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true));
+        sx += picW;
+        Seg("2D", sx, twoDW, !pdfMode && !threeD && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
             () =>
             {
                 if (pdfMode) _host.SetPdfMode(false);
                 else if (pic) _host.SetPaintMode(false);
                 else if (threeD) _host.SetThreeDMode(false);
                 else if (mail) _host.SetMailMode(false);
+                else if (erp) _host.SetErpMode(false);
             });
-        Seg("3D", x + 2 + picW + pdfW + twoDW, threeDW, threeD, "mode:3d", "Switch to 3D",
+        sx += twoDW;
+        Seg("3D", sx, threeDW, threeD, "mode:3d", "Switch to 3D",
             () => _host.SetThreeDMode(true));
-        Seg("MAIL", x + 2 + picW + pdfW + twoDW + threeDW, mailW, mail, "mode:mail", "Switch to MAIL",
+        sx += threeDW;
+        Seg("MAIL", sx, mailW, mail, "mode:mail", "Switch to MAIL",
             () => _host.SetMailMode(true));
         return box.Right;
     }

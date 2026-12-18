@@ -156,6 +156,19 @@ internal static class ScreenTranslateHotkey
         Current = HotkeyGesture.TryParse(AppStore.LoadHotkey(), out var g) ? g : Default;
     }
 
+    /// <summary>Re-reads the saved shortcut and switch state after a roamed configuration arrived.</summary>
+    public static void Reload()
+    {
+        if (_registered) Unregister();
+        Load();
+        if (_editing > 0)
+        {
+            if (_hwnd != IntPtr.Zero) CurrentAvailable = _enabled ? Probe(Current) : true;
+            return;
+        }
+        CurrentAvailable = _hwnd != IntPtr.Zero && _enabled ? TryRegister(Current) : true;
+    }
+
     /// <summary>Starts global registration on the tray window's handle.</summary>
     public static void Attach(IntPtr hwnd)
     {

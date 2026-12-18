@@ -12,11 +12,14 @@ using System.Drawing.Printing;
 using System.Globalization;
 using System.Text;
 using BkCad.App.Chrome;
+using BkCad.App.Erp;
 using BkCad.App.Mail;
 using BkCad.App.Paint;
 using BkCad.App.Panels;
 using BkCad.App.Pdf;
+using BkCad.App.Roam;
 using BkCad.App.ThreeD;
+using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
@@ -96,6 +99,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private bool _mailMode;
     private MailWorkspace _mail = null!;
     private string _mailTitle = "Mail";
+    private bool _erpMode;
+    private ErpWorkspace _erp = null!;
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
 
@@ -208,6 +213,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _mail.OptionsRequested += ShowOptions;
         _mailTitle = _mail.Title;
         Controls.Add(_mail);
+        _erp = new ErpWorkspace { Visible = false };
+        Controls.Add(_erp);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -340,6 +347,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_paintMode) SetPaintMode(false);
         if (_threeDMode) SetThreeDMode(false);
         if (_mailMode) SetMailMode(false);
+        if (_erpMode) SetErpMode(false);
         Activate(doc);
         return true;
     }
@@ -365,6 +373,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (_paintMode) SetPaintMode(false);
             if (_threeDMode) SetThreeDMode(false);
             if (_mailMode) SetMailMode(false);
+            if (_erpMode) SetErpMode(false);
             OpenPath(drawingPath);
         }
         else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
@@ -393,6 +402,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         else if (startup.Kind == StartupKind.Mail)
         {
             SetMailMode(true);
+        }
+        else if (startup.Kind == StartupKind.Erp)
+        {
+            SetErpMode(true);
         }
     }
 
@@ -958,6 +971,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Text = _mailTitle + " - MAIL";
             return;
         }
+        if (_erpMode)
+        {
+            _title.SetTitle("ERP", false);
+            Text = "ERP - BkCad";
+            return;
+        }
         if (_threeDMode)
         {
             _threeD?.SyncChrome();
@@ -1006,6 +1025,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public bool PdfMode => _pdfMode;
     public bool PaintMode => _paintMode;
     public bool MailMode => _mailMode;
+    public bool ErpMode => _erpMode;
 
     // The 3D workspace owns a render thread and a GPU device, so a window
     // builds it only when it first shows 3D.
@@ -1026,6 +1046,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _paintMode = false;
             _mailMode = false;
+            _erpMode = false;
         }
         if (_threeDMode == threeD) return;
         _threeDMode = threeD;
@@ -1054,6 +1075,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeDMode = false;
             _paintMode = false;
             _mailMode = false;
+            _erpMode = false;
         }
         ArrangeChrome();
         if (pdf)
@@ -1079,6 +1101,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _threeDMode = false;
             _mailMode = false;
+            _erpMode = false;
         }
         ArrangeChrome();
         if (paint)
@@ -1104,11 +1127,38 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _threeDMode = false;
             _paintMode = false;
+            _erpMode = false;
         }
         ArrangeChrome();
         if (mail)
         {
             _mail.Activate();
+            UpdateTitle();
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshThreeD();
+    }
+
+    public void SetErpMode(bool erp)
+    {
+        if (_erpMode == erp) return;
+        _erpMode = erp;
+        if (erp)
+        {
+            _pdfMode = false;
+            _threeDMode = false;
+            _paintMode = false;
+            _mailMode = false;
+        }
+        ArrangeChrome();
+        if (erp)
+        {
+            _erp.Activate();
             UpdateTitle();
         }
         else
@@ -1692,10 +1742,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void SetThemeMode(BkCad.App.Chrome.ThemeMode mode)
     {
+        ApplyThemePreference(mode);
+        AppStore.SaveTheme(mode);
+    }
+
+    internal void ApplyThemePreference(BkCad.App.Chrome.ThemeMode mode)
+    {
         _themePref = mode;
         ThemeManager.Set(mode);
         ApplyTheme();
-        AppStore.SaveTheme(mode);
     }
 
     // Language ---------------------------------------------------------------
@@ -1729,6 +1784,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _pdfs?.OnLanguageChanged();
         _paint?.OnLanguageChanged();
         _mail?.OnLanguageChanged();
+        _erp?.OnLanguageChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1753,6 +1809,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _pdfs?.ApplyTheme(_themePref);
         _paint?.OnAppThemeChanged();
         _mail?.ApplyTheme(_themePref);
+        _erp?.ApplyTheme(_themePref);
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -1803,6 +1860,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeD?.Visible = false;
             _paint.Visible = false;
             _mail.Visible = false;
+            _erp.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _pdfs.Visible = true;
             _pdfs.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1821,6 +1879,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _workspace.Visible = false;
             _threeD?.Visible = false;
             _mail.Visible = false;
+            _erp.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _paint.Visible = true;
             _paint.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1838,6 +1897,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _status.Visible = false;
             _workspace.Visible = false;
             _threeD?.Visible = false;
+            _erp.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _mail.Visible = true;
             _mail.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -1845,6 +1905,23 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         }
         _mail.Visible = false;
+
+        if (_erpMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _threeD?.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _erp.Visible = true;
+            _erp.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _erp.BringToFront();
+            return;
+        }
+        _erp.Visible = false;
 
         if (_threeDMode)
         {
@@ -2209,6 +2286,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
+        if (_erpMode)
+        {
+            var pk = keyData & Keys.KeyCode;
+            var pc = (keyData & Keys.Control) != 0;
+            var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
+            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
@@ -2534,9 +2620,47 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _canvas.Invalidate();
     }
 
+    internal void ReloadRoamedConfig(RoamApplyResult applied)
+    {
+        if (applied.Settings)
+        {
+            _editor.Settings = AppStore.LoadSettings();
+            ApplySettings();
+        }
+        if (applied.Mail) _mail.ReloadAccountsFromStore();
+    }
+
+    /// <summary>Shows a roaming notice in the active workspace (a page toast while ERP is showing).</summary>
+    internal void NotifyRoam(string text)
+    {
+        if (_erpMode)
+        {
+            _erp.ShowNotice(text);
+            return;
+        }
+        Toast(text);
+    }
+
+    /// <summary>ERP Tools menu: push the local configuration to the cloud or pull the cloud copy.</summary>
+    internal async void RunRoamManualAsync(bool upload)
+    {
+        var result = upload ? await RoamService.Shared.UploadNowAsync() : await RoamService.Shared.DownloadNowAsync();
+        if (IsDisposed) return;
+        // A successful download is announced by the applied handler in AppWindows.
+        if (result == RoamManualResult.Ok && !upload && AppWindows.Current != null) return;
+        var text = result switch
+        {
+            RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration restored from the cloud."),
+            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to sync the configuration."),
+            RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
+            _ => Loc.T("Configuration sync failed. Check the network and try again."),
+        };
+        NotifyRoam(text);
+    }
+
     public void OpenSearch()
     {
-        if (_pdfMode || _paintMode || _mailMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();
@@ -2560,7 +2684,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ShortcutsDialog.ShowPicture(this);
             return;
         }
-        if (_mailMode)
+        if (_mailMode || _erpMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();

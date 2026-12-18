@@ -1,0 +1,625 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using BkCad.App.Chrome;
+using BkCad.App.Mail;
+using BkCad.App.Roam;
+using BkCad.Editor;
+
+// Tests move the process-wide BKCad_DATA variable, so run the suite serially.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace BkCad.Mail.Tests;
+
+public sealed class RoamTests
+{
+    private const string Api = "https://erp.test";
+    private const string Tok1 = "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbb.cccccccccc";
+    private const string Tok2 = "dddddddddddddddddddd.eeeeeeeeee.ffffffffff";
+
+    internal sealed class FakeErpHandler : HttpMessageHandler
+    {
+        public sealed record Call(string Method, string Path, string? Token, string Body);
+
+        private readonly object _lock = new();
+        private readonly List<Call> _calls = new();
+
+        public Func<Call, HttpResponseMessage>? Respond { get; set; }
+
+        public IReadOnlyList<Call> Calls
+        {
+            get { lock (_lock) return _calls.ToList(); }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var call = new Call(request.Method.Method, request.RequestUri?.AbsolutePath ?? "",
+                request.Headers.Authorization?.Parameter, body);
+            lock (_lock) _calls.Add(call);
+            var respond = Respond;
+            return respond == null ? new HttpResponseMessage(HttpStatusCode.NotFound) : respond(call);
+        }
+    }
+
+    private sealed class DataDirScope : IDisposable
+    {
+        private readonly string? _old;
+
+        public DataDirScope()
+        {
+            _old = Environment.GetEnvironmentVariable("BKCad_DATA");
+            Dir = NewTempDir();
+            Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
+            // Initialize the process-wide singleton on an empty profile so its save hooks stay idle.
+            RoamService.Shared.NotifyLocalChanged();
+        }
+
+        public string Dir { get; }
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", _old);
+            DeleteTempDir(Dir);
+        }
+    }
+
+    private static string NewTempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "bkcad_roam_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void DeleteTempDir(string dir)
+    {
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static RoamService NewService(FakeErpHandler handler) =>
+        new(new RoamClient(new HttpClient(handler), Api));
+
+    private static HttpResponseMessage Json(HttpStatusCode code, string json) => new(code)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
+
+    private static HttpResponseMessage Remote(string updatedAt, JsonObject config) =>
+        Json(HttpStatusCode.OK, new JsonObject
+        {
+            ["updatedAt"] = updatedAt,
+            ["config"] = config.DeepClone(),
+        }.ToJsonString());
+
+    private static HttpResponseMessage Saved(string updatedAt) =>
+        Json(HttpStatusCode.OK, new JsonObject { ["updatedAt"] = updatedAt }.ToJsonString());
+
+    private static void SaveSampleProfile()
+    {
+        AppStore.SaveSettings(new EditorSettings { Grid = false, Snap = true, Dyn = false, Pickbox = 7, PolarInc = 15 });
+        AppStore.SaveTheme(ThemeMode.Dark);
+        AppStore.SaveLanguage(Lang.En);
+        AppStore.SaveHotkey("Ctrl+Alt+T");
+        AppStore.SaveTranslateEnabled(false);
+        PlotStore.Save(new PlotState
+        {
+            Paper = "A4", Orientation = "portrait", AreaMode = "window", Fit = false, PaperMm = 2,
+            Units = 50, Center = false, Margins = 5, Monochrome = false, Lineweights = false,
+        });
+        var book = new MailAccountBook { ActiveEmail = "a@x.com" };
+        book.Accounts.Add(new MailAccount
+        {
+            Email = "a@x.com", Name = "Ada", Username = "login", Password = "pw1",
+            ImapHost = "imap.x.com", ImapPort = 143, ImapSecurity = "starttls",
+            SmtpHost = "smtp.x.com", SmtpPort = 587, SmtpSecurity = "starttls",
+        });
+        MailAccountStore.Save(book);
+    }
+
+    private static JsonObject BuildPayloadInFreshProfile(Action configure)
+    {
+        var old = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var dir = NewTempDir();
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", dir);
+            configure();
+            return RoamPayload.Build();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", old);
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public void PayloadBuildsFixedShapeAndHashesStably()
+    {
+        using var scope = new DataDirScope();
+        SaveSampleProfile();
+
+        var payload = RoamPayload.Build();
+        Assert.Equal(1, (int)payload["schema"]!);
+        Assert.Equal("dark", (string?)payload["theme"]);
+        Assert.Equal("en", (string?)payload["lang"]);
+        Assert.Equal("Ctrl+Alt+T", (string?)payload["hotkey"]);
+        Assert.False((bool)payload["translate"]!);
+        Assert.Equal("A4", (string?)payload["plot"]!["paper"]);
+        Assert.Equal("portrait", (string?)payload["plot"]!["orientation"]);
+        Assert.Equal("a@x.com", (string?)payload["mail"]!["active"]);
+        var accounts = payload["mail"]!["accounts"]!.AsArray();
+        Assert.Single(accounts);
+        Assert.Equal("pw1", (string?)accounts[0]!["password"]);
+        Assert.Equal(143, (int)accounts[0]!["imapPort"]!);
+        Assert.Equal("starttls", (string?)accounts[0]!["smtpSecurity"]);
+
+        var hash1 = RoamPayload.Hash(payload);
+        Assert.Matches("^[0-9A-F]{64}$", hash1);
+        Assert.Equal(hash1, RoamPayload.Hash(RoamPayload.Build()));
+
+        AppStore.SaveTheme(ThemeMode.Light);
+        Assert.NotEqual(hash1, RoamPayload.Hash(RoamPayload.Build()));
+    }
+
+    [Fact]
+    public void ApplyRestoresAnotherPcFromPayload()
+    {
+        using var scope = new DataDirScope();
+        SaveSampleProfile();
+        var payload = RoamPayload.Build();
+
+        var other = NewTempDir();
+        var previous = Environment.GetEnvironmentVariable("BKCad_DATA");
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", other);
+            Assert.NotEqual(ThemeMode.Dark, AppStore.LoadTheme());
+            Assert.True(AppStore.LoadTranslateEnabled());
+
+            var result = RoamPayload.Apply(payload);
+            Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
+                        result.Translate && result.Plot && result.Mail);
+
+            Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
+            Assert.Equal("en", Loc.Code(AppStore.LoadLanguage()));
+            Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
+            Assert.False(AppStore.LoadTranslateEnabled());
+            var settings = AppStore.LoadSettings();
+            Assert.False(settings.Grid);
+            Assert.True(settings.Snap);
+            Assert.False(settings.Dyn);
+            Assert.Equal(7, settings.Pickbox);
+            Assert.Equal(15, settings.PolarInc);
+
+            var plot = PlotStore.Load();
+            Assert.Equal("A4", plot.Paper);
+            Assert.Equal("portrait", plot.Orientation);
+            Assert.Equal("window", plot.AreaMode);
+            Assert.False(plot.Fit);
+            Assert.Equal(2, plot.PaperMm);
+            Assert.Equal(50, plot.Units);
+            Assert.False(plot.Center);
+            Assert.Equal(5, plot.Margins);
+            Assert.False(plot.Monochrome);
+            Assert.False(plot.Lineweights);
+
+            var book = MailAccountStore.Load();
+            Assert.Equal("a@x.com", book.ActiveEmail);
+            var account = Assert.Single(book.Accounts);
+            Assert.Equal("Ada", account.Name);
+            Assert.Equal("login", account.Username);
+            Assert.Equal("pw1", account.Password);
+            Assert.Equal("imap.x.com", account.ImapHost);
+            Assert.Equal(143, account.ImapPort);
+            Assert.Equal("starttls", account.ImapSecurity);
+            Assert.Equal("smtp.x.com", account.SmtpHost);
+            Assert.Equal(587, account.SmtpPort);
+            Assert.Equal("starttls", account.SmtpSecurity);
+
+            // The restored profile rebuilds the exact same payload, so it is not pushed back.
+            Assert.Equal(RoamPayload.Hash(payload), RoamPayload.Hash(RoamPayload.Build()));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", previous);
+            DeleteTempDir(other);
+        }
+    }
+
+    [Fact]
+    public void ApplyIgnoresNewerSchemaAndHandlesMissingGroups()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var future = new JsonObject { ["schema"] = 99, ["theme"] = "dark" };
+        var result = RoamPayload.Apply(future);
+        Assert.False(result.Any);
+        Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
+
+        AppStore.SaveHotkey("Ctrl+Alt+T");
+        PlotStore.Save(new PlotState { Paper = "A4" });
+        var minimal = new JsonObject { ["schema"] = 1, ["hotkey"] = null, ["plot"] = null };
+        var applied = RoamPayload.Apply(minimal);
+        Assert.True(applied.Hotkey);
+        Assert.True(applied.Plot);
+        Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail);
+        Assert.Null(AppStore.LoadHotkey());
+        Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
+    }
+
+    [Fact]
+    public void StateStoreProtectsTokenAndRoundTrips()
+    {
+        using var scope = new DataDirScope();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice",
+            Token = Tok1,
+            ServerUpdatedAt = "2026-12-18T01:02:03.0000000Z",
+            LastHash = "ABCDEF",
+        });
+        var raw = File.ReadAllText(RoamStateStore.FilePath);
+        Assert.DoesNotContain(Tok1, raw);
+
+        var loaded = RoamStateStore.Load();
+        Assert.Equal("alice", loaded.Username);
+        Assert.Equal(Tok1, loaded.Token);
+        Assert.Equal("2026-12-18T01:02:03.0000000Z", loaded.ServerUpdatedAt);
+        Assert.Equal("ABCDEF", loaded.LastHash);
+
+        File.WriteAllText(RoamStateStore.FilePath, "{broken");
+        var broken = RoamStateStore.Load();
+        Assert.Equal("", broken.Username);
+        Assert.Equal("", broken.Token);
+    }
+
+    [Fact]
+    public async Task SessionValidationRejectsBadCredentials()
+    {
+        Assert.True(RoamService.IsValidUsername("alice"));
+        Assert.True(RoamService.IsValidUsername("a.b-c_1"));
+        Assert.False(RoamService.IsValidUsername(""));
+        Assert.False(RoamService.IsValidUsername("Alice"));
+        Assert.False(RoamService.IsValidUsername("../x"));
+        Assert.True(RoamService.IsValidToken(Tok1));
+        Assert.False(RoamService.IsValidToken("short.a.b"));
+        Assert.False(RoamService.IsValidToken("no-dots-at-all"));
+        Assert.False(RoamService.IsValidToken(Tok1.Replace(".", "")));
+        Assert.False(RoamService.IsValidToken(Tok1 + " "));
+
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+        await service.HandleErpSessionAsync("Bad User", Tok1);
+        await service.HandleErpSessionAsync("alice", "not-a-jwt");
+        Assert.False(service.Connected);
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task FirstLinkSeedsCloudWhenNoRemoteConfigExists()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Dark);
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET"
+                ? Json(HttpStatusCode.NotFound, "{}")
+                : Saved("2026-12-18T01:00:00.0000000Z"),
+        };
+        var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
+
+        await service.HandleErpSessionAsync("Alice", Tok1);
+
+        Assert.True(service.Connected);
+        Assert.Equal("alice", service.Username);
+        Assert.Equal((true, "alice"), Assert.Single(sessions));
+        Assert.Equal(2, handler.Calls.Count);
+        Assert.Equal("GET", handler.Calls[0].Method);
+        Assert.Equal("/BkCad/Get/Config", handler.Calls[0].Path);
+        Assert.Equal(Tok1, handler.Calls[0].Token);
+        Assert.Equal("POST", handler.Calls[1].Method);
+        Assert.Equal("/BkCad/Post/Config", handler.Calls[1].Path);
+        Assert.Equal(Tok1, handler.Calls[1].Token);
+        Assert.Contains("\"config\":", handler.Calls[1].Body);
+        Assert.Contains("\"theme\":\"dark\"", handler.Calls[1].Body);
+
+        var saved = RoamStateStore.Load();
+        Assert.Equal("alice", saved.Username);
+        Assert.Equal(Tok1, saved.Token);
+        Assert.Equal("2026-12-18T01:00:00.0000000Z", saved.ServerUpdatedAt);
+        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
+    }
+
+    [Fact]
+    public async Task FirstLinkPullsExistingCloudConfig()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        AppStore.SaveLanguage(Lang.En);
+        var cloud = BuildPayloadInFreshProfile(() =>
+        {
+            SaveSampleProfile();
+            AppStore.SaveLanguage(Lang.Zh);
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t1", cloud) : Saved("should-not-save"),
+        };
+        var service = NewService(handler);
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+
+        await service.HandleErpSessionAsync("alice", Tok1);
+
+        Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
+        Assert.Equal("zh", Loc.Code(AppStore.LoadLanguage()));
+        Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
+        Assert.Equal("A4", PlotStore.Load().Paper);
+        Assert.Single(MailAccountStore.Load().Accounts);
+        var applied = Assert.Single(appliedResults);
+        Assert.True(applied.Theme && applied.Language && applied.Hotkey && applied.Plot && applied.Mail);
+        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
+        var saved = RoamStateStore.Load();
+        Assert.Equal("t1", saved.ServerUpdatedAt);
+        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
+
+        // Immediately after a pull both sides agree, so the next sync is quiet.
+        Assert.False(await service.SyncNowAsync());
+        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
+    }
+
+    [Fact]
+    public async Task LocalChangePushesAndRemoteChangePulls()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t2"),
+        };
+        var service = NewService(handler);
+
+        Assert.False(await service.SyncNowAsync());
+        Assert.Single(handler.Calls);
+
+        AppStore.SaveTheme(ThemeMode.Dark);
+        Assert.True(await service.SyncNowAsync());
+        Assert.Equal(3, handler.Calls.Count);
+        Assert.Equal("GET", handler.Calls[1].Method);
+        Assert.Equal("POST", handler.Calls[2].Method);
+        Assert.Contains("\"theme\":\"dark\"", handler.Calls[2].Body);
+        var saved = RoamStateStore.Load();
+        Assert.Equal("t2", saved.ServerUpdatedAt);
+        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
+
+        // Meanwhile the cloud changed and this PC did not: the cloud copy wins.
+        var cloud = BuildPayloadInFreshProfile(() =>
+        {
+            AppStore.SaveTheme(ThemeMode.System);
+            AppStore.SaveHotkey("Ctrl+Alt+K");
+        });
+        handler.Respond = c => Remote("t3", cloud);
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+        Assert.True(await service.SyncNowAsync());
+        Assert.Equal(ThemeMode.System, AppStore.LoadTheme());
+        Assert.Equal("Ctrl+Alt+K", AppStore.LoadHotkey());
+        Assert.True(Assert.Single(appliedResults).Hotkey);
+        Assert.Equal(4, handler.Calls.Count);
+        Assert.Equal("GET", handler.Calls[3].Method);
+        Assert.Equal("t3", RoamStateStore.Load().ServerUpdatedAt);
+    }
+
+    [Fact]
+    public async Task ConflictKeepsLocalEditsAndOverwritesCloud()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var oldHash = RoamPayload.Hash(RoamPayload.Build());
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = oldHash,
+        });
+        AppStore.SaveTheme(ThemeMode.Dark);
+        var cloud = BuildPayloadInFreshProfile(() => AppStore.SaveTheme(ThemeMode.Light));
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t2", cloud) : Saved("t3"),
+        };
+        var service = NewService(handler);
+        RoamApplyResult? applied = null;
+        service.Applied += r => applied = r;
+
+        Assert.True(await service.SyncNowAsync());
+        Assert.Null(applied);
+        Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
+        Assert.Equal(2, handler.Calls.Count);
+        Assert.Equal("POST", handler.Calls[1].Method);
+        Assert.Contains("\"theme\":\"dark\"", handler.Calls[1].Body);
+        Assert.Equal("t3", RoamStateStore.Load().ServerUpdatedAt);
+    }
+
+    [Fact]
+    public async Task UnauthorizedRefreshesTokenAndRetries()
+    {
+        using var scope = new DataDirScope();
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c =>
+            {
+                if (c.Path == "/User/Post/RefreshToken")
+                    return c.Token == Tok1
+                        ? Json(HttpStatusCode.OK, $"{{\"accessToken\":\"{Tok2}\",\"username\":\"alice\"}}")
+                        : Json(HttpStatusCode.Unauthorized, "{}");
+                if (c.Path == "/BkCad/Get/Config")
+                    return c.Token == Tok2 ? Remote("t1", local) : Json(HttpStatusCode.Unauthorized, "{}");
+                return Json(HttpStatusCode.BadRequest, "{}");
+            },
+        };
+        var service = NewService(handler);
+
+        Assert.False(await service.SyncNowAsync());
+        Assert.Equal(3, handler.Calls.Count);
+        Assert.Equal(Tok1, handler.Calls[0].Token);
+        Assert.Equal("/User/Post/RefreshToken", handler.Calls[1].Path);
+        Assert.Equal(Tok1, handler.Calls[1].Token);
+        Assert.Equal("/BkCad/Get/Config", handler.Calls[2].Path);
+        Assert.Equal(Tok2, handler.Calls[2].Token);
+        Assert.True(service.Connected);
+        Assert.Equal(Tok2, RoamStateStore.Load().Token);
+    }
+
+    [Fact]
+    public async Task RejectedRefreshClearsTheSession()
+    {
+        using var scope = new DataDirScope();
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Path == "/User/Post/RefreshToken"
+                ? Json(HttpStatusCode.BadRequest, "{}")
+                : Json(HttpStatusCode.Unauthorized, "{}"),
+        };
+        var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
+
+        Assert.False(await service.SyncNowAsync());
+        Assert.False(service.Connected);
+        Assert.Equal((false, "alice"), Assert.Single(sessions));
+        var saved = RoamStateStore.Load();
+        Assert.Equal("alice", saved.Username);
+        Assert.Equal("", saved.Token);
+    }
+
+    [Fact]
+    public async Task SignOutClearsOnlyTheToken()
+    {
+        using var scope = new DataDirScope();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = "H",
+        });
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
+
+        await service.HandleErpSessionClearedAsync();
+        await service.HandleErpSessionClearedAsync();
+
+        Assert.False(service.Connected);
+        Assert.Equal((false, "alice"), Assert.Single(sessions));
+        var saved = RoamStateStore.Load();
+        Assert.Equal("alice", saved.Username);
+        Assert.Equal("", saved.Token);
+        Assert.Equal("t1", saved.ServerUpdatedAt);
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task ManualUploadAndDownload()
+    {
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+        Assert.Equal(RoamManualResult.NotConnected, await service.UploadNowAsync());
+        Assert.Equal(RoamManualResult.NotConnected, await service.DownloadNowAsync());
+        Assert.Empty(handler.Calls);
+
+        handler.Respond = c => c.Method == "GET" ? Json(HttpStatusCode.NotFound, "{}") : Saved("t1");
+        await service.HandleErpSessionAsync("alice", Tok1);
+        Assert.Equal(RoamManualResult.NoCloudConfig, await service.DownloadNowAsync());
+
+        AppStore.SaveTheme(ThemeMode.Dark);
+        Assert.Equal(RoamManualResult.Ok, await service.UploadNowAsync());
+        var upload = handler.Calls[^1];
+        Assert.Equal("POST", upload.Method);
+        Assert.Contains("\"theme\":\"dark\"", upload.Body);
+
+        var cloud = BuildPayloadInFreshProfile(() =>
+        {
+            AppStore.SaveTheme(ThemeMode.Light);
+            AppStore.SaveHotkey("Ctrl+Alt+M");
+        });
+        handler.Respond = c => Remote("t6", cloud);
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+        Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
+        Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
+        Assert.Equal("Ctrl+Alt+M", AppStore.LoadHotkey());
+        Assert.Single(appliedResults);
+        Assert.Equal("t6", RoamStateStore.Load().ServerUpdatedAt);
+    }
+
+    [Fact]
+    public async Task DebouncedLocalChangePushesOnce()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t2"),
+        };
+        var service = NewService(handler);
+
+        AppStore.SaveTheme(ThemeMode.Dark);
+        service.NotifyLocalChanged();
+        service.NotifyLocalChanged();
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        while (DateTime.UtcNow < deadline && !handler.Calls.Any(c => c.Method == "POST"))
+            await Task.Delay(50);
+        await Task.Delay(400);
+
+        var posts = handler.Calls.Where(c => c.Method == "POST").ToList();
+        var post = Assert.Single(posts);
+        Assert.Contains("\"theme\":\"dark\"", post.Body);
+        Assert.Equal("t2", RoamStateStore.Load().ServerUpdatedAt);
+    }
+
+    [Fact]
+    public void StartupSyncPushesPendingLocalChanges()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var local = RoamPayload.Build();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
+        });
+        AppStore.SaveTheme(ThemeMode.Dark);
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t9"),
+        };
+        var service = NewService(handler);
+
+        service.StartupSync();
+
+        Assert.Equal("POST", handler.Calls[^1].Method);
+        Assert.Equal("t9", RoamStateStore.Load().ServerUpdatedAt);
+    }
+}

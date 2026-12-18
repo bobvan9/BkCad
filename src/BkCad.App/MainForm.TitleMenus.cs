@@ -20,6 +20,7 @@ public sealed partial class MainForm
         if (_pdfMode) return PdfTitleMenus();
         if (_paintMode) return PicTitleMenus();
         if (_mailMode) return MailTitleMenus();
+        if (_erpMode) return ErpTitleMenus();
         if (ShowingThreeD) return _threeD!.TitleMenus();
         return CadTitleMenus();
     }
@@ -29,6 +30,7 @@ public sealed partial class MainForm
         if (_pdfMode) return PdfTitleQuick(width);
         if (_paintMode) return PicTitleQuick(width);
         if (_mailMode) return MailTitleQuick(width);
+        if (_erpMode) return ErpTitleQuick(width);
         if (ShowingThreeD) return ThreeDTitleQuick(width);
         return CadTitleQuick(width);
     }
@@ -40,6 +42,7 @@ public sealed partial class MainForm
             if (_pdfMode) return _pdfDirty ? "Edited" : _pdf.CurrentPath != null ? "Saved" : "";
             if (_paintMode) return _paintDirty ? "Edited" : _paint.FilePath != null ? "Saved" : "";
             if (_mailMode) return "";
+            if (_erpMode) return "";
             if (ShowingThreeD) return _threeD!.Dirty ? "Edited" : _threeD.HasLocation ? "Saved" : "";
             if (_doc == null) return "";
             return _doc.Drawing.Modified ? "Edited" : _doc.Ed.File != null ? "Saved" : "";
@@ -618,6 +621,45 @@ public sealed partial class MainForm
             new("REFRESH", "refresh", "Refresh", "F5", true, () => _mail.Execute("refresh")),
             TitleQuick.Sep(),
             new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),
+        };
+        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
+        return items;
+    }
+
+    // ERP --------------------------------------------------------------------
+
+    private (string Label, Func<List<MenuItem>> Items)[] ErpTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    {
+        ("File", () => new List<MenuItem>
+        {
+            new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _erp.Reload() },
+            new() { Label = "ERP home", Icon = MenuIcon.FromName("monitor"), Action = () => _erp.GoHome() },
+            new() { Label = "Open in browser", Icon = MenuIcon.FromName("arrow-up-right"), Action = () => _erp.OpenExternal() },
+        }),
+        ("Tools", () => new List<MenuItem>
+        {
+            new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
+            new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
+            Sep(),
+            OptionsItem(),
+        }),
+        ("Help", () =>
+        {
+            var items = new List<MenuItem>();
+            items.AddRange(AppHelpItems());
+            items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
+            return items;
+        }),
+    };
+
+    private List<TitleQuick> ErpTitleQuick(float width)
+    {
+        var items = new List<TitleQuick>
+        {
+            new("REFRESH", "refresh", "Refresh", "F5", true, () => _erp.Reload()),
+            new("HOME", "monitor", "ERP home", null, true, () => _erp.GoHome()),
+            TitleQuick.Sep(),
+            new("BROWSER", "arrow-up-right", "Open in browser", null, true, () => _erp.OpenExternal()),
         };
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
