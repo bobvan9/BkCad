@@ -72,6 +72,8 @@ public sealed partial class Renderer
         _pixels = src._pixels;
         _depth = src._depth;
         _stencil = src._stencil;
+        _ghostDepth = src._ghostDepth;
+        _ghostMask = src._ghostMask;
         _modelMesh = src._modelMesh;
         _previewMesh = src._previewMesh;
         _previewKind = src._previewKind;

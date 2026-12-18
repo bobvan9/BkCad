@@ -361,6 +361,89 @@ public class GpuBackendTests
         Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
         var (worst, bad, n, at) = Compare(a, b);
         Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+        Assert.True(b.All(p => p >> 24 == 0xFF), "the ghost blend changed the frame's alpha byte");
+    }
+
+    /// <summary>Three unit quads stacked in Z: face 0 at z=+1, face 1 at z=0, face 2 at z=-1.</summary>
+    private static MeshData ThreeQuads()
+    {
+        return new MeshData
+        {
+            Positions = new float[]
+            {
+                -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1,
+                -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,
+                -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1,
+            },
+            Normals = Enumerable.Repeat(new float[] { 0, 0, 1 }, 12).SelectMany(n => n).ToArray(),
+            Indices = new uint[]
+            {
+                0, 1, 2, 0, 2, 3,
+                4, 5, 6, 4, 6, 7,
+                8, 9, 10, 8, 10, 11,
+            },
+            VertexFace = new float[] { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2 },
+            EdgeIds = Array.Empty<float>(),
+        };
+    }
+
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void StackedGhostShellsBlendOnceOnBothBackends(string tier)
+    {
+        var mesh = ThreeQuads();
+        var stacked = new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_DIMMED, Renderer.STATE_SELECTED };
+        var oneShell = new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_HIDDEN, Renderer.STATE_SELECTED };
+        Renderer Mk(BackendMode mode, byte[] faces) => NewRenderer(mode, ViewNames.Front, true, 6, mesh, 3,
+            faceState: faces, edgeState: Array.Empty<byte>(), tier: mode == BackendMode.Gpu ? Tier(tier) : null);
+        var cpu = Mk(BackendMode.Cpu, stacked);
+        var gpu = Mk(BackendMode.Gpu, stacked);
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.Equal("gpu", gpu.ActiveBackend);
+        var (worst, bad, n, at) = Compare(a, b);
+        Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+        // The hidden middle shell changes nothing on either backend: the front shell is the only
+        // ghost surface that blends, so a stack of nested shells stays one layer thick.
+        var single = Frame(Mk(BackendMode.Cpu, oneShell));
+        var extra = Compare(single, a);
+        Assert.True(extra.worst <= 2, $"the shell behind the front one darkened the frame, worst {extra.worst} at {extra.at}");
+        var gpuSingle = Frame(Mk(BackendMode.Gpu, oneShell));
+        var gpuExtra = Compare(gpuSingle, b);
+        Assert.True(gpuExtra.worst <= 2, $"the GPU blended the shell behind the front one, worst {gpuExtra.worst} at {gpuExtra.at}");
+        Assert.True(b.All(p => p >> 24 == 0xFF), "the ghost blend changed the frame's alpha byte");
+    }
+
+    /// <summary>Ghost faces are translucent on both backends: a selected face hidden inside the
+    /// ghosted shell is drawn opaque first and then seen through the ghosts in front of it, and the
+    /// two backends have to agree on the blended bytes, not just on the opaque pass.</summary>
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void SelectedFaceBehindGhostShellsShowsThroughOnBothBackends(string tier)
+    {
+        var allGhost = new byte[6];
+        Array.Fill(allGhost, Renderer.STATE_DIMMED);
+        var withSelected = (byte[])allGhost.Clone();
+        withSelected[5] = Renderer.STATE_SELECTED;
+        var edges = new byte[12];
+        Array.Fill(edges, Renderer.STATE_DIMMED);
+        Renderer Mk(BackendMode mode, byte[] faces) => NewRenderer(mode, ViewNames.Isometric, false, 6,
+            CubeWithEdges(), 6, faceState: faces, edgeState: edges, tier: mode == BackendMode.Gpu ? Tier(tier) : null);
+        var plain = Frame(Mk(BackendMode.Cpu, allGhost));
+        var cpuGhost = Mk(BackendMode.Cpu, withSelected);
+        var gpuGhost = Mk(BackendMode.Gpu, withSelected);
+        var a = Frame(cpuGhost);
+        var b = Frame(gpuGhost);
+        Assert.Equal("gpu", gpuGhost.ActiveBackend);
+        Assert.True(gpuGhost.EdgesOnGpu, "the overlay stayed on the rasteriser");
+        // The selected back face is only ever painted through the ghost faces in front of it.
+        var hidden = Compare(plain, a);
+        Assert.True(hidden.bad > 100, $"the selected face behind the ghosts only changed {hidden.bad} pixels");
+        var (worst, bad, n, at) = Compare(a, b);
+        Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+        Assert.True(b.All(p => p >> 24 == 0xFF), "the ghost blend changed the frame's alpha byte");
     }
 
     /// <summary>Per-pixel classification of what an overlay pass changed, in the interior ring:

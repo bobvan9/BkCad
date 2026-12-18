@@ -216,17 +216,18 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             DepthFunc = ComparisonFunction.LessEqual,
             StencilEnable = false,
         });
-        // The shaded-without-edges style blends the unselected segments over with alpha 0, which in
-        // the CPU path leaves the pixel alone but still writes its depth. Source alpha over
-        // destination keeps the target's alpha byte at 1 for both of the alphas this pass emits.
-        blend = device.CreateBlendState(BlendDescription.AlphaBlend);
+        // Source alpha over destination, the same blend the rasteriser's ghost pass does on the
+        // encoded bytes; the alpha channel keeps the target's byte, so the frame stays opaque.
+        blend = device.CreateBlendState(
+            new BlendDescription(Blend.SourceAlpha, Blend.InverseSourceAlpha, Blend.Zero, Blend.One));
     }
 
     /// <summary>Draws every segment of <paramref name="positions"/> with the colour of the matching
     /// record in <paramref name="cols"/> and the pull towards the viewer of the matching record in
     /// <paramref name="pulls"/> (null or short: the uniform <paramref name="constants"/> pull), over
-    /// whatever the face pass left in the target.</summary>
-    public void Render(GpuDevice gpu, float[] positions, Vector4[] cols, int segCount, GpuEdgeConst constants, float[]? pulls = null)
+    /// whatever the face pass left in the target. <paramref name="ghostDepth"/> runs the draw on the
+    /// ghost pass' depth instead of the opaque one, which is what the ghosted edge overlay does.</summary>
+    public void Render(GpuDevice gpu, float[] positions, Vector4[] cols, int segCount, GpuEdgeConst constants, float[]? pulls = null, bool ghostDepth = false)
     {
         if (segCount == 0 || positions.Length < 6) return;
         var ctx = gpu.Context;
@@ -268,7 +269,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
         var c = constants;
         gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuEdgeConst, byte>(ref c), GpuEdgeConst.Size));
 
-        ctx.OMSetRenderTargets(gpu.RenderTarget, gpu.Depth);
+        ctx.OMSetRenderTargets(gpu.RenderTarget, ghostDepth ? gpu.GhostDepth : gpu.Depth);
         ctx.OMSetDepthStencilState(depthState, 0);
         ctx.OMSetBlendState(blend);
         ctx.RSSetState(raster);

@@ -32,9 +32,11 @@ internal sealed unsafe class GpuDevice : IDisposable
     private ID3D11Texture2D? target;
     private ID3D11Texture2D? staging;
     private ID3D11Texture2D? depthTex;
+    private ID3D11Texture2D? ghostDepthTex;
     private ID3D11Texture2D? stagingDepth;
     private ID3D11RenderTargetView? view;
     private ID3D11DepthStencilView? dsv;
+    private ID3D11DepthStencilView? ghostDsv;
     private ID3D11ShaderResourceView? targetSrv;
     private ID3D11Texture2D? resolveTex;
     private ID3D11RenderTargetView? resolveView;
@@ -76,6 +78,7 @@ internal sealed unsafe class GpuDevice : IDisposable
     internal ID3D11DeviceContext Context => ctx;
     internal ID3D11RenderTargetView RenderTarget => view ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11DepthStencilView Depth => dsv ?? throw new InvalidOperationException("The target was released.");
+    internal ID3D11DepthStencilView GhostDepth => ghostDsv ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11ShaderResourceView SourceSrv => targetSrv ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11RenderTargetView ResolveView => resolveView ?? throw new InvalidOperationException("The resolve target was released.");
     internal ID3D11SamplerState Point => point;
@@ -116,6 +119,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         staging?.Dispose();
         stagingDepth?.Dispose();
         depthTex?.Dispose();
+        ghostDsv?.Dispose();
+        ghostDepthTex?.Dispose();
         targetSrv?.Dispose();
         view = null;
         dsv = null;
@@ -123,6 +128,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         staging = null;
         stagingDepth = null;
         depthTex = null;
+        ghostDsv = null;
+        ghostDepthTex = null;
         targetSrv = null;
         Width = width;
         Height = height;
@@ -174,6 +181,15 @@ internal sealed unsafe class GpuDevice : IDisposable
             Format = Format.D32_Float,
             Flags = DepthStencilViewFlags.None,
         });
+        // The ghost pass' depth keeps the opaque depth and then the nearest ghost surface, leaving
+        // the opaque depth the edge overlay and the CPU passes test against untouched.
+        ghostDepthTex = device.CreateTexture2D(dd);
+        ghostDsv = device.CreateDepthStencilView(ghostDepthTex, new DepthStencilViewDescription
+        {
+            ViewDimension = DepthStencilViewDimension.Texture2D,
+            Format = Format.D32_Float,
+            Flags = DepthStencilViewFlags.None,
+        });
 
         dd.Usage = ResourceUsage.Staging;
         dd.Format = Format.R32_Float;
@@ -215,6 +231,15 @@ internal sealed unsafe class GpuDevice : IDisposable
         {
             ctx.Unmap(staging, 0);
         }
+    }
+
+    /// <summary>Starts the ghost depth from the opaque depth the face pass wrote, so a ghost pass
+    /// only ever keeps a surface in front of opaque geometry and the nearest one at that.</summary>
+    public void CopyDepthToGhost()
+    {
+        if (depthTex is null || ghostDepthTex is null)
+            throw new InvalidOperationException("The target was released.");
+        ctx.CopyResource(ghostDepthTex, depthTex);
     }
 
     /// <summary>
@@ -332,6 +357,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         dsv?.Dispose();
         staging?.Dispose();
         depthTex?.Dispose();
+        ghostDsv?.Dispose();
+        ghostDepthTex?.Dispose();
         target?.Dispose();
         targetSrv?.Dispose();
         resolveView?.Dispose();
@@ -345,6 +372,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         dsv = null;
         staging = null;
         depthTex = null;
+        ghostDsv = null;
+        ghostDepthTex = null;
         target = null;
         targetSrv = null;
         resolveView = null;

@@ -104,11 +104,12 @@ public sealed partial class Renderer
     public const byte STATE_HOVER = 1;
     public const byte STATE_SELECTED = 2;
     public const byte STATE_HIDDEN = 4;
-    /// <summary>Faded toward the viewport background when not selected or hovered.</summary>
+    /// <summary>Ghosted: drawn translucent over what is behind it when not selected or hovered.</summary>
     public const byte STATE_DIMMED = 8;
 
-    /// <summary>How far a dimmed face or edge blends toward the background, in linear light.</summary>
-    internal const double DimMix = 0.72;
+    /// <summary>Opacity of a ghosted face or edge: the rest of the pixel is whatever was already
+    /// behind it, so a selected part hidden inside stays visible through the parts in front.</summary>
+    internal const double DimAlpha = 0.28;
 
     // ---- public state ----
 
@@ -184,6 +185,10 @@ public sealed partial class Renderer
     private uint[] _pixels = new uint[1];
     private float[] _depth = new float[1];
     private byte[] _stencil = new byte[1];
+    // Scratch for the ghost pass: the opaque depth it starts from, the nearest ghost surface the
+    // depth pass leaves, and a per-pixel mark so that blend runs once.
+    private float[] _ghostDepth = new float[1];
+    private byte[] _ghostMask = new byte[1];
     private bool _framePending;
     private readonly double[] _camSig = new double[12];
     // Band [Y0, Y1) of the frame this renderer draws; set on workers and on the
@@ -411,6 +416,8 @@ public sealed partial class Renderer
             _pixels = new uint[w * h];
             _depth = new float[w * h];
             _stencil = new byte[w * h];
+            _ghostDepth = new float[w * h];
+            _ghostMask = new byte[w * h];
             // At 1× the output buffer is the raster buffer itself, except under a pump: a pumped frame
             // is drawn straight into the slot it publishes from, and until that happens the buffer a
             // host may be blitting must not be the one the next frame rasterises into.
@@ -512,6 +519,8 @@ public sealed partial class Renderer
             _pixels = new uint[_width * _height];
             _depth = new float[_width * _height];
             _stencil = new byte[_width * _height];
+            _ghostDepth = new float[_width * _height];
+            _ghostMask = new byte[_width * _height];
         }
         if (_pump is not null) BeginSlot();
         else if (_outPixels.Length != _outW * _outH)
@@ -620,6 +629,8 @@ public sealed partial class Renderer
                 {
                     EnablePolyOffset(FacePolyOffset);
                     DrawMesh(t, body, vp, view, clip, flat ? 1 : 0, 1, showBody, modelCol);
+                    if (!flat && style != DisplayStyles.Wireframe && showBody && GhostFaceAny())
+                        DrawGhostFaces(body, vp, view, clip, modelCol, clearFrom, clearLen);
                     DisablePolyOffset();
                 }
                 // Line styles fill the cut face like the faces, in the background colour. The parity
@@ -656,6 +667,19 @@ public sealed partial class Renderer
                 if (wire) _depthTest = false;
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
                     EdgeWidth, clip, showBody, false, true, 0, EdgePull(body), 0, false, body.EdgePull);
+                if (showBody && GhostEdgeAny())
+                {
+                    // Depth-tested against the ghost depth: only edges lying on the surface that won
+                    // the blend show, not the edges of every ghosted shell stacked behind it.
+                    var g = new Target
+                    {
+                        W = _width, H = _height, Ox = 0, Oy = 0, Color = _pixels, Depth = _ghostDepth,
+                    };
+                    _blendEncoded = true;
+                    DrawSegs(g, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
+                        EdgeWidth, clip, true, false, true, 0, EdgePull(body), 0, false, body.EdgePull, true);
+                    _blendEncoded = false;
+                }
                 // Where the section plane cuts the body, like an edge (line styles show no cap colour).
                 var cut = SectionOutline(showBody ? _modelMesh : _previewMesh);
                 if (cut != null)
@@ -749,6 +773,51 @@ public sealed partial class Renderer
     {
         foreach (var s in _edgeStateData) if ((s & 3) != 0) return true;
         return false;
+    }
+
+    private bool GhostFaceAny()
+    {
+        foreach (var s in _faceStateData)
+            if ((s & STATE_DIMMED) != 0 && (s & (STATE_SELECTED | STATE_HOVER | STATE_HIDDEN)) == 0) return true;
+        return false;
+    }
+
+    private bool GhostEdgeAny()
+    {
+        foreach (var s in _edgeStateData)
+            if ((s & STATE_DIMMED) != 0 && (s & (STATE_SELECTED | STATE_HOVER | STATE_HIDDEN)) == 0) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Blends the ghosted faces over the opaque frame as one translucent layer. A depth-only pass
+    /// over a copy of the opaque depth finds the nearest ghost surface in front of the opaque scene;
+    /// the blended pass draws only that surface, once per pixel. Blending every ghost triangle
+    /// instead accumulates (the front and back of every shell, parts nested behind each other)
+    /// until the rest of the assembly is opaque again and hides the selected part inside.
+    /// The face polygon offset must be enabled around this call.
+    /// </summary>
+    private void DrawGhostFaces(MeshData body, Mat4 vp, Mat4 view, double[]? clip, double[] modelCol,
+        int clearFrom, int clearLen)
+    {
+        Array.Copy(_depth, clearFrom, _ghostDepth, clearFrom, clearLen);
+        Array.Clear(_ghostMask, clearFrom, clearLen);
+        var depthOnly = new Target
+        {
+            W = _width, H = _height, Ox = 0, Oy = 0, Color = null, Depth = _ghostDepth,
+        };
+        DrawMesh(depthOnly, body, vp, view, clip, 0, 1, true, modelCol, ghost: true, depthOnly: true);
+        var blend = new Target
+        {
+            W = _width, H = _height, Ox = 0, Oy = 0, Color = _pixels, Depth = _ghostDepth,
+        };
+        _blendEncoded = true;
+        _blendOnce = true;
+        _depthMask = false;
+        DrawMesh(blend, body, vp, view, clip, 0, DimAlpha, true, modelCol, ghost: true);
+        _depthMask = true;
+        _blendOnce = false;
+        _blendEncoded = false;
     }
 
     private IEnumerable<T> Ordered<T>(Dictionary<string, T> map, string depth) where T : class
@@ -941,8 +1010,10 @@ public sealed partial class Renderer
 
     // ---- shaders ----
 
-    /// <summary>flat: 0 shaded, 1 background fill (line styles), 2 only selected/hovered faces, translucent (wireframe).</summary>
-    private void DrawMesh(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, int flat, double alpha, bool useState, double[] color)
+    /// <summary>flat: 0 shaded, 1 background fill (line styles), 2 only selected/hovered faces, translucent (wireframe).
+    /// ghost: draw only the ghosted faces (STATE_DIMMED without selection or hover), for the blended pass.
+    /// depthOnly: skip shading, just write depth (the ghost pass' nearest-surface prepass).</summary>
+    private void DrawMesh(Target t, MeshData m, Mat4 vp, Mat4 view, double[]? clip, int flat, double alpha, bool useState, double[] color, bool ghost = false, bool depthOnly = false)
     {
         var bg = Srgb.ToLinear(Theme.Background);
         var sel = Srgb.ToLinear(Theme.Selection);
@@ -959,7 +1030,6 @@ public sealed partial class Renderer
         HalfVector(ox0, oy0, oz0, out var ohx, out var ohy, out var ohz);
         // Per-triangle resolved colour/state, set in the triangle loop.
         var flatFill = false;
-        var dim = false;
         double fr = 0, fg = 0, fb = 0, fa = 1;
         var baseR = color[0]; var baseG = color[1]; var baseB = color[2];
         double tintR = 0, tintG = 0, tintB = 0, tintMix = 0;
@@ -976,10 +1046,6 @@ public sealed partial class Renderer
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
             }
-            if (dim)
-            {
-                cr += (bg[0] - cr) * DimMix; cg += (bg[1] - cg) * DimMix; cb += (bg[2] - cb) * DimMix;
-            }
         }
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
@@ -991,6 +1057,7 @@ public sealed partial class Renderer
                 var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
                 if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
             }
+            if (depthOnly) return StorePixel(t, x, y, 0, 0, 0, 1);
             if (flatFill) return StorePixel(t, x, y, fr, fg, fb, fa);
             if (constShade)
             {
@@ -1025,10 +1092,6 @@ public sealed partial class Renderer
             {
                 cr += (tintR - cr) * tintMix; cg += (tintG - cg) * tintMix; cb += (tintB - cb) * tintMix;
             }
-            if (dim)
-            {
-                cr += (bg[0] - cr) * DimMix; cg += (bg[1] - cg) * DimMix; cb += (bg[2] - cb) * DimMix;
-            }
             return StorePixel(t, x, y, cr, cg, cb, alpha);
         }
 
@@ -1038,6 +1101,7 @@ public sealed partial class Renderer
             var fi = (int)(F[i0] + 0.5);
             baseR = color[0]; baseG = color[1]; baseB = color[2];
             var st = 0;
+            var ghostFace = false;
             if (useState)
             {
                 if (fi * 4 + 3 < faceColor.Length && faceColor[fi * 4 + 3] > 0)
@@ -1048,8 +1112,11 @@ public sealed partial class Renderer
                 }
                 st = fi < faceState.Length ? faceState[fi] : 0;
                 if ((st & STATE_HIDDEN) != 0) continue;
+                ghostFace = (st & STATE_DIMMED) != 0 && (st & (STATE_SELECTED | STATE_HOVER)) == 0;
             }
-            dim = false;
+            // Shaded frames draw the ghosted faces in their own blended pass after this one; the
+            // line styles keep filling them flat like every other face.
+            if (flat == 0 && ghostFace != ghost) continue;
             if (flat != 0)
             {
                 // Line styles: faces hide what is behind them in the background colour
@@ -1075,7 +1142,7 @@ public sealed partial class Renderer
                 flatFill = false;
                 if ((st & STATE_SELECTED) != 0) { tintR = sel[0]; tintG = sel[1]; tintB = sel[2]; tintMix = 0.62; }
                 else if ((st & STATE_HOVER) != 0) { tintR = hover[0]; tintG = hover[1]; tintB = hover[2]; tintMix = 0.45; }
-                else { tintMix = 0; dim = (st & STATE_DIMMED) != 0; }
+                else { tintMix = 0; }
             }
             var w0 = World(P, i0);
             var w1 = World(P, i1);
@@ -1085,17 +1152,24 @@ public sealed partial class Renderer
             var c2 = Mul(vp, w2);
             if (BandMissTri(c0, c1, c2)) continue;
             _aV0 = w0; _aV1 = w1; _aV2 = w2;
-            _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
-            _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
-            _cD1 = new Vec3(_cV1.X - _cV0.X, _cV1.Y - _cV0.Y, _cV1.Z - _cV0.Z);
-            _cD2 = new Vec3(_cV2.X - _cV0.X, _cV2.Y - _cV0.Y, _cV2.Z - _cV0.Z);
-            _flatIdx = fi;
-            constShade = flat == 0 && ortho && _cV0 == _cV1 && _cV1 == _cV2;
-            if (constShade)
+            if (depthOnly)
             {
-                ShadeConst(_cV0.X, _cV0.Y, _cV0.Z, out cfR, out cfG, out cfB);
-                ShadeConst(-_cV0.X, -_cV0.Y, -_cV0.Z, out ckR, out ckG, out ckB);
+                constShade = false;
             }
+            else
+            {
+                _bV0 = MulPoint(view, w0); _bV1 = MulPoint(view, w1); _bV2 = MulPoint(view, w2);
+                _cV0 = MulDir(view, Normal(N, i0)); _cV1 = MulDir(view, Normal(N, i1)); _cV2 = MulDir(view, Normal(N, i2));
+                _cD1 = new Vec3(_cV1.X - _cV0.X, _cV1.Y - _cV0.Y, _cV1.Z - _cV0.Z);
+                _cD2 = new Vec3(_cV2.X - _cV0.X, _cV2.Y - _cV0.Y, _cV2.Z - _cV0.Z);
+                constShade = flat == 0 && ortho && _cV0 == _cV1 && _cV1 == _cV2;
+                if (constShade)
+                {
+                    ShadeConst(_cV0.X, _cV0.Y, _cV0.Z, out cfR, out cfG, out cfB);
+                    ShadeConst(-_cV0.X, -_cV0.Y, -_cV0.Z, out ckR, out ckG, out ckB);
+                }
+            }
+            _flatIdx = fi;
             RasterTri(t, c0, c1, c2, Frag);
         }
     }
@@ -1170,10 +1244,9 @@ public sealed partial class Renderer
         return new Col4 { R = Srgb.ToLinear(colors[o]), G = Srgb.ToLinear(colors[o + 1]), B = Srgb.ToLinear(colors[o + 2]), A = colors[o + 3] / 255.0 };
     }
 
-    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null)
+    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null, bool ghost = false)
     {
         var edgeState = _edgeStateData;
-        var bg = Srgb.ToLinear(Theme.Background);
         var sel = Srgb.ToLinear(Theme.Selection);
         var hover = Srgb.ToLinear(Theme.Hover);
         var wDev = width * RasterDpr;
@@ -1223,11 +1296,19 @@ public sealed partial class Renderer
             {
                 var st = _segId >= 0 && _segId < edgeState.Length ? edgeState[_segId] : (byte)0;
                 if ((st & STATE_HIDDEN) != 0) return false;
-                if ((st & STATE_SELECTED) != 0) { r = sel[0]; g = sel[1]; b = sel[2]; a = 1; }
-                else if ((st & STATE_HOVER) != 0) { r = hover[0]; g = hover[1]; b = hover[2]; a = 1; }
-                else if ((st & STATE_DIMMED) != 0)
+                var selected = (st & STATE_SELECTED) != 0;
+                var hovered = (st & STATE_HOVER) != 0;
+                var dimmed = (st & STATE_DIMMED) != 0;
+                if (ghost)
                 {
-                    r += (bg[0] - r) * DimMix; g += (bg[1] - g) * DimMix; b += (bg[2] - b) * DimMix;
+                    if (onlyStates || selected || hovered || !dimmed) return false;
+                    a = DimAlpha;
+                }
+                else
+                {
+                    if (!onlyStates && !selected && !hovered && dimmed) return false;
+                    if (selected) { r = sel[0]; g = sel[1]; b = sel[2]; a = 1; }
+                    else if (hovered) { r = hover[0]; g = hover[1]; b = hover[2]; a = 1; }
                 }
             }
             return StorePixel(t, x, y, r, g, b, a);
@@ -1476,6 +1557,12 @@ public sealed partial class Renderer
     private int _depthFunc;
     private bool _depthMask = true;
     private bool _blend;
+    // Ghost passes blend on the encoded sRGB bytes, which is the GPU's UNorm blend; _blend is the
+    // rasteriser's own linear-light blend for the preview and batch overlays.
+    private bool _blendEncoded;
+    // The ghost face pass blends once per pixel: the rasteriser counts a pixel on a shared triangle
+    // edge in both triangles, which would otherwise double-blend every mesh diagonal.
+    private bool _blendOnce;
     private bool _colorMask = true;
     private bool _stencilTest;
     private int _stencilRef;
@@ -1495,6 +1582,8 @@ public sealed partial class Renderer
         _depthFunc = DepthLequal;
         _depthMask = true;
         _blend = false;
+        _blendEncoded = false;
+        _blendOnce = false;
         _colorMask = true;
         _stencilTest = false;
         _markCaps = false;
@@ -1542,7 +1631,26 @@ public sealed partial class Renderer
         var idx = y * t.W + x;
         if (t.Color != null && _colorMask)
         {
-            if (_blend)
+            if (_blendEncoded)
+            {
+                if (_blendOnce)
+                {
+                    if (_ghostMask[idx] != 0) return false;
+                    _ghostMask[idx] = 1;
+                }
+                // Ghost pass: source alpha over the encoded destination byte, rounded to even like
+                // the fixed-function blend on the GPU's UNorm target.
+                var dst = t.Color[idx];
+                var dr = (int)((dst >> 16) & 255);
+                var dg = (int)((dst >> 8) & 255);
+                var db = (int)(dst & 255);
+                var inv = 1 - a;
+                var cr = (uint)Math.Round(Srgb.Encode(r) * a + dr * inv, MidpointRounding.ToEven);
+                var cg = (uint)Math.Round(Srgb.Encode(g) * a + dg * inv, MidpointRounding.ToEven);
+                var cb = (uint)Math.Round(Srgb.Encode(b) * a + db * inv, MidpointRounding.ToEven);
+                t.Color[idx] = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
+            }
+            else if (_blend)
             {
                 var dst = t.Color[idx];
                 var dr = Srgb.ToLinear((byte)((dst >> 16) & 255));
@@ -1551,8 +1659,9 @@ public sealed partial class Renderer
                 r = r * a + dr * (1 - a);
                 g = g * a + dg * (1 - a);
                 b = b * a + db * (1 - a);
+                t.Color[idx] = Pack(r, g, b, 1);
             }
-            t.Color[idx] = Pack(r, g, b, 1);
+            else t.Color[idx] = Pack(r, g, b, 1);
         }
         return true;
     }

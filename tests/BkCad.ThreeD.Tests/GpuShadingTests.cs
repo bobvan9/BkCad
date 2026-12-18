@@ -124,7 +124,6 @@ public class GpuShadingTests
         var theme = TestTheme();
         var sel = Srgb.ToLinear(theme.Selection);
         var hover = Srgb.ToLinear(theme.Hover);
-        var bg = Srgb.ToLinear(theme.Background);
         var count = mesh.VertexFace.Length == 0 ? 1 : (int)mesh.VertexFace.Max() + 1;
         var faces = new GpuFace[count];
         for (var f = 0; f < count; f++)
@@ -135,14 +134,12 @@ public class GpuShadingTests
                 : (state & Renderer.STATE_HOVER) != 0
                     ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
                     : Vector4.Zero;
-            var dim = (state & Renderer.STATE_DIMMED) != 0 && tint.W == 0f
-                ? new Vector4((float)bg[0], (float)bg[1], (float)bg[2], (float)Renderer.DimMix)
-                : Vector4.Zero;
+            var ghost = (state & Renderer.STATE_DIMMED) != 0 && tint.W == 0f;
+            var baseCol = Linear(FaceColors[f * 4], FaceColors[f * 4 + 1], FaceColors[f * 4 + 2]);
             faces[f] = new GpuFace
             {
-                Base = Linear(FaceColors[f * 4], FaceColors[f * 4 + 1], FaceColors[f * 4 + 2]),
+                Base = new Vector4(baseCol.X, baseCol.Y, baseCol.Z, ghost ? (float)Renderer.DimAlpha : 1f),
                 Tint = tint,
-                Dim = dim,
             };
         }
         return faces;

@@ -323,8 +323,31 @@ public class RendererTests
         Assert.True(hovered.G > plain.G + 0.15, $"hover should tint toward green: {plain} -> {hovered}");
     }
 
+    /// <summary>Two unit quads stacked in Z: face 0 at z=+1, face 1 at z=-1, and one edge across the
+    /// back quad at y=0.</summary>
+    private static MeshData StackedQuads()
+    {
+        return new MeshData
+        {
+            Positions = new float[]
+            {
+                -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1,
+                -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1,
+            },
+            Normals = new float[]
+            {
+                0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+                0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+            },
+            Indices = new uint[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 },
+            VertexFace = new float[] { 0, 0, 0, 0, 1, 1, 1, 1 },
+            EdgePositions = new float[] { -1, 0, -1, 1, 0, -1 },
+            EdgeIds = new float[] { 0, 0 },
+        };
+    }
+
     [Fact]
-    public void DimmedFacesAndEdgesFadeTowardBackground()
+    public void DimmedFacesAndEdgesBlendOverTheBackground()
     {
         var r = FrontRenderer();
         r.SetModel(Quad(), 1, 1);
@@ -336,9 +359,9 @@ public class RendererTests
         r.Draw();
         var dimmed = Pixel(r, 100, 80);
         var dimEdge = Pixel(r, 100, 100);
-        Assert.True(dimmed.G > plain.G + 0.2 && dimmed.B > plain.B + 0.2, $"a dimmed face should fade toward the white background: {plain} -> {dimmed}");
-        Assert.True(dimmed.R > plain.R, $"a dimmed face should stay red but paler: {plain} -> {dimmed}");
-        Assert.True(dimEdge.R > plainEdge.R + 0.2 && dimEdge.G > plainEdge.G + 0.2, $"a dimmed edge should fade too: {plainEdge} -> {dimEdge}");
+        Assert.True(dimmed.G > plain.G + 0.2 && dimmed.B > plain.B + 0.2, $"a ghost face should let the white background through: {plain} -> {dimmed}");
+        Assert.True(dimmed.R > plain.R, $"a ghost face should stay red but paler: {plain} -> {dimmed}");
+        Assert.True(dimEdge.R > plainEdge.R + 0.2 && dimEdge.G > plainEdge.G + 0.2, $"a ghost edge should let what is behind it through too: {plainEdge} -> {dimEdge}");
 
         // Selection and hover win over dimming.
         r.SetStates(new byte[] { Renderer.STATE_SELECTED }, new byte[] { 0 });
@@ -355,6 +378,90 @@ public class RendererTests
         r.Draw();
         Assert.Equal(hovered, Pixel(r, 100, 80));
         Assert.True(hovered.G > plain.G + 0.15, $"hover should stay green: {hovered}");
+    }
+
+    [Fact]
+    public void SelectedFaceInsideAGhostShowsThroughIt()
+    {
+        var r = FrontRenderer();
+        r.SetModel(StackedQuads(), 2, 1);
+
+        // The front quad is ghosted and the back one is hidden: the face pixel is the ghost alone
+        // over the white background.
+        r.SetStates(new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_HIDDEN }, new byte[] { Renderer.STATE_HIDDEN });
+        r.Draw();
+        var ghostAlone = Pixel(r, 100, 80);
+        Assert.True(ghostAlone.R > ghostAlone.B + 0.1, $"the ghost front face should read faint red over white: {ghostAlone}");
+
+        // The selected back face sits behind the ghost: the ghost has to let its colour (and its
+        // crisp selected edge) through instead of fading opaque over it.
+        r.SetStates(new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_SELECTED }, new byte[] { Renderer.STATE_SELECTED });
+        r.Draw();
+        var through = Pixel(r, 100, 80);
+        Assert.True(ghostAlone.R - through.R > 0.25 && ghostAlone.G - through.G > 0.2,
+            $"the selected face behind the ghost should show through: {ghostAlone} -> {through}");
+        var edge = Pixel(r, 100, 100);
+        Assert.True(edge.B > edge.R + 0.5, $"the selected edge behind the ghost should be crisp blue: {edge}");
+
+        // The selected back face with nothing in front of it, for reference.
+        r.SetStates(new byte[] { Renderer.STATE_HIDDEN, Renderer.STATE_SELECTED }, new byte[] { Renderer.STATE_SELECTED });
+        r.Draw();
+        var direct = Pixel(r, 100, 80);
+        Assert.True(direct.B > direct.R, $"the selected back face should read blue: {direct}");
+
+        // An opaque front quad hides the selected face and edge behind it completely.
+        r.SetStates(new byte[] { 0, Renderer.STATE_SELECTED }, new byte[] { 0 });
+        r.Draw();
+        var opaque = Pixel(r, 100, 80);
+        Assert.True(opaque.R > opaque.B + 0.5, $"an opaque front face should hide the selected one: {opaque}");
+        var coveredEdge = Pixel(r, 100, 100);
+        Assert.True(coveredEdge.R > coveredEdge.B + 0.5, $"an opaque front face should hide the selected back edge: {coveredEdge}");
+    }
+
+    /// <summary>Three unit quads stacked in Z: face 0 at z=+1, face 1 at z=0, face 2 at z=-1.</summary>
+    private static MeshData ThreeStackedQuads()
+    {
+        return new MeshData
+        {
+            Positions = new float[]
+            {
+                -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1,
+                -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,
+                -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1,
+            },
+            Normals = Enumerable.Repeat(new float[] { 0, 0, 1 }, 12).SelectMany(n => n).ToArray(),
+            Indices = new uint[]
+            {
+                0, 1, 2, 0, 2, 3,
+                4, 5, 6, 4, 6, 7,
+                8, 9, 10, 8, 10, 11,
+            },
+            VertexFace = new float[] { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2 },
+            EdgeIds = Array.Empty<float>(),
+        };
+    }
+
+    [Fact]
+    public void GhostShellsBehindTheFrontOneDoNotDarkenTheSelectedPart()
+    {
+        var r = FrontRenderer();
+        r.SetModel(ThreeStackedQuads(), 3, 0);
+        // Front shell ghosted, middle shell ghosted, back face selected.
+        r.SetStates(new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_DIMMED, Renderer.STATE_SELECTED }, Array.Empty<byte>());
+        r.Draw();
+        var twoShells = Pixel(r, 100, 80);
+        // Hiding the middle shell leaves the same front shell over the selected face: the frame has
+        // to be identical, not darker. A shell does not add another layer of opacity for every
+        // ghosted part behind the front one, or a stack of parts would turn opaque again.
+        r.SetStates(new byte[] { Renderer.STATE_DIMMED, Renderer.STATE_HIDDEN, Renderer.STATE_SELECTED }, Array.Empty<byte>());
+        r.Draw();
+        var oneShell = Pixel(r, 100, 80);
+        Assert.Equal(oneShell, twoShells);
+        // And the selected face still shows through that one layer.
+        r.SetStates(new byte[] { Renderer.STATE_HIDDEN, Renderer.STATE_HIDDEN, Renderer.STATE_SELECTED }, Array.Empty<byte>());
+        r.Draw();
+        var direct = Pixel(r, 100, 80);
+        Assert.True(direct.B > twoShells.B + 0.1, $"the selected face behind the ghost should show through: {direct} -> {twoShells}");
     }
 
     [Fact]
