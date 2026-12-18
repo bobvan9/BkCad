@@ -1,5 +1,5 @@
 // Ported from reference/everything/src/cad/tests/layers-rename.test.js (data
-// assertions; the reference's focus checks are WinForms-side) and the
+// assertions; the reference's focus checks are UI-side) and the
 // layer-manager semantics of the reference app (AGPL-3.0-only).
 //
 // Layers headlessly: order and search, create/copy, rename everywhere, delete

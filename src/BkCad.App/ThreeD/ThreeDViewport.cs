@@ -82,6 +82,7 @@ internal sealed class ThreeDViewport : Control
     // Workspace hooks (app.pickFilter, extraHighlights, basePlaneVisible).
     public Func<PickFilter>? FilterOf;
     public Func<List<SelItem>?>? ExtraHighlightsOf;
+    public Func<bool>? DimOthersOf;
     public Func<BasePlane, bool>? BasePlaneVisibleOf;
 
     /// <summary>Paints the HUD, triad and start card over the 3D view, in CSS pixels.</summary>
@@ -299,6 +300,13 @@ internal sealed class ThreeDViewport : Control
         foreach (var it in session.Selection.Items) Mark(it, Renderer.STATE_SELECTED);
         Mark(session.Selection.Hover, Renderer.STATE_HOVER);
         foreach (var it in ExtraHighlights()) Mark(it, Renderer.STATE_SELECTED);
+        if (DimOthersOf?.Invoke() == true)
+        {
+            for (var i = 0; i < faces.Length; i++)
+                if ((faces[i] & Renderer.STATE_SELECTED) == 0) faces[i] |= Renderer.STATE_DIMMED;
+            for (var i = 0; i < edges.Length; i++)
+                if ((edges[i] & Renderer.STATE_SELECTED) == 0) edges[i] |= Renderer.STATE_DIMMED;
+        }
         renderer.SetStates(faces, edges);
         DrawVertices();
         DrawReferenceGeometry(hoverOnly);

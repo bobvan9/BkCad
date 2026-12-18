@@ -195,6 +195,12 @@ public class Button : Control
 
     public Image? Image { get; set; }
 
+    /// <summary>Paints the image slot as vectors (no bitmap) when set, in the given strip-sized box;
+    /// ImagePaintSize is the slot's nominal CSS size.</summary>
+    public Action<UiGraphics, RectangleF>? ImagePaint { get; set; }
+
+    public Size ImagePaintSize { get; set; } = new(14, 14);
+
     public TextImageRelation TextImageRelation { get; set; } = TextImageRelation.Overlay;
 
     public ImageList? ImageList { get; set; }
@@ -229,6 +235,11 @@ public class Button : Control
         {
             iw = Image.Width;
             ih = Image.Height;
+        }
+        else if (ImagePaint != null)
+        {
+            iw = ImagePaintSize.Width;
+            ih = ImagePaintSize.Height;
         }
         var pad = Padding;
         var contentW = iw > 0 && textSz.Width > 0 ? iw + 6 + textSz.Width : Math.Max(textSz.Width, iw);
@@ -273,10 +284,19 @@ public class Button : Control
         var hasText = !string.IsNullOrEmpty(_text);
         var font = Font;
         var textRect = inner;
-        if (img != null)
+        if (img != null || ImagePaint != null)
         {
-            double iw = img.PixelWidth * 96.0 / img.DpiX;
-            double ih = img.PixelHeight * 96.0 / img.DpiY;
+            double iw, ih;
+            if (img != null)
+            {
+                iw = img.PixelWidth * 96.0 / img.DpiX;
+                ih = img.PixelHeight * 96.0 / img.DpiY;
+            }
+            else
+            {
+                iw = Math.Max(0, ImagePaintSize.Width);
+                ih = Math.Max(0, ImagePaintSize.Height);
+            }
             if (iw > inner.Width) { ih *= inner.Width / iw; iw = inner.Width; }
             if (ih > inner.Height) { iw *= inner.Height / ih; ih = inner.Height; }
             double ix = inner.X, iy = inner.Y;
@@ -284,7 +304,8 @@ public class Button : Control
             if (_imageAlign is ContentAlignment.BottomLeft or ContentAlignment.BottomCenter or ContentAlignment.BottomRight) iy = inner.Bottom - ih;
             if (_imageAlign is ContentAlignment.MiddleCenter or ContentAlignment.TopCenter or ContentAlignment.BottomCenter) ix = inner.X + (inner.Width - iw) / 2;
             if (_imageAlign is ContentAlignment.MiddleRight or ContentAlignment.TopRight or ContentAlignment.BottomRight) ix = inner.Right - iw;
-            g.DrawImage(img, (float)ix, (float)iy, (float)iw, (float)ih);
+            if (img != null) g.DrawImage(img, (float)ix, (float)iy, (float)iw, (float)ih);
+            else ImagePaint!(g, new RectangleF((float)ix, (float)iy, (float)iw, (float)ih));
             if (hasText)
             {
                 var leftUsed = ix + iw + 6 - inner.X;

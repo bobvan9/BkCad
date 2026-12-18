@@ -32,6 +32,30 @@ public sealed class AssemblyNode
     public byte[]? FaceColors { get; init; }
     public bool IsLeaf => Children.Count == 0;
 
+    /// <summary>True when this node or one of its descendants carries geometry.</summary>
+    public bool HasAnyGeometry
+    {
+        get
+        {
+            if (HasGeometry) return true;
+            foreach (var child in Children)
+                if (child.HasAnyGeometry) return true;
+            return false;
+        }
+    }
+
+    /// <summary>The node's geometry placed in assembly coordinates: a leaf's own shape, or the
+    /// compound of its descendant leaves' shapes for a sub-assembly. Null when it holds none.</summary>
+    public Sh? PlacedShape()
+    {
+        if (HasGeometry && WorldShape is { } own && !own.IsNull()) return own;
+        var shapes = new List<Sh>();
+        foreach (var leaf in LeafNodes())
+            if (leaf.HasGeometry && leaf.WorldShape is { } placed && !placed.IsNull()) shapes.Add(placed);
+        if (shapes.Count == 0) return null;
+        return shapes.Count == 1 ? shapes[0] : Occ.Compound(shapes);
+    }
+
     public IEnumerable<AssemblyNode> LeafNodes()
     {
         if (IsLeaf)

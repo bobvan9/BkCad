@@ -5,6 +5,7 @@
 // icon and dimension readouts. The editor hands over a state each time it
 // wants it redrawn; the canvas renders the latest state above the scene.
 
+using BkCad.App.Chrome;
 using BkCad.Editor;
 using SkiaSharp;
 
@@ -32,9 +33,26 @@ public sealed class OverlayPainter : IOverlayPainter
     private SKColor _axisY => Dark ? new(0x4a, 0xde, 0x80) : new(0x1e, 0x7f, 0x45);
     private SKColor _rubber => Dark ? new(0xe8, 0xec, 0xf2, 140) : new(0x20, 0x26, 0x2f, 140);
 
-    private readonly SKTypeface _font = SKTypeface.FromFamilyName("Segoe UI") ?? SKTypeface.Default;
-    private readonly SKTypeface _zhFont = SKTypeface.FromFamilyName("Microsoft YaHei UI") ?? SKTypeface.Default;
-    private readonly SKTypeface _bold = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold) ?? SKTypeface.Default;
+    private readonly SKTypeface _font = LoadFace(false);
+    private readonly SKTypeface _bold = LoadFace(true);
+
+    private static SKTypeface LoadFace(bool bold)
+    {
+        var path = bold ? UiFonts.BoldPath : UiFonts.RegularPath;
+        if (path != null)
+        {
+            try
+            {
+                if (SKTypeface.FromFile(path) is { } face) return face;
+            }
+            catch
+            {
+                // fall back to the installed family
+            }
+        }
+        return SKTypeface.FromFamilyName(UiFonts.FamilyName, bold ? SKFontStyle.Bold : SKFontStyle.Normal)
+            ?? SKTypeface.Default;
+    }
 
     private double _w, _h;
 
@@ -304,7 +322,7 @@ public sealed class OverlayPainter : IOverlayPainter
     private void Label(SKCanvas canvas, double x, double y, string text, string align, double size)
     {
         text = Loc.T(text);
-        using var font = new SKFont(Loc.IsZh ? _zhFont : _font, (float)size);
+        using var font = new SKFont(_font, (float)size);
         var w = font.MeasureText(text) + 10;
         const double h = 18;
         var lx = align == "center" ? x - w / 2 : align == "right" ? x - w : x;

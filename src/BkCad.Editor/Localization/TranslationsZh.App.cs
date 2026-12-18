@@ -211,6 +211,8 @@ public static partial class TranslationsZh
         m["Copy translation"] = "复制译文";
         m["Copied"] = "已复制";
         m["Retry"] = "重试";
+        m["Abort"] = "中止";
+        m["Ignore"] = "忽略";
         m["Bing Translate"] = "必应翻译";
         m["No text was recognized. Try selecting the text again."] = "未识别到文字，请重新框选。";
         m["Text recognition failed."] = "文字识别失败，请重试。";

@@ -480,72 +480,166 @@ public sealed partial class ModelBuilder
     /// Takes over the component <paramref name="source"/>'s assembly build prepared for
     /// <paramref name="assembly"/>, so that <see cref="BuildComponent"/> opens it as a stand-alone
     /// part here without the assembly's other components. False when the source has not built
-    /// that component at this placement.
+    /// every listed component at this placement.
     /// </summary>
-    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset)
+    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset) =>
+        AdoptComponent(source, assembly, new[] { leafId }, rotation, offset);
+
+    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset)
     {
+        if (leafIds.Count == 0) return false;
         if (!ReferenceEquals(source.assemblyOwner, assembly) || !source.SamePlacement(rotation, offset)) return false;
-        if (!source.assemblyLeaves.TryGetValue(leafId, out var built)) return false;
+        var builds = new LeafBuild[leafIds.Count];
+        for (var i = 0; i < leafIds.Count; i++)
+            if (!source.assemblyLeaves.TryGetValue(leafIds[i], out var built)) return false;
+            else builds[i] = built;
         ResetAssemblyCache();
         assemblyOwner = assembly;
         assemblyRotation = rotation;
         assemblyOffset = offset;
         assemblyQuality = source.assemblyQuality;
-        assemblyLeaves[leafId] = built;
+        for (var i = 0; i < leafIds.Count; i++) assemblyLeaves[leafIds[i]] = builds[i];
         return true;
     }
 
     /// <summary>
-    /// Builds a component of the last assembly build as the stand-alone part of
-    /// <paramref name="req"/> (one import feature holding the component as placed). The faces and
+    /// Builds one or more components of the last assembly build as the stand-alone part of
+    /// <paramref name="req"/> (one import feature holding the components as placed). The faces and
     /// edges already named for the assembly are renamed as that part's import names them, and the
-    /// assembly's mesh is reused when it was meshed at the requested quality; the part's later
-    /// builds take the same step from the step cache. Null when the component was not built by
-    /// the last assembly build at this rotation and offset.
+    /// assembly's meshes are reused when they were meshed at the requested quality; the part's
+    /// later builds take the same step from the step cache. Null when the components were not built
+    /// by the last assembly build at this rotation and offset.
     /// </summary>
-    public BuildResult? BuildComponent(AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, BuildRequest req)
-    {
-        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset)) return null;
-        if (!assemblyLeaves.TryGetValue(leafId, out var built)) return null;
-        if (req.Features.Count != 1 || req.Features[0] is not ImportFeature feature) return null;
-        var t0 = Stopwatch.GetTimestamp();
-        var st = built.State;
-        var edges = st.Edges ?? EdgesOf(st);
-        // Part imports name their faces "{feature}:i{k}"; an edge is named after the faces it bounds.
-        var names = new string[st.Faces.Count];
-        var oldNames = new Dictionary<string, string>(StringComparer.Ordinal);
-        var faces = new List<NamedFace>(st.Faces.Count);
-        for (var k = 0; k < st.Faces.Count; k++)
-        {
-            var f = st.Faces[k];
-            names[k] = $"{feature.Id}:i{k}";
-            oldNames[f.Name] = names[k];
-            faces.Add(new NamedFace { Shape = f.Shape, Desc = f.Desc, Name = names[k], Feature = feature.Id, Color = f.Color });
-        }
-        var state = new BuildState { Body = st.Body, Faces = faces, Edges = new List<NamedEdge>(edges.Count) };
-        foreach (var e in edges)
-            state.Edges.Add(new NamedEdge { Shape = e.Shape, Desc = e.Desc, Faces = e.Faces, Name = RenameEdge(e.Name, oldNames) });
+    public BuildResult? BuildComponent(AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, BuildRequest req) =>
+        BuildComponent(assembly, new[] { leafId }, rotation, offset, req);
 
-        MeshCache cache;
-        if (built.Cache is { } cached && assemblyQuality == req.Quality)
+    public BuildResult? BuildComponent(AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset, BuildRequest req)
+    {
+        if (leafIds.Count == 0) return null;
+        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset)) return null;
+        if (req.Features.Count != 1 || req.Features[0] is not ImportFeature feature) return null;
+        var builds = new LeafBuild[leafIds.Count];
+        var reuse = assemblyQuality == req.Quality;
+        for (var i = 0; i < leafIds.Count; i++)
         {
-            cache = new MeshCache { Mesh = cached.Mesh };
-            for (var k = 0; k < cached.Faces.Count; k++)
+            if (!assemblyLeaves.TryGetValue(leafIds[i], out var built)) return null;
+            builds[i] = built;
+            if (built.Cache == null) reuse = false;
+        }
+        var t0 = Stopwatch.GetTimestamp();
+
+        var names = new List<string>();
+        var faces = new List<NamedFace>();
+        var edges = new List<NamedEdge>();
+        var bodies = new List<Sh>();
+        Vec3? min = null, max = null;
+        var faceInfos = new List<FaceInfo>();
+        var edgeInfos = new List<EdgeInfo>();
+        var positions = new List<float>();
+        var normals = new List<float>();
+        var indices = new List<uint>();
+        var vertexFaces = new List<float>();
+        var edgePositions = new List<float>();
+        var edgeIds = new List<float>();
+        var edgePull = new List<float>();
+        var vertices = new List<float>();
+        var chordTolerance = 0.0;
+        var anyMesh = false;
+
+        foreach (var built in builds)
+        {
+            var st = built.State;
+            var leafEdges = st.Edges ?? EdgesOf(st);
+            var faceOffset = faces.Count;
+            var edgeOffset = edges.Count;
+            var vertexOffset = positions.Count / 3;
+            // Part imports name their faces "{feature}:i{k}"; an edge is named after the faces it bounds.
+            var oldNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (var k = 0; k < st.Faces.Count; k++)
+            {
+                var f = st.Faces[k];
+                var name = $"{feature.Id}:i{names.Count}";
+                names.Add(name);
+                oldNames[f.Name] = name;
+                faces.Add(new NamedFace { Shape = f.Shape, Desc = f.Desc, Name = name, Feature = feature.Id, Color = f.Color });
+            }
+            foreach (var e in leafEdges)
+            {
+                edges.Add(new NamedEdge
+                {
+                    Shape = e.Shape, Desc = e.Desc, Name = RenameEdge(e.Name, oldNames),
+                    Faces = e.Faces.Select(f => f + faceOffset).ToList(),
+                });
+            }
+            if (st.Body != null) bodies.Add(st.Body);
+            if (built.Box != null)
+            {
+                if (min == null)
+                {
+                    min = built.Box.Min;
+                    max = built.Box.Max;
+                }
+                else
+                {
+                    min = new Vec3(Math.Min(min.Value.X, built.Box.Min.X), Math.Min(min.Value.Y, built.Box.Min.Y), Math.Min(min.Value.Z, built.Box.Min.Z));
+                    max = new Vec3(Math.Max(max!.Value.X, built.Box.Max.X), Math.Max(max.Value.Y, built.Box.Max.Y), Math.Max(max.Value.Z, built.Box.Max.Z));
+                }
+            }
+            if (!reuse) continue;
+            var cached = built.Cache!;
+            for (var k = 0; k < cached.Faces.Count && faceOffset + k < names.Count; k++)
             {
                 var f = cached.Faces[k];
-                cache.Faces.Add(new FaceInfo
+                faceInfos.Add(new FaceInfo
                 {
-                    Name = names[k], Type = f.Type, Center = f.Center, Area = f.Area, Normal = f.Normal, Frame = f.Frame,
+                    Name = names[faceOffset + k], Type = f.Type, Center = f.Center, Area = f.Area, Normal = f.Normal, Frame = f.Frame,
                     Axis = f.Axis, Radius = f.Radius, Feature = feature.Id, Color = f.Color,
                 });
             }
             foreach (var e in cached.Edges)
             {
-                cache.Edges.Add(new EdgeInfo
+                edgeInfos.Add(new EdgeInfo
                 {
                     Name = RenameEdge(e.Name, oldNames), Type = e.Type, A = e.A, B = e.B, Mid = e.Mid, Length = e.Length,
-                    Faces = new List<int>(e.Faces), Dir = e.Dir, Center = e.Center, Axis = e.Axis, Radius = e.Radius,
+                    Faces = e.Faces.Select(f => f + faceOffset).ToList(), Dir = e.Dir, Center = e.Center, Axis = e.Axis, Radius = e.Radius,
                 });
+            }
+            if (cached.Mesh is { } mesh)
+            {
+                anyMesh = true;
+                positions.AddRange(mesh.Positions);
+                normals.AddRange(mesh.Normals);
+                foreach (var idx in mesh.Indices) indices.Add(idx + (uint)vertexOffset);
+                foreach (var vf in mesh.VertexFace) vertexFaces.Add(vf + faceOffset);
+                edgePositions.AddRange(mesh.EdgePositions);
+                foreach (var id in mesh.EdgeIds) edgeIds.Add(id + edgeOffset);
+                if (mesh.EdgePull.Length == cached.Edges.Count) edgePull.AddRange(mesh.EdgePull);
+                else for (var k = 0; k < cached.Edges.Count; k++) edgePull.Add((float)mesh.ChordTolerance);
+                vertices.AddRange(mesh.Vertices);
+                chordTolerance = Math.Max(chordTolerance, mesh.ChordTolerance);
+            }
+        }
+
+        var body = bodies.Count == 0 ? null : bodies.Count == 1 ? bodies[0] : Occ.Compound(bodies);
+        var state = new BuildState { Body = body, Faces = faces, Edges = edges };
+        MeshCache cache;
+        if (reuse)
+        {
+            cache = new MeshCache { Faces = faceInfos, Edges = edgeInfos };
+            if (anyMesh)
+            {
+                cache.Mesh = new MeshData
+                {
+                    Positions = positions.ToArray(),
+                    Normals = normals.ToArray(),
+                    Indices = indices.ToArray(),
+                    VertexFace = vertexFaces.ToArray(),
+                    EdgePositions = edgePositions.ToArray(),
+                    EdgeIds = edgeIds.ToArray(),
+                    Vertices = vertices.ToArray(),
+                    ChordTolerance = chordTolerance,
+                    EdgePull = edgePull.ToArray(),
+                };
             }
         }
         else cache = MeshState(state, req.Quality);
@@ -562,7 +656,7 @@ public sealed partial class ModelBuilder
             Faces = cache.Faces,
             Edges = cache.Edges,
             Status = new List<FeatureStatus> { status },
-            Bbox = built.Box,
+            Bbox = min is { } mn && max is { } mx ? new BBox { Min = mn, Max = mx } : null,
             Ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency,
         };
     }

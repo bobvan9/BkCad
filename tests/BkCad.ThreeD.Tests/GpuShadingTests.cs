@@ -92,7 +92,13 @@ public class GpuShadingTests
         255, 255, 0, 255, 255, 128, 0, 255, 128, 0, 255, 255,
     };
 
-    private static readonly byte[] FaceStates = { Renderer.STATE_SELECTED, Renderer.STATE_HOVER, 0, 0, 0, 0 };
+    // Selected, hovered and dimmed states, including overlaps: selection and hover take
+    // precedence over dimming, as they do on the CPU.
+    private static readonly byte[] FaceStates =
+    {
+        Renderer.STATE_SELECTED | Renderer.STATE_DIMMED, Renderer.STATE_HOVER, Renderer.STATE_DIMMED,
+        0, Renderer.STATE_DIMMED, Renderer.STATE_HOVER | Renderer.STATE_DIMMED,
+    };
 
     private static Renderer NewRenderer(string view, bool ortho, double dist)
     {
@@ -118,19 +124,25 @@ public class GpuShadingTests
         var theme = TestTheme();
         var sel = Srgb.ToLinear(theme.Selection);
         var hover = Srgb.ToLinear(theme.Hover);
+        var bg = Srgb.ToLinear(theme.Background);
         var count = mesh.VertexFace.Length == 0 ? 1 : (int)mesh.VertexFace.Max() + 1;
         var faces = new GpuFace[count];
         for (var f = 0; f < count; f++)
         {
-            var tint = f < FaceStates.Length && (FaceStates[f] & Renderer.STATE_SELECTED) != 0
+            var state = f < FaceStates.Length ? FaceStates[f] : (byte)0;
+            var tint = (state & Renderer.STATE_SELECTED) != 0
                 ? new Vector4((float)sel[0], (float)sel[1], (float)sel[2], 0.62f)
-                : f < FaceStates.Length && (FaceStates[f] & Renderer.STATE_HOVER) != 0
+                : (state & Renderer.STATE_HOVER) != 0
                     ? new Vector4((float)hover[0], (float)hover[1], (float)hover[2], 0.45f)
                     : Vector4.Zero;
+            var dim = (state & Renderer.STATE_DIMMED) != 0 && tint.W == 0f
+                ? new Vector4((float)bg[0], (float)bg[1], (float)bg[2], (float)Renderer.DimMix)
+                : Vector4.Zero;
             faces[f] = new GpuFace
             {
                 Base = Linear(FaceColors[f * 4], FaceColors[f * 4 + 1], FaceColors[f * 4 + 2]),
                 Tint = tint,
+                Dim = dim,
             };
         }
         return faces;

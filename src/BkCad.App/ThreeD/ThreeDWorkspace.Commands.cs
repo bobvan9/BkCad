@@ -365,7 +365,7 @@ internal sealed partial class ThreeDWorkspace
         {
             if (SelectedAssemblyNode() is { } node) _ = OpenComponentAsync(node);
         }, "part", null, "Open the selected component as its own part.", "component assembly open part separate",
-            enabled: () => _assembly != null && SelectedAssemblyNode() is { IsLeaf: true, HasGeometry: true });
+            enabled: () => _assembly != null && SelectedAssemblyNode() is { HasAnyGeometry: true });
         Cmd("assemblyToggleVisible", "Show/Hide Component", () =>
         {
             if (SelectedAssemblyNode() is { } node) _tree?.ToggleVisible(node);

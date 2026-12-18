@@ -96,8 +96,11 @@ internal static partial class SvgIcons
         }
         else if (name.StartsWith(ThreeDPrefix, StringComparison.Ordinal))
         {
-            // ThreeD glyphs (ui/icons.ts) all draw at 24px with 1.5px strokes.
-            width = 1.5f;
+            // ThreeD glyphs (ui/icons.ts) draw on a 24px grid. The source's 1.5px
+            // stroke reads thin and soft next to the 2px Lucide and 1.6px CAD
+            // chrome icons once the ribbon scales them to 30px, so they use the
+            // same 2px weight.
+            width = 2f;
             if (!ThreeD.ThreeDIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
         }
         else if (!IconsData.Lucide.TryGetValue(name, out markup))
@@ -109,7 +112,7 @@ internal static partial class SvgIcons
             }
             else if (ThreeD.ThreeDIcons.TryGet(name, out markup))
             {
-                width = 1.5f;
+                width = 2f;
             }
             else
             {

@@ -18,7 +18,7 @@ internal sealed class AssemblyTreeControl : Control
     private const float FooterH = 30f;
 
     private enum CheckState { Off, On, Mixed }
-    private enum Part { None, Row, Chev, Check, Back }
+    private enum Part { None, Row, Chev, Check, Back, ExpandAll, CollapseAll }
 
     private sealed class Row
     {
@@ -103,6 +103,34 @@ internal sealed class AssemblyTreeControl : Control
         _lastRowIndex = -1;
         Invalidate();
         if (had) SelectionChanged?.Invoke();
+    }
+
+    /// <summary>Highlights <paramref name="node"/> and brings it into view: expands any collapsed
+    /// ancestors and scrolls the list so its row is visible.</summary>
+    public void SelectAndReveal(AssemblyNode node)
+    {
+        if (_model == null || !Contains(_model.Root, node.Id)) return;
+        var expandedChanged = false;
+        for (var parent = node.Parent; parent != null; parent = parent.Parent)
+            if (parent.Children.Count > 0 && _expanded.Add(parent.Id)) expandedChanged = true;
+        var changed = _selectedId != node.Id;
+        _selectedId = node.Id;
+        _lastRowIndex = -1;
+        BuildRows();
+        var index = _rows.FindIndex(r => r.Node.Id == node.Id);
+        if (index >= 0)
+        {
+            var s = ChromeStyle.Scale(this);
+            var h = Height / s;
+            var view = Math.Max(0, ListBottom(h) - HeaderH);
+            var top = index * RowH;
+            if (top < _scroll) _scroll = top;
+            else if (view > 0 && top + RowH > _scroll + view) _scroll = top + RowH - view;
+            _scroll = Math.Clamp(_scroll, 0, MaxScroll(h));
+        }
+        Invalidate();
+        if (changed) SelectionChanged?.Invoke();
+        if (expandedChanged) ExpandedChanged?.Invoke();
     }
 
     public void BindModel(AssemblyModel model, HashSet<string> hidden, HashSet<string> expanded)
@@ -265,6 +293,37 @@ internal sealed class AssemblyTreeControl : Control
         return false;
     }
 
+    private bool HeaderEnabled(Part part) => part switch
+    {
+        Part.ExpandAll => HasCollapsed,
+        Part.CollapseAll => HasExpanded,
+        _ => false,
+    };
+
+    // The two header actions share the right side of the header; the title gives way.
+    private static (RectangleF Expand, RectangleF Collapse) HeaderButtons(float w)
+    {
+        const float height = 22f;
+        const float pad = 7f;
+        const float gap = 4f;
+        var font = ChromeStyle.Ui(11f);
+        var expandW = Math.Max(22f, ChromeStyle.Measure("Expand All", font).Width + pad * 2);
+        var collapseW = Math.Max(22f, ChromeStyle.Measure("Collapse All", font).Width + pad * 2);
+        var y = (HeaderH - height) / 2f;
+        var collapseX = w - 8f - collapseW;
+        var expandX = collapseX - gap - expandW;
+        return (new RectangleF(expandX, y, expandW, height), new RectangleF(collapseX, y, collapseW, height));
+    }
+
+    private Part HeaderButtonAt(PointF p, float w)
+    {
+        if (_model == null || p.Y < 0 || p.Y >= HeaderH) return Part.None;
+        var (expand, collapse) = HeaderButtons(w);
+        if (expand.Contains(p)) return Part.ExpandAll;
+        if (collapse.Contains(p)) return Part.CollapseAll;
+        return Part.None;
+    }
+
     private static bool Contains(AssemblyNode node, string id)
     {
         if (node.Id == id) return true;
@@ -425,8 +484,16 @@ internal sealed class AssemblyTreeControl : Control
         var w = Width / s;
         var h = Height / s;
         using (var bg = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(bg, 0, 0, w, h);
+        var titleRight = w - 24;
+        if (_model != null)
+        {
+            var (expand, collapse) = HeaderButtons(w);
+            titleRight = expand.Left - 6 - 12;
+            DrawHeaderButton(g, expand, "Expand All", Part.ExpandAll);
+            DrawHeaderButton(g, collapse, "Collapse All", Part.CollapseAll);
+        }
         ChromeStyle.Text(g, "Assembly Nodes", ChromeStyle.Ui(13, bold: true), ThreeDTheme.Color("--text"),
-            new RectangleF(12, 0, Math.Max(0, w - 24), HeaderH));
+            new RectangleF(12, 0, Math.Max(0, titleRight), HeaderH));
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, 0, HeaderH - 0.5f, w, HeaderH - 0.5f);
         if (_model == null && _partName != null)
@@ -455,6 +522,18 @@ internal sealed class AssemblyTreeControl : Control
             ChromeStyle.Fill(g, thumb, 3, ThreeDTheme.Color("--border-strong"));
         }
         PaintFooter(g, w, h);
+    }
+
+    private void DrawHeaderButton(UiGraphics g, RectangleF r, string label, Part part)
+    {
+        var enabled = HeaderEnabled(part);
+        var hot = enabled && _hotPart == part;
+        if (hot) ChromeStyle.Box(g, r, 4, ThreeDTheme.Color("--hover"), ThreeDTheme.Color("--border-strong"));
+        else ChromeStyle.Box(g, r, 4, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border"));
+        var color = !enabled ? ThreeDTheme.Color("--text-3")
+            : hot ? ThreeDTheme.Color("--text")
+            : ThreeDTheme.Color("--text-2");
+        ChromeStyle.Text(g, label, ChromeStyle.Ui(11f), color, r, StringAlignment.Center, wrap: false, ellipsis: false);
     }
 
     private void PaintFooter(UiGraphics g, float w, float h)
@@ -573,6 +652,19 @@ internal sealed class AssemblyTreeControl : Control
             return;
         }
         if (_model == null) return;
+        if (e.Button == MouseButtons.Left)
+        {
+            var button = HeaderButtonAt(p, w);
+            if (button != Part.None)
+            {
+                if (HeaderEnabled(button))
+                {
+                    if (button == Part.ExpandAll) ExpandAll();
+                    else CollapseAll();
+                }
+                return;
+            }
+        }
         BuildRows();
         if (e.Button == MouseButtons.Left && TryScrollbarDown(p, w, h)) return;
         var hit = HitTest(p, w, h);
@@ -659,6 +751,24 @@ internal sealed class AssemblyTreeControl : Control
             return;
         }
         if (_model == null) return;
+        var headerPart = HeaderButtonAt(p, w);
+        if (headerPart != Part.None)
+        {
+            var enabled = HeaderEnabled(headerPart);
+            var hotPart = enabled ? headerPart : Part.None;
+            if (_hotRow != -1 || _hotPart != hotPart)
+            {
+                _hotRow = -1;
+                _hotPart = hotPart;
+                Invalidate();
+            }
+            Cursor = enabled ? Cursors.Hand : Cursors.Default;
+            var headerTip = headerPart == Part.ExpandAll
+                ? new TipSpec("Expand All", "Expand every subassembly in the tree.")
+                : new TipSpec("Collapse All", "Collapse every subassembly in the tree.");
+            Tooltips.Hover(this, headerTip, PointToScreen(e.Location));
+            return;
+        }
         BuildRows();
         var hit = HitTest(p, w, h);
         var part = hit.Part;
@@ -727,7 +837,7 @@ internal sealed class AssemblyTreeControl : Control
     private void ShowNodeMenu(AssemblyNode node, Point screen)
     {
         var items = new List<MenuItem>();
-        if (node.IsLeaf && node.HasGeometry)
+        if (node.HasAnyGeometry)
         {
             items.Add(new MenuItem
             {

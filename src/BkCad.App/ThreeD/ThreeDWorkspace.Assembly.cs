@@ -25,7 +25,14 @@ internal sealed partial class ThreeDWorkspace
         _tree.ExpandedChanged += () => _commands?.NotifyChanged();
         _tree.OpenPart += node => _ = OpenComponentAsync(node);
         _tree.Back += ReturnToAssembly;
+        _viewport.DimOthersOf = AssemblyDimOthers;
         Controls.Add(_tree);
+    }
+
+    private bool AssemblyDimOthers()
+    {
+        var items = AssemblyHighlightItems();
+        return items is { Count: > 0 };
     }
 
     private AssemblyNode? SelectedAssemblyNode()
@@ -93,6 +100,57 @@ internal sealed partial class ThreeDWorkspace
         return null;
     }
 
+    /// <summary>Highlights in the tree the component the view picked (or clears the tree selection
+    /// when the pick selected nothing), expanding and scrolling the component into view.</summary>
+    private void SyncTreeFromViewport(SelItem? item, bool cleared)
+    {
+        // The tree belongs to the assembly pane; on other ribbon tabs and in panels the view's
+        // selection stays its own.
+        if (_tree == null || _assembly == null || _panel != null || _ribbonTab != "assembly") return;
+        if (cleared)
+        {
+            _tree.ResetSelection();
+            return;
+        }
+        if (AssemblyLeafOf(item) is { } leaf) _tree.SelectAndReveal(leaf);
+        else _tree.ResetSelection();
+    }
+
+    /// <summary>The assembly leaf that owns the picked face, edge or vertex.</summary>
+    private AssemblyNode? AssemblyLeafOf(SelItem? item)
+    {
+        if (_assembly == null || item == null) return null;
+        if (item.Kind == SelKinds.Face || item.Kind == SelKinds.Edge)
+            return LeafNamedIn(_assembly, item.Name);
+        if (item.Kind == SelKinds.Vertex) return LeafAtVertex(item.P);
+        return null;
+    }
+
+    /// <summary>Assembly faces are named "{feature}:{leafId}:f{k}" and an edge carries the names of
+    /// the faces it bounds, so the leaf id inside the name identifies the component.</summary>
+    private static AssemblyNode? LeafNamedIn(AssemblyModel assembly, string name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        foreach (var leaf in assembly.Leaves)
+            if (name.Contains(":" + leaf.Id + ":f", StringComparison.Ordinal)) return leaf;
+        return null;
+    }
+
+    private AssemblyNode? LeafAtVertex(Vec3 p)
+    {
+        if (_session.Edges is not { Count: > 0 } edges) return null;
+        // Picked vertices come from the single-precision mesh; edges keep the kernel's doubles.
+        var tol = 1e-6 * (1 + Math.Abs(p.X) + Math.Abs(p.Y) + Math.Abs(p.Z));
+        static bool Near(Vec3 a, Vec3 b, double tol) =>
+            Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) + Math.Abs(a.Z - b.Z) <= tol;
+        foreach (var e in edges)
+        {
+            if (!Near(e.A, p, tol) && !Near(e.B, p, tol)) continue;
+            if (LeafNamedIn(_assembly!, e.Name) is { } leaf) return leaf;
+        }
+        return null;
+    }
+
     private void ResetAssemblyState(PartWindow win, AssemblyModel? assembly)
     {
         win.Assembly = assembly;
@@ -135,17 +193,21 @@ internal sealed partial class ThreeDWorkspace
     private async Task OpenComponentAsync(AssemblyNode node)
     {
         var parent = _active;
-        if (parent.Panel != null || parent.Assembly == null || node.IsAssembly || node.WorldShape is not { } shape) return;
+        if (parent.Panel != null || parent.Assembly == null || !node.HasAnyGeometry) return;
         if (FindPartWindow(parent, node.Id) is { } existing)
         {
             SwitchTo(existing);
             return;
         }
+        if (node.PlacedShape() is not { } shape) return;
         var sourceAssembly = parent.Assembly;
         var sourceDoc = parent.Session.Store.Doc;
         var name = node.Name;
-        // The assembly's build already named and meshed this component as placed; the part
+        // The assembly's build already named and meshed these components as placed; the part
         // gets that same placed shape as its file, so a rebuild from the file matches it.
+        var leafIds = new List<string>();
+        foreach (var leaf in node.LeafNodes())
+            if (leaf.HasGeometry && leaf.WorldShape != null) leafIds.Add(leaf.Id);
         var source = sourceDoc.Features.OfType<ImportFeature>().FirstOrDefault();
         var rotation = source?.Rotation;
         var offset = source?.Offset;
@@ -191,7 +253,7 @@ internal sealed partial class ThreeDWorkspace
             Rotation = rotation,
             Offset = offset,
         });
-        var seed = new ComponentSource(sourceAssembly, node.Id, rotation ?? Quat.Identity, offset ?? Vec3.Zero, parent.Session.Builder);
+        var seed = new ComponentSource(sourceAssembly, leafIds, rotation ?? Quat.Identity, offset ?? Vec3.Zero, parent.Session.Builder);
         LoadPartDocument(win, doc, null, component: seed);
         SetRibbonTab("assembly");
         win.Session.Store.Dirty = true;

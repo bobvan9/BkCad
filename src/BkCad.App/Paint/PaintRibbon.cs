@@ -202,8 +202,8 @@ internal sealed class PaintRibbon
     {
         Tooltips.Hide();
         var c = _ws.Color;
-        using var dlg = new ColorDialog { Color = Color.FromArgb(255, c.Red, c.Green, c.Blue), FullOpen = true };
-        if (dlg.ShowDialog(_ws.FindForm()) == DialogResult.OK)
-            _ws.SetColor(new SKColor(dlg.Color.R, dlg.Color.G, dlg.Color.B, 255));
+        var picked = ColorPickerDialog.Pick(_ws.FindForm(), Color.FromArgb(255, c.Red, c.Green, c.Blue));
+        if (picked is { } col)
+            _ws.SetColor(new SKColor(col.R, col.G, col.B, 255));
     }
 }

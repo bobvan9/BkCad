@@ -63,7 +63,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
                 dot(w, float4(g0.w, g1.w, g2.w, g3.w)));
         }
 
-        StructuredBuffer<float4> uFaces : register(t0);   // per face: base rgb, pad, tint rgb, mix
+        StructuredBuffer<float4> uFaces : register(t0);   // per face: base rgb, alpha; tint rgb, mix; dim rgb, mix
 
         struct VIn
         {
@@ -168,13 +168,15 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float envK = uK4.z * (uK2.y + (1.0 - uK2.y) * u5);
             float3 env = envK * (lerp(uK6.rgb, uK5.rgb, ek) + sun);
 
-            float4 base0 = uFaces[i.f * 2];
+            float4 base0 = uFaces[i.f * 3];
             // Renderer.DrawMesh skips a STATE_HIDDEN face, so it must neither shade nor write depth
             // here; the face record's alpha is how the pass is told about it.
             if (base0.a < 0.5) discard;
-            float4 tint = uFaces[i.f * 2 + 1];
+            float4 tint = uFaces[i.f * 3 + 1];
+            float4 dim = uFaces[i.f * 3 + 2];
             float3 c = base0.rgb * gloss + spec + env;
             c += (tint.rgb - c) * tint.w;
+            c += (dim.rgb - c) * dim.w;
             return float4(Enc(c.r), Enc(c.g), Enc(c.b), 1.0);
         }
         """;
@@ -266,7 +268,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             boundMesh = mesh; boundPos = mesh.Positions; boundIdx = mesh.Indices;
             drawn = mesh.Indices.Length - mesh.Indices.Length % 3;
         }
-        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, Math.Min(faces.Length, faceCap / 2))));
+        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, Math.Min(faces.Length, faceCap / 3))));
 
         var f = frameConstants;
         gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuFrame, byte>(ref f), GpuFrame.Size));
@@ -299,7 +301,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         var count = 1;
         foreach (var f in mesh.VertexFace) count = Math.Max(count, (int)(f + 0.5f) + 1);
         var faces = new GpuFace[count];
-        Array.Fill(faces, new GpuFace { Base = baseLinear, Tint = Vector4.Zero });
+        Array.Fill(faces, new GpuFace { Base = baseLinear, Tint = Vector4.Zero, Dim = Vector4.Zero });
         return faces;
     }
 
@@ -320,9 +322,9 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             indices = Dynamic(device, BindFlags.IndexBuffer, indexCap * 4);
             boundMesh = null;
         }
-        if (faceBuf is null || faceCount * 2 > faceCap)
+        if (faceBuf is null || faceCount * 3 > faceCap)
         {
-            faceCap = Math.Max(Round(faceCount * 2), faceCap * 2);
+            faceCap = Math.Max(Round(faceCount * 3), faceCap * 2);
             Dispose(ref faceBuf);
             facesView?.Dispose();
             faceBuf = gpu.Structured(faceCap);

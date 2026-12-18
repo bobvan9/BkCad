@@ -114,6 +114,7 @@ public class Form : Window, IWin32Window, IDisposable
     private bool _loadedOnce;
     private bool _shownOnce;
     private bool _disposed;
+    private bool _formClosing;
     private bool _showIcon = true;
     private bool _maximizeBox = true;
     private bool _minimizeBox = true;
@@ -136,7 +137,15 @@ public class Form : Window, IWin32Window, IDisposable
         Closing += OnClosingInternal;
         Closed += OnClosedInternal;
         Activated += (_, _) => OnActivated(EventArgs.Empty);
-        Deactivated += (_, _) => { OnDeactivate(EventArgs.Empty); Deactivate?.Invoke(this, EventArgs.Empty); };
+        // Destroying the handle during Close() raises Deactivated while the window is already
+        // closing; forwarding that to OnDeactivate (which closes on focus loss) would re-enter
+        // Close() and WPF throws InvalidOperationException for the nested call.
+        Deactivated += (_, _) =>
+        {
+            if (_formClosing || _disposed) return;
+            OnDeactivate(EventArgs.Empty);
+            Deactivate?.Invoke(this, EventArgs.Empty);
+        };
         SourceInitialized += OnSourceInitializedInternal;
         DpiChanged += (_, _) =>
         {
@@ -866,6 +875,7 @@ public class Form : Window, IWin32Window, IDisposable
         OnFormClosing(args);
         FormClosing?.Invoke(this, args);
         if (args.Cancel) e.Cancel = true;
+        else _formClosing = true;
     }
 
     private void OnClosedInternal(object? sender, EventArgs e)
@@ -878,6 +888,7 @@ public class Form : Window, IWin32Window, IDisposable
         }
         finally
         {
+            _formClosing = false;
             _disposed = true;
             _handleCreated = false;
             try { _surface.Dispose(); } catch { }

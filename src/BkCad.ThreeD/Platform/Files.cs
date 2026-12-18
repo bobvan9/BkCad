@@ -4,7 +4,7 @@
 // Files never go into the key-value store.
 //
 // Storage seams (localStorage, the parts directory, locks) are injectable; the
-// WinForms host wires up native equivalents under the app data directory.
+// Desktop host wires up native equivalents under the app data directory.
 
 using System.Security.Cryptography;
 using System.Text;

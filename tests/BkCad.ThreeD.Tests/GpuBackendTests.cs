@@ -339,6 +339,30 @@ public class GpuBackendTests
         Assert.True(framed.bad <= rimSlack, $"{framed.bad} framed pixels differ, worst {framed.worst} at {framed.at}");
     }
 
+    [Theory]
+    [InlineData("warp", DisplayStyles.ShadedEdges)]
+    [InlineData("hardware", DisplayStyles.ShadedEdges)]
+    [InlineData("warp", DisplayStyles.Shaded)]
+    [InlineData("hardware", DisplayStyles.Shaded)]
+    public void GpuDimmedStatesMatchTheSoftwareFrame(string tier, string style)
+    {
+        var faces = new byte[6];
+        for (var f = 0; f < faces.Length; f++) faces[f] = Renderer.STATE_DIMMED;
+        faces[4] = 0;
+        var edges = new byte[12];
+        for (var e = 0; e < edges.Length; e++) edges[e] = Renderer.STATE_DIMMED;
+        edges[3] = Renderer.STATE_SELECTED;
+        var cpu = NewRenderer(BackendMode.Cpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6,
+            faceState: faces, style: style, edgeState: edges);
+        var gpu = NewRenderer(BackendMode.Gpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6,
+            faceState: faces, style: style, edgeState: edges, tier: Tier(tier));
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
+        var (worst, bad, n, at) = Compare(a, b);
+        Assert.True(bad <= 6, $"{bad} of {n} pixels differ by more than 16 steps, worst {worst} at {at}");
+    }
+
     /// <summary>Per-pixel classification of what an overlay pass changed, in the interior ring:
     /// shared, missing from the GPU, added by it, and shared but differently coloured.</summary>
     private static (int both, int onlyCpu, int onlyGpu, int wrong) OverlayStats(

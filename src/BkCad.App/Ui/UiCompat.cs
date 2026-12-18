@@ -728,6 +728,15 @@ public static class MessageBox
     public static DialogResult Show(object? owner, string text, string caption, MessageBoxButtons buttons,
         MessageBoxIcon icon, MessageBoxDefaultButton defaultButton)
     {
+        var win = WindowOf(owner);
+        var app = System.Windows.Application.Current;
+        if (app != null && app.Dispatcher.CheckAccess())
+        {
+            using var dlg = new BkCad.App.Chrome.MessageDialog(text, caption, buttons, icon, defaultButton);
+            dlg.ShowDialog(win);
+            return dlg.Result != DialogResult.None ? dlg.Result : DialogResult.Cancel;
+        }
+        // No WPF dispatcher (a background caller or a headless test): fall back to the native box.
         var b = buttons switch
         {
             MessageBoxButtons.OKCancel => System.Windows.MessageBoxButton.OKCancel,
@@ -749,7 +758,6 @@ public static class MessageBox
             MessageBoxDefaultButton.Button3 => System.Windows.MessageBoxResult.Cancel,
             _ => System.Windows.MessageBoxResult.OK,
         };
-        var win = WindowOf(owner);
         System.Windows.MessageBoxResult r = win != null
             ? System.Windows.MessageBox.Show(win, text, caption, b, i, d)
             : System.Windows.MessageBox.Show(text, caption, b, i, d);
@@ -888,60 +896,6 @@ public sealed class PrintDialog : IDisposable
         if (Document != null && d.PrintQueue is { } q)
             Document.PrinterSettings.PrinterName = q.FullName;
         return DialogResult.OK;
-    }
-}
-
-public sealed class ColorDialog : IDisposable
-{
-    public void Dispose() { }
-
-    public Color Color { get; set; } = Color.Black;
-    public bool FullOpen { get; set; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct CHOOSECOLOR
-    {
-        public int lStructSize;
-        public IntPtr hwndOwner;
-        public IntPtr hInstance;
-        public int rgbResult;
-        public IntPtr lpCustColors;
-        public int Flags;
-        public IntPtr lCustData;
-        public IntPtr lpfnHook;
-        public IntPtr lpTemplateName;
-    }
-
-    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool ChooseColorW(ref CHOOSECOLOR cc);
-
-    private static readonly int[] Custom = new int[16];
-
-    public DialogResult ShowDialog() => ShowDialog(null);
-
-    public DialogResult ShowDialog(object? owner)
-    {
-        var cust = Marshal.AllocHGlobal(16 * sizeof(int));
-        try
-        {
-            Marshal.Copy(Custom, 0, cust, Custom.Length);
-            var cc = new CHOOSECOLOR
-            {
-                lStructSize = Marshal.SizeOf<CHOOSECOLOR>(),
-                hwndOwner = MessageBox.WindowOf(owner) is { } w ? new System.Windows.Interop.WindowInteropHelper(w).Handle : IntPtr.Zero,
-                rgbResult = Color.R | (Color.G << 8) | (Color.B << 16),
-                lpCustColors = cust,
-                Flags = 0x00000100 | (FullOpen ? 0x00000004 : 0), // CC_RGBINIT | CC_FULLOPEN
-            };
-            if (!ChooseColorW(ref cc)) return DialogResult.Cancel;
-            Color = Color.FromArgb(255, cc.rgbResult & 0xFF, (cc.rgbResult >> 8) & 0xFF, (cc.rgbResult >> 16) & 0xFF);
-            Marshal.Copy(cust, Custom, 0, Custom.Length);
-            return DialogResult.OK;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(cust);
-        }
     }
 }
 }

@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using BkCad.App.Chrome;
 using BkCad.App.Ui;
+using BkCad.Editor;
 using System.Windows.Threading;
 
 namespace System.Windows.Forms
@@ -81,7 +83,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
     private System.Drawing.Region? _region;
     private readonly ControlCollection _controls;
 
-    private static readonly Font DefaultFontValue = new("Segoe UI", 9f);
+    private static Font? _defaultFont;
 
     public Control()
     {
@@ -214,7 +216,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
         }
     }
 
-    public static Font DefaultFont => DefaultFontValue;
+    public static Font DefaultFont => _defaultFont ??= UiFonts.Create(9f, false, System.Drawing.GraphicsUnit.Point);
 
     public virtual string Text { get; set; } = "";
 

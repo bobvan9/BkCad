@@ -10,19 +10,24 @@ internal static class ThreeDIcons
     private static string Cls(string? cls)
     {
         if (string.IsNullOrEmpty(cls)) return "";
+        var parts = cls.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // A glyph with no outline (the "shaded" cube) is carried by its fills
+        // alone, so the light washes used inside stroked glyphs would leave it
+        // nearly invisible; those faces get solid tints instead.
+        var fillOnly = parts.Contains("nostroke");
         var attrs = new List<string>();
-        foreach (var c in cls.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var c in parts)
         {
             switch (c)
             {
-                case "a": attrs.Add("fill=\"currentColor\" fill-opacity=\".28\""); break;
-                case "a2": attrs.Add("fill=\"currentColor\" fill-opacity=\".16\""); break;
-                case "s": attrs.Add("fill=\"currentColor\" fill-opacity=\".10\""); break;
+                case "a": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".55\"" : "fill=\"currentColor\" fill-opacity=\".30\""); break;
+                case "a2": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".38\"" : "fill=\"currentColor\" fill-opacity=\".18\""); break;
+                case "s": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".24\"" : "fill=\"currentColor\" fill-opacity=\".12\""); break;
                 case "f": attrs.Add("fill=\"currentColor\" stroke=\"none\""); break;
                 case "nostroke": attrs.Add("stroke=\"none\""); break;
-                case "thin": attrs.Add("stroke-width=\"1\""); break;
-                case "thick": attrs.Add("stroke-width=\"2.5\""); break;
-                case "thick-a": attrs.Add("stroke-width=\"3.5\""); break;
+                case "thin": attrs.Add("stroke-width=\"1.35\""); break;
+                case "thick": attrs.Add("stroke-width=\"3.3\""); break;
+                case "thick-a": attrs.Add("stroke-width=\"4.7\""); break;
             }
         }
         return attrs.Count > 0 ? " " + string.Join(" ", attrs) : "";

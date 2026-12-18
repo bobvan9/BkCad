@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.2":
+                return Loc.IsZh ? Zh_1_0_5_2 : En_1_0_5_2;
             case "1.0.5.1":
                 return Loc.IsZh ? Zh_1_0_5_1 : En_1_0_5_1;
             case "1.0.5.0":
@@ -39,6 +41,24 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_2 =
+        "• 界面全面现代化：应用标志改为矢量绘制（标题栏、启动页、关于与更新内容窗口），缩放不再发糊；图层管理器与特性面板的颜色色块改为矢量绘制。\n" +
+        "• 新的自定义颜色选择器与统一风格的消息框：跟随浅色/深色主题，与各工作区圆角对话框外观一致。\n" +
+        "• 界面字体统一为内置的思源黑体（Noto Sans SC），未安装该字体的电脑上 2D、3D、画图与 PDF 工作区也使用同一字体显示。\n" +
+        "• 3D 装配体：在装配树中选中组件时，其余组件淡化显示；在绘图区点选面、边或顶点时，左侧装配树同步高亮对应部件并展开、滚动到可见位置。\n" +
+        "• 3D 装配树新增“全部展开 / 全部折叠”按钮；子装配体也可以单独打开为零件窗口。\n" +
+        "• 3D 功能区图标描边加粗并优化填充，与 2D、PDF 功能区一样清晰锐利。\n" +
+        "• 修复截屏翻译第二次截屏时程序卡死退出的问题。";
+
+    private const string En_1_0_5_2 =
+        "• UI modernization: the app logo is drawn as vector art (title bar, launch page, About and What's New windows) and stays sharp at any scale; the colour swatches in the layer manager and properties palette are vector-drawn as well.\n" +
+        "• A new custom colour picker and a unified message box: both follow the light and dark themes and match the rounded dialogs of the workspaces.\n" +
+        "• The interface font is now the bundled Noto Sans SC, so the 2D, 3D, PIC and PDF workspaces use the same typeface even on machines where it is not installed.\n" +
+        "• 3D assembly: selecting a component in the assembly tree fades the other components; clicking a face, edge or vertex in the viewport highlights the matching part in the tree and expands and scrolls it into view.\n" +
+        "• The 3D assembly tree gains Expand All / Collapse All buttons, and sub-assemblies can now be opened as their own part windows.\n" +
+        "• 3D ribbon icons use heavier strokes and better fills, as crisp as the 2D and PDF ribbon icons.\n" +
+        "• Fixed the app freezing and exiting on the second screen-translate capture.";
 
     private const string Zh_1_0_5_1 =
         "• 修复升级后首次启动弹出的“更新内容”窗口显示为空白、无法点击也无法关闭，导致整个程序看起来卡死的问题。\n" +

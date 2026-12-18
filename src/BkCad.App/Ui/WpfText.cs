@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using BkCad.App.Chrome;
 using Color = System.Drawing.Color;
 using WpfFontFamily = System.Windows.Media.FontFamily;
 using WpfBrush = System.Windows.Media.Brush;
@@ -24,8 +26,21 @@ internal static class WpfText
     {
         var key = (name, false, false);
         if (Families.TryGetValue(key, out var f)) return f;
+        if (name == UiFonts.FamilyName && UiFonts.Folder is { } dir)
+        {
+            try
+            {
+                f = new WpfFontFamily(new Uri(dir + Path.DirectorySeparatorChar), "./#" + UiFonts.FamilyName);
+                lock (Families) Families[key] = f;
+                return f;
+            }
+            catch
+            {
+                // fall through to the name lookup
+            }
+        }
         try { f = new WpfFontFamily(name); }
-        catch { f = new WpfFontFamily("Segoe UI"); }
+        catch { f = new WpfFontFamily(ChromeStyle.UiFamily()); }
         lock (Families) Families[key] = f;
         return f;
     }
