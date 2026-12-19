@@ -206,6 +206,30 @@ public class EditorEdgeCasesTests
     }
 
     [Fact]
+    public void MiddleDoubleClickZoomsExtentsAndOtherButtonsDoNotOpenObjects()
+    {
+        Add(new LineEntity { X1 = 0, Y1 = 0, X2 = 10, Y2 = 0 });
+        var p = _t.Camera.ToScreen(5, 0);
+        PointerInfo At(int button) => new()
+        {
+            Sx = p.X, Sy = p.Y, PointerId = 1, PointerType = "mouse", Button = button,
+        };
+
+        var scale = _t.Camera.Scale;
+        _t.Editor.DoubleClick(At(2));
+        Assert.Equal(scale, _t.Camera.Scale);
+        Assert.Empty(_t.Ui.Edited);
+
+        _t.Editor.PointerDown(At(1));
+        Assert.NotNull(_t.Editor.Panning);
+        _t.Editor.DoubleClick(At(1));
+        _t.Editor.PointerUp(At(1));
+        Assert.Null(_t.Editor.Panning);
+        Assert.NotEqual(scale, _t.Camera.Scale);
+        Assert.Empty(_t.Ui.Edited);
+    }
+
+    [Fact]
     public async Task StillPlacesAGripWithASecondClickSomewhereElse()
     {
         Add(new LineEntity { X1 = 0, Y1 = 0, X2 = 10, Y2 = 0 });

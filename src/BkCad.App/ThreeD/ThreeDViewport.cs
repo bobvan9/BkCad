@@ -770,11 +770,8 @@ internal sealed class ThreeDViewport : Control
         if (kind == GestureKind.Pending)
         {
             if (Math.Sqrt((x - gx) * (x - gx) + (y - gy) * (y - gy)) < DRAG_PX) return;
-            if (gbutton == 0 || gbutton == 2)
-            {
-                kind = GestureKind.Orbit;
-                pivot = OrbitPivot(gx, gy);
-            }
+            kind = GestureKind.Orbit;
+            pivot = OrbitPivot(gx, gy);
         }
         var cam = renderer.Camera;
         switch (kind)

@@ -37,8 +37,8 @@ public static partial class TranslationsZh
         m["Zoom in or out"] = "放大或缩小";
         m["Pan with keys"] = "用方向键平移";
         m["Arrow keys"] = "方向键";
-        m["Middle drag, two-finger drag"] = "中键拖动、双指拖动";
-        m["Mouse wheel, pinch"] = "鼠标滚轮、捏合";
+        m["Middle drag"] = "中键拖动";
+        m["Mouse wheel"] = "鼠标滚轮";
         m["Double click middle button"] = "双击中键";
         m["Clean screen"] = "全屏显示";
         m["Dynamic input"] = "动态输入";

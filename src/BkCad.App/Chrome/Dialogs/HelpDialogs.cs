@@ -119,7 +119,7 @@ internal sealed class ShortcutsDialog : ShellDialog
         ]),
         ("View",
         [
-            ("Zoom", "Mouse wheel, pinch"), ("Pan", "Middle drag, two-finger drag"),
+            ("Zoom", "Mouse wheel"), ("Pan", "Middle drag"),
             ("Zoom extents", "Double click middle button"), ("Pan with keys", "Arrow keys"),
             ("Zoom in or out", "Ctrl+= / Ctrl+-"), ("Clean screen", "Ctrl+0"), ("Command line", "Ctrl+9"),
         ]),

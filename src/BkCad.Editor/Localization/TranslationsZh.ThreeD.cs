@@ -395,18 +395,16 @@ public static partial class TranslationsZh
         m["This is an early alpha. Please do not rely on it for production designs yet, and keep copies of important parts."] = "这是一个早期 Alpha 版本。请勿将其用于生产设计，并请保留重要零件的副本。";
         m["BkCad is free software under the GNU AGPL-3.0 license. Keep copies of important parts."] = "BkCad 是遵循 GNU AGPL-3.0 许可证的自由软件。请保留重要文件的副本。";
         m["Third-party notices"] = "第三方声明";
-        m["Mouse and touch"] = "鼠标与触控";
+        m["Mouse"] = "鼠标";
         m["Commands"] = "命令";
         m["Keyboard navigation"] = "键盘导航";
         m["Rotate view"] = "旋转视图";
         m["Middle drag, right drag or left drag on the model"] = "中键拖动、右键拖动或在模型上左键拖动";
         m["Ctrl + middle drag, Shift + right drag"] = "Ctrl + 中键拖动、Shift + 右键拖动";
         m["Zoom at cursor"] = "在光标处缩放";
-        m["Wheel, Shift + middle drag, pinch"] = "滚轮、Shift + 中键拖动、双指捏合";
-        m["Pan and zoom on touch"] = "触屏平移与缩放";
-        m["Two fingers"] = "双指";
+        m["Wheel, Shift + middle drag"] = "滚轮、Shift + 中键拖动";
         m["Context menu"] = "上下文菜单";
-        m["Right click or long press"] = "右键单击或长按";
+        m["Right click"] = "右键单击";
         m["Rotate 15 degrees"] = "旋转 15 度";
         m["Arrow keys"] = "方向键";
         m["Rotate 90 degrees"] = "旋转 90 度";
@@ -415,7 +413,6 @@ public static partial class TranslationsZh
         m["Alt + Left/Right"] = "Alt + 左/右方向键";
         m["Ctrl + Arrow keys"] = "Ctrl + 方向键";
         m["Cancel or clear selection"] = "取消或清除选择";
-        m["Next or previous area (menu bar, CommandManager, graphics area, task pane, status bar, notifications)"] = "下一个或上一个区域（菜单栏、CommandManager、图形区、任务窗格、状态栏、通知）";
         m["Close the panel"] = "关闭面板";
 
         // Material names and notes.

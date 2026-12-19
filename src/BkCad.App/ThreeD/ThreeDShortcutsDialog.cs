@@ -25,12 +25,11 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
         void Section(string title) => _lines.Add(new Line { Section = true, Text = title });
         void Add(string label, string keys) => _lines.Add(new Line { Text = label, Keys = keys });
 
-        Section("Mouse and touch");
+        Section("Mouse");
         Add("Rotate view", "Middle drag, right drag or left drag on the model");
         Add("Pan", "Ctrl + middle drag, Shift + right drag");
-        Add("Zoom at cursor", "Wheel, Shift + middle drag, pinch");
-        Add("Pan and zoom on touch", "Two fingers");
-        Add("Context menu", "Right click or long press");
+        Add("Zoom at cursor", "Wheel, Shift + middle drag");
+        Add("Context menu", "Right click");
         Section("Commands");
         // Commands with a second shortcut (Redo, Keyboard Shortcuts) are one row.
         var keys = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -48,7 +47,6 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
         Add("Pan", "Ctrl + Arrow keys");
         Add("Cancel or clear selection", "Esc");
         Section("Keyboard navigation");
-        Add("Next or previous area (menu bar, CommandManager, graphics area, task pane, status bar, notifications)", "F6, Shift + F6");
         Add("Close the panel", "Enter");
     }
 
@@ -60,7 +58,7 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
         foreach (var l in _lines)
         {
             if (l.Section) continue;
-            var w = ChromeStyle.Measure(g, l.Keys, mono).Width;
+            var w = ChromeStyle.Measure(g, Loc.T(l.Keys), mono).Width;
             maxPill = Math.Max(maxPill, (float)Math.Ceiling(w) + 10 + 2);
         }
         var col2 = maxPill;
@@ -79,7 +77,7 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
                 continue;
             }
             y += 4;
-            var rowH = Math.Max(18.2f, WrappedTextH(g, l.Text, 13, col1));
+            var rowH = Math.Max(18.2f, WrappedTextH(g, Loc.T(l.Text), 13, col1));
             l.Rect = new RectangleF(0, y, col1, rowH);
             l.PillRect = new RectangleF(col1 + colGap, y + (18.2f - 17) / 2, col2, 17);
             y += rowH;
@@ -102,13 +100,13 @@ internal sealed class ThreeDShortcutsDialog : ThreeDFormDialog
                 ChromeStyle.Text(g, heading, bold, ThreeDTheme.Color("--text-3"), ViewRect(l.Rect), StringAlignment.Near, ellipsis: false);
                 continue;
             }
-            ChromeStyle.Text(g, l.Text, font, ThreeDTheme.Color("--text"), ViewRect(l.Rect), StringAlignment.Near, wrap: true, ellipsis: false);
+            ChromeStyle.Text(g, Loc.T(l.Text), font, ThreeDTheme.Color("--text"), ViewRect(l.Rect), StringAlignment.Near, wrap: true, ellipsis: false);
             var r = ViewRect(l.PillRect);
             var border = ThreeDTheme.Color("--border-strong");
             ChromeStyle.Box(g, r, 4, ThreeDTheme.Color("--panel-2"), border);
             using (var pen = new Pen(border, 2))
                 g.DrawLine(pen, r.X + 3, r.Bottom - 1, r.Right - 3, r.Bottom - 1);
-            ChromeStyle.Text(g, l.Keys, mono, ThreeDTheme.Color("--text"), new RectangleF(r.X + 6, r.Y, r.Width - 12, r.Height), StringAlignment.Near, ellipsis: false);
+            ChromeStyle.Text(g, Loc.T(l.Keys), mono, ThreeDTheme.Color("--text"), new RectangleF(r.X + 6, r.Y, r.Width - 12, r.Height), StringAlignment.Near, ellipsis: false);
         }
     }
 }

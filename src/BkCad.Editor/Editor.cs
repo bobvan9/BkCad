@@ -1295,6 +1295,13 @@ public sealed class Editor
 
     public void DoubleClick(PointerInfo e)
     {
+        if (e.Button == 1)
+        {
+            if (Panning != null) EndPan();
+            ZoomExtents();
+            return;
+        }
+        if (e.Button != 0) return;
         var sx = e.Sx;
         var sy = e.Sy;
         // A double click on a grip opens the object like one anywhere else on
