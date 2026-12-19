@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.Mail.Tests;
@@ -21,6 +22,8 @@ public sealed class ModuleTests
             Directory.CreateDirectory(Dir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
+            TrayTools.SetKeys(Array.Empty<string>());
+            ScreenTranslator.SetEnabled(true);
             RoamService.Shared.NotifyLocalChanged();
         }
 
@@ -29,6 +32,8 @@ public sealed class ModuleTests
         public void Dispose()
         {
             AppModules.SetKeys(Array.Empty<string>());
+            TrayTools.SetKeys(Array.Empty<string>());
+            ScreenTranslator.SetEnabled(true);
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldEnv);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -190,34 +195,118 @@ public sealed class ModuleTests
     }
 
     [Fact]
-    public void TrayMenuDropsTranslateEntriesWhenModuleIsOff()
+    public void TrayToolSwitchesPersistAndIgnoreDamagedFiles()
     {
         using var scope = new ModuleScope();
-        var on = TrayIcon.AccessoryItems(() => { }, () => { }, () => { });
-        var onLabels = on.Select(i => i.Label).ToList();
-        Assert.Equal(6, onLabels.Count);
-        Assert.Contains(Loc.T("Screenshot"), onLabels);
-        Assert.Contains(Loc.T("Screen translate"), onLabels);
-        Assert.Contains(Loc.T("Enable screen translate"), onLabels);
-        Assert.Contains(Loc.T("Online translation"), onLabels);
-        Assert.Contains(Loc.T("Notepad"), onLabels);
-        Assert.Contains(Loc.T("Calculator"), onLabels);
+        Assert.All(TrayTools.All, t => Assert.True(TrayTools.IsEnabled(t)));
 
+        TrayTools.Save(new[] { TrayTool.Calculator, TrayTool.Screenshot, TrayTool.Screenshot });
+        Assert.Equal("[\"screenshot\",\"calculator\"]", File.ReadAllText(Path.Combine(scope.Dir, "traytools.json")));
+        Assert.False(TrayTools.IsEnabled(TrayTool.Screenshot));
+        Assert.False(TrayTools.IsEnabled(TrayTool.Calculator));
+        Assert.True(TrayTools.IsEnabled(TrayTool.OnlineTranslate));
+        Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
+
+        TrayTools.SetKeys(Array.Empty<string>());
+        Assert.True(TrayTools.IsEnabled(TrayTool.Screenshot));
+        TrayTools.Load();
+        Assert.False(TrayTools.IsEnabled(TrayTool.Screenshot));
+        Assert.False(TrayTools.IsEnabled(TrayTool.Calculator));
+        Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
+
+        Assert.Equal(new[] { "notepad", "calculator" },
+            TrayTools.Normalize(new[] { "notepad", "nope", "CalCulator", "notepad" }));
+
+        var file = Path.Combine(scope.Dir, "traytools.json");
+        File.WriteAllText(file, "{broken");
+        TrayTools.Load();
+        Assert.All(TrayTools.All, t => Assert.True(TrayTools.IsEnabled(t)));
+        File.WriteAllText(file, "{\"screenshot\":true}");
+        TrayTools.Load();
+        Assert.All(TrayTools.All, t => Assert.True(TrayTools.IsEnabled(t)));
+    }
+
+    [Fact]
+    public void TrayMenuShowsOnlySwitchedOnTools()
+    {
+        using var scope = new ModuleScope();
+        static List<string?> Labels() => TrayIcon.AccessoryItems(() => { }, () => { }).Select(i => i.Label).ToList();
+
+        var all = Labels();
+        Assert.Equal(new[]
+        {
+            Loc.T("Screenshot"), Loc.T("Screen translate"), Loc.T("Online translation"), Loc.T("Notepad"), Loc.T("Calculator"),
+        }, all);
+        Assert.DoesNotContain(Loc.T("Enable screen translate"), all);
+
+        TrayTools.Save(new[] { TrayTool.Screenshot, TrayTool.Notepad });
+        Assert.Equal(new[] { Loc.T("Screen translate"), Loc.T("Online translation"), Loc.T("Calculator") }, Labels());
+
+        // Turning the translate module off drops both translate entries; other tools stay.
         AppModules.Save(new[] { AppModule.Translate });
-        var off = TrayIcon.AccessoryItems(() => { }, () => { }, () => { });
-        var offLabels = off.Select(i => i.Label).ToList();
-        Assert.Equal(3, offLabels.Count);
-        Assert.Contains(Loc.T("Screenshot"), offLabels);
-        Assert.Contains(Loc.T("Notepad"), offLabels);
-        Assert.Contains(Loc.T("Calculator"), offLabels);
-        Assert.DoesNotContain(Loc.T("Screen translate"), offLabels);
-        Assert.DoesNotContain(Loc.T("Enable screen translate"), offLabels);
-        Assert.DoesNotContain(Loc.T("Online translation"), offLabels);
+        Assert.Equal(new[] { Loc.T("Calculator") }, Labels());
+        // The module switch still hides its start-page button; the tray-tool switches do not.
+        Assert.Equal(new[] { 4, 6, 7 }, ChooserColumns()[2]);
 
-        // Other modules do not touch the tray menu.
-        AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic, AppModule.Erp, AppModule.Mail, AppModule.ThreeD });
-        var others = TrayIcon.AccessoryItems(() => { }, () => { }, () => { });
-        Assert.Equal(6, others.Count);
+        AppModules.Save(Array.Empty<AppModule>());
+        TrayTools.Save(TrayTools.All);
+        Assert.Equal(new[] { Loc.T("Screen translate") }, Labels());
+        ScreenTranslator.SetEnabled(false);
+        Assert.Empty(Labels());
+        Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+
+        // "Enable screen translate" off hides only the screen translate entry; the start page keeps its button.
+        TrayTools.Save(Array.Empty<TrayTool>());
+        Assert.Equal(new[]
+        {
+            Loc.T("Screenshot"), Loc.T("Online translation"), Loc.T("Notepad"), Loc.T("Calculator"),
+        }, Labels());
+        Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+        ScreenTranslator.SetEnabled(true);
+        Assert.Contains(Loc.T("Screen translate"), Labels());
+    }
+
+    [Fact]
+    public void RoamPayloadCarriesTrayToolSwitchesBothWays()
+    {
+        using var scope = new ModuleScope();
+        TrayTools.Save(new[] { TrayTool.Screenshot, TrayTool.OnlineTranslate });
+        var payload = RoamPayload.Build();
+        Assert.Equal(new[] { "screenshot", "online-translate" },
+            payload["trayTools"]!.AsArray().Select(n => (string)n!).ToArray());
+        var hash = RoamPayload.Hash(payload);
+
+        var other = Path.Combine(Path.GetTempPath(), "bkcad_module_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(other);
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", other);
+            TrayTools.SetKeys(Array.Empty<string>());
+            Assert.True(TrayTools.IsEnabled(TrayTool.Screenshot));
+
+            var result = RoamPayload.Apply(payload);
+            Assert.True(result.TrayTools);
+            Assert.True(result.Any);
+            TrayTools.Load();
+            Assert.False(TrayTools.IsEnabled(TrayTool.Screenshot));
+            Assert.False(TrayTools.IsEnabled(TrayTool.OnlineTranslate));
+            Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
+            Assert.Equal(hash, RoamPayload.Hash(RoamPayload.Build()));
+
+            var junk = new JsonObject
+            {
+                ["schema"] = 1,
+                ["trayTools"] = new JsonArray("nope", "Calculator", "calculator"),
+            };
+            var junkResult = RoamPayload.Apply(junk);
+            Assert.True(junkResult.TrayTools);
+            Assert.Equal("[\"calculator\"]", File.ReadAllText(Path.Combine(other, "traytools.json")));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", scope.Dir);
+            try { Directory.Delete(other, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     [Fact]

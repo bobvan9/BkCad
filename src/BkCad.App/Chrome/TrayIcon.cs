@@ -207,7 +207,7 @@ internal sealed class TrayIcon : IDisposable
         _onNewWindow = onNewWindow;
         _onExit = onExit;
         _windows = windows;
-        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, Hotkey = ScreenTranslator.Start };
+        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, Hotkey = ScreenTranslator.StartFromHotkey };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
         // The user-configurable shortcut (default Alt+D) opens the screenshot
@@ -270,41 +270,33 @@ internal sealed class TrayIcon : IDisposable
         }
         items.Add(new MenuItem { Separator = true });
         items.Add(new MenuItem { Label = Loc.T("New window..."), Action = _onNewWindow });
-        items.Add(new MenuItem { Separator = true });
-        items.AddRange(AccessoryItems(QuickTools.ScreenTranslate, ToggleScreenTranslate, OnlineTranslateWindow.ShowWindow));
+        var accessories = AccessoryItems(QuickTools.ScreenTranslate, OnlineTranslateWindow.ShowWindow);
+        if (accessories.Count > 0)
+        {
+            items.Add(new MenuItem { Separator = true });
+            items.AddRange(accessories);
+        }
         items.Add(new MenuItem { Separator = true });
         items.Add(new MenuItem { Label = Loc.T("Exit"), Action = _onExit });
         return items;
     }
 
-    /// <summary>The tool entries of the tray menu; the translate entries exist only while the translate module is on.</summary>
-    internal static List<MenuItem> AccessoryItems(Action translate, Action toggleTranslate, Action onlineTranslate)
+    /// <summary>The tool entries of the tray menu; only switched-on tools appear, and the translate tools also need the translate module.</summary>
+    internal static List<MenuItem> AccessoryItems(Action translate, Action onlineTranslate)
     {
-        var items = new List<MenuItem>
-        {
-            new() { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot },
-        };
-        if (AppModules.IsEnabled(AppModule.Translate))
-        {
-            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Shortcut = ScreenTranslateHotkey.Current.Format(), Disabled = !ScreenTranslator.Enabled, Action = translate });
-            items.Add(new MenuItem { Label = Loc.T("Enable screen translate"), Checked = ScreenTranslator.Enabled, Action = toggleTranslate });
+        var items = new List<MenuItem>();
+        if (TrayTools.IsEnabled(TrayTool.Screenshot))
+            items.Add(new MenuItem { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot });
+        var translateModule = AppModules.IsEnabled(AppModule.Translate);
+        if (translateModule && ScreenTranslator.Enabled)
+            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Shortcut = ScreenTranslateHotkey.Current.Format(), Action = translate });
+        if (translateModule && TrayTools.IsEnabled(TrayTool.OnlineTranslate))
             items.Add(new MenuItem { Label = Loc.T("Online translation"), Action = onlineTranslate });
-        }
-        items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
-        items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
+        if (TrayTools.IsEnabled(TrayTool.Notepad))
+            items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
+        if (TrayTools.IsEnabled(TrayTool.Calculator))
+            items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
         return items;
-    }
-
-    internal void ToggleScreenTranslate()
-    {
-        if (!AppModules.IsEnabled(AppModule.Translate)) return;
-        var enable = !ScreenTranslator.Enabled;
-        if (!ScreenTranslator.SetEnabled(enable) && enable)
-        {
-            ShowBalloon(string.Format(
-                Loc.T("The screen translate shortcut {0} is already in use by another application. Change it in Options."),
-                ScreenTranslateHotkey.Current.Format()));
-        }
     }
 
     /// <summary>Refreshes the menu labels for the current UI language (the menu is built on demand).</summary>

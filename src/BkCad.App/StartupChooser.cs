@@ -3,6 +3,7 @@
 // (screenshot, screen translate, notepad, calculator) sit in two vertical
 // columns on the right.
 
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -79,6 +80,24 @@ internal sealed class StartupChooserForm : Form
 
     private readonly record struct Slot(int Idx, RectangleF Rect);
 
+    // The update button sits apart from the three button columns (top right).
+    private const int UpdateIdx = 10;
+
+    private enum UpdateStage
+    {
+        None,
+        Available,
+        Downloading,
+        Installing,
+    }
+
+    private readonly bool _allowUpdate;
+    private readonly CancellationTokenSource _updateCancel = new();
+    private UpdateStage _updateStage;
+    private ReleaseInfo? _updateRelease;
+    private long _updateReceived;
+    private long _updateTotal;
+    private bool _updateBusy;
     private int _hover = -1;
     private int _pressed = -1;
     private int _focus = 3;
@@ -86,8 +105,9 @@ internal sealed class StartupChooserForm : Form
 
     public StartupChoice? Choice { get; private set; }
 
-    public StartupChooserForm()
+    public StartupChooserForm(bool allowUpdate = true)
     {
+        _allowUpdate = allowUpdate;
         Loc.Set(AppStore.LoadLanguage());
         ThemeManager.Set(AppStore.LoadTheme());
 
@@ -124,6 +144,18 @@ internal sealed class StartupChooserForm : Form
         CenterToScreen();
         base.OnLoad(e);
         Invalidate();
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (_allowUpdate) _ = CheckUpdateAsync();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _updateCancel.Cancel();
+        base.OnFormClosed(e);
     }
 
     private void ApplySize()
@@ -195,9 +227,180 @@ internal sealed class StartupChooserForm : Form
 
     private int HitIndex(PointF p)
     {
+        if (UpdateVisible && UpdateRect(ClientSize.Width / ChromeStyle.Scale(this)).Contains(p)) return UpdateIdx;
         foreach (var slot in LayoutNow())
             if (slot.Rect.Contains(p)) return slot.Idx;
         return -1;
+    }
+
+    private bool UpdateVisible => _allowUpdate && _updateRelease != null && _updateStage != UpdateStage.None;
+
+    private async Task CheckUpdateAsync()
+    {
+        var release = await UpdateService.CheckStartPageAsync();
+        if (IsDisposed || release == null) return;
+        _updateRelease = release;
+        _updateStage = UpdateStage.Available;
+        Invalidate();
+    }
+
+    private string UpdateLabel()
+    {
+        switch (_updateStage)
+        {
+            case UpdateStage.Available:
+                return Loc.F("Update to {0}", _updateRelease?.Version ?? "");
+            case UpdateStage.Downloading:
+                if (_updateTotal > 0)
+                {
+                    var pct = (int)Math.Clamp(_updateReceived * 100 / _updateTotal, 0L, 100L);
+                    return Loc.F("Downloading... {0}%", pct);
+                }
+                return Loc.T("Downloading...");
+            case UpdateStage.Installing:
+                return Loc.T("Installing...");
+            default:
+                return "";
+        }
+    }
+
+    // Right-aligned in the logo row; a fixed width across the states keeps the
+    // pill from jumping while the label changes.
+    private RectangleF UpdateRect(float w)
+    {
+        var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
+        var contentX = (w - contentW) / 2f;
+        var font = ChromeStyle.Ui(12.5f, bold: true);
+        var textW = 0f;
+        foreach (var text in new[]
+                 {
+                     Loc.F("Update to {0}", _updateRelease?.Version ?? ""),
+                     Loc.F("Downloading... {0}%", 100),
+                     Loc.T("Downloading..."),
+                     Loc.T("Installing..."),
+                 })
+            textW = Math.Max(textW, ChromeStyle.Measure(text, font).Width);
+        const float icon = 15f, gap = 7f, padX = 14f, h = 32f;
+        var bw = MathF.Ceiling(Math.Max(112f, padX * 2 + icon + gap + textW));
+        return new RectangleF(contentX + contentW - bw, 23f, bw, h);
+    }
+
+    private void StartUpdate()
+    {
+        if (!UpdateVisible || _updateBusy || _updateStage != UpdateStage.Available || _updateRelease is not { } release) return;
+        _updateBusy = true;
+        _ = RunUpdateAsync(release);
+    }
+
+    private async Task RunUpdateAsync(ReleaseInfo release)
+    {
+        _updateStage = UpdateStage.Downloading;
+        _updateReceived = 0;
+        _updateTotal = release.AssetSize;
+        Invalidate();
+        string installer;
+        try
+        {
+            installer = await UpdateService.DownloadInstallerAsync(release, progress =>
+            {
+                if (IsDisposed) return;
+                _updateReceived = progress.Received;
+                if (progress.Total > 0) _updateTotal = progress.Total;
+                Invalidate();
+            }, _updateCancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Update download failed.", ex);
+            if (IsDisposed) return;
+            ResetUpdate();
+            MessageBox.Show(this, Loc.T("The update could not be downloaded. Check your network connection and try again."),
+                "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (IsDisposed) return;
+        _updateStage = UpdateStage.Installing;
+        Invalidate();
+        try
+        {
+            // ShellExecuteEx blocks while the elevation prompt is up; keep the window painting.
+            await Task.Run(() => UpdateService.LaunchInstaller(installer));
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // The elevation prompt was declined.
+            ResetUpdate();
+            return;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Update installer could not be started.", ex);
+            ResetUpdate();
+            MessageBox.Show(this, Loc.T("The installer could not be started."),
+                "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        // The installer terminates BkCad before installing; if this process is
+        // still alive well after that, the install did not proceed and the
+        // button becomes usable again.
+        await Task.Delay(TimeSpan.FromSeconds(30));
+        if (!IsDisposed && _updateStage == UpdateStage.Installing) ResetUpdate();
+    }
+
+    private void ResetUpdate()
+    {
+        _updateBusy = false;
+        _updateStage = UpdateStage.Available;
+        Invalidate();
+    }
+
+    private void PaintUpdateButton(UiGraphics g, UiTheme theme, RectangleF box)
+    {
+        var label = UpdateLabel();
+        if (label.Length == 0) return;
+        var hot = _hover == UpdateIdx;
+        var down = _pressed == UpdateIdx;
+        const float radius = 10f, iconW = 15f, gap = 7f;
+        var font = ChromeStyle.Ui(12.5f, bold: true);
+        Color fg;
+        if (_updateStage == UpdateStage.Downloading)
+        {
+            var accent = theme.Accent;
+            ChromeStyle.Fill(g, box, radius, Tint(accent, theme, theme.IsDark ? 0.12f : 0.10f));
+            var frac = _updateTotal > 0 ? Math.Clamp((float)_updateReceived / _updateTotal, 0f, 1f) : 0f;
+            if (frac > 0)
+            {
+                var state = g.Save();
+                using var clip = ChromeStyle.Round(box, radius);
+                g.SetClip(clip);
+                ChromeStyle.Fill(g, new RectangleF(box.X, box.Y, box.Width * frac, box.Height), 0f,
+                    Color.FromArgb(theme.IsDark ? 96 : 54, accent.R, accent.G, accent.B));
+                g.Restore(state);
+            }
+            ChromeStyle.Stroke(g, box, radius, Tint(accent, theme, 0.55f), 1f);
+            fg = theme.AccentText;
+        }
+        else
+        {
+            var (from, to) = PrimaryGradient(theme, down ? 2 : hot ? 1 : 0);
+            ChromeStyle.Fill(g, new RectangleF(box.X + 2, box.Y + 3, box.Width - 4, box.Height - 2), radius,
+                Color.FromArgb(theme.IsDark ? 46 : 30, 31, 111, 235));
+            using var fill = new LinearGradientBrush(box, from, to, 45f);
+            ChromeStyle.Fill(g, box, radius, fill);
+            ChromeStyle.Stroke(g, box, radius, theme.IsDark ? UiTheme.Hex("#7fb3ff") : UiTheme.Hex("#1b63d6"), 1f);
+            fg = theme.AccentFg;
+        }
+        var tw = ChromeStyle.Measure(label, font).Width;
+        var total = iconW + gap + tw;
+        var x = box.X + (box.Width - total) / 2f;
+        ChromeStyle.Icon(g, "download", new RectangleF(x, box.Y + (box.Height - iconW) / 2f, iconW, iconW), fg);
+        ChromeStyle.Text(g, label, font, fg, new RectangleF(x + iconW + gap, box.Y, tw + 4f, box.Height));
+        if (_keyboardFocus && _focus == UpdateIdx)
+            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), radius + 2f, theme.Focus, 2);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -241,6 +444,9 @@ internal sealed class StartupChooserForm : Form
                 case 7: PaintToolButton(g, theme, slot.Rect, "Calculator", "calculator", 7, CalculatorColor); break;
             }
         }
+
+        if (UpdateVisible)
+            PaintUpdateButton(g, theme, UpdateRect(w));
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
             new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
@@ -509,14 +715,16 @@ internal sealed class StartupChooserForm : Form
         Activate();
     }
 
-    // Visual order for Tab: the left column, then the New column, then the tools.
+    // Visual order for Tab: the left column, then the New column, the tools,
+    // and the update button when it is showing.
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        var order = Columns().SelectMany(column => column).ToArray();
-        var pos = Array.IndexOf(order, _focus);
+        var order = Columns().SelectMany(column => column).ToList();
+        if (UpdateVisible) order.Add(UpdateIdx);
+        var pos = order.IndexOf(_focus);
         if (pos < 0) pos = 0;
-        _focus = order[(pos + dir + order.Length) % order.Length];
+        _focus = order[(pos + dir + order.Count) % order.Count];
         Invalidate();
     }
 
@@ -565,6 +773,11 @@ internal sealed class StartupChooserForm : Form
     {
         if (IsDisposed) return;
         if (!Available(idx)) return;
+        if (idx == UpdateIdx)
+        {
+            StartUpdate();
+            return;
+        }
         if (idx == 0)
         {
             Finish(new StartupChoice(StartupKind.NewPdf));

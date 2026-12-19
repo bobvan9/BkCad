@@ -20,6 +20,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     {
         public ThreeDSession Session = null!;
         public PartLocation? Location;
+        /// <summary>The file this window was opened from; imported files have no part Location.</summary>
+        public string? SourcePath;
         public AssemblyModel? Assembly;
         public readonly HashSet<string> HiddenLeaves = new(StringComparer.Ordinal);
         public readonly HashSet<string> Expanded = new(StringComparer.Ordinal);
@@ -125,7 +127,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     {
         if (path == null) return null;
         foreach (var w in _windows)
-            if (w.Location is { IsFile: true } loc && SameFile(loc.Path, path)) return w;
+            if ((w.Location is { IsFile: true } loc && SameFile(loc.Path, path)) || SameFile(w.SourcePath, path)) return w;
         return null;
     }
 

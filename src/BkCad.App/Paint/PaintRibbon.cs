@@ -81,16 +81,10 @@ internal sealed class PaintRibbon
 
         var file = new RibbonBarPanel { Title = "File" };
         file.Items.Add(Big("new", "file-plus", "New picture", "Ctrl+N", () => _ws.NewPicture()));
-        file.Items.Add(Big("open", "folder-open", "Open picture...", "Ctrl+O", () => _ws.OpenPicture()));
-        file.Items.Add(Big("save", "save", "Save picture", "Ctrl+S", () => _ws.Save(), noDoc));
         file.Items.Add(Small("save-as", "save-all", "Save picture as...", "Ctrl+Shift+S", () => _ws.SaveAs(), noDoc));
         file.Items.Add(Small("export", "download", "Export picture...", null, () => _ws.ExportPicture(), noDoc));
         file.Items.Add(Small("merge", "layers", "Merge pictures...", null, () => _ws.MergePictures()));
         file.Items.Add(Small("batch", "images", "Batch compress...", null, () => _ws.BatchCompress()));
-
-        var edit = new RibbonBarPanel { Title = "Edit" };
-        edit.Items.Add(Big("undo", "undo", "Undo", "Ctrl+Z", () => _ws.Undo(), () => !_ws.CanUndo));
-        edit.Items.Add(Big("redo", "redo", "Redo", "Ctrl+Y", () => _ws.Redo(), () => !_ws.CanRedo));
 
         var image = new RibbonBarPanel { Title = "Image" };
         image.Items.Add(Small("rot-ccw", "rotate-ccw", "Rotate left 90°", null, () => _ws.Rotate(-1), noDoc));
@@ -167,7 +161,7 @@ internal sealed class PaintRibbon
         {
             Id = "home",
             Label = "Home",
-            Panels = { file, edit, image, tools, colors },
+            Panels = { file, image, tools, colors },
         };
     }
 

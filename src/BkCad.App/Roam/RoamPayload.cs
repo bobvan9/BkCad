@@ -1,6 +1,7 @@
 // The roaming payload: the parts of the local BkCad profile that travel
 // between PCs (editor settings, theme, UI language, translate hotkey/switch,
-// plot defaults, mail accounts and the feature-module switches). Webview
+// plot defaults, mail accounts, the feature-module switches and the tray-tool
+// switches). Webview
 // profiles, window sessions, recovery files, 3D local storage and the update
 // cache stay on the PC.
 
@@ -25,11 +26,12 @@ internal sealed class RoamApplyResult
     public bool Plot;
     public bool Mail;
     public bool Modules;
+    public bool TrayTools;
 
     /// <summary>At least one group could not be written; the caller must not advance its sync watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || Plot || Mail || Modules;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || Plot || Mail || Modules || TrayTools;
 }
 
 internal static class RoamPayload
@@ -53,6 +55,7 @@ internal static class RoamPayload
         ["plot"] = ReadPlot(),
         ["mail"] = BuildMail(),
         ["modules"] = BuildModules(),
+        ["trayTools"] = BuildTrayTools(),
     };
 
     /// <summary>Stable SHA-256 (upper-case hex) of the payload's canonical JSON text.</summary>
@@ -165,6 +168,28 @@ internal static class RoamPayload
             }
         }
 
+        if (payload["mail"] is JsonObject mailGroup && mailGroup["preferences"] is JsonObject prefs)
+        {
+            var p = new MailPreferences
+            {
+                Density = ReadString(prefs, "density") ?? "default",
+                ConversationView = ReadBool(prefs, "conversationView", true),
+                AutoAdvance = ReadBool(prefs, "autoAdvance", false),
+                UndoSendSeconds = ReadInt(prefs, "undoSend", MailPreferences.DefaultUndoSendSeconds),
+                Signature = ReadString(prefs, "signature") ?? "",
+            }.Normalized();
+            try
+            {
+                MailPreferencesStore.Save(p);
+                result.Mail = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Error("Roam: could not save the mail preferences.", ex);
+                failed = true;
+            }
+        }
+
         if (payload["modules"] is JsonArray modules)
         {
             var keys = new List<string>();
@@ -172,6 +197,15 @@ internal static class RoamPayload
                 if (node is JsonValue mv && mv.TryGetValue<string>(out var key) && key != null) keys.Add(key);
             result.Modules = AppStore.SaveDisabledModules(AppModules.Normalize(keys));
             if (!result.Modules) failed = true;
+        }
+
+        if (payload["trayTools"] is JsonArray trayTools)
+        {
+            var keys = new List<string>();
+            foreach (var node in trayTools)
+                if (node is JsonValue tv2 && tv2.TryGetValue<string>(out var key) && key != null) keys.Add(key);
+            result.TrayTools = AppStore.SaveDisabledTrayTools(TrayTools.Normalize(keys));
+            if (!result.TrayTools) failed = true;
         }
 
         result.Failed = failed;
@@ -203,6 +237,13 @@ internal static class RoamPayload
         return arr;
     }
 
+    private static JsonArray BuildTrayTools()
+    {
+        var arr = new JsonArray();
+        foreach (var key in TrayTools.Normalize(AppStore.LoadDisabledTrayTools())) arr.Add(key);
+        return arr;
+    }
+
     private static JsonObject BuildMail()
     {
         var book = MailAccountStore.Load();
@@ -222,15 +263,27 @@ internal static class RoamPayload
                 ["smtpSecurity"] = account.SmtpSecurity,
             });
         }
+        var prefs = MailPreferencesStore.Load();
         return new JsonObject
         {
             ["active"] = book.ActiveEmail,
             ["accounts"] = accounts,
+            ["preferences"] = new JsonObject
+            {
+                ["density"] = prefs.Density,
+                ["conversationView"] = prefs.ConversationView,
+                ["autoAdvance"] = prefs.AutoAdvance,
+                ["undoSend"] = prefs.UndoSendSeconds,
+                ["signature"] = prefs.Signature,
+            },
         };
     }
 
     private static string? ReadString(JsonObject o, string name) =>
         o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static bool ReadBool(JsonObject o, string name, bool fallback) =>
+        o[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
 
     private static int ReadInt(JsonObject o, string name, int fallback)
     {

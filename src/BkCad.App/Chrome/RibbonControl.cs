@@ -423,7 +423,7 @@ internal sealed class RibbonControl : Control
     {
         var font = ChromeStyle.Ui(12);
         var w = 0f;
-        foreach (var (label, _) in new[] { ("System", "monitor"), ("Light", "sun"), ("Dark", "moon") })
+        foreach (var (label, _) in new[] { ("System", "contrast"), ("Light", "sun"), ("Dark", "moon") })
             w += 10 + 16 + 6 + ChromeStyle.Measure(g, label, font).Width + 10 + 1;
         return w + 1;
     }
@@ -761,7 +761,7 @@ internal sealed class RibbonControl : Control
     private void DrawThemeSwitch(UiGraphics g, UiTheme theme, float x, float y)
     {
         var font = ChromeStyle.Ui(12);
-        var options = new[] { ("System", "monitor", ThemeMode.System), ("Light", "sun", ThemeMode.Light), ("Dark", "moon", ThemeMode.Dark) };
+        var options = new[] { ("System", "contrast", ThemeMode.System), ("Light", "sun", ThemeMode.Light), ("Dark", "moon", ThemeMode.Dark) };
         var total = ThemeWidth(g) - 1;
         var r = new RectangleF(x + 6, y + 20, total, 30);
         ChromeStyle.Box(g, r, 6, theme.BgChrome, theme.BorderStrong);

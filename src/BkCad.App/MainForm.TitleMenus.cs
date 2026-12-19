@@ -140,10 +140,10 @@ public sealed partial class MainForm
             Sep(),
             new()
             {
-                Label = "Theme", Icon = MenuIcon.FromName("monitor"),
+                Label = "Theme", Icon = MenuIcon.FromName("contrast"),
                 Submenu = new List<MenuItem>
                 {
-                    new() { Label = "System", Icon = MenuIcon.FromName("monitor"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.System, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.System) },
+                    new() { Label = "System", Icon = MenuIcon.FromName("contrast"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.System, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.System) },
                     new() { Label = "Light", Icon = MenuIcon.FromName("sun"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.Light, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.Light) },
                     new() { Label = "Dark", Icon = MenuIcon.FromName("moon"), Radio = true, Checked = _themePref == BkCad.App.Chrome.ThemeMode.Dark, Action = () => SetThemeMode(BkCad.App.Chrome.ThemeMode.Dark) },
                 },
@@ -575,7 +575,6 @@ public sealed partial class MainForm
         }),
         ("Tools", () => new List<MenuItem>
         {
-            new() { Label = "Account settings...", Icon = MenuIcon.FromName("user"), Action = OpenMailAccountSettings },
             OptionsItem(),
         }),
         ("Help", () =>
@@ -633,7 +632,7 @@ public sealed partial class MainForm
         ("File", () => new List<MenuItem>
         {
             new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _erp.Reload() },
-            new() { Label = "ERP home", Icon = MenuIcon.FromName("monitor"), Action = () => _erp.GoHome() },
+            new() { Label = "ERP home", Icon = MenuIcon.FromName("home"), Action = () => _erp.GoHome() },
             new() { Label = "Open in browser", Icon = MenuIcon.FromName("arrow-up-right"), Action = () => _erp.OpenExternal() },
         }),
         ("Tools", () => new List<MenuItem>
@@ -657,7 +656,7 @@ public sealed partial class MainForm
         var items = new List<TitleQuick>
         {
             new("REFRESH", "refresh", "Refresh", "F5", true, () => _erp.Reload()),
-            new("HOME", "monitor", "ERP home", null, true, () => _erp.GoHome()),
+            new("HOME", "home", "ERP home", null, true, () => _erp.GoHome()),
             TitleQuick.Sep(),
             new("BROWSER", "arrow-up-right", "Open in browser", null, true, () => _erp.OpenExternal()),
         };

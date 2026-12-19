@@ -114,6 +114,14 @@ public sealed class RoamTests
             SmtpHost = "smtp.x.com", SmtpPort = 587, SmtpSecurity = "starttls",
         });
         MailAccountStore.Save(book);
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            Density = "compact",
+            ConversationView = false,
+            AutoAdvance = true,
+            UndoSendSeconds = 20,
+            Signature = "  Ada\r\nSoftware  \r\n",
+        });
     }
 
     private static JsonObject BuildPayloadInFreshProfile(Action configure)
@@ -153,6 +161,12 @@ public sealed class RoamTests
         Assert.Null(accounts[0]!["password"]);
         Assert.Equal(143, (int)accounts[0]!["imapPort"]!);
         Assert.Equal("starttls", (string?)accounts[0]!["smtpSecurity"]);
+        var prefs = payload["mail"]!["preferences"]!;
+        Assert.Equal("compact", (string?)prefs["density"]);
+        Assert.False((bool)prefs["conversationView"]!);
+        Assert.True((bool)prefs["autoAdvance"]!);
+        Assert.Equal(20, (int)prefs["undoSend"]!);
+        Assert.Equal("Ada\nSoftware", (string?)prefs["signature"]);
 
         var hash1 = RoamPayload.Hash(payload);
         Assert.Matches("^[0-9A-F]{64}$", hash1);
@@ -218,6 +232,13 @@ public sealed class RoamTests
             Assert.Equal(587, account.SmtpPort);
             Assert.Equal("starttls", account.SmtpSecurity);
 
+            var prefs = MailPreferencesStore.Load();
+            Assert.Equal("compact", prefs.Density);
+            Assert.False(prefs.ConversationView);
+            Assert.True(prefs.AutoAdvance);
+            Assert.Equal(20, prefs.UndoSendSeconds);
+            Assert.Equal("Ada\nSoftware", prefs.Signature);
+
             // The restored profile rebuilds the exact same payload, so it is not pushed back.
             Assert.Equal(RoamPayload.Hash(payload), RoamPayload.Hash(RoamPayload.Build()));
         }
@@ -226,6 +247,32 @@ public sealed class RoamTests
             Environment.SetEnvironmentVariable("BKCad_DATA", previous);
             DeleteTempDir(other);
         }
+    }
+
+    [Fact]
+    public void ApplyNormalizesMailPreferencesFromPayload()
+    {
+        var payload = BuildPayloadInFreshProfile(SaveSampleProfile);
+        payload["mail"]!["preferences"] = new JsonObject
+        {
+            ["density"] = "huge",
+            ["conversationView"] = "yes",
+            ["autoAdvance"] = true,
+            ["undoSend"] = 600,
+            ["signature"] = "  Bob\r\n",
+        };
+        using var scope = new DataDirScope();
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var prefs = MailPreferencesStore.Load();
+        Assert.Equal("default", prefs.Density);
+        Assert.True(prefs.ConversationView);
+        Assert.True(prefs.AutoAdvance);
+        Assert.Equal(5, prefs.UndoSendSeconds);
+        Assert.Equal("Bob", prefs.Signature);
     }
 
     [Fact]

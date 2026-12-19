@@ -51,6 +51,8 @@ internal sealed class MailWorkspace : Panel
     private readonly List<(string Name, string? Folder)> _pendingCommands = new();
     private MailAccountBook _accounts = new();
     private MailStorageSettings _storageSettings = new();
+    private MailPreferences _preferences = new();
+    private bool _preferencesStored;
     private MailSession? _session;
     private string _sessionKey = "";
     private ThemeMode _theme = ThemeMode.System;
@@ -61,6 +63,7 @@ internal sealed class MailWorkspace : Panel
     private bool _commandsReady;
     private long _quotaCheckedAt;
     private int _pendingTrimCount;
+    private bool _pendingPrefsNotice;
     private UiState _ui = new();
 
     private static readonly object EnvGate = new();
@@ -69,9 +72,6 @@ internal sealed class MailWorkspace : Panel
 
     /// <summary>The active account (or the app name) changed.</summary>
     public event Action<string>? TitleChanged;
-
-    /// <summary>Raised when the ribbon's Options command is chosen.</summary>
-    public event Action? OptionsRequested;
 
     /// <summary>The account's display name, or the app name when none is set up.</summary>
     public string Title { get; private set; } = "Mail";
@@ -95,6 +95,7 @@ internal sealed class MailWorkspace : Panel
             AppLog.Warn("Mail storage settings could not be loaded; defaults used.", ex);
             _storageSettings = new MailStorageSettings();
         }
+        LoadPreferences();
         Title = TitleFor(_accounts.Active);
         BackColor = ThemeManager.Active.BgApp;
         _fallback = new Label
@@ -136,6 +137,20 @@ internal sealed class MailWorkspace : Panel
         }
     }
 
+    private void LoadPreferences()
+    {
+        _preferencesStored = File.Exists(MailPreferencesStore.FilePath);
+        try
+        {
+            _preferences = MailPreferencesStore.Load();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail preferences could not be loaded; defaults used.", ex);
+            _preferences = new MailPreferences();
+        }
+    }
+
     private void CreateWebView()
     {
         _webView = new PdfWebView
@@ -172,8 +187,6 @@ internal sealed class MailWorkspace : Panel
         }
         if (post) PostCommand(name, folder);
     }
-
-    public void RequestOptions() => OptionsRequested?.Invoke();
 
     private static string TitleFor(MailAccount? account) =>
         account == null ? Loc.T("Mail") : account.DisplayName;
@@ -216,6 +229,7 @@ internal sealed class MailWorkspace : Panel
     internal void ReloadAccountsFromStore()
     {
         LoadAccounts();
+        LoadPreferences();
         DropSession();
         UpdateTitle();
         if (_webView.CoreWebView2 is { } core) _ = ReloadWithBootScriptAsync(core);
@@ -279,8 +293,32 @@ internal sealed class MailWorkspace : Panel
         {
             ["account"] = account == null ? null : new { email = account.Email, name = account.DisplayName },
             ["lang"] = Loc.IsZh ? "zh" : "en",
+            ["prefs"] = PreferencesPayload(_preferences),
+            ["prefsStored"] = _preferencesStored,
         };
         return "globalThis.__bkcadMail = " + JsonSerializer.Serialize(boot) + ";";
+    }
+
+    private static Dictionary<string, object?> PreferencesPayload(MailPreferences p) => new()
+    {
+        ["density"] = p.Density,
+        ["conversationView"] = p.ConversationView,
+        ["autoAdvance"] = p.AutoAdvance,
+        ["undoSend"] = p.UndoSendSeconds,
+        ["signature"] = p.Signature,
+    };
+
+    private static MailPreferences ReadPreferences(JsonElement p, MailPreferences fallback)
+    {
+        var next = fallback.Clone();
+        if (ReadStringOrNull(p, "density") is { } density) next.Density = density;
+        if (p.TryGetProperty("conversationView", out var view) && view.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.ConversationView = view.GetBoolean();
+        if (p.TryGetProperty("autoAdvance", out var advance) && advance.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.AutoAdvance = advance.GetBoolean();
+        if (ReadIntOrNull(p, "undoSend") is { } undo) next.UndoSendSeconds = undo;
+        if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
+        return next.Normalized();
     }
 
     private async Task EnsureStartedAsync()
@@ -479,6 +517,25 @@ internal sealed class MailWorkspace : Panel
                     // A modal dialog must not run inside WebMessageReceived itself.
                     await Task.Yield();
                     await HandleAccountSettingsAsync(idRaw);
+                    break;
+                }
+                case "preferences.import":
+                {
+                    var next = p.TryGetProperty("preferences", out var incoming) && incoming.ValueKind == JsonValueKind.Object
+                        ? ReadPreferences(incoming, _preferences)
+                        : _preferences.Clone().Normalized();
+                    try
+                    {
+                        MailPreferencesStore.Save(next);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        AppLog.Error("Mail: could not save the imported preferences.", ex);
+                        throw new MailBackendException(Loc.F("Could not save the mail settings: {0}", ex.Message));
+                    }
+                    _preferences = next;
+                    _preferencesStored = true;
+                    ReplyOk(idRaw, PreferencesPayload(_preferences));
                     break;
                 }
                 case "fs.readdir":
@@ -784,8 +841,64 @@ internal sealed class MailWorkspace : Panel
         }
     }
 
-    internal (MailAccountBook Book, MailStorageSettings Storage) SettingsSnapshot() =>
-        (_accounts.Clone(), _storageSettings.Clone());
+    internal (MailAccountBook Book, MailStorageSettings Storage, MailPreferences Preferences) SettingsSnapshot() =>
+        (_accounts.Clone(), _storageSettings.Clone(), _preferences.Clone());
+
+    /// <summary>Applies the mail preferences edited on the Options dialog's Email page.</summary>
+    internal async void ApplyPreferencesFromDialog(MailPreferences preferences)
+    {
+        var next = preferences.Clone().Normalized();
+        if (next.SameAs(_preferences)) return;
+        try
+        {
+            MailPreferencesStore.Save(next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("Mail: could not apply preferences from the Options dialog.", ex);
+            MessageBox.Show(FindForm(), Loc.F("Could not save the mail settings: {0}", ex.Message),
+                Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _preferences = next;
+        _preferencesStored = true;
+        if (_webView.CoreWebView2 is { } core)
+        {
+            try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
+            catch (Exception ex) { AppLog.Warn("Mail: could not register the boot script for the new preferences.", ex); }
+        }
+        NotifyPreferencesChanged();
+    }
+
+    private void NotifyPreferencesChanged()
+    {
+        lock (_noticeLock)
+        {
+            if (_pageReady)
+            {
+                PostPreferencesNoticeLocked();
+                return;
+            }
+            _pendingPrefsNotice = true;
+        }
+    }
+
+    private void PostPreferencesNoticeLocked()
+    {
+        try
+        {
+            PostRaw(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["type"] = "notice",
+                ["kind"] = "preferences",
+                ["preferences"] = PreferencesPayload(_preferences),
+            }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: preferences notice could not be posted to the page.", ex);
+        }
+    }
 
     /// <summary>Applies the mailbox settings edited on the Options dialog's Email page.</summary>
     internal async void ApplyAccountsFromDialog(MailAccountsDialogResult result)
@@ -935,6 +1048,11 @@ internal sealed class MailWorkspace : Panel
             _pageReady = true;
             count = _pendingTrimCount;
             _pendingTrimCount = 0;
+            if (_pendingPrefsNotice)
+            {
+                _pendingPrefsNotice = false;
+                PostPreferencesNoticeLocked();
+            }
         }
         if (count > 0)
             PostRaw($"{{\"type\":\"notice\",\"kind\":\"storage-trimmed\",\"count\":{count}}}");

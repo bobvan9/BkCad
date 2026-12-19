@@ -1,7 +1,9 @@
-// The process-wide window manager: one BkCad process owns every main window
+// The process-wide window manager: one BkCad process owns its main windows
 // and the single tray icon. Files opened from outside a window (the launch
-// chooser, a file association, a second launch, drag and drop) open in a
-// window of their own, or bring forward the window already showing the file.
+// chooser, a file association, a second launch, drag and drop) open as tabs in
+// an existing window's workspace (2D drawings, PDF, PIC and 3D each keep their
+// own multi-window tabs), or bring forward the window already showing the file.
+// Only an explicit new window creates another main window.
 
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
@@ -28,9 +30,10 @@ internal sealed class AppWindows : IDisposable
         // Language must be applied before the tray menu is built: its labels
         // are read once at construction.
         Loc.Set(AppStore.LoadLanguage());
-        // Module switches come first too: the tray icon and the translate
+        // Module and tray-tool switches come first too: the tray icon and the translate
         // shortcut read them when they attach.
         AppModules.Load();
+        TrayTools.Load();
         Current = this;
         // A window-less control that lives as long as the process: the pipe
         // listener and the roaming service marshal onto the UI thread through it.
@@ -123,8 +126,29 @@ internal sealed class AppWindows : IDisposable
                 form.RestoreFromTray();
                 return;
             }
+            if (ShellTarget(startup.Kind) is { } target)
+            {
+                target.RestoreFromTray();
+                if (target.OpenFromShell(startup)) return;
+            }
         }
         OpenWindow(startup);
+    }
+
+    /// <summary>The window whose workspace a file from outside goes into: one already
+    /// showing that kind of workspace, otherwise the active (or last) window.</summary>
+    private MainForm? ShellTarget(StartupKind kind)
+    {
+        var preferred = kind switch
+        {
+            StartupKind.Open3D => _forms.LastOrDefault(f => f.ThreeDMode),
+            StartupKind.OpenPdf => _forms.LastOrDefault(f => f.PdfMode),
+            StartupKind.OpenPaint => _forms.LastOrDefault(f => f.PaintMode),
+            StartupKind.Open2D => _forms.LastOrDefault(f =>
+                !f.PdfMode && !f.ThreeDMode && !f.PaintMode && !f.MailMode && !f.ErpMode),
+            _ => null,
+        };
+        return preferred ?? _lastActive ?? _forms.LastOrDefault();
     }
 
     private static AppModule? ModuleOf(StartupKind kind) => Program.ModuleOf(kind);
@@ -152,7 +176,6 @@ internal sealed class AppWindows : IDisposable
     {
         AppLog.Info(choice.Path is { Length: > 0 } path ? $"Open window: {choice.Kind} {path}" : $"Open window: {choice.Kind}");
         var form = new MainForm(choice);
-        form.WindowState = FormWindowState.Maximized;
         if (_lastActive is { Visible: true } anchor)
         {
             var step = anchor.LogicalToDeviceUnits(30);
@@ -182,7 +205,9 @@ internal sealed class AppWindows : IDisposable
 
     private StartupChoice? PickStartup()
     {
-        using var chooser = new StartupChooserForm();
+        // Updates are only offered from a cold start page: the installer ends
+        // every running BkCad window, so hidden/unsaved windows would be lost.
+        using var chooser = new StartupChooserForm(allowUpdate: _forms.Count == 0);
         _chooser = chooser;
         try
         {
@@ -275,6 +300,7 @@ internal sealed class AppWindows : IDisposable
     {
         if (!applied.Any) return;
         if (applied.Modules) AppModules.Load();
+        if (applied.TrayTools) TrayTools.Load();
         if (applied.Language)
         {
             var lang = AppStore.LoadLanguage();

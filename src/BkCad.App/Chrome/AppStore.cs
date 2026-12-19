@@ -136,6 +136,36 @@ internal static class AppStore
         return saved;
     }
 
+    /// <summary>The turned-off tray tools (empty when every tool is shown).</summary>
+    public static List<string> LoadDisabledTrayTools() => LoadStringArray("traytools.json", "AppStore: traytools.json is damaged; every tray tool stays on.");
+
+    public static bool SaveDisabledTrayTools(IEnumerable<string> keys)
+    {
+        var arr = new JsonArray();
+        foreach (var key in keys) arr.Add(key);
+        var saved = Write("traytools.json", arr.ToJsonString());
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    private static List<string> LoadStringArray(string name, string damagedMessage)
+    {
+        var keys = new List<string>();
+        // Missing or damaged: the defaults apply.
+        if (!TryReadText(name, out var text)) return keys;
+        try
+        {
+            if (JsonNode.Parse(text) is JsonArray arr)
+                foreach (var n in arr)
+                    if (n is JsonValue v && v.TryGetValue<string>(out var key) && key != null) keys.Add(key);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn(damagedMessage, ex);
+        }
+        return keys;
+    }
+
     public static DockState LoadDock()
     {
         var s = new DockState();

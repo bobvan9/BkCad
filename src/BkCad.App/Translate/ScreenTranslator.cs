@@ -12,7 +12,7 @@ internal static class ScreenTranslator
     private static bool _enabled = true;
     private static TranslatePanel? _panel;
 
-    /// <summary>The feature switch behind the tray menu's check item (persisted in translate.txt).</summary>
+    /// <summary>The feature switch in Options > General (persisted in translate.txt).</summary>
     public static bool Enabled => _enabled;
 
     // The translate module switch in Options > General turns everything off
@@ -39,10 +39,20 @@ internal static class ScreenTranslator
         return !active || ScreenTranslateHotkey.CurrentAvailable;
     }
 
-    /// <summary>Entry point from the global hotkey, the launch chooser and the options hotkey test.</summary>
+    /// <summary>Entry point from the global shortcut: only while the feature switch is on.</summary>
+    public static void StartFromHotkey()
+    {
+        if (!_enabled) return;
+        Start();
+    }
+
+    /// <summary>
+    /// Entry point from the tray menu, the launch chooser and the options hotkey test.
+    /// The launch page keeps working when the tray entry is switched off.
+    /// </summary>
     public static void Start()
     {
-        if (!_enabled || !ModuleOn || _picking) return;
+        if (!ModuleOn || _picking) return;
         _picking = true;
         var previous = _panel;
         _panel = null;
