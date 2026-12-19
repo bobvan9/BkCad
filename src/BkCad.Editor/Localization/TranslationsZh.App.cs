@@ -181,6 +181,13 @@ public static partial class TranslationsZh
         m["Could not check for updates"] = "检查更新失败";
         m["Check your network connection and try again."] = "请检查网络连接后重试。";
         m["The request timed out."] = "请求超时。";
+        m["Update to {0}"] = "更新到 {0}";
+        m["Downloading..."] = "正在下载…";
+        m["Downloading... {0}%"] = "正在下载… {0}%";
+        m["Installing..."] = "正在安装…";
+        m["The update could not be downloaded. Check your network connection and try again."] =
+            "更新下载失败，请检查网络连接后重试。";
+        m["The installer could not be started."] = "无法启动安装程序。";
 
         // Special property values (shown like AutoCAD's 随层/随块).
         m["ByLayer"] = "随层";

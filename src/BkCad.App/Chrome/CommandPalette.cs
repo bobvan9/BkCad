@@ -5,6 +5,7 @@
 // run the highlighted one. The PDF and PIC workspaces search their title-bar
 // menus through the same palette.
 
+using System.Windows.Threading;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
 using MenuItem = BkCad.App.Chrome.MenuItem;
@@ -70,7 +71,7 @@ internal sealed class CommandPaletteForm : Form
     public static string? ShowCommands(IWin32Window owner, BkCad.Editor.Editor ed)
     {
         using var form = new CommandPaletteForm(ed, null);
-        form.ShowDialog(owner);
+        ShowOwned(form, owner);
         return form._result;
     }
 
@@ -78,8 +79,27 @@ internal sealed class CommandPaletteForm : Form
     public static Action? ShowMenuCommands(IWin32Window owner, IEnumerable<(string Group, MenuItem Item)> items)
     {
         using var form = new CommandPaletteForm(null, items);
-        form.ShowDialog(owner);
+        ShowOwned(form, owner);
         return form._action;
+    }
+
+    // Non-modal so the owner stays enabled: clicking anywhere outside the popup
+    // activates the owner, which deactivates the palette and closes it. Callers
+    // stay synchronous by pumping a nested dispatcher frame until FormClosed.
+    private static void ShowOwned(CommandPaletteForm form, IWin32Window owner)
+    {
+        var frame = new DispatcherFrame();
+        void Stop(object? sender, EventArgs e) => frame.Continue = false;
+        form.FormClosed += Stop;
+        try
+        {
+            form.Show(owner);
+            if (frame.Continue) Dispatcher.PushFrame(frame);
+        }
+        finally
+        {
+            form.FormClosed -= Stop;
+        }
     }
 
     protected override void OnLoad(EventArgs e)

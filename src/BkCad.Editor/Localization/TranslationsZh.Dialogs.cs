@@ -86,6 +86,9 @@ public static partial class TranslationsZh
         m["Modules"] = "模块";
         m["Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening."] =
             "关闭的模块将从工作区切换、启动页、托盘菜单和打开文件中隐藏。";
+        m["Tray menu"] = "托盘菜单";
+        m["Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them."] =
+            "关闭的工具不会显示在托盘菜单中；起始页仍保留这些按钮并可照常打开。";
         m["The {0} module is turned off in Options > General."] = "已在「选项 > 通用」中关闭 {0} 模块。";
         m["Email"] = "邮箱";
         m["Drafting settings..."] = "草图设置...";

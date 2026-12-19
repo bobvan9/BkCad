@@ -1,10 +1,10 @@
-// Entry point: one BkCad process runs every main window. The launch chooser
+// Entry point: one BkCad process runs its main windows. The launch chooser
 // offers a new PDF, a new drawing, a new picture or opening any supported
 // file in its own window; a file association/command-line path opens directly
-// in a new window. Only one instance runs per profile: a second launch hands
-// its command line to the running instance, which opens the file in a new
-// window (or brings forward the window already showing it) and exits.
-// A headless screenshot is also available (`BkCad.App --screenshot out.png`).
+// in a window. Only one instance runs per profile: a second launch hands its
+// command line to the running instance, which opens the file as a tab in an
+// existing window's workspace (or brings forward the tab already showing it)
+// and exits. A headless screenshot is also available (`BkCad.App --screenshot out.png`).
 
 using System.Runtime.InteropServices;
 using System.Text;

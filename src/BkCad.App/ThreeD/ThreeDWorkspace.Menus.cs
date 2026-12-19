@@ -85,8 +85,8 @@ internal sealed partial class ThreeDWorkspace
             }),
             ("Tools", () => new List<MenuItem>
             {
-                Sub("Evaluate", "measure", () => new List<MenuItem> { M("quickMeasure"), M("alignToXy"), M("rotateZ"), M("measure"), M("massProperties"), M("sectionView") }),
-                Sep(), M("material"), M("options"),
+                Sub("Evaluate", "measure", () => new List<MenuItem> { M("quickMeasure"), M("measure"), M("massProperties") }),
+                Sep(), M("options"),
             }),
             ("Help", () => new List<MenuItem>
             {

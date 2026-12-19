@@ -20,7 +20,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
     private readonly MailAccountBook _initialBook;
     private string _activeEmail;
 
-    public MailAccountsPanel(MailAccountBook book, MailStorageSettings storage)
+    public MailAccountsPanel(MailAccountBook book, MailStorageSettings storage, int hintWidth = 380)
     {
         var t = ThemeManager.Active;
         ColumnCount = 1;
@@ -79,10 +79,10 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         AddRow(Dlg.Section("Accounts", _list, buttons, _emptyHint));
 
         _recentLimit = Dlg.Input(_currentStorage.RecentCount.ToString(CultureInfo.InvariantCulture), 120);
-        AddRow(Dlg.Section("Reading",
+        AddRow(Dlg.Section("Mailbox",
             Dlg.Field("Recent messages to read", _recentLimit,
                 "Each folder only reads its newest messages; older messages stay on the mail server.", out var recentHint)));
-        recentHint!.MaximumSize = new Size(380, 0);
+        recentHint!.MaximumSize = new Size(hintWidth, 0);
 
         _storageFolder = Dlg.Input(_currentStorage.Folder);
         _storageLimit = Dlg.Input(_currentStorage.LimitMb.ToString(CultureInfo.InvariantCulture), 120);
@@ -110,13 +110,13 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
                 Loc.F("Leave empty for the default folder ({0}).", AppStore.Dir), out var folderHint),
             Dlg.Field("Size limit (MB)", _storageLimit,
                 "0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay.", out var limitHint)));
-        folderHint!.MaximumSize = new Size(380, 0);
-        limitHint!.MaximumSize = new Size(380, 0);
+        folderHint!.MaximumSize = new Size(hintWidth, 0);
+        limitHint!.MaximumSize = new Size(hintWidth, 0);
 
         _message = new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(540, 0),
+            MaximumSize = new Size(hintWidth + 168, 0),
             Margin = new Padding(0, 8, 0, 0),
             Visible = false,
         };

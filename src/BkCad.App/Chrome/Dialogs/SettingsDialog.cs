@@ -20,7 +20,9 @@ internal sealed record SettingsDialogActions(
     Action<IWin32Window> OpenDrafting,
     MailAccountBook MailBook,
     MailStorageSettings MailStorage,
-    Action<MailAccountsDialogResult> ApplyMail);
+    MailPreferences MailPreferences,
+    Action<MailAccountsDialogResult> ApplyMail,
+    Action<MailPreferences> ApplyMailPreferences);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -28,14 +30,16 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
+    private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
     private readonly HotkeyBox _hotkey;
     private readonly Label? _hotkeyHint;
-    private readonly CheckBox? _translateOn;
+    private readonly CheckBox _translateOn;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
     private readonly CheckBox? _zoom;
     private readonly MailAccountsPanel _mailPanel;
+    private readonly MailPreferencesPanel _mailPrefsPanel;
     private readonly TabStrip _tabs;
     private readonly int _mailTabIndex;
 
@@ -73,9 +77,39 @@ internal sealed class SettingsDialog : ShellDialog
             moduleIndex++;
         }
         var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
+        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
+        var toolGrid = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 2,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        for (var c = 0; c < 3; c++) toolGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var toolCells = new List<(TrayTool? Tool, CheckBox Box)>
+        {
+            (TrayTool.Screenshot, Dlg.Check("Screenshot", TrayTools.IsEnabled(TrayTool.Screenshot))),
+            (null, _translateOn),
+            (TrayTool.OnlineTranslate, Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate))),
+            (TrayTool.Notepad, Dlg.Check("Notepad", TrayTools.IsEnabled(TrayTool.Notepad))),
+            (TrayTool.Calculator, Dlg.Check("Calculator", TrayTools.IsEnabled(TrayTool.Calculator))),
+        };
+        for (var i = 0; i < toolCells.Count; i++)
+        {
+            var (tool, check) = toolCells[i];
+            check.Margin = new Padding(0, 2, 8, 2);
+            if (tool is { } key) _trayTools[key] = check;
+            toolGrid.Controls.Add(check, i % 3, i / 3);
+        }
+        var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
         var pageGeneral = Page(
             Section("Language", langRow, langHint),
-            Section("Modules", moduleGrid, moduleHint));
+            Section("Modules", moduleGrid, moduleHint),
+            Section("Tray menu", toolGrid, toolHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -86,8 +120,7 @@ internal sealed class SettingsDialog : ShellDialog
         var themeHint = Dlg.Label("System follows the device setting.", muted: true);
         var pageTheme = Page(Section("Theme", themeRow, themeHint));
 
-        // Translate: feature switch and global shortcut.
-        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
+        // Translate: global shortcut.
         _hotkey = new HotkeyBox(ScreenTranslateHotkey.Current) { Margin = new Padding(0), Dock = DockStyle.Top, Height = 24 };
         var resetHotkey = Dlg.SmallButton("Reset");
         resetHotkey.Margin = new Padding(6, 0, 0, 0);
@@ -109,7 +142,6 @@ internal sealed class SettingsDialog : ShellDialog
         hotkeyRow.Controls.Add(_hotkey, 0, 0);
         hotkeyRow.Controls.Add(resetHotkey, 1, 0);
         var pageTranslate = Page(Section("Screen translate",
-            _translateOn,
             Dlg.Field("Shortcut", hotkeyRow, "Click the box and press a new key combination.", out _hotkeyHint)));
 
         // 2D: editor interaction and display settings.
@@ -145,9 +177,28 @@ internal sealed class SettingsDialog : ShellDialog
             Dlg.Field("Image quality", _quality),
             _zoom));
 
-        // Email: mailbox accounts and local storage.
-        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage);
-        var pageEmail = _mailPanel;
+        // Email: mailbox accounts and local storage beside the display, reading and writing preferences.
+        const int emailHintWidth = 208;
+        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, emailHintWidth);
+        _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, emailHintWidth);
+        var mailColumns = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+            Width = 780,
+        };
+        mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        mailColumns.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _mailPanel.Margin = new Padding(0, 0, 10, 0);
+        _mailPrefsPanel.Margin = new Padding(10, 0, 0, 0);
+        mailColumns.Controls.Add(_mailPanel, 0, 0);
+        mailColumns.Controls.Add(_mailPrefsPanel, 1, 0);
+        var pageEmail = Page(mailColumns);
 
         _tabs = new TabStrip();
         _tabs.AddTab("General", pageGeneral);
@@ -251,9 +302,11 @@ internal sealed class SettingsDialog : ShellDialog
             if (_mailPanel.HasChanges(result)) mail = result;
             else _mailPanel.ClearError();
         }
+        var mailPrefsResult = _mailPrefsPanel.Read();
+        var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
 
         var wasEnabled = ScreenTranslator.Enabled;
-        var enable = _translateOn?.Checked ?? wasEnabled;
+        var enable = _translateOn.Checked;
         if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
         if (!ScreenTranslateHotkey.CommitEdit(_hotkey.Gesture))
         {
@@ -263,6 +316,8 @@ internal sealed class SettingsDialog : ShellDialog
             return false;
         }
 
+        var disabledTrayTools = _trayTools.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
+        TrayTools.Save(disabledTrayTools);
         var disabledModules = _modules.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         AppModules.Save(disabledModules);
 
@@ -278,6 +333,7 @@ internal sealed class SettingsDialog : ShellDialog
             _actions.SetSetting("gripSize", Math.Max(3, Math.Min(12, grip)));
         }
         if (threeD != null) _actions.SetThreeD(threeD);
+        if (mailPrefs != null) _actions.ApplyMailPreferences(mailPrefs);
         if (mail != null) _actions.ApplyMail(mail);
         return true;
     }

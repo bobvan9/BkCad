@@ -63,7 +63,8 @@ public static partial class TranslationsZh
         m["Port numbers must be between 1 and 65535."] = "端口号必须在 1 到 65535 之间。";
 
         // Reading settings.
-        m["Reading"] = "读取";
+        m["Mailbox"] = "邮箱";
+        m["Reading"] = "阅读";
         m["Recent messages to read"] = "读取最近的邮件数";
         m["Each folder only reads its newest messages; older messages stay on the mail server."] =
             "每个文件夹只读取最新的这么多封邮件，更早的邮件保留在邮件服务器上。";
@@ -83,6 +84,21 @@ public static partial class TranslationsZh
             "大小上限必须为 0（不限制）或整数 MB。";
         m["The mail storage folder cannot be inside the folder already in use."] =
             "新的邮件存放文件夹不能位于当前正在使用的文件夹内。";
+
+        // Mail preferences.
+        m["Density"] = "密度";
+        m["Compact"] = "紧凑";
+        m["Compact rows fit more messages on screen."] = "紧凑列表每屏可以显示更多邮件。";
+        m["Conversation view"] = "会话视图";
+        m["Open the next conversation after archiving or deleting"] = "归档或删除后打开下一会话";
+        m["Writing"] = "撰写";
+        m["Undo send"] = "撤销发送";
+        m["No undo send"] = "不提供撤销发送";
+        m["Undo send for {0} seconds"] = "发送后撤销时限 {0} 秒";
+        m["Signature"] = "签名";
+        m["Added at the end of every new message, and above the quoted text in a reply. Leave it empty to sign nothing."] =
+            "添加在每封新邮件的末尾，回复时位于引用内容之前。留空则不添加签名。";
+        m["Could not save the mail settings: {0}"] = "无法保存邮件设置：{0}";
 
         // Connection and request errors.
         m["The mail server did not accept the user name or password."] = "邮件服务器未接受用户名或密码。";

@@ -12,15 +12,17 @@
   <link rel="icon" href="./favicon-32x32.png" type="image/png" sizes="32x32" />
   <link rel="icon" href="./favicon-48x48.png" type="image/png" sizes="48x48" />
   <script>
-    // Apply the saved theme before first paint to avoid a flash.
+    // Apply the saved theme before first paint to avoid a flash. When the
+    // BkCad desktop host supplies its preferences, BkCad's theme drives the page.
     (() => {
       try {
+        if (globalThis.__bkcadMail?.prefs) return;
         const t = localStorage.getItem('puter-mail:theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       } catch {}
     })();
   </script>
-  <script type="module" crossorigin src="./assets/index-B2tCbERM.js"></script>
+  <script type="module" crossorigin src="./assets/index-C317Hdyt.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-CPppkZdi.css">
 </head>
 <body>

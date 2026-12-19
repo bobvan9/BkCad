@@ -11,6 +11,8 @@ import { toast } from './ui/toast.js';
 import { MAIL_DIR } from './lib/mailbox.js';
 import { createDraftStore } from './lib/drafts.js';
 import { createSettings } from './lib/settings.js';
+import { hostPrefs, createHostSettings, readLegacySettings } from './lib/hostprefs.js';
+import { hostAvailable, request } from './lib/host.js';
 import { memoryStorage } from './lib/readstate.js';
 import { createEmptyMailbox } from './lib/empty.js';
 import { createSampleDataPopulator } from './lib/demo.js';
@@ -28,6 +30,17 @@ const root = document.getElementById('app');
 
 globalThis.addEventListener?.('bkcad-host-notice', (event) => {
   const notice = event.detail;
+  if (notice?.kind === 'preferences') {
+    const next = notice.preferences;
+    if (!next || typeof next !== 'object') return;
+    if (globalThis.__bkcadMail) {
+      globalThis.__bkcadMail.prefs = next;
+      globalThis.__bkcadMail.prefsStored = true;
+    }
+    const pending = mailApp?.applyPreferences?.(next);
+    if (pending?.catch) pending.catch(() => {});
+    return;
+  }
   if (notice?.kind === 'storage-trimmed') {
     toast(tf(
       'Local storage was full: {x} oldest local message copies were deleted. Messages on the mail server are unchanged.',
@@ -143,6 +156,30 @@ const sessionChanged = () => {
 };
 
 /**
+ * Preferences for the signed-in account. On the desktop host the Options
+ * dialog owns them; when the host has not stored them yet, values left in
+ * localStorage by the old gear menu are imported once.
+ */
+async function hostSettingsFor(scope) {
+  const boot = globalThis.__bkcadMail;
+  if (boot?.prefs && boot.prefsStored === false && hostAvailable()) {
+    const legacy = readLegacySettings(scope);
+    if (legacy) {
+      try {
+        const saved = await request('preferences.import', { preferences: legacy });
+        if (saved && typeof saved === 'object') {
+          boot.prefs = saved;
+          boot.prefsStored = true;
+        }
+      } catch {
+        // Keep the host's values; the legacy copy stays in localStorage.
+      }
+    }
+  }
+  return createHostSettings(hostPrefs() ?? {});
+}
+
+/**
  * The desktop host with no mailbox account yet: open the inbox shell straight
  * away on an empty mailbox. Compose and the account menu open the host's
  * account dialog, and saving there reloads the page signed in.
@@ -151,7 +188,7 @@ function startEmpty() {
   const { fs, mailPath, objectsPath } = createEmptyMailbox();
   const storage = memoryStorage();
   const drafts = createDraftStore('local', storage);
-  const settings = createSettings('local', storage);
+  const settings = hostPrefs() ? createHostSettings(hostPrefs()) : createSettings('local', storage);
   const openAccountSettings = () => {
     const pending = puter.auth.openAccountSettings?.();
     if (pending?.catch) pending.catch(() => {});
@@ -242,8 +279,9 @@ async function start() {
   // writes them), so neither reads a stale copy. Scoped per account, so
   // drafts never leak between accounts.
   const drafts = createDraftStore(username);
-  // Signature and the like: per account, like the drafts beside it.
-  const settings = createSettings(username);
+  // Signature and the like: owned by the desktop Options dialog on BkCad;
+  // per account in a browser, like the drafts beside it.
+  const settings = hostPrefs() ? await hostSettingsFor(username) : createSettings(username);
   // The draft the Compose pill continues: the newest one that is not on its
   // way. For the seconds a send is held with an Undo the newest draft is the
   // message just sent, and continuing that one meant Compose opened nothing.

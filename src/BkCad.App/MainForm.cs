@@ -152,8 +152,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Text = "BkCad";
         Icon = AppIcon.Small;
         MinimumSize = new Size(900, 600);
-        Size = new Size(1400, 900);
         StartPosition = FormStartPosition.CenterScreen;
+        ApplyInitialWindowSize();
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -211,7 +211,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_paint);
         _mail = new MailWorkspace { Visible = false };
         _mail.TitleChanged += SetMailTitle;
-        _mail.OptionsRequested += ShowOptions;
         _mailTitle = _mail.Title;
         Controls.Add(_mail);
         _erp = new ErpWorkspace { Visible = false };
@@ -303,6 +302,28 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
     }
 
+    private const double InitialWindowFraction = 0.6;
+
+    /// <summary>
+    /// Starts windowed at 60% of the primary screen's resolution; a screen too
+    /// small for that to stay above the minimum window size starts maximized.
+    /// </summary>
+    internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum)
+    {
+        var w = (int)Math.Round(screen.Width * InitialWindowFraction);
+        var h = (int)Math.Round(screen.Height * InitialWindowFraction);
+        return w < minimum.Width || h < minimum.Height
+            ? (Size.Empty, true)
+            : (new Size(w, h), false);
+    }
+
+    private void ApplyInitialWindowSize()
+    {
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize);
+        if (maximized) WindowState = FormWindowState.Maximized;
+        else Size = size;
+    }
+
     private void SyncCanvasCameraSize()
     {
         var w = _canvas.ClientSize.Width;
@@ -345,13 +366,18 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (kind != StartupKind.Open2D) return false;
         var doc = _docs.FirstOrDefault(d => SamePath(d.Ed.File, path));
         if (doc == null) return false;
+        LeaveOtherModes();
+        Activate(doc);
+        return true;
+    }
+
+    private void LeaveOtherModes()
+    {
         if (_pdfMode) SetPdfMode(false);
         if (_paintMode) SetPaintMode(false);
         if (_threeDMode) SetThreeDMode(false);
         if (_mailMode) SetMailMode(false);
         if (_erpMode) SetErpMode(false);
-        Activate(doc);
-        return true;
     }
 
     private static bool SamePath(string? a, string? b)
@@ -378,6 +404,41 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _title.Invalidate();
     }
 
+    /// <summary>
+    /// Opens a file handed in from outside the app (a desktop double-click, a
+    /// second launch or a drop) in this window's workspace: drawings join the
+    /// drawing tabs and PDFs, pictures and 3D files join their workspace's window
+    /// tabs instead of opening another main window.
+    /// </summary>
+    internal bool OpenFromShell(StartupChoice startup)
+    {
+        if (startup.Path is not { Length: > 0 } path) return false;
+        switch (startup.Kind)
+        {
+            case StartupKind.Open2D:
+                LeaveOtherModes();
+                OpenPath(path);
+                return true;
+            case StartupKind.OpenPdf:
+                if (!RequireModule(AppModule.Pdf)) return false;
+                SetPdfMode(true);
+                _pdfs.OpenPath(path);
+                return true;
+            case StartupKind.OpenPaint:
+                if (!RequireModule(AppModule.Pic)) return false;
+                SetPaintMode(true);
+                _paint.OpenPath(path);
+                return true;
+            case StartupKind.Open3D:
+                if (!RequireModule(AppModule.ThreeD)) return false;
+                SetThreeDMode(true);
+                _ = EnsureThreeD().OpenFileAsync(path);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private bool RequireModule(AppModule module)
     {
         if (AppModules.IsEnabled(module)) return true;
@@ -389,18 +450,14 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     {
         if (startup.Kind == StartupKind.Open2D && startup.Path is { Length: > 0 } drawingPath)
         {
-            if (_pdfMode) SetPdfMode(false);
-            if (_paintMode) SetPaintMode(false);
-            if (_threeDMode) SetThreeDMode(false);
-            if (_mailMode) SetMailMode(false);
-            if (_erpMode) SetErpMode(false);
+            LeaveOtherModes();
             OpenPath(drawingPath);
         }
         else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
         {
             if (!RequireModule(AppModule.ThreeD)) return;
             SetThreeDMode(true);
-            _ = EnsureThreeD().OpenStartupFileAsync(modelPath);
+            _ = EnsureThreeD().OpenFileAsync(modelPath);
         }
         else if (startup.Kind == StartupKind.NewPdf)
         {
@@ -1395,7 +1452,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         });
     }
 
-    // Drawings dragged in from Explorer open in windows of their own, like
+    // Files dragged in from Explorer open in this window's workspace tabs, like
     // files handed to the app from outside. Every control takes the drop, so
     // the cursor anywhere over the window offers copy; dialogs are windows of
     // their own and take no drops, so a drop cannot land behind one that is open.
@@ -1789,12 +1846,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     internal void ShowSettingsDialog()
     {
-        var (book, storage) = _mail.SettingsSnapshot();
+        var (book, storage, prefs) = _mail.SettingsSnapshot();
         var actions = new SettingsDialogActions(
             SetSetting, SetThemeMode, SetLanguage,
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
-            book, storage, _mail.ApplyAccountsFromDialog);
+            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog);
         SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
     }
 

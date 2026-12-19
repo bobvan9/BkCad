@@ -325,6 +325,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _active.ParentLeafId = null;
         if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
         _location = null;
+        _active.SourcePath = null;
         ResetMeshDetail(_active);
         _loading = true;
         try
@@ -351,12 +352,14 @@ internal sealed partial class ThreeDWorkspace : Control
     private void LoadPartDocument(PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null, ComponentSource? component = null) =>
         LoadPartDocument(_active, doc, loc, assembly, component);
 
-    private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null, ComponentSource? component = null)
+    private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null,
+        ComponentSource? component = null, string? sourcePath = null)
     {
         var active = ReferenceEquals(win, _active);
         if (active) ExitModes(); else DisposePanel(win);
         ResetAssemblyState(win, assembly);
         win.Location = loc;
+        win.SourcePath = sourcePath;
         ResetMeshDetail(win);
         // Worth a second build only for a single imported body, where tessellation is
         // the cost; a feature tree spends its time in booleans and an assembly in
@@ -1245,7 +1248,7 @@ internal sealed partial class ThreeDWorkspace : Control
         await OpenDevicePathAsync(dlg.FileName, openSignal);
     }
 
-    internal Task OpenStartupFileAsync(string path)
+    internal Task OpenFileAsync(string path)
     {
         HideStartCard();
         return OpenDevicePathAsync(path, BeginOpen());
@@ -1282,22 +1285,23 @@ internal sealed partial class ThreeDWorkspace : Control
         AppLog.Info($"Opening 3D file: {path}");
         try
         {
+            var sourcePath = Path.GetFullPath(path);
             if (Files.IsSolidWorksFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (!openSignal.IsCancellationRequested) await OpenSolidWorksAsync(data, name, openSignal);
+                if (!openSignal.IsCancellationRequested) await OpenSolidWorksAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsParasolidFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (!openSignal.IsCancellationRequested) await OpenParasolidAsync(data, name, openSignal);
+                if (!openSignal.IsCancellationRequested) await OpenParasolidAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsStlFile(name))
             {
                 var data = await File.ReadAllBytesAsync(path);
-                if (!openSignal.IsCancellationRequested) await OpenStlAsync(data, name, openSignal);
+                if (!openSignal.IsCancellationRequested) await OpenStlAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsStepFile(name))
@@ -1305,7 +1309,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 var bytes = await File.ReadAllBytesAsync(path);
                 if (openSignal.IsCancellationRequested) return;
                 var stepText = Encoding.UTF8.GetString(bytes);
-                await OpenConvertedAsync(stepText, "step", name, openSignal, DirectSource(path, bytes, stepText));
+                await OpenConvertedAsync(stepText, "step", name, openSignal, DirectSource(path, bytes, stepText), sourcePath);
                 return;
             }
             if (Files.IsIgesFile(name))
@@ -1313,14 +1317,14 @@ internal sealed partial class ThreeDWorkspace : Control
                 var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
                 if (openSignal.IsCancellationRequested) return;
                 var step = await ConvertIgesAsync(text, name);
-                if (step != null && !openSignal.IsCancellationRequested) await OpenConvertedAsync(step, "step", name, openSignal);
+                if (step != null && !openSignal.IsCancellationRequested) await OpenConvertedAsync(step, "step", name, openSignal, originPath: sourcePath);
                 return;
             }
             var partFile = Files.IsPartFile(name);
-            var loc = partFile ? PartLocation.File(Path.GetFullPath(path)) : null;
+            var loc = partFile ? PartLocation.File(sourcePath) : null;
             var raw = await File.ReadAllBytesAsync(path);
             if (openSignal.IsCancellationRequested) return;
-            if (await OpenPartBytesAsync(raw, loc, Path.GetFileNameWithoutExtension(name), openSignal))
+            if (await OpenPartBytesAsync(raw, loc, Path.GetFileNameWithoutExtension(name), openSignal, sourcePath))
             {
                 if (!partFile)
                 {
@@ -1399,7 +1403,8 @@ internal sealed partial class ThreeDWorkspace : Control
     // A saved part can hold an assembly STEP blob, and reading its product structure
     // is a second full kernel read: it belongs on a worker thread, while the viewport
     // keeps drawing the body that is still on screen.
-    private async Task<bool> OpenPartBytesAsync(byte[] data, PartLocation? loc, string? name, CancellationToken signal = default)
+    private async Task<bool> OpenPartBytesAsync(byte[] data, PartLocation? loc, string? name, CancellationToken signal = default,
+        string? sourcePath = null)
     {
         if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } open)
         {
@@ -1415,16 +1420,17 @@ internal sealed partial class ThreeDWorkspace : Control
             SwitchTo(already);
             return true;
         }
-        OpenDoc(CommitOpenTarget(), doc, loc, name, assembly);
+        OpenDoc(CommitOpenTarget(), doc, loc, name, assembly, sourcePath);
         return true;
     }
 
-    private void OpenDoc(PartWindow win, PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly)
+    private void OpenDoc(PartWindow win, PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly,
+        string? sourcePath = null)
     {
         if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
         win.Parent = null;
         win.ParentLeafId = null;
-        LoadPartDocument(win, doc, loc, assembly);
+        LoadPartDocument(win, doc, loc, assembly, sourcePath: sourcePath);
         if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
@@ -1443,25 +1449,26 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal)
+    private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
         var step = await ConvertSolidWorksAsync(data, fileName);
-        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal);
+        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal, originPath: originPath);
     }
 
-    private async Task OpenParasolidAsync(byte[] data, string fileName, CancellationToken signal)
+    private async Task OpenParasolidAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
         var step = await ConvertParasolidAsync(data, fileName);
-        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal);
+        if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal, originPath: originPath);
     }
 
-    private async Task OpenStlAsync(byte[] data, string fileName, CancellationToken signal)
+    private async Task OpenStlAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
         var mesh = await ConvertStlAsync(data, fileName);
-        if (mesh != null && !signal.IsCancellationRequested) await OpenConvertedAsync(mesh, "stl", fileName, signal);
+        if (mesh != null && !signal.IsCancellationRequested) await OpenConvertedAsync(mesh, "stl", fileName, signal, originPath: originPath);
     }
 
-    private async Task OpenConvertedAsync(string data, string format, string fileName, CancellationToken signal, string? sourcePath = null)
+    private async Task OpenConvertedAsync(string data, string format, string fileName, CancellationToken signal,
+        string? sourcePath = null, string? originPath = null)
     {
         var isBrep = format == "brep";
         var isMesh = format == "stl";
@@ -1535,7 +1542,7 @@ internal sealed partial class ThreeDWorkspace : Control
         });
         win.Parent = null;
         win.ParentLeafId = null;
-        LoadPartDocument(win, doc, null, assembly);
+        LoadPartDocument(win, doc, null, assembly, sourcePath: originPath);
         _session.Store.Dirty = true;
         SyncChrome();
         AppLog.Info($"Opened 3D file: {fileName} ({(assembly != null ? "assembly" : "part")})");

@@ -135,7 +135,7 @@ internal static class RibbonDef
                     C("XLINE"),
                     C("POINT"),
                 ],
-                More = [M("RAY"), M("POLYGON"), M("DONUT"), M("REVCLOUD")],
+                More = [M("RAY"), M("DONUT"), M("REVCLOUD")],
             },
             new RibbonPanel
             {
@@ -175,30 +175,6 @@ internal static class RibbonDef
             },
             new RibbonPanel
             {
-                Title = "Annotation",
-                Items =
-                [
-                    C("MTEXT", "lg", label: "Text", variants:
-                    [
-                        V("Multiline text", "mtext", cmd: "MTEXT"),
-                        V("Single line text", "text", cmd: "TEXT"),
-                    ]),
-                    C("DIMLINEAR", "lg", label: "Dimension", variants:
-                    [
-                        V("Linear", "dim-linear", cmd: "DIMLINEAR"),
-                        V("Aligned", "dim-aligned", cmd: "DIMALIGNED"),
-                        V("Angular", "dim-angular", cmd: "DIMANGULAR"),
-                        V("Radius", "dim-radius", cmd: "DIMRADIUS"),
-                        V("Diameter", "dim-diameter", cmd: "DIMDIAMETER"),
-                        V("Ordinate", "dim-ordinate", cmd: "DIMORDINATE"),
-                    ]),
-                    C("LEADER"),
-                    C("DIMCONTINUE", label: "Continue"),
-                    C("DIMBASELINE", label: "Baseline"),
-                ],
-            },
-            new RibbonPanel
-            {
                 Title = "Layers",
                 Wide = true,
                 Items =
@@ -227,16 +203,6 @@ internal static class RibbonDef
                             C("LAYMATCH", label: "Match Layer"),
                         ],
                     },
-                ],
-            },
-            new RibbonPanel
-            {
-                Title = "Block",
-                Items =
-                [
-                    C("INSERT", "lg", label: "Insert"),
-                    C("BLOCK", label: "Create"),
-                    C("BLOCKS", label: "Library"),
                 ],
             },
             new RibbonPanel
@@ -296,7 +262,6 @@ internal static class RibbonDef
                     C("INSERT", "lg", label: "Insert"),
                     C("BLOCK", "lg", label: "Create Block"),
                     C("BLOCKS", "lg", label: "Block Library"),
-                    C("EXPLODE", "lg"),
                 ],
             },
             new RibbonPanel
@@ -305,7 +270,6 @@ internal static class RibbonDef
                 Items =
                 [
                     C("IMPORT", "lg", label: "Import"),
-                    C("PASTECLIP", "lg", label: "Paste"),
                 ],
             },
         ],
@@ -389,8 +353,6 @@ internal static class RibbonDef
                 Items =
                 [
                     C("PROPERTIES", "lg"),
-                    C("LAYER", "lg", label: "Layers"),
-                    C("BLOCKS", "lg", label: "Blocks"),
                 ],
             },
             new RibbonPanel
@@ -405,11 +367,6 @@ internal static class RibbonDef
                     C("REGEN", label: "Regenerate"),
                     C("CLEANSCREEN", label: "Clean Screen"),
                 ],
-            },
-            new RibbonPanel
-            {
-                Title = "Interface",
-                Items = [new RibbonTheme()],
             },
         ],
     };
@@ -427,8 +384,6 @@ internal static class RibbonDef
                 [
                     C("UNITS", "lg", label: "Units"),
                     C("LINETYPE", "lg", label: "Linetypes"),
-                    C("STYLE", "lg", label: "Text Styles"),
-                    C("DIMSTYLE", "lg", label: "Dim Styles"),
                 ],
             },
             new RibbonPanel
@@ -437,7 +392,6 @@ internal static class RibbonDef
                 Items =
                 [
                     C("DSETTINGS", "lg", label: "Drafting"),
-                    C("OPTIONS", "lg", label: "Options..."),
                     C("SHORTCUTS", "lg", label: "Shortcuts"),
                 ],
             },
@@ -455,11 +409,6 @@ internal static class RibbonDef
         Label = "Output",
         Panels =
         [
-            new RibbonPanel
-            {
-                Title = "Plot",
-                Items = [C("PLOT", "lg", label: "Plot")],
-            },
             new RibbonPanel
             {
                 Title = "Export",

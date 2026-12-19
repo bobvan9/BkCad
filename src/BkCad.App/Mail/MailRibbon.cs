@@ -35,17 +35,9 @@ internal sealed class MailRibbon
         Id = id, Icon = icon, Label = label, Keys = keys, Click = click, Disabled = disabled, Checked = check,
     };
 
-    private static RibbonBarItem Small(string id, string icon, string label, string? keys, Action click,
-        Func<bool>? disabled = null) => new()
-    {
-        Id = id, Icon = icon, Label = label, Keys = keys, Click = click, Disabled = disabled, Small = true,
-    };
-
     private RibbonBarTab HomeTab()
     {
         var mail = new RibbonBarPanel { Title = "Mail" };
-        mail.Items.Add(Big("compose", "pencil", "Compose", "Ctrl+N", () => _ws.Execute("compose"), () => !_ws.CanCompose));
-        mail.Items.Add(Big("refresh", "refresh", "Refresh", "F5", () => _ws.Execute("refresh")));
         mail.Items.Add(Big("search", "search", "Search", "Ctrl+F", () => _ws.Execute("search")));
 
         var message = new RibbonBarPanel { Title = "Message" };
@@ -68,30 +60,17 @@ internal sealed class MailRibbon
             });
         }
 
-        var account = new RibbonBarPanel { Title = "Account" };
-        account.Items.Add(Big("account-settings", "user", "Account settings...", null,
-            () => _ws.OpenAccountSettings(_ws.FindForm())));
-        account.Items.Add(Small("options", "settings", "Options...", null, () => _ws.RequestOptions()));
-
         return new RibbonBarTab
         {
             Id = "home",
             Label = "Home",
-            Panels = { mail, message, folders, account },
+            Panels = { mail, message, folders },
         };
     }
 
     private RibbonBarTab ViewTab()
     {
-        var folders = new RibbonBarPanel { Title = "Folders" };
-        foreach (var f in Folders)
-        {
-            folders.Items.Add(Big("view-folder:" + f.Id, f.Icon, f.Label, "g " + f.Key,
-                () => _ws.Execute("folder", f.Id), check: () => _ws.CurrentFolder == f.Id));
-        }
-
         var navigate = new RibbonBarPanel { Title = "Navigate" };
-        navigate.Items.Add(Big("view-search", "search", "Search", "Ctrl+F", () => _ws.Execute("search")));
         navigate.Items.Add(Big("view-back", "chevron-left", "Back to list", "Esc", () => _ws.Execute("back"), () => !_ws.IsReading));
         navigate.Items.Add(Big("view-shortcuts", "keyboard", "Keyboard shortcuts", null, () => _ws.Execute("shortcuts")));
 
@@ -99,7 +78,7 @@ internal sealed class MailRibbon
         {
             Id = "view",
             Label = "View",
-            Panels = { folders, navigate },
+            Panels = { navigate },
         };
     }
 }

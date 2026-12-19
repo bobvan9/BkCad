@@ -182,7 +182,7 @@ internal sealed partial class TitleBarControl : Control
         var pref = _host.ThemePreference;
         var items = new List<MenuItem>
         {
-            new() { Label = "System", Icon = MenuIcon.FromName("monitor"), Checked = pref == ThemeMode.System, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.System) },
+            new() { Label = "System", Icon = MenuIcon.FromName("contrast"), Checked = pref == ThemeMode.System, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.System) },
             new() { Label = "Light", Icon = MenuIcon.FromName("sun"), Checked = pref == ThemeMode.Light, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.Light) },
             new() { Label = "Dark", Icon = MenuIcon.FromName("moon"), Checked = pref == ThemeMode.Dark, Radio = true, Action = () => _host.SetThemeMode(ThemeMode.Dark) },
         };

@@ -284,6 +284,7 @@ export function renderApp(root, ctx) {
   // the shell when it has one -- main.js scopes it to the account -- and kept
   // in memory otherwise, which is what the tests want.
   const settings = ctx.settings ?? createSettings(scope, storage);
+  const managed = settings.managed === true;
   // The stored choice, held to the choices offered: a hand-edited entry of
   // 600 would be ten minutes of a message that says it was sent.
   // How tight the list is. Compact is the 36px row of a client for someone
@@ -335,20 +336,24 @@ export function renderApp(root, ctx) {
    * the same list this app had before threading -- so there is one code path
    * rather than two.
    */
-  let threading = (() => {
-    try {
-      return storage.getItem(THREAD_LS_KEY) !== 'off';
-    } catch {
-      return true;
-    }
-  })();
+  let threading = managed
+    ? settings.get('conversationView', true) !== false
+    : (() => {
+      try {
+        return storage.getItem(THREAD_LS_KEY) !== 'off';
+      } catch {
+        return true;
+      }
+    })();
 
-  const setThreading = async (on) => {
+  const applyThreading = async (on, { persist = true, announce = true } = {}) => {
     if (on === threading) return;
     threading = on;
-    try {
-      storage.setItem(THREAD_LS_KEY, on ? 'on' : 'off');
-    } catch {}
+    if (persist) {
+      try {
+        storage.setItem(THREAD_LS_KEY, on ? 'on' : 'off');
+      } catch {}
+    }
     // The open message belongs to a conversation that is about to stop
     // existing in the form it was opened in.
     if (frame.classList.contains('reading')) closeReader({ focusRow: false });
@@ -362,8 +367,9 @@ export function renderApp(root, ctx) {
     regroup();
     if (searching()) renderResults({ force: true });
     else renderList();
-    toast(on ? 'Conversation view is on.' : 'Conversation view is off.', { iconName: 'inbox' });
+    if (announce) toast(on ? 'Conversation view is on.' : 'Conversation view is off.', { iconName: 'inbox' });
   };
+  const setThreading = (on) => applyThreading(on);
 
   const view = () => VIEWS.find((v) => v.id === folder) ?? VIEWS[0];
   const mailbox = () => boxes[view().box];
@@ -564,10 +570,12 @@ export function renderApp(root, ctx) {
     },
   });
 
-  const themeBtn = el('button.icon-btn', {
+  // In BkCad the gear menu's options live in the desktop Options dialog
+  // (Options > Email); the page keeps only the account button on this side.
+  const themeBtn = !managed && el('button.icon-btn', {
     type: 'button', html: icon('settings', 20), 'aria-label': 'Settings', title: 'Settings',
   });
-  attachMenu(themeBtn, () => [
+  if (themeBtn) attachMenu(themeBtn, () => [
     { header: 'Theme' },
     ...THEMES.map((t) => ({
       label: t.label,
@@ -736,7 +744,7 @@ export function renderApp(root, ctx) {
       searchInput,
     ),
     el('div.topbar-actions', {},
-      el('div.menu-anchor', {}, themeBtn),
+      themeBtn && el('div.menu-anchor', {}, themeBtn),
       accountMenu ?? accountButton(),
     ),
   );
@@ -6047,6 +6055,14 @@ export function renderApp(root, ctx) {
   return {
     handleCommand,
     mailWrite,
+    /** Apply a fresh host preferences snapshot (BkCad Options > Email) without reloading. */
+    async applyPreferences(next) {
+      if (!next || typeof next !== 'object' || typeof settings.replace !== 'function') return;
+      settings.replace(next);
+      applyDensity();
+      const wanted = settings.get('conversationView', true) !== false;
+      if (wanted !== threading) await applyThreading(wanted, { persist: false, announce: false });
+    },
     async refreshInbox() {
       searchInput.value = '';
       clearTimeout(searchTimer);

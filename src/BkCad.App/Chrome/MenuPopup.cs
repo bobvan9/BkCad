@@ -4,6 +4,7 @@
 
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace BkCad.App.Chrome;
 
@@ -50,6 +51,15 @@ internal sealed class MenuPopup : Form
     private static readonly List<MenuPopup> Open = new();
     private static bool _bulkClosing;
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
+
     private readonly List<MenuItem> _items;
     private readonly UiTheme _theme;
     private int _hot = -1;
@@ -86,10 +96,23 @@ internal sealed class MenuPopup : Form
         menu.Place(anchor, alignRight);
         Open.Add(menu);
         menu.Show(owner);
+        if (owner == null) menu.ClaimForeground();
         menu.Focus();
         if (focusLast) menu.PickLast();
         else menu.PickFirst();
         return menu;
+    }
+
+    // A tray popup opens from a shell callback while another window (often the desktop or
+    // Explorer) still holds the foreground. Without the foreground Windows never sends
+    // WA_INACTIVE, so clicks outside would leave the menu on screen. SetForegroundWindow is
+    // refused by the foreground lock in that context; SwitchToThisWindow performs the switch.
+    private void ClaimForeground()
+    {
+        var hwnd = Handle;
+        if (hwnd == IntPtr.Zero || GetForegroundWindow() == hwnd) return;
+        SetForegroundWindow(hwnd);
+        if (GetForegroundWindow() != hwnd) SwitchToThisWindow(hwnd, false);
     }
 
     /// <summary>Dismisses every open menu (Escape outside a focused menu, viewport clicks).</summary>

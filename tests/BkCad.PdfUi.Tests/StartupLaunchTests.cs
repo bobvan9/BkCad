@@ -61,6 +61,29 @@ public sealed class StartupLaunchTests
         Assert.Null(Program.ResolveStartup([Path.Combine(@"C:\Work", name)]));
     }
 
+    [Theory]
+    [InlineData(1920, 1080, 1152, 648)]
+    [InlineData(2560, 1440, 1536, 864)]
+    [InlineData(1680, 1050, 1008, 630)]
+    public void StartupWindowTakesSixtyPercentOfLargeScreens(int sw, int sh, int w, int h)
+    {
+        var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, sw, sh), new Size(900, 600));
+        Assert.False(maximized);
+        Assert.Equal(new Size(w, h), size);
+    }
+
+    [Theory]
+    [InlineData(1366, 768)]
+    [InlineData(1440, 900)]
+    [InlineData(1600, 900)]
+    [InlineData(1280, 720)]
+    public void StartupWindowMaximizesWhenSixtyPercentIsBelowTheMinimumSize(int sw, int sh)
+    {
+        var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, sw, sh), new Size(900, 600));
+        Assert.True(maximized);
+        Assert.Equal(Size.Empty, size);
+    }
+
     [Fact]
     public void MissingOrOptionOnlyArgumentsFallBackToTheLauncher()
     {

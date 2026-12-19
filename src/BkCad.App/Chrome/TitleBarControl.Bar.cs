@@ -94,8 +94,7 @@ internal sealed partial class TitleBarControl
         var sw = SearchWidth(w);
         var right = w - 8f;
         right -= ModeSwitchWidth();   // ERP | PDF | PIC | 2D | 3D | MAIL switch at the far right
-        right -= 6f + 30f;            // help
-        right -= 30f;                 // theme
+        right -= 6f + 30f;            // theme
         right -= 6f;
         return new RectangleF(right - sw, 6, sw, 28);
     }
@@ -292,24 +291,15 @@ internal sealed partial class TitleBarControl
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right: command search, theme, help and the mode switch at the far right.
+        // .tb-right: command search, theme and the mode switch at the far right.
         var switchW = ModeSwitchWidth(g);
         if (switchW > 0) ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
-        var helpRect = new RectangleF(rp - 30, 5, 30, 30);
-        if (_hot == "help") ChromeStyle.Fill(g, helpRect, 4, hover);
-        ChromeStyle.Icon(g, "help", new RectangleF(helpRect.X + 6, 11, 18, 18), fg2);
-        _regions.Add(new Region
-        {
-            Rect = helpRect, Tag = "help", Tip = new TipSpec("Help", null, "F1"),
-            Click = () => _host.ShowHelp(),
-        });
-        rp -= 30f;
         var themeIcon = _host.ThemePreference switch
         {
             ThemeMode.Light => "sun",
             ThemeMode.Dark => "moon",
-            _ => "monitor",
+            _ => "contrast",
         };
         var themeRect = new RectangleF(rp - 30, 5, 30, 30);
         if (_hot == "theme") ChromeStyle.Fill(g, themeRect, 4, hover);
