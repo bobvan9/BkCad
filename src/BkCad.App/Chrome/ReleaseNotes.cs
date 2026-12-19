@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.13":
+                return Loc.IsZh ? Zh_1_0_5_13 : En_1_0_5_13;
             case "1.0.5.12":
                 return Loc.IsZh ? Zh_1_0_5_12 : En_1_0_5_12;
             case "1.0.5.11":
@@ -61,6 +63,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_13 =
+        "• 3D 功能区重新分区为编辑 / 测量 / 视图 / 装配：编辑页包含位置（居中到原点、一键对齐、绕 Z 轴旋转）、缩放（放大 ×25.4 英制转公制、缩小 ÷25.4 公制转英制、按比例缩放，均绕世界原点并可撤销）和外观；测量工具归入测量页，菜单新增“装配”并提供“评估”子菜单，编辑 / 测量 / 装配菜单与功能区一一对应。\n" +
+        "• 3D 打开大文件：STEP / IGES 超过 60 MB 先确认，超过 200 MB 拒绝打开；打开前检查可用内存，不足时给出提示；读取提示显示“解析 / 生成几何”阶段、进度、已用时间与取消按钮，取消后保留原模型；STEP 直接从磁盘读取，减少内存占用。\n" +
+        "• 2D、PIC、PDF 标题栏菜单补齐功能区命令：2D 新增绘图 / 修改 / 图层 / 插入 / 标注菜单并完善工具菜单；PDF 菜单按功能区选项卡分组并补齐中文翻译；PIC 工具菜单新增颜色、线宽和填充形状。\n" +
+        "• 各工作区使用各自的淡彩主题色（标题栏、功能区、状态栏、窗口标签和模式切换按钮，适配浅色 / 深色主题）；同时打开多个主窗口时文档标题以不同底色区分；双击托盘图标恢复窗口后不再立刻被再次收进托盘。\n" +
+        "• 起始页在启用 3D 模块时单独列出支持的 3D 格式（STEP/STP、IGES/IGS、STL、SLDPRT、X_T、BK3D、JSON）。\n" +
+        "• 邮件：侧栏显示服务器上的自定义文件夹，可用行操作或拖动在文件夹间移动邮件；不再提供清空垃圾箱或永久删除，BkCad 绝不删除服务器上的邮件，垃圾箱只移动邮件并给出说明；邮箱账号可选择图标；邮件存放文件夹路径随配置漫游，可勾选“始终保留本地的文件夹路径”，云端路径与本机冲突时选择保留本地或使用云端，路径不可用时引导重新选择。";
+
+    private const string En_1_0_5_13 =
+        "• The 3D ribbon is regrouped into Edit / Measure / View / Assembly pages: Edit holds Position (center on origin, align to XY, rotate about Z), Scale (Magnify ×25.4 inch to millimetre, Shrink ÷25.4 millimetre to inch, Scale by Ratio, all about the world origin and undoable) and Appearance; the measure tools move to the Measure page, the menu bar gains an Assembly menu and an Evaluate submenu, and the Edit / Measure / Assembly menus mirror the ribbon.\n" +
+        "• Opening large 3D files: STEP / IGES files over 60 MB ask for confirmation and files over 200 MB are refused; available memory is checked first with a clear message when it is too low; the reading notice shows Parsing / Transferring stages, progress, elapsed time and a Cancel button that keeps the current model; STEP is read straight from disk to use less memory.\n" +
+        "• 2D, PIC and PDF title menus now cover every ribbon command: 2D gains Draw / Modify / Layer / Insert / Annotate menus and a fuller Tools menu; PDF menus are grouped by ribbon tab with complete Chinese translations; PIC Tools adds Colors, Stroke width and Fill shapes.\n" +
+        "• Each workspace gets its own soft pastel theme colour (title bar, ribbon, status bar, window tabs and mode switcher, light and dark themes); with several main windows open each document title gets a different colour; restoring a window by double-clicking the tray icon no longer minimizes it straight back to the tray.\n" +
+        "• The start page lists the supported 3D formats (STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON) on their own line when the 3D module is on.\n" +
+        "• Mail: custom folders on the server appear in the sidebar and messages can be moved into and out of them by row actions or dragging; Empty Trash and permanent delete are gone, BkCad never deletes messages on the server, and Trash only moves mail with a clear note; accounts can pick an icon; the mail storage folder roams with cloud settings, an Always keep the local folder path option keeps this PC's path, conflicting cloud paths let you keep the local or use the cloud folder, and an unusable path prompts for another folder.";
 
     private const string Zh_1_0_5_12 =
         "• 起始页新增内更新：后台检查到新版本后在右上角显示“更新到 <版本>”按钮，直接从内网共享、公司服务器或 GitHub 依次尝试下载并启动安装；下载时显示进度，校验文件大小与 SHA-256，校验不通过自动换下一个下载点。\n" +
