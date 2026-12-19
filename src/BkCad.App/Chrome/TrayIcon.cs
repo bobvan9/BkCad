@@ -4,7 +4,6 @@
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -25,7 +24,6 @@ internal sealed class TrayIcon : IDisposable
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
-    private const int WM_HOTKEY = 0x0312;
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -115,7 +113,6 @@ internal sealed class TrayIcon : IDisposable
 
         public Action? LeftClick;
         public Action? RightClick;
-        public Action? Hotkey;
         public Action? TaskbarCreated;
         public IntPtr Handle { get; private set; }
 
@@ -171,11 +168,6 @@ internal sealed class TrayIcon : IDisposable
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
                 return IntPtr.Zero;
             }
-            if (msg == WM_HOTKEY && wParam.ToInt32() == ScreenTranslateHotkey.HotkeyId)
-            {
-                Hotkey?.Invoke();
-                return IntPtr.Zero;
-            }
             if (TaskbarCreatedMessage != 0 && (uint)msg == (uint)TaskbarCreatedMessage)
             {
                 TaskbarCreated?.Invoke();
@@ -208,13 +200,9 @@ internal sealed class TrayIcon : IDisposable
         _onNewWindow = onNewWindow;
         _onExit = onExit;
         _windows = windows;
-        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, Hotkey = ScreenTranslator.StartFromHotkey };
+        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
-        // The user-configurable shortcut (default Alt+D) opens the screenshot
-        // translator from anywhere; the Options dialog can change it.
-        ScreenTranslator.Load();
-        ScreenTranslateHotkey.Attach(_window.Handle);
         var icon = AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
         AddIcon();
@@ -271,7 +259,7 @@ internal sealed class TrayIcon : IDisposable
         }
         items.Add(new MenuItem { Separator = true });
         items.Add(new MenuItem { Label = Loc.T("New window..."), Action = _onNewWindow });
-        var accessories = AccessoryItems(QuickTools.ScreenTranslate, OnlineTranslateWindow.ShowWindow);
+        var accessories = AccessoryItems();
         if (accessories.Count > 0)
         {
             items.Add(new MenuItem { Separator = true });
@@ -282,17 +270,12 @@ internal sealed class TrayIcon : IDisposable
         return items;
     }
 
-    /// <summary>The tool entries of the tray menu; only switched-on tools appear, and the translate tools also need the translate module.</summary>
-    internal static List<MenuItem> AccessoryItems(Action translate, Action onlineTranslate)
+    /// <summary>The tool entries of the tray menu; only switched-on tools appear.</summary>
+    internal static List<MenuItem> AccessoryItems()
     {
         var items = new List<MenuItem>();
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
             items.Add(new MenuItem { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot });
-        var translateModule = AppModules.IsEnabled(AppModule.Translate);
-        if (translateModule && ScreenTranslator.Enabled)
-            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Shortcut = ScreenTranslateHotkey.Current.Format(), Action = translate });
-        if (translateModule && TrayTools.IsEnabled(TrayTool.OnlineTranslate))
-            items.Add(new MenuItem { Label = Loc.T("Online translation"), Action = onlineTranslate });
         if (TrayTools.IsEnabled(TrayTool.Notepad))
             items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
         if (TrayTools.IsEnabled(TrayTool.Calculator))
@@ -326,7 +309,6 @@ internal sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
-        ScreenTranslateHotkey.Detach();
         var data = NewData();
         if (_iconAdded && !Shell_NotifyIcon(NIM_DELETE, ref data))
             AppLog.Warn($"Tray icon could not be removed (Win32 error {Marshal.GetLastPInvokeError()}).");

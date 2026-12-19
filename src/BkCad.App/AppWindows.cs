@@ -7,7 +7,6 @@
 
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
-using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App;
@@ -30,8 +29,7 @@ internal sealed class AppWindows : IDisposable
         // Language must be applied before the tray menu is built: its labels
         // are read once at construction.
         Loc.Set(AppStore.LoadLanguage());
-        // Module and tray-tool switches come first too: the tray icon and the translate
-        // shortcut read them when they attach.
+        // Module and tray-tool switches come first too: the tray menu reads them on every open.
         AppModules.Load();
         TrayTools.Load();
         Current = this;
@@ -40,7 +38,6 @@ internal sealed class AppWindows : IDisposable
         _marshal = new Control();
         _ = _marshal.Handle;
         _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
-        AppModules.Changed += OnModulesChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
     }
@@ -328,25 +325,13 @@ internal sealed class AppWindows : IDisposable
         }
         foreach (var form in _forms.ToArray()) form.ReloadRoamedConfig(applied);
         if (applied.Mail) RoamTarget()?.ResolveRoamedMailStorage();
-        if (applied.Hotkey || applied.Translate)
-        {
-            ScreenTranslateHotkey.Reload();
-            ScreenTranslator.Load();
-        }
         RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
-    }
-
-    private void OnModulesChanged()
-    {
-        // The translate shortcut follows the translate module switch.
-        ScreenTranslator.Load();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        AppModules.Changed -= OnModulesChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
         RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;

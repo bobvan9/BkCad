@@ -1,7 +1,6 @@
 // The roaming payload: the parts of the local BkCad profile that travel
-// between PCs (editor settings, theme, UI language, translate hotkey/switch,
-// plot defaults, mail accounts, the feature-module switches and the tray-tool
-// switches). Webview
+// between PCs (editor settings, theme, UI language, plot defaults, mail
+// accounts, the feature-module switches and the tray-tool switches). Webview
 // profiles, window sessions, recovery files, 3D local storage and the update
 // cache stay on the PC.
 
@@ -11,7 +10,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
-using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Roam;
@@ -21,8 +19,6 @@ internal sealed class RoamApplyResult
     public bool Settings;
     public bool Theme;
     public bool Language;
-    public bool Hotkey;
-    public bool Translate;
     public bool Plot;
     public bool Mail;
     public bool Modules;
@@ -31,7 +27,7 @@ internal sealed class RoamApplyResult
     /// <summary>At least one group could not be written; the caller must not advance its sync watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || Plot || Mail || Modules || TrayTools;
+    public bool Any => Settings || Theme || Language || Plot || Mail || Modules || TrayTools;
 }
 
 internal static class RoamPayload
@@ -50,8 +46,6 @@ internal static class RoamPayload
             _ => "system",
         },
         ["lang"] = Loc.Code(AppStore.LoadLanguage()),
-        ["hotkey"] = NormalizeHotkey(AppStore.LoadHotkey()),
-        ["translate"] = AppStore.LoadTranslateEnabled(),
         ["plot"] = ReadPlot(),
         ["mail"] = BuildMail(),
         ["modules"] = BuildModules(),
@@ -93,22 +87,6 @@ internal static class RoamPayload
         {
             result.Language = AppStore.SaveLanguage(lang == "zh" ? Lang.Zh : Lang.En);
             if (!result.Language) failed = true;
-        }
-
-        if (payload.ContainsKey("hotkey"))
-        {
-            var hotkey = ReadString(payload, "hotkey");
-            if (!string.IsNullOrEmpty(hotkey) && HotkeyGesture.TryParse(hotkey, out var gesture))
-                result.Hotkey = AppStore.SaveHotkey(gesture.Format());
-            else
-                result.Hotkey = Delete("hotkey.txt");
-            if (!result.Hotkey) failed = true;
-        }
-
-        if (payload["translate"] is JsonValue tv && tv.TryGetValue<bool>(out var translate))
-        {
-            result.Translate = AppStore.SaveTranslateEnabled(translate);
-            if (!result.Translate) failed = true;
         }
 
         if (payload.ContainsKey("plot"))
@@ -243,9 +221,6 @@ internal static class RoamPayload
         result.Failed = failed;
         return result;
     }
-
-    private static string? NormalizeHotkey(string? text) =>
-        HotkeyGesture.TryParse(text, out var gesture) ? gesture.Format() : null;
 
     private static bool SameStorageFolder(string? local, string? roamed)
     {

@@ -1,9 +1,8 @@
-// Tabbed Options dialog shared by every workspace: General, Theme, Translate,
-// 2D, 3D and Email pages, each owning one group of settings.
+// Tabbed Options dialog shared by every workspace: General, Theme, 2D, 3D
+// and Email pages, each owning one group of settings.
 
 using System.Globalization;
 using BkCad.App.Mail;
-using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD.Model;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -31,9 +30,6 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly RadioButton _langEn, _langZh;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
-    private readonly HotkeyBox _hotkey;
-    private readonly Label? _hotkeyHint;
-    private readonly CheckBox _translateOn;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
@@ -77,11 +73,10 @@ internal sealed class SettingsDialog : ShellDialog
             moduleIndex++;
         }
         var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
-        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
         var toolGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
-            RowCount = 2,
+            RowCount = 1,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
@@ -89,12 +84,9 @@ internal sealed class SettingsDialog : ShellDialog
         };
         for (var c = 0; c < 3; c++) toolGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
         toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var toolCells = new List<(TrayTool? Tool, CheckBox Box)>
+        var toolCells = new List<(TrayTool Tool, CheckBox Box)>
         {
             (TrayTool.Screenshot, Dlg.Check("Screenshot", TrayTools.IsEnabled(TrayTool.Screenshot))),
-            (null, _translateOn),
-            (TrayTool.OnlineTranslate, Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate))),
             (TrayTool.Notepad, Dlg.Check("Notepad", TrayTools.IsEnabled(TrayTool.Notepad))),
             (TrayTool.Calculator, Dlg.Check("Calculator", TrayTools.IsEnabled(TrayTool.Calculator))),
         };
@@ -102,7 +94,7 @@ internal sealed class SettingsDialog : ShellDialog
         {
             var (tool, check) = toolCells[i];
             check.Margin = new Padding(0, 2, 8, 2);
-            if (tool is { } key) _trayTools[key] = check;
+            _trayTools[tool] = check;
             toolGrid.Controls.Add(check, i % 3, i / 3);
         }
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
@@ -119,30 +111,6 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
         var themeHint = Dlg.Label("System follows the device setting.", muted: true);
         var pageTheme = Page(Section("Theme", themeRow, themeHint));
-
-        // Translate: global shortcut.
-        _hotkey = new HotkeyBox(ScreenTranslateHotkey.Current) { Margin = new Padding(0), Dock = DockStyle.Top, Height = 24 };
-        var resetHotkey = Dlg.SmallButton("Reset");
-        resetHotkey.Margin = new Padding(6, 0, 0, 0);
-        resetHotkey.Height = 24;
-        resetHotkey.Click += (_, _) => _hotkey.Gesture = ScreenTranslateHotkey.Default;
-        _hotkey.GestureChanged += (_, _) => ResetHotkeyHint();
-        var hotkeyRow = new TableLayoutPanel
-        {
-            ColumnCount = 2,
-            RowCount = 1,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0, 3, 0, 3),
-        };
-        hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        hotkeyRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        hotkeyRow.Controls.Add(_hotkey, 0, 0);
-        hotkeyRow.Controls.Add(resetHotkey, 1, 0);
-        var pageTranslate = Page(Section("Screen translate",
-            Dlg.Field("Shortcut", hotkeyRow, "Click the box and press a new key combination.", out _hotkeyHint)));
 
         // 2D: editor interaction and display settings.
         _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
@@ -203,7 +171,6 @@ internal sealed class SettingsDialog : ShellDialog
         _tabs = new TabStrip();
         _tabs.AddTab("General", pageGeneral);
         _tabs.AddTab("Theme", pageTheme);
-        _tabs.AddTab("Translate", pageTranslate);
         _tabs.AddTab("2D", page2D);
         _tabs.AddTab("3D", page3D);
         _mailTabIndex = _tabs.TabCount;
@@ -322,33 +289,6 @@ internal sealed class SettingsDialog : ShellDialog
         dlg.ShowDialog(owner);
     }
 
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        ScreenTranslateHotkey.BeginEdit();
-        if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict();
-    }
-
-    private void ShowHotkeyConflict()
-    {
-        if (_hotkeyHint == null) return;
-        _hotkeyHint.Text = Loc.T("This shortcut is already in use by another application. Choose a different one.");
-        _hotkeyHint.ForeColor = ThemeManager.Active.Danger;
-    }
-
-    private void ResetHotkeyHint()
-    {
-        if (_hotkeyHint == null) return;
-        _hotkeyHint.Text = Loc.T("Click the box and press a new key combination.");
-        _hotkeyHint.ForeColor = ThemeManager.Active.FgMuted;
-    }
-
-    protected override void OnFormClosed(FormClosedEventArgs e)
-    {
-        ScreenTranslateHotkey.EndEdit();
-        base.OnFormClosed(e);
-    }
-
     private bool Apply()
     {
         ThreeDSettings? threeD = null;
@@ -377,17 +317,6 @@ internal sealed class SettingsDialog : ShellDialog
         }
         var mailPrefsResult = _mailPrefsPanel.Read();
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
-
-        var wasEnabled = ScreenTranslator.Enabled;
-        var enable = _translateOn.Checked;
-        if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
-        if (!ScreenTranslateHotkey.CommitEdit(_hotkey.Gesture))
-        {
-            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
-            MessageBox.Show(this, Loc.T("This shortcut is already in use by another application. Choose a different one."),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
 
         var disabledTrayTools = _trayTools.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         TrayTools.Save(disabledTrayTools);

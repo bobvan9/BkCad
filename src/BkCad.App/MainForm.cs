@@ -20,7 +20,6 @@ using BkCad.App.Panels;
 using BkCad.App.Pdf;
 using BkCad.App.Roam;
 using BkCad.App.ThreeD;
-using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
