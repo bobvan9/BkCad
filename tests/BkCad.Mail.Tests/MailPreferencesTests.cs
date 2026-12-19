@@ -25,22 +25,31 @@ public sealed class MailPreferencesTests
         Assert.Equal("default", missing.Density);
         Assert.Equal(5, missing.UndoSendSeconds);
         Assert.Equal("", missing.Signature);
+        Assert.Equal("", missing.AttachmentFolder);
 
         MailPreferencesStore.Save(new MailPreferences
         {
             Density = "compact",
             UndoSendSeconds = 0,
             Signature = "  Ada\r\nSoftware\r--  \r\n",
+            AttachmentFolder = @"  D:\Mail\Attachments  ",
         }, path);
         var loaded = MailPreferencesStore.Load(path);
         Assert.Equal("compact", loaded.Density);
         Assert.Equal(0, loaded.UndoSendSeconds);
         Assert.Equal("Ada\nSoftware\n--", loaded.Signature);
+        Assert.Equal(@"D:\Mail\Attachments", loaded.AttachmentFolder);
         Assert.True(loaded.SameAs(new MailPreferences
         {
             Density = "compact",
             UndoSendSeconds = 0,
             Signature = "Ada\nSoftware\n--   ",
+            AttachmentFolder = @"d:\mail\attachments",
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            Density = "compact", UndoSendSeconds = 0, Signature = "Ada\nSoftware\n--",
+            AttachmentFolder = @"D:\Other",
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {

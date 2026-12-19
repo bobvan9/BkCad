@@ -288,6 +288,36 @@ public sealed class RoamTests
     }
 
     [Fact]
+    public void AttachmentFolderIsPcLocalAndPreservedOnApply()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailPreferencesStore.Save(new MailPreferences
+            {
+                Density = "compact",
+                AttachmentFolder = @"E:\CloudAttachments",
+            });
+        });
+        Assert.Null(payload["mail"]!["preferences"]!["attachmentFolder"]);
+
+        using var scope = new DataDirScope();
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            Density = "default",
+            AttachmentFolder = @"D:\LocalAttachments",
+        });
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var prefs = MailPreferencesStore.Load();
+        Assert.Equal("compact", prefs.Density);
+        Assert.Equal(@"D:\LocalAttachments", prefs.AttachmentFolder);
+        Assert.Null(RoamPayload.Build()["mail"]!["preferences"]!["attachmentFolder"]);
+    }
+
+    [Fact]
     public void ApplyKeepsLocalMailboxPassword()
     {
         var payload = BuildPayloadInFreshProfile(SaveSampleProfile);

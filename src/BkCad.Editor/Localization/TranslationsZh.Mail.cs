@@ -55,7 +55,7 @@ public static partial class TranslationsZh
         m["Finance"] = "财务";
         m["Project"] = "项目";
         m["Username"] = "用户名";
-        m["Leave empty to use the email address."] = "留空则使用邮箱地址。";
+        m["Must be the full email address; do not enter a custom name."] = "必须填写完整邮箱地址，不能使用自定义名称。";
         m["Password"] = "密码";
         m["Incoming mail (IMAP)"] = "收件服务器 (IMAP)";
         m["IMAP server"] = "IMAP 服务器";
@@ -136,6 +136,14 @@ public static partial class TranslationsZh
         m["Added at the end of every new message, and above the quoted text in a reply. Leave it empty to sign nothing."] =
             "添加在每封新邮件的末尾，回复时位于引用内容之前。留空则不添加签名。";
         m["Could not save the mail settings: {0}"] = "无法保存邮件设置：{0}";
+
+        // Attachment download folder.
+        m["Attachments"] = "附件";
+        m["Attachment download folder"] = "附件下载文件夹";
+        m["Downloaded attachments are saved to this folder first. Leave it empty to use the system Downloads folder."] =
+            "下载的附件会优先保存到此文件夹。留空则使用系统默认的“下载”文件夹。";
+        m["Choose the folder for downloaded attachments"] = "选择附件下载文件夹";
+        m["The attachment download folder cannot be used. {0}"] = "无法使用附件下载文件夹。{0}";
 
         // Connection and request errors.
         m["The mail server did not accept the user name or password."] = "邮件服务器未接受用户名或密码。";

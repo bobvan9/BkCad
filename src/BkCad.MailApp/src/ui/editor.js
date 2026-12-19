@@ -711,6 +711,21 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     focusEnd: () => caretTo(false),
 
     /**
+     * Put a rule above the attribution line that opens a reply's quoted
+     * message, so what the writer typed and the original are visibly apart.
+     * Already-present rules are left alone when a draft is reopened.
+     */
+    separateQuote() {
+      const blocks = [...body.children];
+      const line = (block) => block.textContent.replace(/\u00a0/g, ' ').trim();
+      const at = blocks.findIndex((block, index) => / wrote:$/.test(line(block))
+        && blocks[index + 1]?.tagName === 'BLOCKQUOTE');
+      if (at < 0 || blocks[at - 1]?.tagName === 'HR') return false;
+      blocks[at].before(document.createElement('hr'));
+      return true;
+    },
+
+    /**
      * The end of what the writer wrote, which in a resumed reply or forward
      * is above the signature and the message being answered: at the end of
      * the whole body, carrying on typing went in under sixty lines of quote.

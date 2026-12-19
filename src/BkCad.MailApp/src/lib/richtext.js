@@ -92,7 +92,7 @@ export const COLORS = [
  * each pair depending on the browser, and a paste can bring either.
  */
 const ELEMENTS = new Set([
-  'a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'i', 'li', 'ol', 'p',
+  'a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'hr', 'i', 'li', 'ol', 'p',
   's', 'span', 'strike', 'strong', 'u', 'ul',
 ]);
 
@@ -287,8 +287,9 @@ export const cleanHtml = (html) => {
  * quietly become HTML mail.
  *
  * Blockquote is not on the list on purpose: a reply's quoted text survives
- * `htmlToText` as the `> ` lines it came from, so quoting alone is not a
- * reason to send an HTML part. Explicit links do count, so custom link text
+ * `htmlToText` as the `> ` lines it came from, so quoting alone -- and the
+ * `<hr>` that separates it from the answer -- is not a reason to send an HTML
+ * part. Explicit links do count, so custom link text
  * remains clickable rather than turning into a label followed by a URL.
  */
 export const hasFormatting = (html) => {
@@ -303,9 +304,14 @@ export const hasFormatting = (html) => {
 // handled before this is consulted, since they add a marker or a prefix.
 const BLOCKS = new Set([
   'address', 'article', 'aside', 'div', 'dd', 'dl', 'dt', 'figure', 'footer',
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'ol', 'p', 'pre',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'ol', 'p', 'pre',
   'section', 'table', 'tr', 'ul',
 ]);
+
+// The plain-text form of an `<hr>`: a visible rule, since a terminal or a
+// text-only client would otherwise show only a blank line where the answer
+// stops and the quoted message starts.
+const RULE = '________________________________';
 
 const SKIP = new Set(['head', 'noscript', 'script', 'style', 'template', 'title']);
 
@@ -378,6 +384,11 @@ function render(node) {
 
     if (tag === 'blockquote') {
       out = `${atLineStart(out) ? out : `${out}\n`}${quotePrefix(contentOf(child))}\n`;
+      continue;
+    }
+
+    if (tag === 'hr') {
+      out = `${atLineStart(out) ? out : `${out}\n`}${RULE}\n`;
       continue;
     }
 

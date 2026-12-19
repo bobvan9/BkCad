@@ -59,6 +59,8 @@ internal sealed class MailSession : IAsyncDisposable
         public int AddedCount;
     }
 
+    private sealed record ReplyHeaders(long Size, long Modified, MailReplied.Headers Headers);
+
     private readonly MailAccount _account;
     private readonly IMailBackend _backend;
     private readonly MailIndexStore _index;
@@ -75,6 +77,9 @@ internal sealed class MailSession : IAsyncDisposable
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly SemaphoreSlim _stateGate = new(1, 1);
     private readonly object _versionLock = new();
+    private readonly object _repliedGate = new();
+    private readonly object _replyHeadersLock = new();
+    private readonly Dictionary<string, ReplyHeaders> _replyHeaders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _boxVersions = new(StringComparer.Ordinal);
     private readonly Task? _syncLoop;
     private readonly string _mailRoot;
@@ -119,6 +124,115 @@ internal sealed class MailSession : IAsyncDisposable
 
     public object KvList(string? pattern, bool returnValues, int? limit, string? cursor) =>
         _kv.List(pattern, returnValues, limit, cursor);
+
+    // ---- replied state ---------------------------------------------------
+
+    /// <summary>
+    /// Ids of received messages answered by a message in the local Sent folder,
+    /// including replies sent from another computer and synced back.
+    /// </summary>
+    public Task<IReadOnlyList<string>> RepliedMessageIdsAsync(CancellationToken ct = default) =>
+        Task.Run<IReadOnlyList<string>>(() => RepliedMessageIds(ct), ct);
+
+    private IReadOnlyList<string> RepliedMessageIds(CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_repliedGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            var sent = new List<MailEntry>();
+            var received = new List<MailEntry>();
+            var known = new HashSet<string>(StringComparer.Ordinal);
+            _index.Read(d =>
+            {
+                foreach (var pair in d.Boxes)
+                {
+                    foreach (var e in pair.Value.Entries) known.Add(e.Id);
+                    if (string.Equals(pair.Key, "sent", StringComparison.Ordinal))
+                        sent.AddRange(pair.Value.Entries.Select(Clone));
+                    else if (!string.Equals(pair.Key, "drafts", StringComparison.Ordinal))
+                        received.AddRange(pair.Value.Entries.Select(Clone));
+                }
+                return true;
+            });
+
+            var targets = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var s in sent)
+            {
+                ct.ThrowIfCancellationRequested();
+                var headers = HeadersOf(s, ct);
+                if (headers.TargetId.Length > 0) targets.Add(headers.TargetId);
+            }
+
+            var matchedIds = new HashSet<string>(StringComparer.Ordinal);
+            if (targets.Count > 0)
+            {
+                var matchedTargets = new HashSet<string>(StringComparer.Ordinal);
+                var unkeyed = new List<MailEntry>();
+                foreach (var r in received)
+                {
+                    var key = MailReplied.NormalizeId(r.Key);
+                    if (key.Length > 0)
+                    {
+                        if (targets.Contains(key))
+                        {
+                            matchedIds.Add(r.Id);
+                            matchedTargets.Add(key);
+                        }
+                    }
+                    else
+                    {
+                        unkeyed.Add(r);
+                    }
+                }
+                var unmatched = new HashSet<string>(targets, StringComparer.Ordinal);
+                unmatched.ExceptWith(matchedTargets);
+                if (unmatched.Count > 0)
+                {
+                    // Older mail synced beyond the envelope budget has no key in
+                    // the index; its cached header still carries the Message-ID.
+                    unkeyed.Sort((a, b) => b.Ts.CompareTo(a.Ts));
+                    foreach (var r in unkeyed)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (unmatched.Count == 0) break;
+                        var headers = HeadersOf(r, ct);
+                        if (headers.MessageId.Length > 0 && unmatched.Remove(headers.MessageId))
+                            matchedIds.Add(r.Id);
+                    }
+                }
+            }
+
+            PruneReplyHeaders(known);
+            return matchedIds.OrderBy(id => id, StringComparer.Ordinal).ToList();
+        }
+    }
+
+    private MailReplied.Headers HeadersOf(MailEntry entry, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_replyHeadersLock)
+        {
+            if (_replyHeaders.TryGetValue(entry.Id, out var cached)
+                && cached.Size == entry.Size && cached.Modified == entry.Modified)
+                return cached.Headers;
+        }
+        var parsed = MailReplied.Read(CachePath(entry.Id));
+        if (parsed is not { } headers) return MailReplied.Headers.Empty;
+        lock (_replyHeadersLock)
+            _replyHeaders[entry.Id] = new ReplyHeaders(entry.Size, entry.Modified, headers);
+        return headers;
+    }
+
+    private void PruneReplyHeaders(HashSet<string> known)
+    {
+        lock (_replyHeadersLock)
+        {
+            if (_replyHeaders.Count == 0) return;
+            foreach (var id in _replyHeaders.Keys.ToList())
+                if (!known.Contains(id)) _replyHeaders.Remove(id);
+        }
+    }
 
     // ---- file system -----------------------------------------------------
 

@@ -149,11 +149,14 @@ internal static class RoamPayload
 
         if (payload["mail"] is JsonObject mailGroup && mailGroup["preferences"] is JsonObject prefs)
         {
+            var localPreferences = MailPreferencesStore.Load();
             var p = new MailPreferences
             {
                 Density = ReadString(prefs, "density") ?? "default",
                 UndoSendSeconds = ReadInt(prefs, "undoSend", MailPreferences.DefaultUndoSendSeconds),
                 Signature = ReadString(prefs, "signature") ?? "",
+                // The attachment folder is PC-local and never comes from the cloud.
+                AttachmentFolder = localPreferences.AttachmentFolder,
             }.Normalized();
             try
             {
@@ -299,6 +302,7 @@ internal static class RoamPayload
                 ["density"] = prefs.Density,
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
+                // AttachmentFolder is PC-local and intentionally not uploaded.
             },
             ["storage"] = storage,
         };

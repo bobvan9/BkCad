@@ -20,6 +20,7 @@ describe('cleanHtml: the editor vocabulary', () => {
       .toBe('<blockquote><div>said</div></blockquote>');
     expect(cleanHtml('<a href="https://example.com">site</a>'))
       .toBe('<a href="https://example.com">site</a>');
+    expect(cleanHtml('<hr class="x" onclick="y">')).toBe('<hr>');
   });
 
   it('drops a script and everything in it', () => {
@@ -128,6 +129,8 @@ describe('hasFormatting', () => {
 
   it('is false for a quote alone, which plain text can carry', () => {
     expect(hasFormatting('<div>yes</div><blockquote><div>asked</div></blockquote>')).toBe(false);
+    expect(hasFormatting('<div>yes</div><hr><div>On Monday, Ana wrote:</div><blockquote><div>asked</div></blockquote>'))
+      .toBe(false);
   });
 
   it('is true once anything is actually marked up', () => {
@@ -171,6 +174,11 @@ describe('htmlToText', () => {
 
   it('marks a quote with the > every mail client uses', () => {
     expect(htmlToText('<blockquote><div>said this</div></blockquote>')).toBe('> said this');
+  });
+
+  it('writes a rule as a visible separator in the text part', () => {
+    expect(htmlToText('<div>answer</div><hr><div>On Monday, Bob wrote:</div><blockquote><div>hi</div></blockquote>'))
+      .toBe('answer\n________________________________\nOn Monday, Bob wrote:\n> hi');
   });
 
   it('keeps the nesting of a quoted quote', () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  createReadState, createStarState, createOriginState, mergeFlags, flagId,
+  createReadState, createStarState, createRepliedState, createOriginState, mergeFlags, flagId,
   memoryStorage,
 } from '../src/lib/readstate.js';
 
@@ -168,6 +168,39 @@ describe('createStarState', () => {
   });
 });
 
+
+describe('createRepliedState', () => {
+  it('marks a message replied by its uuid and persists it', async () => {
+    const storage = memoryStorage();
+    const state = createRepliedState('user', storage);
+    expect(state.isReplied('0199-1--subject')).toBe(false);
+    state.markReplied('0199-1--subject');
+    expect(state.isReplied('0199-1--moved-subject')).toBe(true);
+    await written();
+    expect(createRepliedState('user', storage).isReplied('0199-1--subject')).toBe(true);
+    expect(Object.keys(stored(storage, 'puter-mail:replied:user'))).toEqual(['0199-1']);
+  });
+
+  it('keeps replied state separate per account and from read/star flags', () => {
+    const storage = memoryStorage();
+    createRepliedState('alice', storage).markReplied('m1');
+    expect(createRepliedState('bob', storage).isReplied('m1')).toBe(false);
+    expect(createReadState('alice', storage).isRead('m1')).toBe(false);
+    expect(createStarState('alice', storage).isStarred('m1')).toBe(false);
+  });
+
+  it('merges a replied flag from another device', async () => {
+    const remote = {
+      values: { 'puter-mail:replied:user': JSON.stringify({ m1: 500 }) },
+      get: async (key) => remote.values[key] ?? null,
+      set: async (key, value) => { remote.values[key] = value; },
+    };
+    const state = createRepliedState('user', memoryStorage(), { remote });
+    expect(state.isReplied('m1')).toBe(false);
+    expect(await state.pull()).toBe(true);
+    expect(state.isReplied('m1')).toBe(true);
+  });
+});
 
 describe('createOriginState', () => {
   it('answers inbox for a message it has never seen', () => {

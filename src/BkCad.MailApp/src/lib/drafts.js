@@ -24,8 +24,9 @@ import { cleanSnippet } from './format.js';
 import { createDraftFileStore } from './draftfiles.js';
 
 /**
- * inReplyTo and references travel with the draft: a reply that is closed and
- * resumed must still thread with the message it answers.
+ * inReplyTo, references and repliedId travel with the draft: a reply that is
+ * closed and resumed must still thread with the message it answers and mark
+ * that message replied once it is sent.
  *
  * `body` and `html` are the same message twice -- the text of it and the
  * markup of it. Both are kept because they answer different questions: the
@@ -36,7 +37,7 @@ import { createDraftFileStore } from './draftfiles.js';
  * before there was an editor has no `html`, which is exactly the case the
  * dialog handles by rebuilding one from `body`.
  */
-const FIELDS = ['domain', 'to', 'cc', 'subject', 'body', 'html', 'inReplyTo', 'references'];
+const FIELDS = ['domain', 'to', 'cc', 'subject', 'body', 'html', 'inReplyTo', 'references', 'repliedId'];
 const TEXT_FIELDS = ['to', 'cc', 'subject', 'body'];
 const MAX_DRAFTS = 50;
 

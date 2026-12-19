@@ -19,6 +19,7 @@ internal sealed class MailAccountDialog : ShellDialog
     private readonly Button _saveButton;
     private bool _loading, _auto, _busy;
     private bool _imapTouched, _smtpTouched;
+    private bool _usernameTouched, _fillingUsername;
     private string _lastDomain = "";
     private string _imapSecValue = "ssl", _smtpSecValue = "ssl";
 
@@ -35,7 +36,8 @@ internal sealed class MailAccountDialog : ShellDialog
         _email = Dlg.Input(c.Email);
         _name = Dlg.Input(c.Name);
         _iconPicker = new MailAccountIconPicker(c.Icon);
-        _username = Dlg.Input(c.Username);
+        _username = Dlg.Input(current != null && !string.IsNullOrWhiteSpace(current.Username) ? current.Username : c.Email);
+        _usernameTouched = current != null && !string.IsNullOrWhiteSpace(current.Username);
         _password = Dlg.Input(c.Password);
         _password.UseSystemPasswordChar = true;
 
@@ -52,8 +54,10 @@ internal sealed class MailAccountDialog : ShellDialog
             Dlg.Field("Email address", _email),
             Dlg.Field("Display name", _name),
             Dlg.Field("Icon", _iconPicker, "Shown at the top left of the mail window for this account."),
-            Dlg.Field("Username", _username, "Leave empty to use the email address."),
+            Dlg.Field("Username", _username, "Must be the full email address; do not enter a custom name.", out var usernameHint),
             Dlg.Field("Password", _password)));
+        usernameHint!.ForeColor = T.Warning;
+        usernameHint.Font = Dlg.Font(bold: true);
         Add(Dlg.Section("Incoming mail (IMAP)",
             Dlg.Field("IMAP server", _imapHost),
             Dlg.Field("Port", _imapPort),
@@ -80,6 +84,10 @@ internal sealed class MailAccountDialog : ShellDialog
         _lastDomain = MailServerGuess.Domain(c.Email);
 
         _email.TextChanged += (_, _) => OnEmailChanged();
+        _username.TextChanged += (_, _) =>
+        {
+            if (!_loading && !_fillingUsername) _usernameTouched = true;
+        };
         _imapHost.TextChanged += (_, _) => TouchImap();
         _imapPort.TextChanged += (_, _) => TouchImap();
         _smtpHost.TextChanged += (_, _) => TouchSmtp();
@@ -125,6 +133,12 @@ internal sealed class MailAccountDialog : ShellDialog
     private void OnEmailChanged()
     {
         if (_loading) return;
+        if (!_usernameTouched)
+        {
+            _fillingUsername = true;
+            try { _username.Text = _email.Text.Trim(); }
+            finally { _fillingUsername = false; }
+        }
         var domain = MailServerGuess.Domain(_email.Text);
         if (string.Equals(domain, _lastDomain, StringComparison.OrdinalIgnoreCase)) return;
         _lastDomain = domain;

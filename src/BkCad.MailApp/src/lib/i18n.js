@@ -32,6 +32,7 @@ const STRINGS = {
   "Moving": "正在移动",
   "Reply": "回复",
   "Reply all": "全部回复",
+  "Replied": "已回复",
   "Forward": "转发",
   "Compose": "写邮件",
   "Compose a new message": "撰写新邮件",

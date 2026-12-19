@@ -345,6 +345,7 @@ internal sealed class SettingsDialog : ShellDialog
             var result = _mailPanel.TryRead(out var error);
             if (result == null)
             {
+                _mailPrefsPanel.ClearError();
                 _mailPanel.ShowError(error);
                 _tabs.Select(_mailTabIndex);
                 return false;
@@ -352,8 +353,15 @@ internal sealed class SettingsDialog : ShellDialog
             if (_mailPanel.HasChanges(result)) mail = result;
             else _mailPanel.ClearError();
         }
-        var mailPrefsResult = _mailPrefsPanel.Read();
+        var mailPrefsResult = _mailPrefsPanel.TryRead(out var mailPrefsError);
+        if (mailPrefsResult == null)
+        {
+            _mailPrefsPanel.ShowError(mailPrefsError);
+            _tabs.Select(_mailTabIndex);
+            return false;
+        }
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
+        if (mailPrefs == null) _mailPrefsPanel.ClearError();
 
         var disabledTrayTools = _trayTools.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         TrayTools.Save(disabledTrayTools);

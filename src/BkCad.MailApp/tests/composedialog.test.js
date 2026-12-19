@@ -152,6 +152,53 @@ describe('openCompose', () => {
     modal.close(true);
   });
 
+  it('puts a rule between the answer space and the quoted message in a reply', () => {
+    const modal = openCompose({
+      username: 'me',
+      mailPath: '/me/.mail',
+      prefill: {
+        kind: 'reply', to: 'bob@example.com', subject: 'Re: hello',
+        body: '\n\nOn Monday, Bob wrote:\n> hi',
+      },
+      drafts: draftStore(),
+    });
+
+    const body = editorOf(modal);
+    const blocks = [...body.children];
+    const rule = blocks.findIndex((node) => node.tagName === 'HR');
+    const attribution = blocks.findIndex((node) => node.textContent === 'On Monday, Bob wrote:');
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBe(attribution - 1);
+    expect(blocks[attribution + 1].tagName).toBe('BLOCKQUOTE');
+    expect(body.querySelectorAll('hr')).toHaveLength(1);
+    modal.close(true);
+  });
+
+  it('keeps the reply rule when a draft is saved and reopened', () => {
+    const drafts = draftStore();
+    const modal = openCompose({
+      username: 'me',
+      mailPath: '/me/.mail',
+      prefill: {
+        kind: 'reply', to: 'bob@example.com', subject: 'Re: hello',
+        body: '\n\nOn Monday, Bob wrote:\n> hi',
+      },
+      drafts,
+    });
+    const body = editorOf(modal);
+    body.firstChild.textContent = 'Thanks, Bob.';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    modal.close();
+
+    const saved = drafts.list()[0];
+    expect(saved.html).toContain('<hr>');
+    const reopened = openCompose({
+      username: 'me', mailPath: '/me/.mail', prefill: null, draft: saved, drafts,
+    });
+    expect(editorOf(reopened).querySelectorAll('hr')).toHaveLength(1);
+    reopened.close(true);
+  });
+
   it('gives the editor a toolbar and the body an accessible name', () => {
     const modal = openCompose({ username: 'me', mailPath: '/me/.mail', drafts: draftStore() });
     const editor = editorOf(modal);

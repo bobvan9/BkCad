@@ -47,6 +47,8 @@ internal sealed class MailWorkspace : Panel
     private readonly object _sessionLock = new();
     private readonly object _noticeLock = new();
     private readonly object _uiLock = new();
+    private readonly object _downloadsLock = new();
+    private readonly HashSet<string> _reservedDownloads = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Name, string? Folder)> _pendingCommands = new();
     private MailAccountBook _accounts = new();
     private MailStorageSettings _storageSettings = new();
@@ -393,6 +395,7 @@ internal sealed class MailWorkspace : Panel
                     CoreWebView2HostResourceAccessKind.Allow);
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.DownloadStarting += OnDownloadStarting;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
                 if (IsDisposed) return;
                 ApplyTheme(_theme);
@@ -444,6 +447,40 @@ internal sealed class MailWorkspace : Panel
             : $"{{\"id\":{idRaw},\"ok\":false,\"error\":{JsonSerializer.Serialize(error)},\"code\":{JsonSerializer.Serialize(code)}}}");
 
     private void PostRaw(string json) => _webView.CoreWebView2?.PostWebMessageAsJson(json);
+
+    /// <summary>Redirects downloads from the mail page into the configured attachment folder.</summary>
+    private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        var folder = _preferences.AttachmentFolder;
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        var reserved = false;
+        var target = "";
+        try
+        {
+            var resolved = MailAttachmentDownloads.TryResolve(folder, e.ResultFilePath, out target, path =>
+            {
+                lock (_downloadsLock)
+                    return _reservedDownloads.Contains(path) || File.Exists(path) || Directory.Exists(path);
+            });
+            if (!resolved) return;
+            lock (_downloadsLock) reserved = _reservedDownloads.Add(target);
+            e.ResultFilePath = target;
+            var operation = e.DownloadOperation;
+            if (operation != null)
+            {
+                operation.StateChanged += (_, _) =>
+                {
+                    if (operation.State is CoreWebView2DownloadState.Completed or CoreWebView2DownloadState.Interrupted)
+                        lock (_downloadsLock) _reservedDownloads.Remove(target);
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            if (reserved) lock (_downloadsLock) _reservedDownloads.Remove(target);
+            AppLog.Warn("Mail: could not redirect a download to the attachment folder; the default location is used.", ex);
+        }
+    }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -654,6 +691,20 @@ internal sealed class MailWorkspace : Panel
                     var bytes = UploadEnd(ReadString(p, "token"));
                     await RequireSession().SendAsync(bytes, CancellationToken.None).ConfigureAwait(true);
                     ReplyOk(idRaw, new Dictionary<string, object?> { ["ok"] = true });
+                    break;
+                }
+                case "mail.sync":
+                {
+                    var session = RequireSession();
+                    await session.SyncNowAsync(CancellationToken.None).ConfigureAwait(true);
+                    var replied = await session.RepliedMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, replied);
+                    break;
+                }
+                case "mail.replied":
+                {
+                    var replied = await RequireSession().RepliedMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, replied);
                     break;
                 }
                 case "kv.get":

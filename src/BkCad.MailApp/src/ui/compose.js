@@ -215,7 +215,7 @@ const requestMailWrite = (mailPath) => {
  * and what every earlier caller gets -- sends at once.
  */
 export function openCompose({
-  username, mailPath, prefill: given, onFiled, drafts, draft, onDraftsChanged, contacts,
+  username, mailPath, prefill: given, onFiled, onReplied, drafts, draft, onDraftsChanged, contacts,
   signature = '', undoSend = 0,
 }) {
   const pendingKey = (id) => JSON.stringify([username, mailPath, id]);
@@ -231,7 +231,7 @@ export function openCompose({
   // Everything a second dialog over the same message needs, which is what
   // Undo on a held send opens.
   const reopenWith = {
-    username, mailPath, onFiled, drafts, onDraftsChanged, contacts, signature, undoSend,
+    username, mailPath, onFiled, onReplied, drafts, onDraftsChanged, contacts, signature, undoSend,
   };
   // Opening a draft has nothing to prefill, and says so by passing null --
   // which a default parameter does not cover, so it is normalised here rather
@@ -245,9 +245,10 @@ export function openCompose({
   // A resumed draft wins over a prefill: Reply always starts a new draft,
   // and the Compose pill continues the newest one.
   const start = {
-    to: '', cc: '', subject: '', body: '', html: '', inReplyTo: '', references: '',
+    to: '', cc: '', subject: '', body: '', html: '', inReplyTo: '', references: '', repliedId: '',
     ...(draft ?? prefill),
   };
+  if (typeof start.repliedId !== 'string') start.repliedId = '';
   // A message being started is signed; a draft was signed when it was
   // started, or was not, and either way that is what it says now. Only a text
   // body is signed -- a prefill that arrives as markup has been laid out by
@@ -838,6 +839,7 @@ export function openCompose({
   // whose quoted text is built as text -- arrives with a body and no markup.
   if (start.html) editor.setHtml(start.html);
   else editor.setText(start.body);
+  editor.separateQuote();
 
   // Where the writing happens. A reply and a forward both arrive with text
   // already in them and are both written above it; everything else is written
@@ -862,6 +864,7 @@ export function openCompose({
       html,
       inReplyTo: start.inReplyTo,
       references,
+      repliedId: start.repliedId,
       // The count detects missing files if attachment storage is unavailable.
       attachments: attachments.length + missingFiles,
     };
@@ -1682,6 +1685,10 @@ export function openCompose({
       forget();
       modal.close(true); // idempotent: a held send closed it already
       toast(tf(count === 1 ? 'Sent to {x} recipient.' : 'Sent to {x} recipients.', count), { iconName: 'send' });
+
+      if (start.repliedId) {
+        try { onReplied?.(start.repliedId); } catch {}
+      }
 
       // The copy is filed after the dialog has gone: the send is already
       // done, and nothing here can undo it.

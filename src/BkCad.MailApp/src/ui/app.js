@@ -7,7 +7,7 @@ import { attachMenu } from './menu.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { applyTheme, currentTheme, THEMES } from './theme.js';
-import { notify as hostNotify } from '../lib/host.js';
+import { notify as hostNotify, hostAvailable, request as hostRequest } from '../lib/host.js';
 import { userMenu } from './usermenu.js';
 import { openSnooze } from './snooze.js';
 import { createSnooze, snoozeTime } from '../lib/snooze.js';
@@ -25,7 +25,7 @@ import { createMessageReads } from '../lib/messagereads.js';
 import { yieldTask } from '../lib/work.js';
 import { mailSubject, locate, planChanges } from '../lib/watch.js';
 import {
-  createReadState, createStarState, createOriginState,
+  createReadState, createStarState, createRepliedState, createOriginState,
   memoryStorage, flagId,
 } from '../lib/readstate.js';
 import { draftToMessage } from '../lib/drafts.js';
@@ -317,12 +317,14 @@ export function renderApp(root, ctx) {
     remote: ctx.sample ? null : ctx.flagStore ?? null,
     onChange: () => {
       for (const unit of shownUnits()) if (unit.row) updateRow(unit);
+      currentCard?.syncReplied?.();
       updateMeta();
       updateNavCounts();
     },
   };
   const readState = createReadState(scope, storage, flagOptions);
   const starState = createStarState(scope, storage, flagOptions);
+  const repliedState = createRepliedState(scope, storage, flagOptions);
   const originState = createOriginState(scope, storage);
   // Preferences that are not flags on a message. Shared with whoever mounted
   // the shell when it has one -- main.js scopes it to the account -- and kept
@@ -356,6 +358,74 @@ export function renderApp(root, ctx) {
     lastPull = now;
     readState.pull();
     starState.pull();
+    repliedState.pull();
+  };
+
+  // Replied flags live in this PC's flag store, so a reply sent on another
+  // computer is not there. The desktop host can tell which received messages
+  // are answered by scanning the synced Sent folder, and those ids are merged
+  // into the local flags like any other change.
+  const applyHostReplied = (ids) => {
+    if (!Array.isArray(ids) || !ids.length) return;
+    let changed = false;
+    for (const raw of ids) {
+      const id = flagId(raw);
+      if (!id || repliedState.isReplied(id)) continue;
+      repliedState.markReplied(id);
+      changed = true;
+    }
+    if (!changed) return;
+    for (const unit of shownUnits()) if (unit.row) updateRow(unit);
+    currentCard?.syncReplied?.();
+  };
+
+  const HOST_REPLIED_SETTLE_MS = 250;
+  const HOST_SYNC_MIN_MS = 30_000;
+  let hostRepliedTimer = null;
+  let hostRepliedRunning = false;
+  let hostRepliedAgain = false;
+  let hostServerSyncedAt = Date.now();
+
+  const syncRepliedFromHost = () => {
+    if (ctx.sample || !hostAvailable()) return;
+    const run = async () => {
+      if (hostRepliedRunning) {
+        hostRepliedAgain = true;
+        return;
+      }
+      hostRepliedRunning = true;
+      try {
+        do {
+          hostRepliedAgain = false;
+          if (!frame.isConnected) return;
+          const ids = await hostRequest('mail.replied').catch(() => null);
+          if (!frame.isConnected) return;
+          applyHostReplied(ids);
+        } while (hostRepliedAgain);
+      } finally {
+        hostRepliedRunning = false;
+      }
+    };
+    run();
+  };
+
+  const scheduleRepliedScan = () => {
+    if (ctx.sample || !hostAvailable()) return;
+    clearTimeout(hostRepliedTimer);
+    hostRepliedTimer = setTimeout(() => {
+      hostRepliedTimer = null;
+      syncRepliedFromHost();
+    }, HOST_REPLIED_SETTLE_MS);
+  };
+
+  const syncServerFromHost = (force = false) => {
+    if (ctx.sample || !hostAvailable()) return;
+    const now = Date.now();
+    if (!force && now - hostServerSyncedAt < HOST_SYNC_MIN_MS) return;
+    hostServerSyncedAt = now;
+    hostRequest('mail.sync')
+      .then((ids) => { if (frame.isConnected) applyHostReplied(ids); })
+      .catch(() => { if (frame.isConnected) syncRepliedFromHost(); });
   };
 
   let opened = null;      // message currently shown in the message view
@@ -376,6 +446,8 @@ export function renderApp(root, ctx) {
   const OUTGOING = new Set(['sent', 'drafts']);
   const isUnread = (message) =>
     !OUTGOING.has(message.box) && !readState.isRead(message.name);
+  const isRepliedMessage = (message) =>
+    Boolean(message) && !OUTGOING.has(message.box) && repliedState.isReplied(message.name);
 
   /**
    * A row in Sent or Drafts shows who the message went to, so an index entry
@@ -495,6 +567,7 @@ export function renderApp(root, ctx) {
 
   const unitStarred = (unit) => starState.isStarred(unit.latest.name);
   const unitUnread = (unit) => isUnread(unit.latest);
+  const unitReplied = (unit) => isRepliedMessage(unit.latest);
   const unitClipped = (unit) => Boolean(unit.latest.hasAttachments);
   // The subject a filename gave can be corrected by the header read, so it is
   // asked for rather than cached.
@@ -764,6 +837,12 @@ export function renderApp(root, ctx) {
     // saved a moment ago is on the next message.
     signature: settings.get('signature', ''),
     undoSend: undoSendSeconds(),
+    onReplied: (name) => {
+      if (!name) return;
+      repliedState.markReplied(name);
+      for (const unit of shownUnits()) if (unit.row) updateRow(unit);
+      currentCard?.syncReplied?.();
+    },
   });
 
   // On a phone the pill is in the drawer, and choosing it is done with the
@@ -1525,6 +1604,7 @@ export function renderApp(root, ctx) {
     const bits = [];
     if (unitUnread(unit)) bits.push(t('Unread'));
     if (unitStarred(unit)) bits.push(t('Starred'));
+    if (unitReplied(unit)) bits.push(t('Replied'));
     bits.push(rowPending(unit) ? t('Loading message details') : OUTGOING.has(unit.latest.box)
       ? tf('To {x}', personLabel(unit))
       : tf('From {x}', personLabel(unit)));
@@ -1570,6 +1650,7 @@ export function renderApp(root, ctx) {
     row.querySelector('.row-snippet').textContent = wake
       ? tf('Until {x} · {x}', snoozeTime(wake.until), message.snippet ?? '') : message.snippet ?? '';
     row.querySelector('.row-clip').hidden = !unitClipped(unit);
+    row.querySelector('.row-replied').hidden = !unitReplied(unit);
     // Until the header read lands there is no sender to draw an avatar from,
     // and falling through to initialFor('')/hueFor('') painted a red "?" disc
     // -- alarm colours on what is really a skeleton. Draw a neutral disc.
@@ -1685,7 +1766,9 @@ export function renderApp(root, ctx) {
         for (const n of navs) n.item.classList.remove('is-drop-target');
       },
     },
-      el('span.row-marks', {}, check, starBtn),
+      el('span.row-marks', {},
+        check,
+        el('span.row-replied', { html: icon('reply', 15, 2.2), hidden: true, title: 'Replied' })),
       el('span.avatar.row-avatar', { 'aria-hidden': 'true' }, ''),
       el('span.row-people', {},
         el('span.row-sender', {}, '…'),
@@ -1702,6 +1785,7 @@ export function renderApp(root, ctx) {
         el('span.row-when', {}, ''),
       ),
       actions,
+      el('span.row-star', {}, starBtn),
     );
     row.addEventListener('click', () => {
       // A draft has no file to read: it opens back into the dialog it came
@@ -3679,6 +3763,10 @@ export function renderApp(root, ctx) {
       // block so a read that lands still counts.
       onRead,
       syncStar: () => syncStarBtn(star, starState.isStarred(message.name), which()),
+      syncReplied: () => {
+        const badge = head.querySelector('.msg-replied');
+        if (badge) badge.hidden = !isRepliedMessage(message);
+      },
       paint: () => repaintBody(),
     };
 
@@ -3728,6 +3816,11 @@ export function renderApp(root, ctx) {
           ].filter(Boolean),
         ),
         el('div.msg-side', {},
+          !OUTGOING.has(message.box) && el('span.msg-replied', {
+            hidden: !isRepliedMessage(message),
+          },
+          el('span.msg-replied-icon', { html: icon('reply', 14, 2.2) }),
+          el('span', {}, 'Replied')),
           // formatFullDate() answers '' for a Date header that will not parse,
           // so fall back to what the row shows -- which knows about the file's
           // own timestamp.
@@ -3740,6 +3833,7 @@ export function renderApp(root, ctx) {
       ]);
       head.append(star);
       card.syncStar();
+      card.syncReplied();
       if (hadKeyboard) {
         // Keep the keyboard on a control in the head if the redraw took it.
         const focusable = head.querySelector('.msg-more, .msg-unsubscribe, .star-btn');
@@ -4044,6 +4138,8 @@ export function renderApp(root, ctx) {
       + `${from.name || from.email || 'unknown sender'} wrote:\n`
       + text.split('\n').map((line) => `> ${line}`).join('\n');
 
+    const repliedId = !OUTGOING.has(card.message?.box) ? card.message?.name ?? '' : '';
+
     const reply = (all) => {
       const { to: recipients, cc } = replyRecipients(headers, own, { all });
       compose({
@@ -4052,6 +4148,7 @@ export function renderApp(root, ctx) {
         cc: cc.join(', '),
         subject: replySubject(subject),
         body: quoted,
+        repliedId,
         ...replyHeaders,
       });
     };
@@ -4310,6 +4407,7 @@ export function renderApp(root, ctx) {
     }
     if (notice?.kind !== 'mail-sync' || typeof notice.box !== 'string') return;
     const boxId = notice.box;
+    scheduleRepliedScan();
     if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
     outdate(boxId);
     if (view().box !== boxId || searching()) return;
@@ -5023,6 +5121,7 @@ export function renderApp(root, ctx) {
       startWatching();
       syncInbox();
       pullFlags();
+      syncServerFromHost();
       checkSnoozes();
       if (ctx.canPush && !ctx.sample) checkPush();
       if (folder === 'inbox' && !ctx.sample) dismissNewMail().catch(() => {});
@@ -5053,6 +5152,8 @@ export function renderApp(root, ctx) {
     closeReader({ focusRow: false });
     clearNewMail();
     pullFlags(true);
+    syncRepliedFromHost();
+    syncServerFromHost(true);
     const box = mailbox();
     // Captured with the mailbox: the folder can change while the listing is
     // read, and the toast is about the folder that was refreshed.
@@ -5099,6 +5200,7 @@ export function renderApp(root, ctx) {
   const initialSnoozes = checkSnoozes();
   Promise.resolve(setFolder('inbox')).then(() => { if (frame.isConnected) startWatching(); });
   pullFlags(true);
+  syncRepliedFromHost();
   // Notifications are on unless turned off. Where this browser already allows
   // them, pushes are turned on without asking; where it hasn't decided, it is
   // asked once, from the first click or key press.

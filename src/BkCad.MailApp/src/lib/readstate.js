@@ -258,6 +258,15 @@ export function createStarState(scope, storage = window.localStorage, options = 
   };
 }
 
+export function createRepliedState(scope, storage = window.localStorage, options = {}) {
+  const store = createFlagStore({ key: `puter-mail:replied:${scope}`, storage, ...options });
+  return {
+    isReplied: (name) => store.has(name),
+    markReplied: (name) => store.set(name, true),
+    pull: store.pull,
+  };
+}
+
 /**
  * Where a message was before it was deleted, so restoring puts it
  * back where it came from rather than always in the inbox. Local only: it

@@ -31,6 +31,7 @@ describe('with Chinese asked for', () => {
     expect(isZh()).toBe(true);
     expect(locale()).toBe('zh-CN');
     expect(t('Inbox')).toBe('收件箱');
+    expect(t('Replied')).toBe('已回复');
     expect(t('Something went wrong')).toBe('出错了');
     expect(el('button', { title: 'Compose' }, 'Send').textContent).toBe('发送');
   });

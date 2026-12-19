@@ -18,11 +18,15 @@ public sealed class MailPreferences
     public int UndoSendSeconds { get; set; } = DefaultUndoSendSeconds;
     public string Signature { get; set; } = "";
 
+    /// <summary>Folder where downloaded attachments are saved first; empty uses the system Downloads folder.</summary>
+    public string AttachmentFolder { get; set; } = "";
+
     public MailPreferences Clone() => new()
     {
         Density = Density,
         UndoSendSeconds = UndoSendSeconds,
         Signature = Signature,
+        AttachmentFolder = AttachmentFolder,
     };
 
     public MailPreferences Normalized() => new()
@@ -30,6 +34,7 @@ public sealed class MailPreferences
         Density = Densities.Contains(Density) ? Density : "default",
         UndoSendSeconds = UndoSendChoices.Contains(UndoSendSeconds) ? UndoSendSeconds : DefaultUndoSendSeconds,
         Signature = NormalizeSignature(Signature),
+        AttachmentFolder = (AttachmentFolder ?? "").Trim(),
     };
 
     public bool SameAs(MailPreferences other)
@@ -38,7 +43,8 @@ public sealed class MailPreferences
         var b = other.Normalized();
         return a.Density == b.Density &&
                a.UndoSendSeconds == b.UndoSendSeconds &&
-               a.Signature == b.Signature;
+               a.Signature == b.Signature &&
+               string.Equals(a.AttachmentFolder, b.AttachmentFolder, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string NormalizeSignature(string? signature) =>
