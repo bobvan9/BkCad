@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.14":
+                return Loc.IsZh ? Zh_1_0_5_14 : En_1_0_5_14;
             case "1.0.5.13":
                 return Loc.IsZh ? Zh_1_0_5_13 : En_1_0_5_13;
             case "1.0.5.12":
@@ -63,6 +65,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_14 =
+        "• 3D 质量属性：材料改为下拉框，可直接选择预设材料，切换后立即按新材料密度重新计算质量、重心与惯性；材料右侧新增“自定义密度”按钮，弹出密度输入框（单位 g/cm³，校验为正数），输入后按自定义密度计算并自动显示为“自定义材料”；关闭对话框时材料修改作为一次可撤销操作保存。\n" +
+        "• 修复自绘对话框和弹出菜单（消息框、确认框、输入框、颜色选择器、托盘菜单、命令搜索和提示框等）的圆角显示：圆角不再被方形窗口背景和裁剪破坏，四角透明并带圆角边框。\n" +
+        "• 修复新建图片等表单对话框无法输入或看不到默认值的问题：输入框改用正确的默认高度，新建图片默认填入 1024 × 768 并自动聚焦，可直接修改长宽；缩放、旋转、文字、导出等对话框的输入框一并修复。";
+
+    private const string En_1_0_5_14 =
+        "• 3D Mass Properties: the material row is now a drop-down that lists the preset materials, and choosing one immediately recalculates mass, centre of mass and inertia for its density; a Custom density button beside it opens a density field in g/cm³ (validated as a positive number) and the row then shows Custom material while the mass follows the entered density; the material change is saved as one undoable edit when the dialog closes.\n" +
+        "• Fixed rounding on the custom-drawn dialogs and popup menus (message and confirmation boxes, prompts, colour picker, tray menu, command search and tooltips): the rounded corners are no longer clipped by a square window background and now show transparent corners with a rounded border.\n" +
+        "• Fixed inputs being uneditable or showing no default value in the New Picture and other form dialogs: edit boxes now get their proper default height, New Picture opens with 1024 × 768 filled in and focused so the size can be changed right away, and the resize, rotate, text and export dialogs are fixed by the same change.";
 
     private const string Zh_1_0_5_13 =
         "• 3D 功能区重新分区为编辑 / 测量 / 视图 / 装配：编辑页包含位置（居中到原点、一键对齐、绕 Z 轴旋转）、缩放（放大 ×25.4 英制转公制、缩小 ÷25.4 公制转英制、按比例缩放，均绕世界原点并可撤销）和外观；测量工具归入测量页，菜单新增“装配”并提供“评估”子菜单，编辑 / 测量 / 装配菜单与功能区一一对应。\n" +
