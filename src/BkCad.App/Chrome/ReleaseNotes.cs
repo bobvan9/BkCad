@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.15":
+                return Loc.IsZh ? Zh_1_0_5_15 : En_1_0_5_15;
             case "1.0.5.14":
                 return Loc.IsZh ? Zh_1_0_5_14 : En_1_0_5_14;
             case "1.0.5.13":
@@ -65,6 +67,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_15 =
+        "• 安装包内置的 .NET 运行时升级到最新的 .NET 10.0.16（修复 1.0.5.14 误带旧版 10.0.8 的问题），并统一使用 .NET 10 SDK 10.0.405 构建；安装包继续自带完整运行时，安装 BkCad 无需另外安装 .NET。\n" +
+        "• 本版同时包含 1.0.5.14 的全部更新：3D 质量属性材料下拉框与“自定义密度”（g/cm³）并即时重算质量、重心和惯性；修复对话框与弹出菜单圆角；修复新建图片等表单输入框，默认 1024 × 768 且可直接输入长宽。";
+
+    private const string En_1_0_5_15 =
+        "• The .NET runtime bundled in the installer is upgraded to the latest .NET 10.0.16 (1.0.5.14 shipped the older 10.0.8), and the build is unified on .NET 10 SDK 10.0.405; the installer still carries the full runtime, so BkCad needs no separate .NET installation.\n" +
+        "• This release also includes all 1.0.5.14 changes: the Material drop-down and Custom density (g/cm³) option in 3D Mass Properties with immediate mass, centre of mass and inertia recalculation; rounded dialogs and pop-up menus; and the New Picture and form inputs (1024 × 768 defaults, editable width and height).";
 
     private const string Zh_1_0_5_14 =
         "• 3D 质量属性：材料改为下拉框，可直接选择预设材料，切换后立即按新材料密度重新计算质量、重心与惯性；材料右侧新增“自定义密度”按钮，弹出密度输入框（单位 g/cm³，校验为正数），输入后按自定义密度计算并自动显示为“自定义材料”；关闭对话框时材料修改作为一次可撤销操作保存。\n" +
