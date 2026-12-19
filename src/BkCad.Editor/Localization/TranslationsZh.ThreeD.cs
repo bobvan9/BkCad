@@ -336,6 +336,7 @@ public static partial class TranslationsZh
         m["Not specified"] = "未指定";
         m["Custom..."] = "自定义...";
         m["Custom material"] = "自定义材料";
+        m["Custom density"] = "自定义密度";
         m["The material sets the density used for mass properties, and the elastic properties used for stress analysis."] = "材料决定用于质量属性的密度，以及用于应力分析的弹性属性。";
         m["The elastic properties are needed for stress analysis; leave them all empty if the part will not be analyzed."] = "应力分析需要弹性属性；如果不会对该零件进行分析，可将它们全部留空。";
         m["Enter a finite, positive density."] = "请输入有限的正数密度。";

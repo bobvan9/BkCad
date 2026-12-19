@@ -28,9 +28,39 @@ using ContentAlignment = System.Drawing.ContentAlignment;
 /// <summary>The form surface: fills the window client area, paints the form and forwards mouse input.</summary>
 internal sealed class FormSurface : Panel
 {
+    private double _cornerRadius;
+
     public Form OwnerForm { get; }
 
     public FormSurface(Form form) => OwnerForm = form;
+
+    /// <summary>Clips the surface to a rounded rectangle of this radius (0 keeps the plain rectangle).</summary>
+    internal double CornerRadius
+    {
+        get => _cornerRadius;
+        set
+        {
+            if (_cornerRadius == value) return;
+            _cornerRadius = value;
+            UpdateCornerClip();
+        }
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        if (_cornerRadius > 0) UpdateCornerClip();
+    }
+
+    private void UpdateCornerClip()
+    {
+        if (_cornerRadius <= 0)
+        {
+            Clip = null;
+            return;
+        }
+        Clip = new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight), _cornerRadius, _cornerRadius);
+    }
 
     // Unlike WPF controls, a WinForms panel never sizes its frame: the client area is fixed by
     // the window. WPF arranges a stretched child at its unclipped desired size when it exceeds
@@ -148,9 +178,27 @@ public class Form : Window, IWin32Window, IDisposable
     private FormStartPosition _startPosition = FormStartPosition.WindowsDefaultLocation;
     private bool _keyPreview;
     private bool _handleCreated;
+    private bool _roundedCorners;
     private Color _backColor = Color.Empty;
     private bool _autoScroll;
     private Size? _pendingClientSize;
+
+    /// <summary>The corner radius of custom-painted rounded windows (dialog frames).</summary>
+    protected const float RoundedCornerRadius = 8f;
+
+    internal bool HasRoundedCorners => _roundedCorners;
+
+    /// <summary>Makes a borderless window transparent outside its rounded corners, so the
+    /// painted frame is not squared off by an opaque window background. Call it in the
+    /// constructor, after FormBorderStyle is set to None and before the window is shown.</summary>
+    protected void EnableRoundedCorners(float radius = RoundedCornerRadius)
+    {
+        if (_roundedCorners) return;
+        _roundedCorners = true;
+        AllowsTransparency = true;
+        base.Background = null;
+        _surface.CornerRadius = radius;
+    }
 
     public Form()
     {
@@ -458,7 +506,7 @@ public class Form : Window, IWin32Window, IDisposable
         {
             _backColor = value;
             _surface.BackColor = value;
-            base.Background = value.A == 0
+            base.Background = _roundedCorners || value.A == 0
                 ? null
                 : new SolidColorBrush(System.Windows.Media.Color.FromArgb(value.A, value.R, value.G, value.B));
         }

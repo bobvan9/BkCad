@@ -1,7 +1,6 @@
 // Modal dialogs of the parametric workspace, after ui/overlay.ts
 // (showDialog / confirmDialog / promptDialog), drawn with the parametric tokens.
 
-using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
 using BkCad.Editor;
 
@@ -68,6 +67,7 @@ internal sealed class ThreeDDialog : Form
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = ThreeDTheme.Color("--panel");
         Font = ChromeStyle.Ui(13);
+        EnableRoundedCorners();
 
         if (_promptLabel != null)
         {
@@ -105,11 +105,11 @@ internal sealed class ThreeDDialog : Form
         using var dlg = new ThreeDDialog(title, "", label, value, validate,
             new[]
             {
-                new ThreeDDialogButton { Label = "Cancel", Value = "cancel" },
-                new ThreeDDialogButton { Label = "OK", Value = "ok", Primary = true },
+                new ThreeDDialogButton { Label = Loc.T("Cancel"), Value = "cancel" },
+                new ThreeDDialogButton { Label = Loc.T("OK"), Value = "ok", Primary = true },
             });
         dlg.ShowDialog(owner);
-        return dlg._result;
+        return dlg._result == "ok" ? dlg._input?.Text.Trim() : null;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -183,8 +183,6 @@ internal sealed class ThreeDDialog : Form
         }
         if (!moved) Place();
         _placed = true;
-        using (var path = ChromeStyle.Round(new RectangleF(0, 0, Width, Height), 8 * s))
-            Region = new Region(path);
         if (_input != null)
         {
             var inputLeft = 16 + 8;
@@ -290,8 +288,7 @@ internal sealed class ThreeDDialog : Form
         var w = Width / s;
         var h = Height / s;
         using (var bg = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(bg, 0, 0, w, h);
-        using (var pen = new Pen(ThreeDTheme.Color("--border-strong")))
-            g.DrawRectangle(pen, 0.5f, 0.5f, w - 1, h - 1);
+        ChromeStyle.Stroke(g, new RectangleF(0, 0, w, h), RoundedCornerRadius, ThreeDTheme.Color("--border-strong"));
 
         // Head: title, close button and bottom rule.
         ChromeStyle.Text(g, _title, ChromeStyle.Ui(16, bold: true), ThreeDTheme.Color("--text"),

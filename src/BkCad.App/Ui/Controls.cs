@@ -1779,23 +1779,33 @@ public class TextBox : TextBoxBase
         _ph.Visibility = Text.Length == 0 && _placeholder.Length > 0 ? WpfVisibility.Visible : WpfVisibility.Collapsed;
     }
 
-    protected override WpfSize MeasureOverride(WpfSize availableSize)
+    private (double Width, double Height) PreferredContentSize()
     {
-        var pad = Padding;
         var font = Font;
-        double textW, textH;
         if (_multiline)
         {
             var sz = ControlText.Measure("Xg", font);
-            textW = Math.Max(120, ControlText.Measure(Text, font).Width + 12);
-            textH = 4 * Math.Max(16, sz.Height) + 10;
+            return (Math.Max(120, ControlText.Measure(Text, font).Width + 12),
+                4 * Math.Max(16, sz.Height) + 10);
         }
-        else
+        var size = ControlText.Measure(string.IsNullOrEmpty(Text) ? "Xg" : Text, font);
+        return (Math.Max(80, size.Width + 12), Math.Max(23, size.Height + 8));
+    }
+
+    /// <summary>The height a layout pass gives an AutoSize box once measured; safe to read before the first measure.</summary>
+    internal int PreferredAutoHeight
+    {
+        get
         {
-            var sz = ControlText.Measure(string.IsNullOrEmpty(Text) ? "Xg" : Text, font);
-            textW = Math.Max(80, sz.Width + 12);
-            textH = Math.Max(23, sz.Height + 8);
+            var (_, textH) = PreferredContentSize();
+            return (int)Math.Ceiling(textH + Padding.Vertical);
         }
+    }
+
+    protected override WpfSize MeasureOverride(WpfSize availableSize)
+    {
+        var pad = Padding;
+        var (textW, textH) = PreferredContentSize();
         var w = _wSet ? _w : textW + pad.Horizontal;
         var h = _hSet ? _h : textH + pad.Vertical;
         return ClampDesired(w, h);

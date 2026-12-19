@@ -43,6 +43,7 @@ internal sealed class ThreeDSearchPopup : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         BackColor = ThreeDTheme.Color("--panel");
         Padding = new Padding(0);
+        EnableRoundedCorners(5f);
     }
 
     public void SetItems(Form owner, List<ThreeDCommand> items, Func<string, bool> enabled, int active, Action<int> chosen,
