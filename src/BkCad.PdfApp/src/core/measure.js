@@ -13,7 +13,7 @@ export const MEASURE_UNITS = {
 };
 
 /** A length in points on the page, in the scale's unit. */
-export function realLength(points, { unit = 'in', ratio = 1, userUnit = 1 } = {}) {
+export function realLength(points, { unit = 'mm', ratio = 1, userUnit = 1 } = {}) {
   const inches = (points * userUnit) / 72;
   return inches * MEASURE_UNITS[unit].perInch * ratio;
 }

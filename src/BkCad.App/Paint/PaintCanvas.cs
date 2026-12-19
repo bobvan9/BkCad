@@ -34,7 +34,6 @@ internal sealed class PaintCanvas : Control
     private Annotation? _draft;
     private SKBitmap? _eraseBitmap;
     private SKPoint _eraseLast;
-    private bool _space;
     private bool _rightDown;
     private PointF _rightStartCss;
     private SKPoint? _hoverImg;
@@ -76,6 +75,7 @@ internal sealed class PaintCanvas : Control
     }
 
     private static SKColor ToSk(Color c) => new(c.R, c.G, c.B, c.A);
+    private static Color Backdrop(UiTheme theme) => ChromeStyle.Mixed(theme.BgCanvas, theme.BorderStrong, 0.42f);
 
     // View ------------------------------------------------------------------
 
@@ -216,10 +216,10 @@ internal sealed class PaintCanvas : Control
         }
         if (_ws.Viewing)
         {
-            Cursor = _space || _drag == DragKind.Pan ? Cursors.SizeAll : _editHover ? Cursors.Hand : Cursors.Default;
+            Cursor = _drag == DragKind.Pan ? Cursors.SizeAll : _editHover ? Cursors.Hand : Cursors.Default;
             return;
         }
-        if (_space || _drag == DragKind.Pan)
+        if (_drag == DragKind.Pan)
         {
             Cursor = Cursors.SizeAll;
             return;
@@ -269,7 +269,8 @@ internal sealed class PaintCanvas : Control
         if (w <= 0 || h <= 0) return;
         var theme = ThemeManager.Active;
         var s = ChromeStyle.Scale(this);
-        using (var bg = new SolidBrush(theme.BgCanvas)) g.FillRectangle(bg, 0, 0, w, h);
+        var backdrop = Backdrop(theme);
+        using (var bg = new SolidBrush(backdrop)) g.FillRectangle(bg, 0, 0, w, h);
         var state = _ws.State;
         if (state == null)
         {
@@ -284,7 +285,7 @@ internal sealed class PaintCanvas : Control
         var hPx = Math.Max(1, (int)Math.Round(h * ds));
         if (!EnsureSurface(wPx, hPx)) return;
         var canvas = _surface!.Canvas;
-        canvas.Clear(ToSk(theme.BgCanvas));
+        canvas.Clear(ToSk(backdrop));
 
         var sx = _offset.X * sc;
         var sy = _offset.Y * sc;
@@ -473,7 +474,7 @@ internal sealed class PaintCanvas : Control
             }
             return;
         }
-        if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && _space))
+        if (e.Button == MouseButtons.Middle)
         {
             _drag = DragKind.Pan;
             _panLastCss = css;
@@ -755,36 +756,6 @@ internal sealed class PaintCanvas : Control
             _ws.SetPointer(null);
         }
         base.OnMouseLeave(e);
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Space)
-        {
-            if (!_space)
-            {
-                _space = true;
-                UpdateCursor();
-            }
-            e.Handled = true;
-            return;
-        }
-        base.OnKeyDown(e);
-    }
-
-    protected override void OnKeyUp(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Space)
-        {
-            if (_space)
-            {
-                _space = false;
-                UpdateCursor();
-            }
-            e.Handled = true;
-            return;
-        }
-        base.OnKeyUp(e);
     }
 
     // Drafts ----------------------------------------------------------------

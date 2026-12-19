@@ -53,15 +53,15 @@ describe('bulk writes', () => {
     renderApp(root, { fs: slow, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle(400);
     await tickAll();
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(900);
 
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(4);
     expect(rows()).toHaveLength(0);
-    expect(lastToast()).toContain('Archived 14 messages');
+    expect(lastToast()).toContain('Moved 14 messages to Trash.');
     // Every one of them landed where it was sent.
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(rows().length).toBeGreaterThan(0);
     expect(root.querySelector('.list-meta').textContent).toContain('14 messages');
   });
@@ -86,12 +86,12 @@ describe('bulk writes', () => {
     });
     await settle(400);
     await tickAll();
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(1200);
 
     expect(asks).toBe(1);
     expect(rows()).toHaveLength(0);
-    expect(lastToast()).toContain('Archived 14 messages');
+    expect(lastToast()).toContain('Moved 14 messages to Trash.');
     expect(lastToast()).not.toContain('could not be moved');
   });
 

@@ -53,6 +53,7 @@ internal sealed class RibbonBar : Control
     private const float ItemTop = 5;
     private const float TitleH = 20;
     private const float ScrollW = 22;
+    private const float CollapseW = 30;
     private const int Column = 3;
 
     private List<RibbonBarTab> _tabs = new();
@@ -138,8 +139,13 @@ internal sealed class RibbonBar : Control
 
     public bool Collapsed => _collapsed;
 
-    /// <summary>Height in CSS pixels: the tab strip, plus the body while expanded.</summary>
-    public float HeightCss => _collapsed ? TabbarH : TabbarH + BodyH;
+    /// <summary>Height in CSS pixels: the tab strip, plus the body while expanded. A single-tab
+    /// ribbon has no tab strip and keeps a slim bar with the expand arrow while collapsed.</summary>
+    public float HeightCss => HeaderH + (_collapsed ? (SingleTab ? TabbarH : 0) : BodyH);
+
+    private float HeaderH => _tabs.Count > 1 ? TabbarH : 0;
+
+    private bool SingleTab => _tabs.Count == 1;
 
     public string SelectedTab => _selected;
 
@@ -148,14 +154,17 @@ internal sealed class RibbonBar : Control
 
     public void SetTabs(List<RibbonBarTab> tabs)
     {
+        var hadHeight = HeightCss;
         _tabs = tabs ?? new List<RibbonBarTab>();
         if (!_tabs.Exists(t => t.Id == _selected))
             _selected = _tabs.Count > 0 ? _tabs[0].Id : "";
+        if (_tabs.Count <= 1) _collapsed = false;
         _scrollX = 0;
         _hover = null;
         _pressedTag = null;
         CloseFlyout();
         Invalidate();
+        if (hadHeight != HeightCss) HeightChanged?.Invoke();
     }
 
     /// <summary>Switch tabs without raising TabSelected.</summary>
@@ -178,6 +187,7 @@ internal sealed class RibbonBar : Control
 
     public void SetCollapsed(bool collapsed)
     {
+        if (_tabs.Count == 0) collapsed = false;
         if (_collapsed == collapsed) return;
         _collapsed = collapsed;
         CloseFlyout();
@@ -193,7 +203,7 @@ internal sealed class RibbonBar : Control
     /// <summary>Called from the host's key handler: move the selection along the tab strip.</summary>
     public void CycleTab(Keys code)
     {
-        if (_tabs.Count == 0) return;
+        if (_tabs.Count <= 1) return;
         var index = _tabs.FindIndex(t => t.Id == _selected);
         if (index < 0) index = 0;
         var next = code switch
@@ -234,13 +244,21 @@ internal sealed class RibbonBar : Control
         _regions.Clear();
         _target = _regions;
 
-        DrawTabs(e.Graphics, theme, w);
+        var headerH = HeaderH;
+        if (headerH > 0) DrawTabs(e.Graphics, theme, w);
 
+        if (SingleTab && _collapsed)
+        {
+            DrawCollapsedBar(e.Graphics, theme, w);
+            return;
+        }
         if (!_collapsed)
         {
-            e.Graphics.SetClip(new RectangleF(0, TabbarH, w, BodyH));
-            DrawBody(e.Graphics, theme, w, TabbarH);
+            e.Graphics.SetClip(new RectangleF(0, headerH, w, BodyH));
+            DrawBody(e.Graphics, theme, w, headerH);
             e.Graphics.ResetClip();
+            if (SingleTab)
+                DrawCollapseButton(e.Graphics, theme, new RectangleF(w - 6 - 24, 4, 24, 24));
         }
     }
 
@@ -274,10 +292,14 @@ internal sealed class RibbonBar : Control
             x += tw + 2;
         }
 
-        var cr = new RectangleF(w - 6 - 24, 4, 24, 24);
+        DrawCollapseButton(g, theme, new RectangleF(w - 6 - 24, 4, 24, 24));
+    }
+
+    private void DrawCollapseButton(UiGraphics g, UiTheme theme, RectangleF cr)
+    {
+        if (_hover?.Tag == "collapse") ChromeStyle.Fill(g, cr, 4, theme.BgHover);
         ChromeStyle.Icon(g, _collapsed ? "chevron-down" : "chevron-up",
             new RectangleF(cr.X + 4, cr.Y + 4, 16, 16), theme.FgMuted);
-        if (_hover?.Tag == "collapse") ChromeStyle.Fill(g, cr, 4, theme.BgHover);
         _target.Add(new Region
         {
             Rect = cr,
@@ -285,6 +307,21 @@ internal sealed class RibbonBar : Control
             Tip = new TipSpec(_collapsed ? "Expand the ribbon" : "Minimize the ribbon"),
             Click = ToggleCollapsed,
         });
+    }
+
+    private void DrawCollapsedBar(UiGraphics g, UiTheme theme, float w)
+    {
+        using (var bg = new SolidBrush(theme.BgApp)) g.FillRectangle(bg, 0, 0, w, TabbarH);
+        using (var border = new Pen(theme.Border))
+            g.DrawLine(border, 0, TabbarH - 0.5f, w, TabbarH - 0.5f);
+        _target.Add(new Region
+        {
+            Rect = new RectangleF(0, 0, w, TabbarH),
+            Tag = "collapse-bar",
+            Tip = new TipSpec("Expand the ribbon"),
+            Click = ToggleCollapsed,
+        });
+        DrawCollapseButton(g, theme, new RectangleF(w - 6 - 24, (TabbarH - 24) / 2, 24, 24));
     }
 
     private void ClickTab(string id)
@@ -329,33 +366,36 @@ internal sealed class RibbonBar : Control
         return _tabs.Count > 0 ? _tabs[0] : null;
     }
 
+    private float BodyWidth(float w) => SingleTab ? Math.Max(1f, w - CollapseW) : w;
+
     private void DrawBody(UiGraphics g, UiTheme theme, float w, float y)
     {
         using (var bg = new SolidBrush(theme.BgChrome)) g.FillRectangle(bg, 0, y, w, BodyH);
         var tab = ActiveTab();
         if (tab != null)
         {
+            var bodyW = BodyWidth(w);
             Layout(g, tab, compact: false, out var total, out var panels);
             _compact = false;
-            if (total > w + 1)
+            if (total > bodyW + 1)
             {
                 Layout(g, tab, compact: true, out total, out panels);
                 _compact = true;
             }
-            _scrollX = Math.Clamp(_scrollX, 0, Math.Max(0, total - w));
+            _scrollX = Math.Clamp(_scrollX, 0, Math.Max(0, total - bodyW));
             var state = g.Save();
-            g.SetClip(new RectangleF(0, y, w, BodyH));
+            g.SetClip(new RectangleF(0, y, bodyW, BodyH));
             foreach (var p in panels)
             {
                 var px = p.X - _scrollX;
-                if (px > w || px + p.Width < 0) continue;
+                if (px > bodyW || px + p.Width < 0) continue;
                 DrawPanel(g, theme, p, px, y);
             }
             g.Restore(state);
-            if (total > w + 1)
+            if (total > bodyW + 1)
             {
-                if (_scrollX > 1) ScrollArrow(g, theme, w, y, -1);
-                if (_scrollX < total - w - 1) ScrollArrow(g, theme, w, y, 1);
+                if (_scrollX > 1) ScrollArrow(g, theme, bodyW, y, -1);
+                if (_scrollX < total - bodyW - 1) ScrollArrow(g, theme, bodyW, y, 1);
             }
         }
         else
@@ -388,7 +428,7 @@ internal sealed class RibbonBar : Control
             Tip = new TipSpec(dir < 0 ? "More commands to the left" : "More commands to the right"),
             Click = () =>
             {
-                var vw = Width / ChromeStyle.Scale(this);
+                var vw = BodyWidth(Width / ChromeStyle.Scale(this));
                 var max = Math.Max(0, _totalWidth - vw);
                 _scrollX = Math.Clamp(_scrollX + dir * vw * 0.6f, 0, max);
                 Invalidate();
@@ -791,7 +831,7 @@ internal sealed class RibbonBar : Control
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        var w = Width / ChromeStyle.Scale(this);
+        var w = BodyWidth(Width / ChromeStyle.Scale(this));
         if (!_collapsed && _totalWidth > w + 1)
         {
             _scrollX = Math.Clamp(_scrollX - e.Delta / 2f, 0, _totalWidth - w);
@@ -876,7 +916,7 @@ internal sealed class RibbonBar : Control
 
     internal void FlyoutWheel(int delta)
     {
-        var w = Width / ChromeStyle.Scale(this);
+        var w = BodyWidth(Width / ChromeStyle.Scale(this));
         if (_totalWidth > w + 1)
         {
             _scrollX = Math.Clamp(_scrollX - delta / 2f, 0, _totalWidth - w);

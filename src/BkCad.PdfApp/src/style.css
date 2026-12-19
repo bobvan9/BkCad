@@ -757,11 +757,6 @@ puter-user-menu::part(apps-panel) {
   color: var(--muted);
   margin-top: 1px;
 }
-.menu-shortcut {
-  font-size: 11px;
-  color: var(--muted);
-  flex: none;
-}
 .menu-arrow {
   display: inline-grid;
   place-items: center;
@@ -2120,8 +2115,7 @@ dialog.leave-save-dialog {
   line-height: 1.6;
   overflow-y: auto;
 }
-/* A list that scrolls takes the focus itself (the keyboard shortcuts); the dialog clips the
-   usual outside ring. */
+/* A list that scrolls takes the focus itself; the dialog clips the usual outside ring. */
 .dialog-body:focus-visible {
   outline-offset: -3px;
 }
@@ -2474,35 +2468,6 @@ dialog.signature-dialog {
   font-size: 12px;
   font-weight: 500;
   margin: 0;
-}
-.shortcut-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  font-size: 12px;
-}
-.shortcut-list > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 14px;
-  /* A key too long to sit beside its name (on the smallest phones) goes under it, at the end,
-     rather than past the edge of the list. */
-  flex-wrap: wrap;
-}
-.shortcut-list > div > span {
-  flex: 1 1 0;
-}
-.shortcut-list kbd {
-  margin-inline-start: auto;
-}
-kbd {
-  font-size: 11px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface-2);
-  padding: 3px 6px;
-  white-space: nowrap;
 }
 /* The box stays in the accessibility tree, empty and invisible, for the frame before its
    text arrives: a live region announces only changes made while it is already rendered. */

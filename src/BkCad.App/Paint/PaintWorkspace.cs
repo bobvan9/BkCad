@@ -23,19 +23,21 @@ internal sealed partial class PaintWorkspace : Panel
 
     public static readonly SKColor[] Palette =
     {
-        new(0xFF, 0x00, 0x00, 0x00),
-        new(0xFF, 0xFF, 0xFF, 0xFF),
-        new(0xFF, 0x80, 0x80, 0x80),
-        new(0xFF, 0xE5, 0x39, 0x35),
-        new(0xFF, 0xFB, 0x8C, 0x00),
-        new(0xFF, 0xFD, 0xD8, 0x35),
-        new(0xFF, 0x43, 0xA0, 0x47),
-        new(0xFF, 0x00, 0xAC, 0xC1),
-        new(0xFF, 0x1E, 0x88, 0xE5),
-        new(0xFF, 0x8E, 0x24, 0xAA),
-        new(0xFF, 0xD8, 0x1B, 0x60),
-        new(0xFF, 0x6D, 0x4C, 0x41),
+        new(0x00, 0x00, 0x00),
+        new(0xFF, 0xFF, 0xFF),
+        new(0x80, 0x80, 0x80),
+        new(0xE5, 0x39, 0x35),
+        new(0xFB, 0x8C, 0x00),
+        new(0xFD, 0xD8, 0x35),
+        new(0x43, 0xA0, 0x47),
+        new(0x00, 0xAC, 0xC1),
+        new(0x1E, 0x88, 0xE5),
+        new(0x8E, 0x24, 0xAA),
+        new(0xD8, 0x1B, 0x60),
+        new(0x6D, 0x4C, 0x41),
     };
+
+    public static readonly SKColor DefaultColor = Palette[3];
 
     public static readonly string[] PaletteNames =
     {
@@ -816,9 +818,6 @@ internal sealed partial class PaintWorkspace : Panel
 
     public bool HandleKey(Keys keyData)
     {
-        var ctrl = (keyData & Keys.Control) != 0;
-        var shift = (keyData & Keys.Shift) != 0;
-        var alt = (keyData & Keys.Alt) != 0;
         var key = keyData & Keys.KeyCode;
         if (key == Keys.Escape)
         {
@@ -831,79 +830,11 @@ internal sealed partial class PaintWorkspace : Panel
             _canvas.Invalidate();
             return true;
         }
-        if (alt) return false;
-        if (ctrl)
+        if ((keyData & Keys.Alt) != 0) return false;
+        if ((keyData & Keys.Control) != 0 && key == Keys.Tab)
         {
-            if (key == Keys.Tab)
-            {
-                if (_windows.Count > 1) Cycle(shift ? -1 : 1);
-                return true;
-            }
-            if (shift)
-            {
-                if (key == Keys.S)
-                {
-                    if (!_viewing) SaveAs();
-                    return true;
-                }
-                return false;
-            }
-            switch (key)
-            {
-                case Keys.Z: if (!_viewing) Undo(); return true;
-                case Keys.Y: if (!_viewing) Redo(); return true;
-                case Keys.S: if (!_viewing) Save(); return true;
-                case Keys.O: OpenPicture(); return true;
-                case Keys.N: if (!_viewing) NewPicture(); return true;
-                case Keys.C: CopyToClipboard(); return true;
-                case Keys.V: if (!_viewing) PasteFromClipboard(); return true;
-                case Keys.Add:
-                case Keys.Oemplus: ZoomIn(); return true;
-                case Keys.Subtract:
-                case Keys.OemMinus: ZoomOut(); return true;
-                case Keys.D0:
-                case Keys.NumPad0: FitToWindow(); return true;
-                case Keys.D1:
-                case Keys.NumPad1: ActualSize(); return true;
-            }
-            return false;
-        }
-        if (shift) return false;
-        if (State == null) return false;
-        if (_viewing)
-        {
-            // The pure viewing page keeps only scrolling, zooming and the zoom shortcuts.
-            switch (key)
-            {
-                case Keys.F: FitToWindow(); return true;
-                case Keys.Add:
-                case Keys.Oemplus: ZoomIn(); return true;
-                case Keys.Subtract:
-                case Keys.OemMinus: ZoomOut(); return true;
-            }
-            return false;
-        }
-        switch (key)
-        {
-            case Keys.B: SetTool(PaintTool.Pen); return true;
-            case Keys.E: SetTool(PaintTool.Eraser); return true;
-            case Keys.G: SetTool(PaintTool.Fill); return true;
-            case Keys.I: SetTool(PaintTool.Picker); return true;
-            case Keys.L: SetTool(PaintTool.Line); return true;
-            case Keys.A: SetTool(PaintTool.Arrow); return true;
-            case Keys.R: SetTool(PaintTool.Rect); return true;
-            case Keys.O: SetTool(PaintTool.Ellipse); return true;
-            case Keys.T: SetTool(PaintTool.Text); return true;
-            case Keys.H: SetTool(PaintTool.Highlight); return true;
-            case Keys.N: SetTool(PaintTool.Number); return true;
-            case Keys.M: SetTool(PaintTool.Mosaic); return true;
-            case Keys.U: SetTool(PaintTool.Blur); return true;
-            case Keys.C: SetTool(PaintTool.Crop); return true;
-            case Keys.F: FitToWindow(); return true;
-            case Keys.Add:
-            case Keys.Oemplus: ZoomIn(); return true;
-            case Keys.Subtract:
-            case Keys.OemMinus: ZoomOut(); return true;
+            if (_windows.Count > 1) Cycle((keyData & Keys.Shift) != 0 ? -1 : 1);
+            return true;
         }
         return false;
     }

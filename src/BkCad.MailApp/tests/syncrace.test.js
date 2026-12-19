@@ -26,7 +26,7 @@ describe('new mail checked while an older page is loaded from the catalog', () =
     const fs = makeFs(tree);
     const box = createMailbox({ fs, objectsPath: OBJECTS, pageSize: 2 });
     await box.open();
-    // Mail lands; a conversation is opened before the watch's check runs,
+    // Mail lands; the whole folder is listed before the watch's check runs,
     // which lists the whole folder (history) -- arrival included.
     tree['2026-08-17']['01d--new'] = '';
     await box.listAll();

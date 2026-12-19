@@ -20,7 +20,7 @@ afterEach(() => {
   document.querySelectorAll('.toast, .modal-root').forEach((node) => node.remove());
 });
 
-const mount = ({ onCompose = vi.fn(), onAccountSettings = vi.fn() } = {}) => {
+const mount = ({ onCompose = vi.fn() } = {}) => {
   const { fs, mailPath, objectsPath } = createEmptyMailbox();
   const storage = memoryStorage();
   renderApp(root, {
@@ -32,9 +32,8 @@ const mount = ({ onCompose = vi.fn(), onAccountSettings = vi.fn() } = {}) => {
     drafts: createDraftStore('local', storage),
     settings: createSettings('local', storage),
     onCompose,
-    onAccountSettings,
   });
-  return { onCompose, onAccountSettings };
+  return { onCompose };
 };
 
 describe('desktop mail with no account set up', () => {
@@ -44,7 +43,7 @@ describe('desktop mail with no account set up', () => {
     expect(root.querySelector('.gate')).toBeNull();
     expect(document.querySelector('.modal-root')).toBeNull();
     const labels = [...root.querySelectorAll('.nav-label')].map((node) => node.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['Inbox', 'Starred', 'Sent', 'Drafts', 'Snoozed', 'Archive', 'Trash']));
+    expect(labels).toEqual(expect.arrayContaining(['Inbox', 'Starred', 'Sent', 'Drafts', 'Snoozed', 'Trash']));
     expect(root.textContent).toContain('No mail yet.');
     expect(root.querySelector('.side-compose')).not.toBeNull();
   });

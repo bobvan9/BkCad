@@ -5,7 +5,7 @@
  * pressed, disabled and hidden states come from the definitions and are read again whenever
  * refresh() runs.
  */
-import { el, icon, formatShortcut } from '../lib/ui.js';
+import { el, icon } from '../lib/ui.js';
 import { openMenu } from '../lib/menu.js';
 import { t } from '../lib/i18n.js';
 import { hasToolIcon, toolIcon } from './icons.js';
@@ -25,7 +25,7 @@ function glyph(name, size) {
 /**
  * tabs: [{ id, label, panels: [{ title, items: [item | { col: [item, ...] }] }] }]
  * item: { id, size ('big' default | 'small'), label (string | () => string), icon,
- *         run(event, button), menu() -> menu items, menuAlign, menuWidth, tool, shortcut,
+ *         run(event, button), menu() -> menu items, menuAlign, menuWidth, tool,
  *         title, pressed() -> bool, disabled() -> bool, hidden() -> bool, danger }
  * Consecutive small items run together into columns of up to three; { col: [...] } starts a
  * column of its own.
@@ -324,12 +324,7 @@ export function createRibbon({
         entry.labelEl.textContent = text;
         button.setAttribute('aria-label', text);
       }
-      const tip =
-        def.title !== undefined
-          ? t(String(valueOf(def.title) ?? ''))
-          : def.shortcut
-            ? `${text} (${formatShortcut(def.shortcut)})`
-            : text;
+      const tip = def.title !== undefined ? t(String(valueOf(def.title) ?? '')) : text;
       if (tip !== entry.tip) {
         entry.tip = tip;
         button.title = tip;

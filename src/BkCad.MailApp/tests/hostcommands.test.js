@@ -71,12 +71,12 @@ describe('host toolbar state and commands', () => {
     expect(root.querySelectorAll('.row-check:checked').length).toBe(0);
     expect(lastState().hasSelection).toBe(false);
 
-    app.handleCommand('folder', { folder: 'archive' });
-    expect(await waitFor(() => lastState()?.folder === 'archive'
-      && root.querySelector('.nav-item[aria-current="true"]')?.textContent.includes('Archive'))).toBe(true);
+    app.handleCommand('folder', { folder: 'trash' });
+    expect(await waitFor(() => lastState()?.folder === 'trash'
+      && root.querySelector('.nav-item[aria-current="true"]')?.textContent.includes('Trash'))).toBe(true);
   });
 
-  it('runs compose, search, shortcuts and refresh from host commands', async () => {
+  it('runs compose, search and refresh from host commands', async () => {
     const { app, onCompose } = mount();
     expect(await waitFor(() => lastState() !== undefined)).toBe(true);
 
@@ -87,7 +87,7 @@ describe('host toolbar state and commands', () => {
     expect(document.activeElement).toBe(root.querySelector('.search-input'));
 
     app.handleCommand('shortcuts');
-    expect(document.querySelector('.shortcuts')).not.toBeNull();
+    expect(document.querySelector('.shortcuts, .modal-root')).toBeNull();
 
     app.handleCommand('refresh');
     expect(await waitFor(() => document.querySelector('.toast')?.textContent.includes('refreshed'))).toBe(true);
@@ -113,20 +113,25 @@ describe('host toolbar state and commands', () => {
     expect(await waitFor(() => lastState()?.reading === false && lastState()?.canReply === false)).toBe(true);
   });
 
-  it('handles Ctrl+F, Ctrl+N and F5 in the page', async () => {
+  it('leaves page shortcuts to the browser', async () => {
     const { onCompose } = mount();
     expect(await waitFor(() => lastState() !== undefined)).toBe(true);
 
     const find = press('f', { ctrlKey: true });
-    expect(find.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(root.querySelector('.search-input'));
+    expect(find.defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(root.querySelector('.search-input'));
 
     const compose = press('n', { ctrlKey: true });
-    expect(compose.defaultPrevented).toBe(true);
-    expect(onCompose).toHaveBeenCalledTimes(1);
+    expect(compose.defaultPrevented).toBe(false);
+    expect(onCompose).not.toHaveBeenCalled();
 
     const refresh = press('F5');
-    expect(refresh.defaultPrevented).toBe(true);
-    expect(await waitFor(() => document.querySelector('.toast')?.textContent.includes('refreshed'))).toBe(true);
+    expect(refresh.defaultPrevented).toBe(false);
+    await settle(100);
+    expect(document.querySelector('.toast')?.textContent ?? '').not.toContain('refreshed');
+
+    const help = press('?', { shiftKey: true });
+    expect(help.defaultPrevented).toBe(false);
+    expect(document.querySelector('.shortcuts, .modal-root')).toBeNull();
   });
 });

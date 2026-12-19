@@ -39,10 +39,9 @@ afterEach(() => {
 
 describe('createHostSettings', () => {
   it('reads the host values with settings.js fallback and type rules', () => {
-    const settings = createHostSettings({ density: 'compact', conversationView: false, undoSend: 10 });
+    const settings = createHostSettings({ density: 'compact', undoSend: 10 });
     expect(settings.managed).toBe(true);
     expect(settings.get('density', 'default')).toBe('compact');
-    expect(settings.get('conversationView', true)).toBe(false);
     expect(settings.get('undoSend', 5)).toBe(10);
     expect(settings.get('signature', '')).toBe('');
     expect(settings.get('signature')).toBeUndefined();
@@ -53,10 +52,10 @@ describe('createHostSettings', () => {
     const settings = createHostSettings({ density: 'compact' });
     expect(settings.set('density', 'default')).toBe(false);
     expect(settings.get('density', '')).toBe('default');
-    settings.replace({ density: 'compact', conversationView: false, autoAdvance: true });
+    settings.replace({ density: 'compact', undoSend: 20, signature: 'Bye' });
     expect(settings.get('density', '')).toBe('compact');
-    expect(settings.get('conversationView', true)).toBe(false);
-    expect(settings.get('autoAdvance', false)).toBe(true);
+    expect(settings.get('undoSend', 5)).toBe(20);
+    expect(settings.get('signature', '')).toBe('Bye');
   });
 });
 
@@ -68,7 +67,7 @@ describe('readLegacySettings', () => {
     }));
     storage.setItem('puter-mail:conversations', 'off');
     expect(readLegacySettings('ana', storage)).toEqual({
-      density: 'compact', autoAdvance: true, undoSend: 20, signature: 'Ana\n--', conversationView: false,
+      density: 'compact', undoSend: 20, signature: 'Ana\n--',
     });
   });
 
@@ -83,38 +82,44 @@ describe('readLegacySettings', () => {
     }));
     expect(readLegacySettings('ana', storage)).toBeNull();
   });
+
+  it('has nothing to import from a store that only held the retired settings', () => {
+    const storage = memoryStorage();
+    storage.setItem('puter-mail:settings:ana', JSON.stringify({ autoAdvance: true }));
+    storage.setItem('puter-mail:conversations', 'off');
+    expect(readLegacySettings('ana', storage)).toBeNull();
+  });
 });
 
 describe('the mail app under host preferences', () => {
-  it('hides the settings gear and applies the host density and conversation view at launch', async () => {
-    await mount({ density: 'compact', conversationView: false });
+  it('hides the settings gear and applies host density at launch', async () => {
+    await mount({ density: 'compact' });
     expect(root.querySelector('[aria-label="Settings"]')).toBeNull();
     expect(root.querySelector('.brand-account')).not.toBeNull();
     expect(root.querySelector('[aria-label="Account"]')).toBeNull();
     expect(root.querySelector('.topbar-actions .avatar-btn')).toBeNull();
     expect(frame().classList.contains('density-compact')).toBe(true);
-    // Unthreaded: all fourteen sample messages are rows of their own.
+    // Every sample message is a row of its own.
     expect(rows()).toHaveLength(14);
   });
 
   it('applies a new host snapshot without a reload', async () => {
-    const { settings, app } = await mount({ density: 'default', conversationView: true });
+    const { settings, app } = await mount({ density: 'default' });
     expect(frame().classList.contains('density-compact')).toBe(false);
-    expect(rows()).toHaveLength(12);
+    expect(rows()).toHaveLength(14);
 
     await app.applyPreferences({
-      density: 'compact', conversationView: false, autoAdvance: true, undoSend: 0, signature: 'Bye',
+      density: 'compact', undoSend: 0, signature: 'Bye',
     });
     expect(frame().classList.contains('density-compact')).toBe(true);
     expect(rows()).toHaveLength(14);
     expect(settings.get('density', '')).toBe('compact');
-    expect(settings.get('autoAdvance', false)).toBe(true);
     expect(settings.get('undoSend', 5)).toBe(0);
     expect(settings.get('signature', '')).toBe('Bye');
 
-    await app.applyPreferences({ density: 'default', conversationView: true });
+    await app.applyPreferences({ density: 'default' });
     expect(frame().classList.contains('density-compact')).toBe(false);
-    expect(rows()).toHaveLength(12);
+    expect(rows()).toHaveLength(14);
   });
 
   it('keeps the gear and localStorage behavior when no host preferences are supplied', async () => {
@@ -122,6 +127,6 @@ describe('the mail app under host preferences', () => {
     renderApp(root, { fs, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle();
     expect(root.querySelector('[aria-label="Settings"]')).not.toBeNull();
-    expect(root.querySelectorAll('.row')).toHaveLength(12);
+    expect(root.querySelectorAll('.row')).toHaveLength(14);
   });
 });

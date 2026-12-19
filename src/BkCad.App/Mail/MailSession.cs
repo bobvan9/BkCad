@@ -1,9 +1,14 @@
 // One signed-in mailbox session: the web app's virtual file system (folders
-// and raw messages under /<email>/.mail) and its key-value store, backed by
-// an IMailBackend (IMAP in the app, an in-memory fake in tests). The index
-// keeps listings instant; the server is asked for changes on a short throttle.
+// and raw messages under /<email>/.mail) and its key-value store, backed by an
+// IMailBackend (IMAP in the app, an in-memory fake in tests). The window reads
+// only the local index and cached message files. A background loop checks the
+// server on the configured interval, downloads new mail into the same local
+// store, and keeps a per-folder UID watermark so messages deleted locally by
+// the size limit are not downloaded again.
 
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using BkCad.Editor;
 using MimeKit;
@@ -12,17 +17,15 @@ namespace BkCad.App.Mail;
 
 internal sealed class MailSession : IAsyncDisposable
 {
-    private const long SyncThrottleMs = 2000;
     private const int MaxReadSlice = 512 * 1024;
-    /// <summary>Messages fetched per call: the first batch is listed, the rest follow paced.</summary>
-    internal const int SyncBatchSize = 10;
-    private static readonly TimeSpan SyncBatchPause = TimeSpan.FromSeconds(1);
+    private const int DownloadParallelism = 4;
+    private const int SyncCommitAttempts = 5;
+    private static readonly string[] BuiltInBoxes = { "inbox", "sent", "snoozed", "trash" };
 
     private static readonly Dictionary<string, string> BoxDirs = new(StringComparer.Ordinal)
     {
         ["objects"] = "inbox",
         ["sent"] = "sent",
-        ["archive"] = "archive",
         ["snoozed"] = "snoozed",
         ["trash"] = "trash",
     };
@@ -31,39 +34,77 @@ internal sealed class MailSession : IAsyncDisposable
 
     private readonly record struct MailPath(Node Kind, string Box, string Day, string Name);
 
+    private sealed class BoxSnapshot
+    {
+        public long Version;
+        public string? Folder;
+        public uint UidValidity;
+        public bool Initialized;
+        public uint HighWaterUid;
+        public List<MailEntry> Entries = new();
+        public List<uint> Uids = new();
+    }
+
+    private sealed class BoxUpdatePlan
+    {
+        public List<MailEntry> Entries = new();
+        public string? Folder;
+        public uint UidValidity;
+        public bool Initialized;
+        public uint HighWaterUid;
+        public List<string> DeleteCandidates = new();
+        public Dictionary<string, string> Staged = new(StringComparer.Ordinal);
+        public bool StateChanged;
+        public bool VisibleChanged;
+        public int AddedCount;
+    }
+
     private readonly MailAccount _account;
     private readonly IMailBackend _backend;
     private readonly MailIndexStore _index;
     private readonly MailKvStore _kv;
     private readonly string _cacheDir;
+    private readonly string _stagingDir;
+    private readonly TimeSpan _syncInterval;
+    private readonly bool _autoSync;
     private readonly Func<byte[], CancellationToken, Task> _send;
-    private readonly int _batchSize;
-    private readonly TimeSpan _batchPause;
-    private readonly Action<string, int, bool>? _boxSynced;
+    private readonly Action<string, int>? _boxSynced;
+    private readonly Action<IReadOnlyList<MailFolderInfo>>? _foldersChanged;
+    private readonly Action? _syncCompleted;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
-    private readonly object _syncLock = new();
-    private readonly Dictionary<string, long> _lastSync = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task> _pacing = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _pacingWanted = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _stateGate = new(1, 1);
+    private readonly object _versionLock = new();
+    private readonly Dictionary<string, long> _boxVersions = new(StringComparer.Ordinal);
+    private readonly Task? _syncLoop;
     private readonly string _mailRoot;
     private volatile bool _disposed;
 
     public MailSession(MailAccount account, string dataDir, IMailBackend? backend = null,
-        Func<byte[], CancellationToken, Task>? send = null, int recentLimit = MailStorageSettings.DefaultRecentCount,
-        int batchSize = SyncBatchSize, TimeSpan? batchPause = null, Action<string, int, bool>? boxSynced = null)
+        Func<byte[], CancellationToken, Task>? send = null,
+        int recentLimit = MailStorageSettings.DefaultRecentCount, TimeSpan? syncInterval = null,
+        bool autoSync = true, Action<string, int>? boxSynced = null,
+        Action<IReadOnlyList<MailFolderInfo>>? foldersChanged = null, Action? syncCompleted = null)
     {
         _account = account;
         Directory.CreateDirectory(dataDir);
         _index = new MailIndexStore(Path.Combine(dataDir, "index.json"));
         _kv = new MailKvStore(Path.Combine(dataDir, "kv.json"));
         _cacheDir = Path.Combine(dataDir, "cache");
+        _stagingDir = Path.Combine(dataDir, "staging");
         _backend = backend ?? new ImapMailBackend(account, recentLimit);
         _send = send ?? ((raw, ct) => MailSmtp.SendAsync(account, raw, ct));
-        _batchSize = Math.Max(0, batchSize);
-        _batchPause = batchPause ?? SyncBatchPause;
+        _syncInterval = syncInterval is { } interval && interval > TimeSpan.Zero
+            ? interval
+            : TimeSpan.FromMinutes(MailStorageSettings.DefaultSyncMinutes);
+        _autoSync = autoSync;
         _boxSynced = boxSynced;
+        _foldersChanged = foldersChanged;
+        _syncCompleted = syncCompleted;
         _mailRoot = "/" + account.Email + "/.mail";
+        ReconcileMissingCache();
+        CleanStagingDir();
+        if (_autoSync) _syncLoop = Task.Run(SyncLoopAsync);
     }
 
     public MailAccount Account => _account;
@@ -81,12 +122,11 @@ internal sealed class MailSession : IAsyncDisposable
 
     // ---- file system -----------------------------------------------------
 
-    public async Task<Dictionary<string, object?>> ReadDirAsync(string path, string? cursor, int? limit,
-        bool recursive, int? depth, CancellationToken ct)
+    public Task<Dictionary<string, object?>> ReadDirAsync(string path, string? cursor, int? limit,
+        bool recursive, int? depth, CancellationToken ct) => Local(() =>
     {
+        ct.ThrowIfCancellationRequested();
         var mp = Parse(path);
-        if (mp.Kind == Node.Box && string.IsNullOrEmpty(cursor))
-            await SyncBoxAsync(mp.Box, ct, force: false).ConfigureAwait(false);
         if (mp.Kind is not (Node.Box or Node.Day)) throw NotFound();
 
         var take = Math.Clamp(limit ?? 1000, 1, 5000);
@@ -123,30 +163,30 @@ internal sealed class MailSession : IAsyncDisposable
                 .ToList();
         }
         return Page(all, skip, take);
-    }
+    });
 
-    public async Task<Dictionary<string, object?>> StatAsync(string path, CancellationToken ct)
+    public Task<Dictionary<string, object?>> StatAsync(string path, CancellationToken ct) => Local(() =>
     {
+        ct.ThrowIfCancellationRequested();
         var mp = Parse(path);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        switch (mp.Kind)
+        return mp.Kind switch
         {
-            case Node.MailRoot:
-                await SyncBoxAsync("inbox", ct, force: false).ConfigureAwait(false);
-                return DirJson(".mail", _mailRoot, now);
-            case Node.Box:
-                await SyncBoxAsync(mp.Box, ct, force: false).ConfigureAwait(false);
-                return DirJson(BoxDir(mp.Box), BoxPath(mp.Box), now);
-            case Node.Day:
-                if (FindDay(mp.Box, mp.Day)) return DirJson(mp.Day, DayPath(mp.Box, mp.Day), now);
-                await SyncBoxAsync(mp.Box, ct, force: true).ConfigureAwait(false);
-                if (FindDay(mp.Box, mp.Day)) return DirJson(mp.Day, DayPath(mp.Box, mp.Day), now);
-                throw NotFound();
-            case Node.Message:
-                return FileJson(mp.Box, await FindEntryAsync(mp, ct).ConfigureAwait(false));
-            default:
-                throw NotFound();
-        }
+            Node.MailRoot => DirJson(".mail", _mailRoot, now),
+            Node.Box => DirJson(BoxDir(mp.Box), BoxPath(mp.Box), now),
+            Node.Day => FindDay(mp.Box, mp.Day)
+                ? DirJson(mp.Day, DayPath(mp.Box, mp.Day), now)
+                : throw NotFound(),
+            Node.Message => StatMessage(mp),
+            _ => throw NotFound(),
+        };
+    });
+
+    private Dictionary<string, object?> StatMessage(MailPath mp)
+    {
+        var entry = FindEntry(mp) ?? throw NotFound();
+        if (!File.Exists(CachePath(entry.Id))) throw NotFound();
+        return FileJson(mp.Box, entry);
     }
 
     public async Task<Dictionary<string, object?>> MkdirAsync(string path, CancellationToken ct)
@@ -188,32 +228,53 @@ internal sealed class MailSession : IAsyncDisposable
             AppLog.Warn("Mail: message headers could not be parsed for the message key.", ex);
         }
 
-        Directory.CreateDirectory(_cacheDir);
-        var cachePath = CachePath(id);
-        var temp = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        await File.WriteAllBytesAsync(temp, bytes, ct).ConfigureAwait(false);
-        File.Move(temp, cachePath, overwrite: true);
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+        string? temp = null;
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Directory.CreateDirectory(_stagingDir);
+            temp = Path.Combine(_stagingDir, Guid.NewGuid().ToString("N") + ".tmp");
+            await File.WriteAllBytesAsync(temp, bytes, ct).ConfigureAwait(false);
 
-        var date = DateTimeOffset.FromUnixTimeMilliseconds(ms);
-        var uid = await _backend.AppendAsync(mp.Box, bytes, date, key, ct).ConfigureAwait(false);
-        var entry = new MailEntry
+            var date = DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            var uid = await _backend.AppendAsync(mp.Box, bytes, date, key, ct).ConfigureAwait(false);
+            Directory.CreateDirectory(_cacheDir);
+            File.Move(temp, CachePath(id), overwrite: true);
+            temp = null;
+            var entry = new MailEntry
+            {
+                Id = id,
+                Name = mp.Name,
+                Day = mp.Day,
+                Ts = ms,
+                Key = key,
+                Uid = uid,
+                Size = bytes.Length,
+                Modified = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            };
+            var replacedIds = new List<string>();
+            _index.Update(d =>
+            {
+                var b = d.Box(mp.Box);
+                foreach (var old in b.Entries)
+                    if (old.Name == entry.Name && old.Id != entry.Id) replacedIds.Add(old.Id);
+                b.Entries.RemoveAll(e => e.Name == entry.Name);
+                b.Entries.Add(entry);
+                if (uid != 0)
+                {
+                    if (b.Initialized && b.UidValidity != 0 && uid > b.HighWaterUid) b.HighWaterUid = uid;
+                }
+            });
+            BumpBoxVersionLocked(mp.Box);
+            if (replacedIds.Count > 0) DeleteUnusedCachesLocked(replacedIds);
+            return FileJson(mp.Box, entry);
+        }
+        finally
         {
-            Id = id,
-            Name = mp.Name,
-            Day = mp.Day,
-            Ts = ms,
-            Key = key,
-            Uid = uid,
-            Size = bytes.Length,
-            Modified = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-        };
-        _index.Update(d =>
-        {
-            var b = d.Box(mp.Box);
-            b.Entries.RemoveAll(e => e.Name == entry.Name);
-            b.Entries.Add(entry);
-        });
-        return FileJson(mp.Box, entry);
+            if (temp != null) TryDeleteFile(temp);
+            _stateGate.Release();
+        }
     }
 
     public async Task<Dictionary<string, object?>> MoveAsync(string from, string to, string? newName, CancellationToken ct)
@@ -221,110 +282,136 @@ internal sealed class MailSession : IAsyncDisposable
         var src = Parse(from);
         var dst = Parse(to);
         if (src.Kind != Node.Message || dst.Kind is not (Node.Box or Node.Day)) throw NotFound();
-        var entry = await FindEntryAsync(src, ct).ConfigureAwait(false);
-        var targetBox = dst.Box;
-        var targetDay = dst.Kind == Node.Day ? dst.Day : entry.Day;
-        var targetName = string.IsNullOrEmpty(newName) ? entry.Name : newName!;
-        if (targetBox == src.Box && targetDay == entry.Day && targetName == entry.Name)
-            return FileJson(targetBox, entry);
 
-        uint newUid;
-        if (entry.Uid == 0)
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (targetBox == src.Box)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var entry = FindEntry(src) ?? throw NotFound();
+            var targetBox = dst.Box;
+            var targetDay = dst.Kind == Node.Day ? dst.Day : entry.Day;
+            var targetName = string.IsNullOrEmpty(newName) ? entry.Name : newName!;
+            if (targetBox == src.Box && targetDay == entry.Day && targetName == entry.Name)
+                return FileJson(targetBox, entry);
+
+            uint newUid;
+            if (entry.Uid == 0)
             {
-                newUid = 0;
+                if (targetBox == src.Box)
+                {
+                    newUid = 0;
+                }
+                else
+                {
+                    var raw = await ReadCacheAllAsync(entry.Id, ct).ConfigureAwait(false);
+                    newUid = await _backend.AppendAsync(targetBox, raw,
+                        DateTimeOffset.FromUnixTimeMilliseconds(entry.Ts), entry.Key, ct).ConfigureAwait(false);
+                }
+            }
+            else if (targetBox == src.Box)
+            {
+                newUid = entry.Uid;
             }
             else
             {
-                var raw = await ReadCacheAllAsync(entry.Id, ct).ConfigureAwait(false);
-                newUid = await _backend.AppendAsync(targetBox, raw,
-                    DateTimeOffset.FromUnixTimeMilliseconds(entry.Ts), entry.Key, ct).ConfigureAwait(false);
+                newUid = await _backend.MoveAsync(src.Box, entry.Uid, targetBox, ct).ConfigureAwait(false);
             }
-        }
-        else if (targetBox == src.Box)
-        {
-            newUid = entry.Uid;
-        }
-        else
-        {
-            newUid = await _backend.MoveAsync(src.Box, entry.Uid, targetBox, ct).ConfigureAwait(false);
-        }
 
-        var moved = Clone(entry);
-        moved.Day = targetDay;
-        moved.Name = targetName;
-        moved.Uid = newUid;
-        _index.Update(d =>
+            var moved = Clone(entry);
+            moved.Day = targetDay;
+            moved.Name = targetName;
+            moved.Uid = newUid;
+            var removedIds = new List<string>();
+            _index.Update(d =>
+            {
+                if (targetBox == src.Box)
+                {
+                    var b = d.Box(src.Box);
+                    foreach (var old in b.Entries)
+                        if ((old.Name == entry.Name || old.Name == moved.Name) && old.Id != moved.Id)
+                            removedIds.Add(old.Id);
+                    b.Entries.RemoveAll(e => e.Name == entry.Name || e.Name == moved.Name);
+                    b.Entries.Add(moved);
+                    if (newUid != 0 && b.Initialized && b.UidValidity != 0 && newUid > b.HighWaterUid)
+                        b.HighWaterUid = newUid;
+                }
+                else
+                {
+                    var sourceBox = d.Box(src.Box);
+                    foreach (var old in sourceBox.Entries)
+                        if (old.Name == entry.Name && old.Id != moved.Id) removedIds.Add(old.Id);
+                    sourceBox.Entries.RemoveAll(e => e.Name == entry.Name);
+                    var dest = d.Box(targetBox);
+                    foreach (var old in dest.Entries)
+                        if (old.Name == moved.Name && old.Id != moved.Id) removedIds.Add(old.Id);
+                    dest.Entries.RemoveAll(e => e.Name == moved.Name);
+                    dest.Entries.Add(moved);
+                    if (newUid != 0 && dest.Initialized && dest.UidValidity != 0 && newUid > dest.HighWaterUid)
+                        dest.HighWaterUid = newUid;
+                }
+            });
+            BumpBoxVersionLocked(src.Box);
+            if (targetBox != src.Box) BumpBoxVersionLocked(targetBox);
+            if (removedIds.Count > 0) DeleteUnusedCachesLocked(removedIds);
+            return FileJson(targetBox, moved);
+        }
+        finally
         {
-            d.Box(src.Box).Entries.RemoveAll(e => e.Name == entry.Name);
-            var dest = d.Box(targetBox);
-            dest.Entries.RemoveAll(e => e.Name == moved.Name);
-            dest.Entries.Add(moved);
-        });
-        return FileJson(targetBox, moved);
+            _stateGate.Release();
+        }
     }
 
     public async Task<bool> DeleteAsync(string path, CancellationToken ct)
     {
         var mp = Parse(path);
         if (mp.Kind != Node.Message) throw NotFound();
-        var entry = await FindEntryAsync(mp, ct).ConfigureAwait(false);
-        if (entry.Uid != 0)
-            throw new MailBackendException(
-                Loc.T("BkCad never deletes messages from the mail server. Move the message to Trash instead."),
-                "server_delete_forbidden");
-        _index.Update(d =>
-        {
-            if (d.Boxes.TryGetValue(mp.Box, out var b)) b.Entries.RemoveAll(e => e.Name == entry.Name);
-        });
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var cache = CachePath(entry.Id);
-            if (File.Exists(cache)) File.Delete(cache);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var entry = FindEntry(mp) ?? throw NotFound();
+            if (entry.Uid != 0)
+                throw new MailBackendException(
+                    Loc.T("BkCad never deletes messages from the mail server. Move the message to Trash instead."),
+                    "server_delete_forbidden");
+            _index.Update(d =>
+            {
+                if (d.Boxes.TryGetValue(mp.Box, out var b)) b.Entries.RemoveAll(e => e.Name == entry.Name);
+            });
+            BumpBoxVersionLocked(mp.Box);
+            DeleteUnusedCachesLocked(new[] { entry.Id });
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        finally
         {
-            AppLog.Warn($"Mail: cached message could not be deleted: {entry.Name}", ex);
+            _stateGate.Release();
         }
-        return true;
     }
 
-    /// <summary>Custom folders on the server that are not one of the built-in boxes.</summary>
-    public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct) => _backend.ListFoldersAsync(ct);
+    /// <summary>Custom folders persisted from the last folder list, without asking the server.</summary>
+    public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct) => Local(() =>
+    {
+        ct.ThrowIfCancellationRequested();
+        return ReadFolders();
+    });
 
     public async Task<Dictionary<string, object?>> ReadAsync(string path, long offset, int count, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var mp = Parse(path);
         if (mp.Kind != Node.Message) throw NotFound();
-        var entry = await FindEntryAsync(mp, ct).ConfigureAwait(false);
+        var entry = FindEntry(mp) ?? throw NotFound();
+        var cache = CachePath(entry.Id);
+        if (!File.Exists(cache)) throw NotFound();
         if (offset < 0) offset = 0;
         var total = entry.Size;
         var want = count <= 0 || offset >= total
             ? 0
             : (int)Math.Min(Math.Min(count, MaxReadSlice), total - offset);
-        byte[] data;
         if (want <= 0)
-        {
-            data = Array.Empty<byte>();
-        }
-        else
-        {
-            var cache = CachePath(entry.Id);
-            if (File.Exists(cache))
-            {
-                data = await ReadCacheSliceAsync(cache, offset, want, ct).ConfigureAwait(false);
-            }
-            else if (entry.Uid != 0)
-            {
-                data = await _backend.ReadAsync(mp.Box, entry.Uid, offset, want, ct).ConfigureAwait(false);
-                if (data.Length > want) data = data[..want];
-            }
-            else
-            {
-                throw NotFound();
-            }
-        }
+            return new Dictionary<string, object?> { ["data"] = "", ["size"] = total };
+
+        var data = await ReadCacheSliceAsync(cache, offset, want, ct).ConfigureAwait(false);
         return new Dictionary<string, object?> { ["data"] = Convert.ToBase64String(data), ["size"] = total };
     }
 
@@ -348,50 +435,36 @@ internal sealed class MailSession : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>
+    /// Runs storage maintenance (the size limit) while background syncing and
+    /// local writes are paused, then reloads the index from disk so the trim is
+    /// visible to listing and reading right away.
+    /// </summary>
+    public async Task<T> RunExclusiveAsync<T>(Func<Task<T>> action, CancellationToken ct = default)
     {
-        Task[] pacing;
-        lock (_syncLock)
-        {
-            if (_disposed) return;
-            _disposed = true;
-            pacing = _pacing.Values.ToArray();
-        }
-        _lifetime.Cancel();
-        if (pacing.Length > 0)
-        {
-            try { await Task.WhenAll(pacing).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Mail: paced sync batches did not stop within 2 s during dispose.", ex);
-            }
-        }
-        if (pacing.All(t => t.IsCompleted)) _lifetime.Dispose();
-        await _backend.DisposeAsync().ConfigureAwait(false);
-    }
-
-    // ---- sync ------------------------------------------------------------
-
-    private async Task SyncBoxAsync(string box, CancellationToken ct, bool force)
-    {
-        var now = Environment.TickCount64;
-        lock (_syncLock)
-        {
-            // A paced pass owns the folder's remaining batches; a listing
-            // meanwhile answers from the index as it stands.
-            if (!force && _pacing.ContainsKey(box)) return;
-            if (!force && _lastSync.TryGetValue(box, out var at) && now - at < SyncThrottleMs) return;
-        }
+        ArgumentNullException.ThrowIfNull(action);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         await _syncGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            now = Environment.TickCount64;
-            lock (_syncLock)
+            await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                if (!force && _pacing.ContainsKey(box)) return;
-                if (!force && _lastSync.TryGetValue(box, out var at) && now - at < SyncThrottleMs) return;
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                try
+                {
+                    return await action().ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (!_index.Reload())
+                        AppLog.Warn("Mail: index could not be reloaded after storage maintenance; the next change saves it again.");
+                }
             }
-            await SyncStepLockedAsync(box, ct).ConfigureAwait(false);
+            finally
+            {
+                _stateGate.Release();
+            }
         }
         finally
         {
@@ -399,164 +472,631 @@ internal sealed class MailSession : IAsyncDisposable
         }
     }
 
-    /// <summary>One sync call against the backend; the caller holds <see cref="_syncGate"/>.</summary>
-    private async Task<MailBoxDelta?> SyncStepLockedAsync(string box, CancellationToken ct)
-    {
-        var snapshot = _index.Read(d =>
-        {
-            var b = d.Box(box);
-            return (b.Folder, b.UidValidity, Uids: b.Entries.Where(e => e.Uid != 0).Select(e => e.Uid).ToList());
-        });
-        var delta = await _backend.SyncBoxAsync(box, snapshot.Folder, snapshot.UidValidity, snapshot.Uids, _batchSize, ct)
-            .ConfigureAwait(false);
-        if (_disposed) return null;
-        ApplyDelta(box, delta);
-        lock (_syncLock)
-        {
-            _lastSync[box] = Environment.TickCount64;
-            if (delta.Remaining > 0) EnsurePacingLocked(box);
-        }
-        return delta;
-    }
-
-    private void EnsurePacingLocked(string box)
+    public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
-        if (_pacing.ContainsKey(box))
+        _disposed = true;
+        _lifetime.Cancel();
+        var loop = _syncLoop;
+        if (loop != null)
         {
-            // A pass is already finishing or running; it looks again before it ends.
-            _pacingWanted.Add(box);
-            return;
-        }
-        _pacing[box] = Task.Run(() => PaceBoxAsync(box));
-    }
-
-    /// <summary>
-    /// Reads what is left of a folder batch by batch with a pause in between,
-    /// so a large recent-message limit never holds up the first listing.
-    /// </summary>
-    private async Task PaceBoxAsync(string box)
-    {
-        var ct = _lifetime.Token;
-        try
-        {
-            while (true)
+            try
             {
-                lock (_syncLock) _pacingWanted.Remove(box);
-                await Task.Delay(_batchPause, ct).ConfigureAwait(false);
-                MailBoxDelta? delta;
-                await _syncGate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    if (_disposed) return;
-                    delta = await SyncStepLockedAsync(box, ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    _syncGate.Release();
-                }
-                if (delta == null) return;
-                try { _boxSynced?.Invoke(box, delta.Added.Count, delta.Remaining > 0); }
-                catch (Exception ex)
-                {
-                    AppLog.Error("Mail: a box-synced handler failed.", ex);
-                }
-                if (delta.Remaining <= 0) return;
+                await loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                AppLog.Warn("Mail: background sync did not stop within 5 s during dispose.", ex);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Mail: background sync ended with an error during dispose.", ex);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        if (loop == null || loop.IsCompleted) _lifetime.Dispose();
+        await _backend.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // ---- background sync -------------------------------------------------
+
+    private async Task SyncLoopAsync()
+    {
+        var ct = _lifetime.Token;
+        while (!ct.IsCancellationRequested)
         {
+            try
+            {
+                await SyncNowAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Mail: background sync failed; it will be retried at the next interval.", ex);
+            }
+            try
+            {
+                await Task.Delay(_syncInterval, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>Checks every folder on the server now: the first run downloads the newest messages, later runs only new mail.</summary>
+    public async Task SyncNowAsync(CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+        var ran = false;
+        try
         {
-            // A failed batch ends this pass; the next listing retries the rest.
-            AppLog.Warn($"Mail: sync pass for folder '{box}' failed.", ex);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            ran = true;
+            await SyncCycleAsync(linked.Token).ConfigureAwait(false);
         }
         finally
         {
-            lock (_syncLock)
-            {
-                _pacing.Remove(box);
-                if (_pacingWanted.Remove(box) && !_disposed)
-                    _pacing[box] = Task.Run(() => PaceBoxAsync(box));
-            }
+            _syncGate.Release();
+            if (ran) NotifySyncCompleted();
         }
     }
 
-    private void ApplyDelta(string box, MailBoxDelta delta)
+    private async Task SyncCycleAsync(CancellationToken ct)
     {
-        _index.Update(d =>
+        Exception? first = null;
+        try
         {
-            var b = d.Box(box);
+            await RefreshCustomFoldersAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: custom folders could not be refreshed.", ex);
+            first = ex;
+        }
+
+        var boxes = new List<string>(BuiltInBoxes);
+        foreach (var folder in ReadFolders())
+            if (!boxes.Contains(folder.Box, StringComparer.Ordinal)) boxes.Add(folder.Box);
+
+        foreach (var box in boxes)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_disposed) return;
+            try
+            {
+                await SyncBoxOnceAsync(box, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Mail: sync for folder '{box}' failed.", ex);
+                first ??= ex;
+            }
+        }
+        if (first != null) ExceptionDispatchInfo.Capture(first).Throw();
+    }
+
+    private async Task RefreshCustomFoldersAsync(CancellationToken ct)
+    {
+        var listed = await _backend.ListFoldersAsync(ct).ConfigureAwait(false);
+        var next = new List<MailFolderRecord>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in listed)
+        {
+            if (f == null) continue;
+            if (!MailFolderIds.IsCustom(f.Box) || string.IsNullOrWhiteSpace(f.Name) || !seen.Add(f.Box)) continue;
+            next.Add(new MailFolderRecord
+            {
+                Box = f.Box,
+                Name = f.Name,
+                Path = f.Path ?? "",
+                Depth = Math.Max(0, f.Depth),
+            });
+        }
+
+        var changed = false;
+        var droppedIds = new List<string>();
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_disposed) return;
+            var existing = _index.Read(d => d.CustomFolders.Select(CloneFolder).ToList());
+            changed = !FolderRecordsEqual(existing, next);
+            var nextBoxes = next.Select(f => f.Box).ToHashSet(StringComparer.Ordinal);
+            var droppedBoxes = _index.Read(d => d.Boxes.Keys
+                .Where(k => MailFolderIds.IsCustom(k) && !nextBoxes.Contains(k)).ToList());
+            if (changed || droppedBoxes.Count > 0)
+            {
+                _index.Update(d =>
+                {
+                    d.CustomFolders = next.Select(CloneFolder).ToList();
+                    foreach (var box in droppedBoxes)
+                    {
+                        if (!d.Boxes.Remove(box, out var removed)) continue;
+                        foreach (var e in removed.Entries) droppedIds.Add(e.Id);
+                    }
+                });
+                foreach (var box in droppedBoxes) BumpBoxVersionLocked(box);
+                if (droppedIds.Count > 0) DeleteUnusedCachesLocked(droppedIds);
+            }
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+        if (changed) NotifyFoldersChanged(ReadFolders());
+    }
+
+    private async Task SyncBoxOnceAsync(string box, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < SyncCommitAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_disposed) return;
+            var snapshot = await TakeSnapshotAsync(box, ct).ConfigureAwait(false);
+            var delta = await _backend.SyncBoxAsync(box, snapshot.Folder, snapshot.UidValidity,
+                snapshot.Initialized, snapshot.HighWaterUid, snapshot.Uids, ct).ConfigureAwait(false);
+            if (_disposed) return;
+
+            BoxUpdatePlan plan;
             if (delta.Missing)
             {
-                b.Folder = null;
-                b.UidValidity = 0;
-                b.Entries.Clear();
+                plan = BuildMissingPlan(snapshot);
+            }
+            else
+            {
+                plan = await PreparePlanAsync(box, snapshot, delta, ct).ConfigureAwait(false);
+            }
+            if (_disposed)
+            {
+                CleanupStaging(plan);
                 return;
             }
-            if (delta.Reset)
+            bool committed;
+            try
             {
-                var oldByUid = new Dictionary<uint, MailEntry>();
-                var pendingByKey = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
-                foreach (var e in b.Entries)
-                {
-                    if (e.Uid != 0) oldByUid.TryAdd(e.Uid, e);
-                    else if (e.Key.Length > 0) pendingByKey.TryAdd(e.Key, e);
-                }
-                var kept = new HashSet<MailEntry>();
-                var next = new List<MailEntry>();
-                foreach (var f in delta.Added)
-                {
-                    if (oldByUid.TryGetValue(f.Uid, out var same))
-                    {
-                        same.Size = f.Size;
-                        kept.Add(same);
-                        next.Add(same);
-                    }
-                    else if (f.Key.Length > 0 && pendingByKey.Remove(f.Key, out var adopted))
-                    {
-                        adopted.Uid = f.Uid;
-                        adopted.Size = f.Size;
-                        if (adopted.Modified == 0) adopted.Modified = f.DateMs / 1000;
-                        kept.Add(adopted);
-                        next.Add(adopted);
-                    }
-                    else
-                    {
-                        next.Add(NewEntry(f));
-                    }
-                }
-                foreach (var e in b.Entries)
-                    if (e.Uid == 0 && !kept.Contains(e)) next.Add(e);
-                b.Entries = next;
-                b.Folder = delta.Folder;
-                b.UidValidity = delta.UidValidity;
+                committed = await CommitPlanIfVersionAsync(box, snapshot.Version, plan, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                CleanupStaging(plan);
+                throw;
+            }
+            CleanupStaging(plan);
+            if (committed)
+            {
+                if (_disposed) return;
+                if (plan.VisibleChanged) NotifyBoxSynced(box, plan.AddedCount);
                 return;
             }
-            if (delta.Removed.Count > 0)
+        }
+        throw new MailBackendException(Loc.T("The folder kept changing while it was being synchronized."), "sync_conflict");
+    }
+
+    private async Task<BoxSnapshot> TakeSnapshotAsync(string box, CancellationToken ct)
+    {
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var snapshot = _index.Read(d =>
             {
-                var gone = new HashSet<uint>(delta.Removed);
-                b.Entries.RemoveAll(e => e.Uid != 0 && gone.Contains(e.Uid));
+                var result = new BoxSnapshot();
+                if (!d.Boxes.TryGetValue(box, out var b)) return result;
+                result.Folder = b.Folder;
+                result.UidValidity = b.UidValidity;
+                result.Initialized = b.Initialized;
+                result.HighWaterUid = b.HighWaterUid;
+                result.Entries = b.Entries.Select(Clone).ToList();
+                result.Uids = b.Entries.Where(e => e.Uid != 0).Select(e => e.Uid).ToList();
+                return result;
+            });
+            snapshot.Version = BoxVersionLocked(box);
+            return snapshot;
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+    }
+
+    private static BoxUpdatePlan BuildMissingPlan(BoxSnapshot snapshot)
+    {
+        var pending = snapshot.Entries.Where(e => e.Uid == 0).Select(Clone).ToList();
+        var plan = new BoxUpdatePlan
+        {
+            Entries = pending,
+            Folder = null,
+            UidValidity = 0,
+            Initialized = false,
+            HighWaterUid = 0,
+            DeleteCandidates = snapshot.Entries.Where(e => e.Uid != 0).Select(e => e.Id).ToList(),
+        };
+        plan.VisibleChanged = !VisibleEqual(snapshot.Entries, pending);
+        plan.AddedCount = 0;
+        plan.StateChanged = snapshot.Folder != null || snapshot.UidValidity != 0 ||
+            snapshot.Initialized || snapshot.HighWaterUid != 0 ||
+            !EntriesEqual(snapshot.Entries, pending);
+        return plan;
+    }
+
+    private async Task<BoxUpdatePlan> PreparePlanAsync(string box, BoxSnapshot snapshot, MailBoxDelta delta,
+        CancellationToken ct)
+    {
+        var plan = new BoxUpdatePlan();
+        var entries = new List<MailEntry>();
+        var deleteCandidates = new List<string>();
+        var sameFolderPath = delta.Reset && snapshot.Initialized &&
+            string.Equals(snapshot.Folder, delta.Folder, StringComparison.Ordinal);
+        var sameFolderIdentity = sameFolderPath && snapshot.UidValidity == delta.UidValidity;
+
+        if (delta.Reset)
+        {
+            var pendingEntries = snapshot.Entries.Where(e => e.Uid == 0).ToList();
+            var adoptedPendingIds = new HashSet<string>(StringComparer.Ordinal);
+            var pendingByKey = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
+            foreach (var p in pendingEntries)
+                if (!string.IsNullOrEmpty(p.Key)) pendingByKey.TryAdd(p.Key, p);
+            var oldByUid = new Dictionary<uint, MailEntry>();
+            var oldByKey = new Dictionary<string, List<MailEntry>>(StringComparer.Ordinal);
+            var oldByDateSize = new Dictionary<(long Ts, long Size), List<MailEntry>>();
+            if (sameFolderPath)
+            {
+                foreach (var e in snapshot.Entries)
+                {
+                    if (e.Uid == 0) continue;
+                    if (sameFolderIdentity) oldByUid.TryAdd(e.Uid, e);
+                    if (!string.IsNullOrEmpty(e.Key))
+                    {
+                        if (!oldByKey.TryGetValue(e.Key, out var list)) oldByKey[e.Key] = list = new List<MailEntry>();
+                        list.Add(e);
+                    }
+                    var stamp = (e.Ts, e.Size);
+                    if (!oldByDateSize.TryGetValue(stamp, out var same)) oldByDateSize[stamp] = same = new List<MailEntry>();
+                    same.Add(e);
+                }
             }
-            var pending = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
-            foreach (var e in b.Entries)
-                if (e.Uid == 0 && e.Key.Length > 0) pending.TryAdd(e.Key, e);
+            var keptOldIds = new HashSet<string>(StringComparer.Ordinal);
+            static bool TakeUnused(List<MailEntry>? list, HashSet<string> used, out MailEntry picked)
+            {
+                if (list != null)
+                    foreach (var e in list)
+                        if (used.Add(e.Id))
+                        {
+                            picked = e;
+                            return true;
+                        }
+                picked = null!;
+                return false;
+            }
+            var addedUids = new HashSet<uint>();
+
             foreach (var f in delta.Added)
             {
-                if (b.Entries.Any(e => e.Uid == f.Uid && f.Uid != 0)) continue;
-                if (f.Key.Length > 0 && pending.Remove(f.Key, out var p))
+                if (f.Uid != 0 && !addedUids.Add(f.Uid)) continue;
+                MailEntry entry;
+                if (sameFolderIdentity && f.Uid != 0 && oldByUid.TryGetValue(f.Uid, out var same))
                 {
-                    p.Uid = f.Uid;
-                    p.Size = f.Size;
-                    if (p.Modified == 0) p.Modified = f.DateMs / 1000;
+                    entry = Clone(same);
+                    entry.Size = f.Size;
+                    entries.Add(entry);
+                    keptOldIds.Add(same.Id);
                     continue;
                 }
-                b.Entries.Add(NewEntry(f));
+                if (!string.IsNullOrEmpty(f.Key) && pendingByKey.Remove(f.Key, out var adopted))
+                {
+                    adopted.Uid = f.Uid;
+                    adopted.Size = f.Size;
+                    if (adopted.Modified == 0) adopted.Modified = f.DateMs / 1000;
+                    adoptedPendingIds.Add(adopted.Id);
+                    entries.Add(adopted);
+                    continue;
+                }
+                // The folder kept its name but not its UIDVALIDITY: an older
+                // message listed without an envelope can still be the one the
+                // app already knows, matched by key or by date and size, so
+                // the name and cached file the user has stay put.
+                if (sameFolderPath)
+                {
+                    MailEntry? known = null;
+                    if (!string.IsNullOrEmpty(f.Key))
+                    {
+                        if (oldByKey.TryGetValue(f.Key, out var byKey) && TakeUnused(byKey, keptOldIds, out var k))
+                            known = k;
+                    }
+                    else if (oldByDateSize.TryGetValue((MailUuid.ClampMs(f.DateMs), f.Size), out var byStamp) &&
+                             TakeUnused(byStamp, keptOldIds, out var k2))
+                    {
+                        known = k2;
+                    }
+                    if (known != null)
+                    {
+                        entry = Clone(known);
+                        entry.Uid = f.Uid;
+                        entry.Size = f.Size;
+                        entries.Add(entry);
+                        continue;
+                    }
+                }
+                entry = NewEntry(f);
+                entries.Add(entry);
             }
-            b.Folder = delta.Folder;
-            b.UidValidity = delta.UidValidity;
+            foreach (var p in pendingEntries)
+            {
+                if (adoptedPendingIds.Contains(p.Id)) continue;
+                entries.Add(Clone(p));
+            }
+            if (sameFolderPath)
+            {
+                foreach (var e in snapshot.Entries)
+                    if (e.Uid != 0 && !keptOldIds.Contains(e.Id)) deleteCandidates.Add(e.Id);
+            }
+            else
+            {
+                deleteCandidates.AddRange(snapshot.Entries.Where(e => e.Uid != 0).Select(e => e.Id));
+            }
+            plan.Folder = delta.Folder;
+            plan.UidValidity = delta.UidValidity;
+            plan.Initialized = true;
+            plan.HighWaterUid = delta.HighWaterUid;
+        }
+        else
+        {
+            entries = snapshot.Entries.Select(Clone).ToList();
+            var removed = new HashSet<uint>();
+            foreach (var u in delta.Removed) if (u != 0) removed.Add(u);
+            if (removed.Count > 0)
+            {
+                for (var i = entries.Count - 1; i >= 0; i--)
+                {
+                    if (entries[i].Uid != 0 && removed.Contains(entries[i].Uid))
+                    {
+                        deleteCandidates.Add(entries[i].Id);
+                        entries.RemoveAt(i);
+                    }
+                }
+            }
+            var existingByUid = new Dictionary<uint, MailEntry>();
+            var pendingByKey = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
+            foreach (var e in entries)
+            {
+                if (e.Uid != 0) existingByUid.TryAdd(e.Uid, e);
+                else if (!string.IsNullOrEmpty(e.Key)) pendingByKey.TryAdd(e.Key, e);
+            }
+            foreach (var f in delta.Added)
+            {
+                if (f.Uid != 0 && existingByUid.ContainsKey(f.Uid)) continue;
+                if (!string.IsNullOrEmpty(f.Key) && pendingByKey.Remove(f.Key, out var pending))
+                {
+                    pending.Uid = f.Uid;
+                    pending.Size = f.Size;
+                    if (pending.Modified == 0) pending.Modified = f.DateMs / 1000;
+                    if (f.Uid != 0) existingByUid[f.Uid] = pending;
+                    continue;
+                }
+                var entry = NewEntry(f);
+                entries.Add(entry);
+                if (f.Uid != 0) existingByUid[f.Uid] = entry;
+            }
+            plan.Folder = delta.Folder;
+            plan.UidValidity = delta.UidValidity;
+            plan.Initialized = true;
+            plan.HighWaterUid = delta.HighWaterUid;
+        }
+
+        // Any local copy missing for a pending message means the local store
+        // changed underneath the snapshot; dropping it keeps the index and cache
+        // consistent, and the next sync will report the message again if needed.
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            var e = entries[i];
+            if (e.Uid == 0 && !File.Exists(CachePath(e.Id)))
+            {
+                AppLog.Warn($"Mail: pending message '{e.Name}' had no cached copy; removed from the folder index.");
+                entries.RemoveAt(i);
+            }
+        }
+
+        var requests = new List<(uint Uid, string Id)>();
+        var requestedIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in entries)
+        {
+            if (e.Uid == 0 || File.Exists(CachePath(e.Id))) continue;
+            if (requestedIds.Add(e.Id)) requests.Add((e.Uid, e.Id));
+        }
+
+        if (requests.Count > 0)
+        {
+            var staged = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+            var notFound = new ConcurrentDictionary<uint, byte>();
+            try
+            {
+                using var throttle = new SemaphoreSlim(DownloadParallelism, DownloadParallelism);
+                var tasks = requests.Select(async request =>
+                {
+                    await throttle.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        try
+                        {
+                            var path = await DownloadToStagingAsync(box, request.Uid, ct).ConfigureAwait(false);
+                            staged[request.Id] = path;
+                        }
+                        catch (MailBackendException ex) when (ex.Code == "not_found")
+                        {
+                            notFound[request.Uid] = 1;
+                        }
+                    }
+                    finally
+                    {
+                        throttle.Release();
+                    }
+                }).ToList();
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+            catch
+            {
+                foreach (var path in staged.Values) TryDeleteFile(path);
+                throw;
+            }
+
+            if (!notFound.IsEmpty)
+            {
+                var vanished = new HashSet<uint>(notFound.Keys);
+                entries.RemoveAll(e => e.Uid != 0 && vanished.Contains(e.Uid));
+            }
+            foreach (var e in entries)
+            {
+                if (!staged.TryGetValue(e.Id, out var path)) continue;
+                try
+                {
+                    var length = new FileInfo(path).Length;
+                    if (e.Size != length) e.Size = length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn($"Mail: downloaded message size could not be read: {path}", ex);
+                }
+            }
+            foreach (var kv in staged) plan.Staged[kv.Key] = kv.Value;
+        }
+
+        plan.Entries = entries;
+        plan.DeleteCandidates = deleteCandidates;
+        plan.VisibleChanged = !VisibleEqual(snapshot.Entries, entries);
+        plan.AddedCount = CountAdded(snapshot.Entries, entries);
+        plan.StateChanged =
+            !string.Equals(snapshot.Folder, plan.Folder, StringComparison.Ordinal) ||
+            snapshot.UidValidity != plan.UidValidity ||
+            snapshot.Initialized != plan.Initialized ||
+            snapshot.HighWaterUid != plan.HighWaterUid ||
+            !EntriesEqual(snapshot.Entries, entries);
+        return plan;
+    }
+
+    private async Task<bool> CommitPlanIfVersionAsync(string box, long version, BoxUpdatePlan plan, CancellationToken ct)
+    {
+        await _stateGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_disposed) return false;
+            if (BoxVersionLocked(box) != version) return false;
+            if (!plan.StateChanged && plan.Staged.Count == 0 && plan.DeleteCandidates.Count == 0) return true;
+
+            if (plan.Staged.Count > 0)
+            {
+                Directory.CreateDirectory(_cacheDir);
+                foreach (var kv in plan.Staged)
+                    if (!File.Exists(kv.Value))
+                        throw new IOException($"Mail: staged message file is missing: {kv.Value}");
+                foreach (var kv in plan.Staged)
+                    File.Move(kv.Value, CachePath(kv.Key), overwrite: true);
+            }
+            if (plan.StateChanged)
+            {
+                _index.Update(d =>
+                {
+                    var b = d.Box(box);
+                    b.Folder = plan.Folder;
+                    b.UidValidity = plan.UidValidity;
+                    b.Initialized = plan.Initialized;
+                    b.HighWaterUid = plan.HighWaterUid;
+                    b.Entries = plan.Entries.Select(Clone).ToList();
+                });
+                BumpBoxVersionLocked(box);
+            }
+            if (plan.DeleteCandidates.Count > 0) DeleteUnusedCachesLocked(plan.DeleteCandidates);
+            return true;
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+    }
+
+    private async Task<string> DownloadToStagingAsync(string box, uint uid, CancellationToken ct)
+    {
+        Directory.CreateDirectory(_stagingDir);
+        var path = Path.Combine(_stagingDir, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await _backend.DownloadAsync(box, uid, file, ct).ConfigureAwait(false);
+                await file.FlushAsync(ct).ConfigureAwait(false);
+            }
+            return path;
+        }
+        catch (Exception ex)
+        {
+            TryDeleteFile(path);
+            if ((ex is not OperationCanceledException || !ct.IsCancellationRequested) &&
+                (ex is not MailBackendException backend || backend.Code != "not_found"))
+            {
+                AppLog.Warn($"Mail: message could not be downloaded from folder '{box}' (UID {uid}).", ex);
+            }
+            throw;
+        }
+    }
+
+    private void CleanupStaging(BoxUpdatePlan plan)
+    {
+        foreach (var path in plan.Staged.Values) TryDeleteFile(path);
+    }
+
+    private void CleanStagingDir()
+    {
+        try
+        {
+            if (!Directory.Exists(_stagingDir)) return;
+            foreach (var path in Directory.EnumerateFiles(_stagingDir))
+            {
+                try { File.Delete(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn($"Mail: stale staged file could not be removed: {path}", ex);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"Mail: staging folder could not be cleaned: {_stagingDir}", ex);
+        }
+    }
+
+    private void ReconcileMissingCache()
+    {
+        var missing = _index.Read(d =>
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var b in d.Boxes.Values)
+                foreach (var e in b.Entries)
+                    if (!File.Exists(CachePath(e.Id))) set.Add(e.Id);
+            return set;
         });
+        if (missing.Count == 0) return;
+        var removed = 0;
+        _index.Update(d =>
+        {
+            foreach (var b in d.Boxes.Values)
+                removed += b.Entries.RemoveAll(e => missing.Contains(e.Id));
+        });
+        if (removed > 0)
+            AppLog.Warn($"Mail: removed {removed} local index entries whose cached message files were missing.");
     }
 
     private static MailEntry NewEntry(MailFetched f)
@@ -576,7 +1116,140 @@ internal sealed class MailSession : IAsyncDisposable
         };
     }
 
+    private void DeleteUnusedCachesLocked(IEnumerable<string> candidateIds)
+    {
+        var ids = candidateIds.Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToList();
+        if (ids.Count == 0) return;
+        var referenced = _index.Read(d =>
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var b in d.Boxes.Values)
+                foreach (var e in b.Entries) set.Add(e.Id);
+            return set;
+        });
+        foreach (var id in ids)
+        {
+            if (referenced.Contains(id)) continue;
+            TryDeleteFile(CachePath(id));
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"Mail: file could not be deleted: {path}", ex);
+        }
+    }
+
+    private long BoxVersionLocked(string box)
+    {
+        lock (_versionLock) return _boxVersions.TryGetValue(box, out var v) ? v : 0;
+    }
+
+    private void BumpBoxVersionLocked(string box)
+    {
+        lock (_versionLock)
+        {
+            _boxVersions[box] = (_boxVersions.TryGetValue(box, out var v) ? v : 0) + 1;
+        }
+    }
+
+    private static bool EntriesEqual(List<MailEntry> a, List<MailEntry> b)
+    {
+        if (a.Count != b.Count) return false;
+        var byId = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
+        foreach (var e in a) if (!byId.TryAdd(e.Id, e)) return a.SequenceEqual(b, new EntryComparer());
+        foreach (var e in b)
+            if (!byId.TryGetValue(e.Id, out var other) || !EntryEquals(other, e)) return false;
+        return true;
+    }
+
+    private static bool VisibleEqual(List<MailEntry> a, List<MailEntry> b)
+    {
+        if (a.Count != b.Count) return false;
+        var byId = new Dictionary<string, MailEntry>(StringComparer.Ordinal);
+        foreach (var e in a) if (!byId.TryAdd(e.Id, e)) return false;
+        foreach (var e in b)
+        {
+            if (!byId.TryGetValue(e.Id, out var other)) return false;
+            if (other.Name != e.Name || other.Day != e.Day || other.Ts != e.Ts ||
+                other.Size != e.Size || other.Modified != e.Modified) return false;
+        }
+        return true;
+    }
+
+    private static int CountAdded(List<MailEntry> oldEntries, List<MailEntry> newEntries)
+    {
+        var oldIds = new HashSet<string>(oldEntries.Select(e => e.Id), StringComparer.Ordinal);
+        return newEntries.Count(e => !oldIds.Contains(e.Id));
+    }
+
+    private static bool EntryEquals(MailEntry a, MailEntry b) =>
+        a.Id == b.Id && a.Name == b.Name && a.Day == b.Day && a.Ts == b.Ts &&
+        a.Key == b.Key && a.Uid == b.Uid && a.Size == b.Size && a.Modified == b.Modified;
+
+    private sealed class EntryComparer : IEqualityComparer<MailEntry>
+    {
+        public bool Equals(MailEntry? x, MailEntry? y) => x == null ? y == null : y != null && EntryEquals(x, y);
+        public int GetHashCode(MailEntry obj) => HashCode.Combine(obj.Id, obj.Name, obj.Day, obj.Ts, obj.Key,
+            obj.Uid, obj.Size, obj.Modified);
+    }
+
+    private static bool FolderRecordsEqual(List<MailFolderRecord> a, List<MailFolderRecord> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (a[i].Box != b[i].Box || a[i].Name != b[i].Name ||
+                a[i].Path != b[i].Path || a[i].Depth != b[i].Depth) return false;
+        }
+        return true;
+    }
+
+    private static MailFolderRecord CloneFolder(MailFolderRecord f) => new()
+    {
+        Box = f.Box,
+        Name = f.Name,
+        Path = f.Path,
+        Depth = f.Depth,
+    };
+
+    private IReadOnlyList<MailFolderInfo> ReadFolders() => _index.Read(d => d.CustomFolders
+        .Where(f => MailFolderIds.IsCustom(f.Box) && !string.IsNullOrWhiteSpace(f.Name))
+        .Select(f => new MailFolderInfo(f.Box, f.Name, f.Path ?? "", f.Depth))
+        .ToList());
+
+    private void NotifyBoxSynced(string box, int added)
+    {
+        try { _boxSynced?.Invoke(box, added); }
+        catch (Exception ex) { AppLog.Error("Mail: a box-synced handler failed.", ex); }
+    }
+
+    private void NotifyFoldersChanged(IReadOnlyList<MailFolderInfo> folders)
+    {
+        try { _foldersChanged?.Invoke(folders); }
+        catch (Exception ex) { AppLog.Error("Mail: a folders-changed handler failed.", ex); }
+    }
+
+    private void NotifySyncCompleted()
+    {
+        if (_disposed) return;
+        try { _syncCompleted?.Invoke(); }
+        catch (Exception ex) { AppLog.Error("Mail: a sync-completed handler failed.", ex); }
+    }
+
     // ---- helpers ---------------------------------------------------------
+
+    private static Task<T> Local<T>(Func<T> read)
+    {
+        try { return Task.FromResult(read()); }
+        catch (Exception ex) { return Task.FromException<T>(ex); }
+    }
 
     private MailPath Parse(string path)
     {
@@ -679,14 +1352,6 @@ internal sealed class MailSession : IAsyncDisposable
             if (e.Day == mp.Day && e.Name == mp.Name) return Clone(e);
         return null;
     });
-
-    private async Task<MailEntry> FindEntryAsync(MailPath mp, CancellationToken ct)
-    {
-        var entry = FindEntry(mp);
-        if (entry != null) return entry;
-        await SyncBoxAsync(mp.Box, ct, force: true).ConfigureAwait(false);
-        return FindEntry(mp) ?? throw NotFound();
-    }
 
     private async Task<byte[]> ReadCacheAllAsync(string id, CancellationToken ct)
     {

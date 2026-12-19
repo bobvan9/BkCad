@@ -20,15 +20,19 @@ public sealed class MailSessionTests : IDisposable
     }
 
     private MailSession NewSession(Func<byte[], CancellationToken, Task>? send = null,
-        int batchSize = MailSession.SyncBatchSize, TimeSpan? batchPause = null,
-        Action<string, int, bool>? boxSynced = null)
+        int recentLimit = MailStorageSettings.DefaultRecentCount,
+        TimeSpan? syncInterval = null, bool autoSync = false,
+        Action<string, int>? boxSynced = null,
+        Action<IReadOnlyList<MailFolderInfo>>? foldersChanged = null,
+        Action? syncCompleted = null)
     {
         var account = new MailAccount
         {
             Email = Email, Name = "Tester", Password = "pw", ImapHost = "imap.x.com", SmtpHost = "smtp.x.com",
         };
         _session = new MailSession(account, _dir, _backend, send,
-            batchSize: batchSize, batchPause: batchPause, boxSynced: boxSynced);
+            recentLimit: recentLimit, syncInterval: syncInterval, autoSync: autoSync,
+            boxSynced: boxSynced, foldersChanged: foldersChanged, syncCompleted: syncCompleted);
         return _session;
     }
 
@@ -54,6 +58,7 @@ public sealed class MailSessionTests : IDisposable
         _backend.Seed("inbox", At("2026-12-16"), "old", "<1@x>");
         _backend.Seed("inbox", At("2026-12-17", 9), "a", "<2@x>");
         _backend.Seed("inbox", At("2026-12-17", 10), "b", "<3@x>");
+        await s.SyncNowAsync();
 
         var page = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
         Assert.Equal(new[] { "2026-12-17", "2026-12-16" }, Names(page));
@@ -84,6 +89,7 @@ public sealed class MailSessionTests : IDisposable
         _backend.Seed("inbox", At("2026-12-16"), "old", "<1@x>");
         _backend.Seed("inbox", At("2026-12-17", 9), "a", "<2@x>");
         _backend.Seed("inbox", At("2026-12-17", 10), "b", "<3@x>");
+        await s.SyncNowAsync();
 
         var name10 = SynthName(At("2026-12-17", 10), "<3@x>", 3, "b");
         var name9 = SynthName(At("2026-12-17", 9), "<2@x>", 2, "a");
@@ -118,17 +124,17 @@ public sealed class MailSessionTests : IDisposable
     public async Task MissingFolderIsEmptyAndCanBeCreated()
     {
         var s = NewSession();
-        var page = await s.ReadDirAsync(Root + "/archive", null, null, false, null, default);
+        var page = await s.ReadDirAsync(Root + "/trash", null, null, false, null, default);
         Assert.Empty(Items(page));
         Assert.Null(page["cursor"]);
 
-        var dir = await s.MkdirAsync(Root + "/archive", default);
-        Assert.Equal("archive", dir["name"]);
-        Assert.Equal(Root + "/archive", dir["path"]);
+        var dir = await s.MkdirAsync(Root + "/trash", default);
+        Assert.Equal("trash", dir["name"]);
+        Assert.Equal(Root + "/trash", dir["path"]);
         Assert.Equal(true, dir["is_dir"]);
-        Assert.Contains("archive", _backend.EnsureCalls);
+        Assert.Contains("trash", _backend.EnsureCalls);
 
-        var again = await s.ReadDirAsync(Root + "/archive", null, null, false, null, default);
+        var again = await s.ReadDirAsync(Root + "/trash", null, null, false, null, default);
         Assert.Empty(Items(again));
     }
 
@@ -151,6 +157,7 @@ public sealed class MailSessionTests : IDisposable
         await Fails(() => s.MkdirAsync(Root + "/objects/2026-12-17/x", default));
         await Fails(() => s.DeleteAsync(Root + "/objects", default));
 
+        await s.SyncNowAsync();
         var root = await s.StatAsync(Root, default);
         Assert.Equal(".mail", root["name"]);
         Assert.Equal(Root, root["path"]);
@@ -167,15 +174,18 @@ public sealed class MailSessionTests : IDisposable
     {
         var s = NewSession();
         var uidA = _backend.Seed("inbox", At("2026-12-16"), "a", "<a@x>");
+        await s.SyncNowAsync();
         var first = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
         Assert.Equal(new[] { "2026-12-16" }, Names(first));
 
         _backend.Seed("inbox", At("2026-12-18"), "c", "<c@x>");
+        await s.SyncNowAsync();
         var day18 = await s.StatAsync(Root + "/objects/2026-12-18", default);
         Assert.Equal("2026-12-18", day18["name"]);
 
         _backend.Boxes["inbox"].Messages.RemoveAll(m => m.Uid == uidA);
         _backend.Seed("inbox", At("2026-12-19"), "d", "<d@x>");
+        await s.SyncNowAsync();
         var day19 = await s.StatAsync(Root + "/objects/2026-12-19", default);
         Assert.Equal("2026-12-19", day19["name"]);
 
@@ -189,49 +199,65 @@ public sealed class MailSessionTests : IDisposable
         var s = NewSession();
         _backend.Seed("inbox", At("2026-12-17"), "a", "<a@x>");
         _backend.SyncError = new MailBackendException("The mail server could not be reached.");
-        var ex = await Assert.ThrowsAsync<MailBackendException>(
-            () => s.ReadDirAsync(Root + "/objects", null, null, false, null, default));
+        var ex = await Assert.ThrowsAsync<MailBackendException>(() => s.SyncNowAsync());
         Assert.Null(ex.Code);
         Assert.Equal("The mail server could not be reached.", ex.Message);
 
         _backend.SyncError = null;
+        await s.SyncNowAsync();
         var page = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
         Assert.Equal(new[] { "2026-12-17" }, Names(page));
     }
 
     [Fact]
-    public async Task SyncIsThrottledWithinTheWindow()
+    public async Task LocalReadsNeverTouchTheBackend()
     {
         var s = NewSession();
-        _backend.Seed("inbox", At("2026-12-17"), "a", "<a@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        await s.StatAsync(Root + "/objects", default);
-        Assert.Equal(1, _backend.SyncCalls.Count(c => c == "inbox"));
+        var at = At("2026-12-17");
+        var uid = _backend.Seed("inbox", at, "local", "<l@x>");
+        await s.SyncNowAsync();
+        _backend.SyncCalls.Clear();
+        _backend.DownloadCalls.Clear();
+        _backend.FolderListCalls = 0;
+        var name = SynthName(at, "<l@x>", uid, "local");
+        var path = Root + "/objects/2026-12-17/" + name;
+
+        Assert.Equal(new[] { "2026-12-17" }, Names(
+            await s.ReadDirAsync(Root + "/objects", null, null, false, null, default)));
+        Assert.Equal(name, (await s.StatAsync(path, default))["name"]);
+        Assert.Equal(FakeMailBackend.BuildRaw("local", "<l@x>"),
+            Data(await s.ReadAsync(path, 0, 100000, default)));
+        Assert.Empty(await s.ListFoldersAsync(default));
+
+        Assert.Empty(_backend.SyncCalls);
+        Assert.Empty(_backend.DownloadCalls);
+        Assert.Equal(0, _backend.FolderListCalls);
     }
 
     [Fact]
-    public async Task ReadsMessageSlicesFromTheServer()
+    public async Task ReadsMessageSlicesFromTheLocalCache()
     {
         var s = NewSession();
         var raw = FakeMailBackend.BuildRaw("hello", "<h@x>");
         var at = At("2026-12-17");
         var uid = _backend.Seed("inbox", at, "hello", "<h@x>", raw);
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         var name = SynthName(at, "<h@x>", uid, "hello");
         var path = Root + "/objects/2026-12-17/" + name;
 
         var full = await s.ReadAsync(path, 0, 100000, default);
         Assert.Equal((long)raw.Length, full["size"]);
         Assert.Equal(raw, Data(full));
+        Assert.Equal(("inbox", uid), Assert.Single(_backend.DownloadCalls));
 
         var slice = await s.ReadAsync(path, 5, 10, default);
         Assert.Equal(raw[5..15], Data(slice));
         Assert.Equal((long)raw.Length, slice["size"]);
-        Assert.Contains(("inbox", uid, 5L, 10), _backend.ReadCalls);
+        Assert.Single(_backend.DownloadCalls);
 
         var tail = await s.ReadAsync(path, raw.Length - 3, 50, default);
         Assert.Equal(raw[^3..], Data(tail));
+        Assert.Single(_backend.DownloadCalls);
         var beyond = await s.ReadAsync(path, raw.Length + 10, 50, default);
         Assert.Empty(Data(beyond));
         var zero = await s.ReadAsync(path, 0, 0, default);
@@ -240,6 +266,33 @@ public sealed class MailSessionTests : IDisposable
         var missing = await Assert.ThrowsAsync<MailBackendException>(
             () => s.ReadAsync(Root + "/objects/2026-12-17/nope", 0, 10, default));
         Assert.Equal("not_found", missing.Code);
+        Assert.Single(_backend.DownloadCalls);
+    }
+
+    [Fact]
+    public async Task MissingLocalCopyIsNotFoundAndRefetchedByNextSync()
+    {
+        var s = NewSession();
+        var raw = FakeMailBackend.BuildRaw("cached", "<c@x>");
+        var at = At("2026-12-17");
+        var uid = _backend.Seed("inbox", at, "cached", "<c@x>", raw);
+        await s.SyncNowAsync();
+        var name = SynthName(at, "<c@x>", uid, "cached");
+        var path = Root + "/objects/2026-12-17/" + name;
+        var cache = Path.Combine(_dir, "cache", MailUuid.UuidFromName(name) + ".eml");
+        Assert.True(File.Exists(cache));
+
+        File.Delete(cache);
+        var ex = await Assert.ThrowsAsync<MailBackendException>(
+            () => s.ReadAsync(path, 0, 100000, default));
+        Assert.Equal("not_found", ex.Code);
+        await Assert.ThrowsAsync<MailBackendException>(() => s.StatAsync(path, default));
+        var reads = _backend.DownloadCalls.Count;
+
+        await s.SyncNowAsync();
+        Assert.Equal(reads + 1, _backend.DownloadCalls.Count);
+        Assert.True(File.Exists(cache));
+        Assert.Equal(raw, Data(await s.ReadAsync(path, 0, 100000, default)));
     }
 
     [Fact]
@@ -270,7 +323,7 @@ public sealed class MailSessionTests : IDisposable
         Assert.Equal(raw, Data(read));
         var slice = await s.ReadAsync(path, 4, 6, default);
         Assert.Equal(raw[4..10], Data(slice));
-        Assert.Empty(_backend.ReadCalls);
+        Assert.Empty(_backend.DownloadCalls);
 
         // Writing the same path again replaces the copy.
         var raw2 = FakeMailBackend.BuildRaw("Hi there", "<sent1@x>")[..^3];
@@ -296,7 +349,7 @@ public sealed class MailSessionTests : IDisposable
 
         // The server bumps UIDVALIDITY; the next sync is a reset that lists the appended copy.
         _backend.Boxes["sent"].UidValidity = 2;
-        await Assert.ThrowsAsync<MailBackendException>(() => s.StatAsync(Root + "/sent/2026-12-17", default));
+        await s.SyncNowAsync();
 
         var dir = await s.ReadDirAsync(Root + "/sent/2026-12-18", null, null, false, null, default);
         Assert.Equal(new[] { name }, Names(dir));
@@ -314,28 +367,28 @@ public sealed class MailSessionTests : IDisposable
         var s = NewSession();
         var at = At("2026-12-17", 10);
         var uid = _backend.Seed("inbox", at, "move me", "<m@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         var name = SynthName(at, "<m@x>", uid, "move me");
         var path = Root + "/objects/2026-12-17/" + name;
 
-        var moved = await s.MoveAsync(path, Root + "/archive", null, default);
-        Assert.Equal(Root + "/archive/2026-12-17/" + name, moved["path"]);
+        var moved = await s.MoveAsync(path, Root + "/trash", null, default);
+        Assert.Equal(Root + "/trash/2026-12-17/" + name, moved["path"]);
         Assert.Single(_backend.MoveCalls);
-        Assert.Equal(("inbox", uid, "archive"), _backend.MoveCalls[0]);
+        Assert.Equal(("inbox", uid, "trash"), _backend.MoveCalls[0]);
         Assert.Empty(Items(await s.ReadDirAsync(Root + "/objects", null, null, false, null, default)));
 
-        var archived = await s.ReadDirAsync(Root + "/archive", null, null, false, null, default);
-        Assert.Equal(new[] { "2026-12-17" }, Names(archived));
-        var day = await s.ReadDirAsync(Root + "/archive/2026-12-17", null, null, false, null, default);
+        var trashed = await s.ReadDirAsync(Root + "/trash", null, null, false, null, default);
+        Assert.Equal(new[] { "2026-12-17" }, Names(trashed));
+        var day = await s.ReadDirAsync(Root + "/trash/2026-12-17", null, null, false, null, default);
         Assert.Equal(new[] { name }, Names(day));
 
         // Renaming inside the same box is a local index change only.
-        var movedPath = Root + "/archive/2026-12-17/" + name;
-        var renamed = await s.MoveAsync(movedPath, Root + "/archive/2026-12-17", "renamed.eml", default);
+        var movedPath = Root + "/trash/2026-12-17/" + name;
+        var renamed = await s.MoveAsync(movedPath, Root + "/trash/2026-12-17", "renamed.eml", default);
         Assert.Equal("renamed.eml", renamed["name"]);
-        Assert.Equal(Root + "/archive/2026-12-17/renamed.eml", renamed["path"]);
+        Assert.Equal(Root + "/trash/2026-12-17/renamed.eml", renamed["path"]);
         Assert.Single(_backend.MoveCalls);
-        var day2 = await s.ReadDirAsync(Root + "/archive/2026-12-17", null, null, false, null, default);
+        var day2 = await s.ReadDirAsync(Root + "/trash/2026-12-17", null, null, false, null, default);
         Assert.Equal(new[] { "renamed.eml" }, Names(day2));
     }
 
@@ -352,19 +405,19 @@ public sealed class MailSessionTests : IDisposable
         await s.WriteFileAsync(path, raw, true, default);
 
         _backend.ReturnUidOnAppend = true;
-        var moved = await s.MoveAsync(path, Root + "/archive", null, default);
-        Assert.Equal(Root + "/archive/2026-12-18/" + name, moved["path"]);
+        var moved = await s.MoveAsync(path, Root + "/trash", null, default);
+        Assert.Equal(Root + "/trash/2026-12-18/" + name, moved["path"]);
         Assert.Equal(2, _backend.AppendCalls.Count);
-        Assert.Equal("archive", _backend.AppendCalls[1].Box);
+        Assert.Equal("trash", _backend.AppendCalls[1].Box);
         Assert.Equal("p@x", _backend.AppendCalls[1].Key);
         Assert.Equal(raw, _backend.AppendedRaw[1]);
         Assert.Empty(_backend.MoveCalls);
 
         // The appended copy now carries a server UID, so deleting it is refused.
         var refused = await Assert.ThrowsAsync<MailBackendException>(
-            () => s.DeleteAsync(Root + "/archive/2026-12-18/" + name, default));
+            () => s.DeleteAsync(Root + "/trash/2026-12-18/" + name, default));
         Assert.Equal("server_delete_forbidden", refused.Code);
-        Assert.Single(_backend.Boxes["archive"].Messages);
+        Assert.Single(_backend.Boxes["trash"].Messages);
     }
 
     [Fact]
@@ -373,7 +426,7 @@ public sealed class MailSessionTests : IDisposable
         var s = NewSession();
         var at = At("2026-12-17");
         var uid = _backend.Seed("inbox", at, "bye", "<b@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         var name = SynthName(at, "<b@x>", uid, "bye");
         var path = Root + "/objects/2026-12-17/" + name;
 
@@ -432,7 +485,7 @@ public sealed class MailSessionTests : IDisposable
         var folder = _backend.AddFolder("Work/2026", "2026", 1);
         var at = At("2026-12-17");
         var uid = _backend.Seed("inbox", at, "report", "<r1@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         var name = SynthName(at, "<r1@x>", uid, "report");
 
         var listed = await s.ListFoldersAsync(default);
@@ -454,10 +507,10 @@ public sealed class MailSessionTests : IDisposable
         Assert.Equal(new[] { name }, Names(day));
 
         // And back out to a built-in box.
-        var back = await s.MoveAsync(Root + "/" + folder.Box + "/2026-12-17/" + name, Root + "/archive", null, default);
-        Assert.Equal(Root + "/archive/2026-12-17/" + name, back["path"]);
+        var back = await s.MoveAsync(Root + "/" + folder.Box + "/2026-12-17/" + name, Root + "/trash", null, default);
+        Assert.Equal(Root + "/trash/2026-12-17/" + name, back["path"]);
         Assert.Equal(folder.Box, _backend.MoveCalls[1].From);
-        Assert.Equal("archive", _backend.MoveCalls[1].To);
+        Assert.Equal("trash", _backend.MoveCalls[1].To);
 
         // A custom id that names no server folder is empty, and cannot be created.
         var unknown = MailFolderIds.ForPath("Ghost");
@@ -520,11 +573,11 @@ public sealed class MailSessionTests : IDisposable
     {
         var s = NewSession();
         _backend.Seed("inbox", At("2026-12-17"), "persist", "<p@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         await s.DisposeAsync();
 
         var backend2 = new FakeMailBackend();
-        _session = new MailSession(new MailAccount { Email = Email }, _dir, backend2);
+        _session = new MailSession(new MailAccount { Email = Email }, _dir, backend2, autoSync: false);
         var day = await _session.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default);
         Assert.Single(Items(day));
         Assert.Empty(backend2.SyncCalls);
@@ -539,7 +592,7 @@ public sealed class MailSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task OnlyTheNewestMessagesOfAFolderAreRead()
+    public async Task FirstSyncDownloadsNewestAndLaterSyncsAccumulateLocally()
     {
         var s = NewSession();
         _backend.RecentLimit = 3;
@@ -549,30 +602,27 @@ public sealed class MailSessionTests : IDisposable
         _backend.Seed("inbox", At("2026-12-18"), "m4", "<4@x>");
         _backend.Seed("inbox", At("2026-12-19"), "m5", "<5@x>");
 
+        await s.SyncNowAsync();
+        Assert.Equal(3, _backend.DownloadCalls.Count);
         var first = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
         Assert.Equal(new[] { "2026-12-19", "2026-12-18", "2026-12-17" }, Names(first));
 
-        // New mail shifts the window: the oldest listed message drops out.
+        // New mail is downloaded on the next sync and the older local copies stay put.
         _backend.Seed("inbox", At("2026-12-20"), "m6", "<6@x>");
-        var day20 = await s.StatAsync(Root + "/objects/2026-12-20", default);
-        Assert.Equal("2026-12-20", day20["name"]);
-        var shifted = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Equal(new[] { "2026-12-20", "2026-12-19", "2026-12-18" }, Names(shifted));
-        Assert.Empty(Items(await s.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default)));
+        await s.SyncNowAsync();
+        Assert.Equal(4, _backend.DownloadCalls.Count);
+        Assert.Equal(("inbox", 6u), _backend.DownloadCalls[^1]);
+        var grown = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        Assert.Equal(new[] { "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17" }, Names(grown));
 
-        // A lower limit trims the list on the next sync.
+        // Changing the initial-download limit does not trim messages already saved locally.
         _backend.RecentLimit = 1;
-        await Assert.ThrowsAsync<MailBackendException>(() => s.StatAsync(Root + "/objects/2026-01-01", default));
-        var trimmed = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Equal(new[] { "2026-12-20" }, Names(trimmed));
-
-        // A higher limit brings the older messages back.
-        _backend.RecentLimit = 5;
         _backend.Seed("inbox", At("2026-12-21"), "m7", "<7@x>");
-        var day21 = await s.StatAsync(Root + "/objects/2026-12-21", default);
-        Assert.Equal("2026-12-21", day21["name"]);
-        var widened = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Equal(new[] { "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17" }, Names(widened));
+        await s.SyncNowAsync();
+        Assert.Equal(5, _backend.DownloadCalls.Count);
+        var kept = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        Assert.Equal(new[] { "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17" }, Names(kept));
+        Assert.Equal(new[] { 3u, 4u, 5u, 6u, 7u }, _backend.DownloadCalls.Select(d => d.Uid).OrderBy(u => u).ToArray());
     }
 
     [Fact]
@@ -584,6 +634,8 @@ public sealed class MailSessionTests : IDisposable
         _backend.Seed("inbox", At("2026-12-15"), "oldest", "<o1@x>");
         _backend.Seed("inbox", At("2026-12-16"), "middle", "<m@x>");
         _backend.Seed("inbox", At("2026-12-17", 12), "latest", "<n2@x>");
+        await s.SyncNowAsync();
+        Assert.Equal(4, _backend.DownloadCalls.Count);
 
         var days = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
         Assert.Equal(new[] { "2026-12-17", "2026-12-16", "2026-12-15" }, Names(days));
@@ -600,21 +652,22 @@ public sealed class MailSessionTests : IDisposable
         var day16 = await s.ReadDirAsync(Root + "/objects/2026-12-16", null, null, false, null, default);
         Assert.Equal(new[] { oldName }, Names(day16));
 
-        // The message itself reads from the server, moves and deletes by its UID.
+        // The message itself reads from the local copy, and moves and deletes by its UID.
         var raw = FakeMailBackend.BuildRaw("middle", "<m@x>");
         var path = Root + "/objects/2026-12-16/" + oldName;
         var read = await s.ReadAsync(path, 0, 100000, default);
         Assert.Equal((long)raw.Length, read["size"]);
         Assert.Equal(raw, Data(read));
-        Assert.Contains(("inbox", 3u, 0L, raw.Length), _backend.ReadCalls);
+        Assert.Equal(4, _backend.DownloadCalls.Count);
 
-        await s.MoveAsync(path, Root + "/archive", null, default);
-        Assert.Equal(("inbox", 3u, "archive"), _backend.MoveCalls[0]);
-        var archived = await s.ReadDirAsync(Root + "/archive/2026-12-16", null, null, false, null, default);
-        Assert.Equal(new[] { oldName }, Names(archived));
+        await s.MoveAsync(path, Root + "/trash", null, default);
+        Assert.Equal(("inbox", 3u, "trash"), _backend.MoveCalls[0]);
+        var trashed = await s.ReadDirAsync(Root + "/trash/2026-12-16", null, null, false, null, default);
+        Assert.Equal(new[] { oldName }, Names(trashed));
 
         // Mail arriving later is a small delta and gets its envelope; the old names stand.
         _backend.Seed("inbox", At("2026-12-18"), "fresh", "<f@x>");
+        await s.SyncNowAsync();
         var fresh = await s.StatAsync(Root + "/objects/2026-12-18", default);
         Assert.Equal("2026-12-18", fresh["name"]);
         var day18 = await s.ReadDirAsync(Root + "/objects/2026-12-18", null, null, false, null, default);
@@ -630,17 +683,18 @@ public sealed class MailSessionTests : IDisposable
         _backend.Seed("inbox", At("2026-12-15"), "old one", "<o1@x>");
         _backend.Seed("inbox", At("2026-12-16"), "old two", "<o2@x>");
         _backend.Seed("inbox", At("2026-12-17"), "newest", "<n@x>");
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        await s.SyncNowAsync();
         var named = SynthName(At("2026-12-16"), "<o2@x>", 2, "old two");
         var before = Names(await s.ReadDirAsync(Root + "/objects/2026-12-16", null, null, false, null, default));
         Assert.Equal(new[] { named }, before);
 
         // UIDVALIDITY moves and the re-sync brings the old messages without
-        // envelopes; the names the app already holds stay as they were.
+        // envelopes; the names and local copies the app already holds stay as they were.
         _backend.EnvelopeBudget = 1;
         _backend.Boxes["inbox"].UidValidity = 2;
-        await Assert.ThrowsAsync<MailBackendException>(
-            () => s.StatAsync(Root + "/objects/2026-01-01", default));
+        var downloadsBefore = _backend.DownloadCalls.Count;
+        await s.SyncNowAsync();
+        Assert.Equal(downloadsBefore, _backend.DownloadCalls.Count);
         var after = Names(await s.ReadDirAsync(Root + "/objects/2026-12-16", null, null, false, null, default));
         Assert.Equal(new[] { named }, after);
         var day15 = await s.ReadDirAsync(Root + "/objects/2026-12-15", null, null, false, null, default);
@@ -648,58 +702,193 @@ public sealed class MailSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task SyncListsTheNewestTenFirstThenPacesTheRest()
+    public async Task BackgroundSyncRunsImmediatelyAndAgainAtTheInterval()
     {
-        var batches = new List<(int Added, bool More)>();
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var s = NewSession(batchPause: TimeSpan.FromMilliseconds(5),
-            boxSynced: (box, added, more) =>
+        _backend.Seed("inbox", At("2026-12-17"), "first", "<1@x>");
+        var cycles = 0;
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var s = NewSession(syncInterval: TimeSpan.FromMilliseconds(80), autoSync: true,
+            syncCompleted: () =>
             {
-                lock (batches)
-                {
-                    batches.Add((added, more));
-                    if (!more) done.TrySetResult();
-                }
+                if (Interlocked.Increment(ref cycles) >= 2) reached.TrySetResult();
             });
-        for (var i = 1; i <= 35; i++)
-            _backend.Seed("inbox", At("2026-12-17", 0, i), "m" + i, $"<{i}@x>");
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(_backend.SyncCalls.Count(c => c == "inbox") >= 2);
 
-        var days = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Equal(new[] { "2026-12-17" }, Names(days));
-        var first = await s.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default);
-        Assert.Equal(10, Items(first).Count);
-        Assert.Equal(SynthName(At("2026-12-17", 0, 35), "<35@x>", 35, "m35"), Names(first)[0]);
-        Assert.Equal(SynthName(At("2026-12-17", 0, 26), "<26@x>", 26, "m26"), Names(first)[9]);
-        Assert.Single(_backend.SyncCalls);
+        _backend.Seed("inbox", At("2026-12-18"), "second", "<2@x>");
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        var names = Array.Empty<string>();
+        while (DateTime.UtcNow < deadline)
+        {
+            var page = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+            names = Names(page);
+            if (names.Contains("2026-12-18")) break;
+            await Task.Delay(30);
+        }
+        Assert.Contains("2026-12-18", names);
 
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        lock (batches) Assert.Equal(new[] { (10, true), (10, true), (5, false) }, batches.ToArray());
-        var all = await s.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default);
-        Assert.Equal(35, Items(all).Count);
-        Assert.Equal(4, _backend.SyncCalls.Count);
+        await s.DisposeAsync();
+        Assert.True(_backend.Disposed);
+        var calls = _backend.SyncCalls.Count;
+        await Task.Delay(250);
+        Assert.Equal(calls, _backend.SyncCalls.Count);
     }
 
     [Fact]
-    public async Task PacedBatchesWaitBetweenFetches()
+    public async Task SyncCallbacksReportNewMailAndCompletion()
     {
-        var added = new List<int>();
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var s = NewSession(batchPause: TimeSpan.FromMilliseconds(300),
-            boxSynced: (box, count, more) =>
-            {
-                lock (added) added.Add(count);
-                if (!more) done.TrySetResult();
-            });
-        for (var i = 1; i <= 25; i++)
-            _backend.Seed("inbox", At("2026-12-17", 0, i), "m" + i, $"<{i}@x>");
+        var synced = new List<(string Box, int Added)>();
+        var completed = 0;
+        var s = NewSession(
+            boxSynced: (box, added) => { lock (synced) synced.Add((box, added)); },
+            syncCompleted: () => Interlocked.Increment(ref completed));
+        _backend.Seed("inbox", At("2026-12-17"), "a", "<a@x>");
+        _backend.Seed("inbox", At("2026-12-17", 13), "b", "<b@x>");
 
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Single(_backend.SyncCalls);
-        await Task.Delay(50);
-        Assert.Single(_backend.SyncCalls);
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        lock (added) Assert.Equal(new[] { 10, 5 }, added.ToArray());
-        Assert.Equal(3, _backend.SyncCalls.Count);
+        await s.SyncNowAsync();
+        lock (synced) Assert.Equal(new[] { ("inbox", 2) }, synced.ToArray());
+        Assert.Equal(1, completed);
+
+        // Nothing changed on the server: a sync completes quietly without reporting new mail.
+        await s.SyncNowAsync();
+        lock (synced) Assert.Single(synced);
+        Assert.Equal(2, completed);
+
+        _backend.Seed("inbox", At("2026-12-18"), "c", "<c@x>");
+        await s.SyncNowAsync();
+        lock (synced) Assert.Equal(new[] { ("inbox", 2), ("inbox", 1) }, synced.ToArray());
+        Assert.Equal(3, completed);
+
+        // A failed sync still reports completion so the caller can refresh.
+        _backend.SyncError = new MailBackendException("offline");
+        await Assert.ThrowsAsync<MailBackendException>(() => s.SyncNowAsync());
+        Assert.Equal(4, completed);
+    }
+
+    [Fact]
+    public async Task CustomFoldersRefreshPersistAndAreDroppedWhenRemovedOnTheServer()
+    {
+        var changes = new List<IReadOnlyList<MailFolderInfo>>();
+        var s = NewSession(foldersChanged: folders => changes.Add(folders.ToList()));
+        var work = _backend.AddFolder("Work", "Work");
+        var nested = _backend.AddFolder("Work/2026", "2026", 1);
+        _backend.Seed(work.Box, At("2026-12-18"), "filed", "<w@x>");
+        await s.SyncNowAsync();
+
+        Assert.Contains(_backend.DownloadCalls, d => d.Box == work.Box);
+        var folders = await s.ListFoldersAsync(default);
+        Assert.Equal(new[] { work.Box, nested.Box }, folders.Select(f => f.Box).ToArray());
+        var name = SynthName(At("2026-12-18"), "<w@x>", 1, "filed");
+        var listed = await s.ReadDirAsync(Root + "/" + work.Box + "/2026-12-18", null, null, false, null, default);
+        Assert.Equal(new[] { name }, Names(listed));
+        Assert.Single(changes);
+
+        // Unchanged folder lists do not notify again.
+        await s.SyncNowAsync();
+        Assert.Single(changes);
+
+        // Removing a folder on the server drops it and its local messages.
+        var cache = Path.Combine(_dir, "cache", MailUuid.UuidFromName(name) + ".eml");
+        Assert.True(File.Exists(cache));
+        _backend.Folders.RemoveAll(f => f.Box == nested.Box);
+        await s.SyncNowAsync();
+        Assert.Equal(work.Box, Assert.Single(await s.ListFoldersAsync(default)).Box);
+        Assert.Equal(2, changes.Count);
+        Assert.Equal(work.Box, Assert.Single(changes[1]).Box);
+
+        await s.DisposeAsync();
+        var backend2 = new FakeMailBackend();
+        backend2.AddFolder("Work", "Work");
+        _session = new MailSession(new MailAccount
+        {
+            Email = Email, Name = "Tester", Password = "pw", ImapHost = "imap.x.com", SmtpHost = "smtp.x.com",
+        }, _dir, backend2, autoSync: false);
+        var local = await _session.ListFoldersAsync(default);
+        Assert.Equal(work.Box, Assert.Single(local).Box);
+        Assert.Empty(backend2.SyncCalls);
+    }
+
+    [Fact]
+    public async Task FolderListFailureKeepsPersistedCustomFoldersAndStillSyncsMail()
+    {
+        var s = NewSession();
+        var work = _backend.AddFolder("Work", "Work");
+        await s.SyncNowAsync();
+        _backend.FoldersError = new MailBackendException("The folder list could not be read.");
+        _backend.Seed("inbox", At("2026-12-18"), "still synced", "<s@x>");
+
+        var ex = await Assert.ThrowsAsync<MailBackendException>(() => s.SyncNowAsync());
+        Assert.Equal("The folder list could not be read.", ex.Message);
+        var folders = await s.ListFoldersAsync(default);
+        Assert.Equal(work.Box, Assert.Single(folders).Box);
+        var names = Names(await s.ReadDirAsync(Root + "/objects", null, null, false, null, default));
+        Assert.Equal(new[] { "2026-12-18" }, names);
+
+        _backend.FoldersError = null;
+        await s.SyncNowAsync();
+        Assert.Equal(work.Box, Assert.Single(await s.ListFoldersAsync(default)).Box);
+    }
+
+    [Fact]
+    public async Task FailedDownloadLeavesNoTraceAndNextSyncRetries()
+    {
+        var s = NewSession();
+        var at = At("2026-12-17");
+        var uid = _backend.Seed("inbox", at, "later", "<l@x>");
+        _backend.DownloadError = new MailBackendException("download failed");
+
+        var ex = await Assert.ThrowsAsync<MailBackendException>(() => s.SyncNowAsync());
+        Assert.Equal("download failed", ex.Message);
+        Assert.Empty(Names(await s.ReadDirAsync(Root + "/objects", null, null, false, null, default)));
+        var staging = Path.Combine(_dir, "staging");
+        Assert.True(!Directory.Exists(staging) || Directory.GetFiles(staging).Length == 0);
+        var indexPath = Path.Combine(_dir, "index.json");
+        if (File.Exists(indexPath))
+            Assert.DoesNotContain(MailUuid.Synth(at.ToUnixTimeMilliseconds(), "<l@x>", uid), File.ReadAllText(indexPath));
+        Assert.Single(_backend.DownloadCalls);
+
+        _backend.DownloadError = null;
+        await s.SyncNowAsync();
+        Assert.Equal(2, _backend.DownloadCalls.Count);
+        var name = SynthName(at, "<l@x>", uid, "later");
+        Assert.Equal(new[] { name }, Names(
+            await s.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default)));
+        Assert.True(File.Exists(Path.Combine(_dir, "cache", MailUuid.UuidFromName(name) + ".eml")));
+    }
+
+    [Fact]
+    public async Task MessagesVanishingBeforeDownloadAreSkippedAndNotRetried()
+    {
+        var s = NewSession();
+        _backend.Seed("inbox", At("2026-12-17"), "gone", "<g@x>");
+        _backend.DownloadError = MailBackendException.NotFound("The message is no longer on the mail server.");
+
+        await s.SyncNowAsync();
+        Assert.Empty(Names(await s.ReadDirAsync(Root + "/objects", null, null, false, null, default)));
+        var downloads = _backend.DownloadCalls.Count;
+        _backend.DownloadError = null;
+
+        _backend.Seed("inbox", At("2026-12-18"), "fresh", "<f@x>");
+        await s.SyncNowAsync();
+        Assert.Equal(downloads + 1, _backend.DownloadCalls.Count);
+        var fresh = await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        Assert.Equal(new[] { "2026-12-18" }, Names(fresh));
+    }
+
+    [Fact]
+    public async Task MissingServerFolderClearsLocalMessages()
+    {
+        var s = NewSession();
+        var uid = _backend.Seed("inbox", At("2026-12-17"), "a", "<a@x>");
+        await s.SyncNowAsync();
+        var name = SynthName(At("2026-12-17"), "<a@x>", uid, "a");
+        var cache = Path.Combine(_dir, "cache", MailUuid.UuidFromName(name) + ".eml");
+        Assert.True(File.Exists(cache));
+
+        _backend.Boxes.Remove("inbox");
+        await s.SyncNowAsync();
+        Assert.Empty(Names(await s.ReadDirAsync(Root + "/objects", null, null, false, null, default)));
+        Assert.False(File.Exists(cache));
     }
 
     [Fact]
@@ -716,6 +905,8 @@ public sealed class MailSessionTests : IDisposable
             "\"Ts\":" + old.ToUnixTimeMilliseconds() + ",\"Key\":\"<old@x>\",\"Uid\":1,\"Size\":10," +
             "\"Modified\":" + old.ToUnixTimeSeconds() + "}]}}}";
         File.WriteAllText(Path.Combine(_dir, "index.json"), json);
+        Directory.CreateDirectory(Path.Combine(_dir, "cache"));
+        File.WriteAllBytes(Path.Combine(_dir, "cache", id + ".eml"), new byte[] { 1, 2, 3 });
 
         var s = NewSession();
         var stored = File.ReadAllText(Path.Combine(_dir, "index.json"));
@@ -724,6 +915,7 @@ public sealed class MailSessionTests : IDisposable
         Assert.Equal(new[] { MailUuid.MailFilename(id, "产品检验统计表") }, Names(day));
 
         // A message synced afterwards is repaired as its entry is named.
+        await s.SyncNowAsync();
         var fresh = await s.StatAsync(Root + "/objects/2026-07-15", default);
         Assert.Equal("2026-07-15", fresh["name"]);
         var day15 = await s.ReadDirAsync(Root + "/objects/2026-07-15", null, null, false, null, default);
@@ -731,17 +923,16 @@ public sealed class MailSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task DisposeStopsPacedReading()
+    public async Task DisposeStopsBackgroundSyncAndRejectsLaterSyncs()
     {
-        var s = NewSession(batchPause: TimeSpan.FromMilliseconds(200));
-        for (var i = 1; i <= 30; i++)
-            _backend.Seed("inbox", At("2026-12-17", 0, i), "m" + i, $"<{i}@x>");
-
-        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
-        Assert.Single(_backend.SyncCalls);
+        _backend.Seed("inbox", At("2026-12-17"), "m", "<m@x>");
+        var s = NewSession(syncInterval: TimeSpan.FromMilliseconds(40), autoSync: true);
+        await Task.Delay(120);
         await s.DisposeAsync();
         Assert.True(_backend.Disposed);
-        await Task.Delay(350);
-        Assert.Single(_backend.SyncCalls);
+        var calls = _backend.SyncCalls.Count;
+        await Task.Delay(200);
+        Assert.Equal(calls, _backend.SyncCalls.Count);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => s.SyncNowAsync());
     }
 }

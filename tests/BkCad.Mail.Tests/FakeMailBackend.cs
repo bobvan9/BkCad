@@ -23,7 +23,7 @@ internal sealed class FakeMailBackend : IMailBackend
     }
 
     public readonly Dictionary<string, Box> Boxes = new(StringComparer.Ordinal);
-    public readonly List<(string Box, uint Uid, long Offset, int Count)> ReadCalls = new();
+    public readonly List<(string Box, uint Uid)> DownloadCalls = new();
     public readonly List<(string Box, int Size, string Key)> AppendCalls = new();
     public readonly List<byte[]> AppendedRaw = new();
     public readonly List<(string From, uint Uid, string To)> MoveCalls = new();
@@ -32,12 +32,15 @@ internal sealed class FakeMailBackend : IMailBackend
     public readonly List<MailFolderInfo> Folders = new();
     public bool ReturnUidOnAppend = true;
     public Exception? SyncError;
+    public Exception? DownloadError;
+    public Exception? FoldersError;
+    public int FolderListCalls;
     public bool Disposed;
     /// <summary>Mirrors the real backend: beyond this many fetched messages, only the newest by
     /// date carry an envelope (key and subject); the rest come back metadata-only.</summary>
     public int? EnvelopeBudget;
-    /// <summary>Mirrors the real backend's recent-message window: when set, only the newest
-    /// UIDs of a folder are listed and older known UIDs come back as removed.</summary>
+    /// <summary>How many of the newest UIDs the first sync of a folder downloads;
+    /// null means every message in the folder.</summary>
     public int? RecentLimit;
 
     public Box EnsureBox(string box)
@@ -81,39 +84,40 @@ internal sealed class FakeMailBackend : IMailBackend
         return info;
     }
 
-    public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct)
+    public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity, bool initialized,
+        uint highWaterUid, IReadOnlyCollection<uint> knownUids, CancellationToken ct)
     {
         SyncCalls.Add(box);
         if (SyncError != null) throw SyncError;
         if (!Boxes.TryGetValue(box, out var bx)) return Task.FromResult(new MailBoxDelta { Missing = true });
         var path = FolderOf(box);
         var delta = new MailBoxDelta { Folder = path, UidValidity = bx.UidValidity };
-        var reset = uidValidity != bx.UidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
+        var reset = !initialized || uidValidity != bx.UidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
         delta.Reset = reset;
-        var window = RecentLimit is { } limit
-            ? MailRecentWindow.Pick(bx.Messages.Select(m => m.Uid).ToList(), limit)
-            : null;
-        var visible = window == null ? bx.Messages : bx.Messages.Where(m => window.Contains(m.Uid)).ToList();
+        uint maxUid = 0;
+        foreach (var m in bx.Messages) if (m.Uid > maxUid) maxUid = m.Uid;
         var wanted = new List<Msg>();
         if (reset)
         {
-            wanted.AddRange(visible);
+            var window = RecentLimit is { } limit
+                ? MailRecentWindow.Pick(bx.Messages.Select(m => m.Uid).ToList(), limit)
+                : null;
+            foreach (var m in bx.Messages)
+                if (window == null || window.Contains(m.Uid)) wanted.Add(m);
+            delta.HighWaterUid = maxUid;
         }
         else
         {
-            var known = new HashSet<uint>(knownUids);
-            foreach (var m in visible)
-                if (!known.Contains(m.Uid)) wanted.Add(m);
+            var known = new HashSet<uint>();
+            foreach (var k in knownUids) if (k != 0) known.Add(k);
+            foreach (var m in bx.Messages)
+                if (m.Uid > highWaterUid && !known.Contains(m.Uid)) wanted.Add(m);
             foreach (var k in known)
-                if (window != null ? !window.Contains(k) : !bx.Messages.Any(m => m.Uid == k)) delta.Removed.Add(k);
+                if (!bx.Messages.Any(m => m.Uid == k)) delta.Removed.Add(k);
+            delta.Removed.Sort();
+            delta.HighWaterUid = Math.Max(highWaterUid, maxUid);
         }
         wanted.Sort((a, b) => a.Uid.CompareTo(b.Uid));
-        if (maxCount > 0 && wanted.Count > maxCount)
-        {
-            delta.Remaining = wanted.Count - maxCount;
-            wanted = wanted.GetRange(wanted.Count - maxCount, maxCount);
-        }
         delta.Added.AddRange(wanted.Select(ToFetched));
         if (EnvelopeBudget is { } budget && delta.Added.Count > budget)
         {
@@ -132,15 +136,16 @@ internal sealed class FakeMailBackend : IMailBackend
     private static MailFetched ToFetched(Msg m) =>
         new(m.Uid, m.Key, m.Raw.Length, m.Date.ToUnixTimeMilliseconds(), m.Subject);
 
-    public Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct)
+    public Task DownloadAsync(string box, uint uid, Stream destination, CancellationToken ct)
     {
-        ReadCalls.Add((box, uid, offset, count));
+        DownloadCalls.Add((box, uid));
+        if (DownloadError != null) throw DownloadError;
         var m = Find(box, uid);
-        var raw = m.Raw;
-        if (offset >= raw.Length) return Task.FromResult(Array.Empty<byte>());
-        var start = (int)offset;
-        var len = (int)Math.Min(count, raw.Length - start);
-        return Task.FromResult(raw[start..(start + len)]);
+        if (!destination.CanSeek) throw new ArgumentException("The destination must be seekable.", nameof(destination));
+        destination.Position = 0;
+        destination.SetLength(0);
+        destination.Write(m.Raw, 0, m.Raw.Length);
+        return Task.CompletedTask;
     }
 
     private Msg Find(string box, uint uid)
@@ -194,6 +199,8 @@ internal sealed class FakeMailBackend : IMailBackend
 
     public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct)
     {
+        FolderListCalls++;
+        if (FoldersError != null) throw FoldersError;
         return Task.FromResult<IReadOnlyList<MailFolderInfo>>(Folders.ToArray());
     }
 

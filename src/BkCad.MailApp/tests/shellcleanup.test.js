@@ -59,7 +59,7 @@ describe('a shell that leaves the page', () => {
     });
     await settle();
     const types = (label) => added.filter((entry) => entry.label === label).map((entry) => entry.type);
-    expect(types('document')).toEqual(expect.arrayContaining(['keydown', 'visibilitychange']));
+    expect(types('document')).toEqual(expect.arrayContaining(['visibilitychange']));
     expect(types('window')).toEqual(expect.arrayContaining(['online', 'offline']));
     expect(added.some((entry) => entry.label.startsWith('media'))).toBe(true);
     const shell = [...added];

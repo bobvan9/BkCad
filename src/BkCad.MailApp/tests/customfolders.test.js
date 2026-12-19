@@ -94,6 +94,11 @@ const drag = async (row, label) => {
   return accepted;
 };
 
+const foldersNotice = (folders) =>
+  globalThis.dispatchEvent(new CustomEvent('bkcad-host-notice', {
+    detail: { type: 'notice', kind: 'mail-folders', folders },
+  }));
+
 beforeEach(() => {
   root = document.createElement('div');
   root.id = 'app';
@@ -124,7 +129,7 @@ describe('custom folders from the mail server', () => {
     expect(customNavs()[0].style.getPropertyValue('--depth')).toBe('0');
     expect(customNavs()[1].style.getPropertyValue('--depth')).toBe('1');
     // Built-in boxes stay above the hairline, custom folders below it.
-    expect(root.querySelectorAll('.nav-item:not(.is-custom)')).toHaveLength(5);
+    expect(root.querySelectorAll('.nav-item:not(.is-custom)')).toHaveLength(4);
     const sep = root.querySelector('.nav-sep');
     expect(sep).not.toBeNull();
     expect(sep.previousElementSibling.classList.contains('is-custom')).toBe(false);
@@ -133,6 +138,36 @@ describe('custom folders from the mail server', () => {
 
   it('shows no hairline when the server has no custom folders', async () => {
     await setup({ customFolders: [] });
+    expect(customNavs()).toHaveLength(0);
+    expect(root.querySelector('.nav-sep')).toBeNull();
+  });
+
+  it('adds and removes custom folders announced by the host while the app is open', async () => {
+    const { fs, mailPath } = await setup({ customFolders: [FOLDERS[0]] });
+    const LATER = { box: 'f-TGF0ZQ', name: 'Later', path: 'Later', depth: 0 };
+    await seed(fs, mailPath, LATER.box, '2026-12-18', '01900000-0000-7000-8000-000000000002',
+      'Late folder note');
+
+    foldersNotice([...FOLDERS, LATER]);
+    await settle(150);
+    expect(customNavs().map((item) => item.querySelector('.nav-label').textContent))
+      .toEqual(['Work', '2026', 'Later']);
+    await openCustom('Later');
+    expect(subjects()).toEqual(['Late folder note']);
+    const row = rowFor('Late folder note');
+    expect([...row.querySelectorAll('.row-action')]
+      .some((button) => (button.getAttribute('aria-label') || '').startsWith('Delete'))).toBe(true);
+
+    // Removing the folder on screen sends the reader back to the inbox.
+    foldersNotice([FOLDERS[0]]);
+    await settle(300);
+    expect(customNavs().map((item) => item.querySelector('.nav-label').textContent))
+      .toEqual(['Work']);
+    expect(root.querySelector('.nav-item[aria-current="true"]').textContent).toContain('Inbox');
+    expect(rows().length).toBeGreaterThan(0);
+
+    foldersNotice([]);
+    await settle(150);
     expect(customNavs()).toHaveLength(0);
     expect(root.querySelector('.nav-sep')).toBeNull();
   });
@@ -153,37 +188,39 @@ describe('custom folders from the mail server', () => {
 
   it('moves messages into a custom folder and out of it again, without deleting any file', async () => {
     const { deletes } = await setup();
-    const before = subjects();
-    const moved = before[0];
-    expect(await drag(rows()[0], 'Work')).toBe(true);
+    const before = rows().length;
+    const moved = rows()[0];
+    const movedSubject = moved.querySelector('.row-subject').textContent;
+    expect(await drag(moved, 'Work')).toBe(true);
     expect(lastToast()).toMatch(/Moved (1 message|\d+ messages) to Work\./);
-    expect(subjects()).not.toContain(moved);
+    expect(rows()).toHaveLength(before - 1);
+    expect(rows()).not.toContain(moved);
 
     await openCustom('Work');
-    expect(subjects()).toContain(moved);
-    const row = rowFor(moved);
+    expect(subjects()).toContain(movedSubject);
+    const row = rowFor(movedSubject);
 
     // Out of a custom folder, Starred is not a place a row can land.
     expect(await drag(row, 'Starred')).toBe(false);
-    expect(await drag(row, 'Archive')).toBe(true);
-    expect(lastToast()).toMatch(/Moved .* to Archive\./);
-    expect(subjects()).not.toContain(moved);
+    expect(await drag(row, 'Trash')).toBe(true);
+    expect(lastToast()).toMatch(/Moved .* to Trash\./);
+    expect(subjects()).not.toContain(movedSubject);
 
     await openCustom('Work');
-    expect(subjects()).not.toContain(moved);
-    await openFolder('Archive');
-    expect(subjects()).toContain(moved);
+    expect(subjects()).not.toContain(movedSubject);
+    await openFolder('Trash');
+    expect(subjects()).toContain(movedSubject);
     expect(deletes).toEqual([]);
   });
 
-  it('offers Archive and move-to-Trash on its rows, and Restore brings the mail back there', async () => {
+  it('offers move-to-Trash on its rows, and Restore brings the mail back there', async () => {
     const { deletes } = await setup();
     await openCustom('Work');
     const row = rowFor('Server folder note');
     const actions = [...row.querySelectorAll('.row-action')]
       .map((button) => button.getAttribute('aria-label') || '');
-    expect(actions.some((label) => label.startsWith('Archive'))).toBe(true);
     expect(actions.some((label) => label.startsWith('Delete'))).toBe(true);
+    expect(actions.some((label) => label.startsWith('Archive'))).toBe(false);
     expect(actions.some((label) => /forever|empty/i.test(label))).toBe(false);
 
     rowAction(row, 'Delete').click();

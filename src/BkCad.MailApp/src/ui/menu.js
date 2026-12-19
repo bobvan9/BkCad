@@ -49,7 +49,7 @@ const visibleBox = (node) => {
  * opens upward instead -- and whichever way it opens, it is held to the room
  * there is and scrolls inside itself past that. The settings menu is twenty
  * rows, taller than a phone or a short window, and a message's menu at the
- * foot of a conversation opened off the bottom of the pane.
+ * foot of a long message opened off the bottom of the pane.
  */
 const fit = (popup) => {
   popup.style.maxHeight = '';
@@ -106,9 +106,8 @@ export function attachMenu(button, buildItems, { align = 'end', beforeOpen = nul
       // Tab is how the keyboard leaves a menu, and leaving it closes it: the
       // items are in the tab order, so Tab used to walk past the last one
       // onto whatever was behind the popup and leave the menu standing open
-      // over it -- still swallowing the arrow keys and Escape, and still
-      // counting as an overlay that silenced every shortcut in the app. Focus
-      // is put back on the trigger first so the browser's own Tab carries on
+      // over it -- still swallowing the arrow keys and Escape. Focus is put
+      // back on the trigger first so the browser's own Tab carries on
       // from there, in whichever direction Tab was going.
       close();
       button.focus();

@@ -524,10 +524,10 @@ public sealed class PdfWebViewSmokeTests
               input.value = '测试添加文本';
               input.dispatchEvent(new Event('input', { bubbles: true }));
               await wait(300);
-              input.dispatchEvent(new KeyboardEvent('keydown', {
-                key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true,
-                shiftKey: false, metaKey: false,
-              }));
+              const selectBtn = document.querySelector('button[data-tool="select"]');
+              out.selectButton = !!selectBtn;
+              if (!selectBtn) { window.__addTextTest = JSON.stringify(out); return; }
+              selectBtn.click();
               await wait(3000);
               out.toast = document.querySelector('#toast')?.innerText || '';
               out.title = document.title;

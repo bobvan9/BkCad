@@ -1,25 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
-import { createSettings } from '../src/lib/settings.js';
-import { memoryStorage } from '../src/lib/readstate.js';
 
 /**
- * Auto-advance: archiving or deleting from the reader opens the next
- * conversation when the setting says so, and goes back to the list when it
- * does not.
+ * Deleting from the reader always opens the next message, or the newer one
+ * when the deleted message was the last, and closes the reader when nothing
+ * is left.
  */
 
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
 
-const mount = ({ advance = false } = {}) => {
+const mount = () => {
   const { fs, mailPath, objectsPath } = createSampleMailbox();
-  const settings = createSettings('t', memoryStorage());
-  settings.set('autoAdvance', advance);
   renderApp(root, {
-    fs, mailPath, objectsPath, sample: true, account: { username: 'sample' }, settings,
+    fs, mailPath, objectsPath, sample: true, account: { username: 'sample' },
   });
 };
 
@@ -41,32 +37,22 @@ afterEach(() => {
   document.querySelectorAll('.toast').forEach((node) => node.remove());
 });
 
-describe('after archiving from the reader', () => {
-  it('goes back to the list unless asked otherwise', async () => {
+describe('after deleting from the reader', () => {
+  it('opens the next message', async () => {
     mount();
-    await settle(400);
-    rows()[1].click();
-    await settle();
-    readerAction('Archive').click();
-    await settle();
-    expect(reading()).toBe(false);
-  });
-
-  it('opens the next conversation when asked to', async () => {
-    mount({ advance: true });
     await settle(400);
     const all = rows();
     const after = subjectOf(all[2]);
     all[1].click();
     await settle();
-    readerAction('Archive').click();
+    readerAction('Delete').click();
     await settle(400);
     expect(reading()).toBe(true);
     expect(openSubject()).toBe(after);
   });
 
   it('opens the newer one at the end of the list', async () => {
-    mount({ advance: true });
+    mount();
     await settle(400);
     const all = rows();
     const before = subjectOf(all[all.length - 2]);
@@ -79,21 +65,21 @@ describe('after archiving from the reader', () => {
   });
 
   it('goes back to the list when nothing is left', async () => {
-    mount({ advance: true });
+    mount();
     await settle(400);
     const all = rows();
-    // Everything but one is archived from the list; the last is archived
-    // from the reader.
+    // Everything but one is deleted from the list; the last is deleted from
+    // the reader.
     for (const row of all.slice(1)) {
       [...row.querySelectorAll('.row-action')]
-        .find((b) => (b.getAttribute('aria-label') || '').startsWith('Archive')).click();
+        .find((b) => (b.getAttribute('aria-label') || '').startsWith('Delete')).click();
       await settle(60);
     }
     await settle();
     expect(rows()).toHaveLength(1);
     rows()[0].click();
     await settle();
-    readerAction('Archive').click();
+    readerAction('Delete').click();
     await settle(400);
     expect(reading()).toBe(false);
   });

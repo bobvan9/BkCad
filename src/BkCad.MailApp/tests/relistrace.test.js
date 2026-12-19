@@ -26,6 +26,8 @@ afterEach(() => {
 
 const subjects = () => [...root.querySelectorAll('.row')].filter((r) => !r.hidden)
   .map((row) => row.querySelector('.row-subject').textContent);
+const labels = () => [...root.querySelectorAll('.row')].filter((r) => !r.hidden)
+  .map((row) => row.getAttribute('aria-label'));
 
 describe('a re-listing while a move is in flight', () => {
   it('remove() of an entry from before the listing takes out the listed one', async () => {
@@ -39,7 +41,7 @@ describe('a re-listing while a move is in flight', () => {
     expect(box.messages.map((m) => m.name)).not.toContain(old.name);
   });
 
-  it('an archived row does not come back after a refresh raced the move', async () => {
+  it('a deleted row does not come back after a refresh raced the move', async () => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     let release;
     const gate = new Promise((r) => { release = r; });
@@ -48,24 +50,24 @@ describe('a re-listing while a move is in flight', () => {
     renderApp(root, { fs, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle();
     const first = root.querySelector('.row');
-    const subject = first.querySelector('.row-subject').textContent;
+    const label = first.getAttribute('aria-label');
     [...first.querySelectorAll('.row-action')]
-      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Archive')).click();
+      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Delete')).click();
     await settle(50);
     root.querySelector('.list-toolbar .icon-btn[aria-label="Refresh this folder"]').click();
     await settle();
     release();
     await settle();
-    // The file is in archive/ now; the inbox must not list it.
+    // The file is in trash/ now; the inbox must not list it.
     const listed = (await fs.readdir(objectsPath)).length;
     expect(listed).toBeGreaterThan(0);
-    expect(subjects()).not.toContain(subject);
+    expect(labels()).not.toContain(label);
     // and a later re-render (e.g. switching folders and back) still agrees
     [...root.querySelectorAll('.nav-item')].find((i) => i.textContent.includes('Starred')).click();
     await settle();
     [...root.querySelectorAll('.nav-item')].find((i) => i.textContent.includes('Inbox')).click();
     await settle();
-    expect(subjects()).not.toContain(subject);
+    expect(labels()).not.toContain(label);
   });
 });
 
@@ -75,7 +77,7 @@ describe('a re-listing while an undo is in flight', () => {
     const box = createMailbox({ fs, objectsPath });
     await box.open();
     const old = box.messages[0];
-    box.remove(old);          // archived
+    box.remove(old);          // deleted
     await box.open();         // the undo's move has landed; a refresh lists it again
     box.insert(old);          // the undo's bookkeeping runs afterwards
     expect(box.messages.filter((m) => m.name === old.name)).toHaveLength(1);
@@ -83,17 +85,17 @@ describe('a re-listing while an undo is in flight', () => {
 });
 
 describe('refresh racing an undo', () => {
-  it('shows the restored conversation once', async () => {
+  it('shows the restored message once', async () => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     renderApp(root, { fs, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle();
-    const before = subjects().length;
+    const before = labels().length;
     const first = root.querySelector('.row');
-    const subject = first.querySelector('.row-subject').textContent;
+    const label = first.getAttribute('aria-label');
     [...first.querySelectorAll('.row-action')]
-      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Archive')).click();
+      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Delete')).click();
     await settle();
-    expect(subjects()).not.toContain(subject);
+    expect(labels()).not.toContain(label);
     // Undo, with the move back slow enough for a refresh to land after the
     // file is back but before the undo's bookkeeping.
     const move = fs.move.bind(fs);
@@ -106,16 +108,16 @@ describe('refresh racing an undo', () => {
     await settle();
     release();
     await settle();
-    expect(subjects().filter((s) => s === subject)).toHaveLength(1);
-    expect(subjects()).toHaveLength(before);
+    expect(labels().filter((value) => value === label)).toHaveLength(1);
+    expect(labels()).toHaveLength(before);
   });
 });
 
-describe('opening the folder a conversation is being moved into', () => {
-  it('keeps the conversation listed there once the move lands', async () => {
+describe('opening the folder a message is being moved into', () => {
+  it('keeps the message listed there once the move lands', async () => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     const move = fs.move.bind(fs);
-    // The replies in the conversation take a while to move.
+    // One reply takes a while to move.
     fs.move = async (path, ...rest) => {
       if (subjectFromFilename(path.split('/').pop()).startsWith('Re: Thursday')) await settle(1500);
       return move(path, ...rest);
@@ -123,13 +125,13 @@ describe('opening the folder a conversation is being moved into', () => {
     renderApp(root, { fs, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle();
     const row = [...root.querySelectorAll('.row')]
-      .find((candidate) => candidate.querySelector('.row-subject').textContent.includes('Thursday walkthrough'));
+      .find((candidate) => candidate.querySelector('.row-subject').textContent === 'Re: Thursday walkthrough');
     row.querySelector('.row-check').click();
     await settle(50);
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(200);
-    [...root.querySelectorAll('.nav-item')].find((item) => item.textContent.includes('Archive')).click();
+    [...root.querySelectorAll('.nav-item')].find((item) => item.textContent.includes('Trash')).click();
     await settle(2200);
-    expect(subjects().some((subject) => subject.includes('Thursday walkthrough'))).toBe(true);
+    expect(subjects()).toEqual(['Re: Thursday walkthrough']);
   });
 });

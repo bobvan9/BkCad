@@ -14,7 +14,7 @@ function ensureRegion() {
 }
 
 /**
- * toast('Archived', { action: { label: 'Undo', onSelect } }) — an action makes
+ * toast('Moved to Trash.', { action: { label: 'Undo', onSelect } }) — an action makes
  * the toast the only way back from a move, so it stays up longer than a plain
  * confirmation and takes pointer events (the region itself does not).
  */

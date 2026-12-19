@@ -10,7 +10,7 @@ export const NOTIFY_HANDLER = 'mail-notify-v1';
 
 /**
  * A file added to a day folder of `objects/`, which only delivery does:
- * archive, delete and restore are moves, and a sent copy goes to `sent/`.
+ * delete and restore are moves, and a sent copy goes to `sent/`.
  * `*` stops at a slash, so a new day folder runs nothing.
  */
 export const NEW_MAIL_SUBJECT = 'fs:~/.mail/objects/*/*:add';

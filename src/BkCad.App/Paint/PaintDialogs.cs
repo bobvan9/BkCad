@@ -346,11 +346,6 @@ internal sealed class PaintTextDialog : PaintDialogBase
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.Enter && _text.Focused) return false;
-        if (keyData == (Keys.Control | Keys.Enter))
-        {
-            if (OnAction("ok")) Finish("ok");
-            return true;
-        }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 

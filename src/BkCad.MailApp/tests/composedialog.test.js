@@ -390,18 +390,16 @@ describe('openCompose', () => {
 });
 
 /**
- * The To field addresses a message to any number of people, so what is covered
- * here is the way a list is built and taken apart: what ends one address and
- * starts the next, what a pasted list becomes, and that the whole field still
- * reads back as the one comma-separated string a draft stores.
+ * The Enter key in the compose form: what it ends, where it moves, and the
+ * one action it never takes. There is no send chord.
  */
-describe('sending from the keyboard', () => {
+describe('the Enter key in the compose form', () => {
   const open = () => openCompose({
     username: 'me', mailPath: '/me/.mail', prefill: null, drafts: draftStore(),
   });
 
-  const chord = (node) => node.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'Enter', metaKey: true, bubbles: true, cancelable: true,
+  const enter = (node, options = {}) => node.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', bubbles: true, cancelable: true, ...options,
   }));
 
   const submits = (modal) => {
@@ -411,49 +409,29 @@ describe('sending from the keyboard', () => {
     return () => sent;
   };
 
-  it('sends from the message body, where Enter is a new line and always will be', () => {
+  it('does not send on Ctrl+Enter or Cmd+Enter in the body', () => {
     const modal = open();
     const sent = submits(modal);
+    const body = modal.panel.querySelector('.rte-body');
 
-    chord(modal.panel.querySelector('.rte-body'));
+    enter(body, { ctrlKey: true });
+    enter(body, { metaKey: true });
 
-    expect(sent()).toBe(true);
+    expect(sent()).toBe(false);
     modal.close(true);
   });
 
-  it('sends from a recipient field without the completion list answering first', () => {
-    const modal = openCompose({
-      username: 'me', mailPath: '/me/.mail', prefill: null, drafts: draftStore(),
-      contacts: () => [{ email: 'ana@example.com', name: 'Ana', seconds: 1, written: true }],
-    });
+  it('does not send on Ctrl+Enter in the subject or a recipient field', () => {
+    const modal = open();
     const sent = submits(modal);
+
+    enter(modal.panel.querySelector('#compose-subject'), { ctrlKey: true });
     const input = modal.panel.querySelector('#compose-to');
-
-    // A list open with something highlighted: plain Enter would take the
-    // highlighted one, and used to swallow the chord with it.
-    input.value = 'ana';
+    input.value = 'ana@example.com';
     input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'ArrowDown', bubbles: true, cancelable: true,
-    }));
+    enter(input, { ctrlKey: true });
 
-    chord(input);
-
-    expect(sent()).toBe(true);
-    modal.close(true);
-  });
-
-  it('does not start a second send over one already in flight', () => {
-    const modal = open();
-    const sendBtn = modal.panel.querySelector('.btn-primary');
-    let sends = 0;
-    modal.panel.querySelector('.compose-form')
-      .addEventListener('submit', (event) => { event.preventDefault(); sends++; });
-
-    sendBtn.disabled = true;
-    chord(modal.panel.querySelector('#compose-subject'));
-
-    expect(sends).toBe(0);
+    expect(sent()).toBe(false);
     modal.close(true);
   });
 
@@ -495,9 +473,9 @@ describe('sending from the keyboard', () => {
     modal.close(true);
   });
 
-  it('says on the button which chord presses it', () => {
+  it('does not advertise a send chord on the button', () => {
     const modal = open();
-    expect(modal.panel.querySelector('.btn-primary').title).toMatch(/Send \(.+Enter\)/);
+    expect(modal.panel.querySelector('.btn-primary').title).toBe('');
     modal.close(true);
   });
 });

@@ -902,11 +902,15 @@ const attachedMessageName = (body) => {
  * message can carry megabytes that the reader may never download.
  *
  * An inline part the message's HTML refers to by `cid:` is part of the
- * layout and not listed. One it does not refer to is a file like any other
- * -- which is how Apple Mail sends every photo in a plain text message:
- * inline, with a Content-ID that nothing refers to. Taking the Content-ID
- * alone as the sign of an inline image left every one of those photos
- * invisible here, in the text and out of the attachment list.
+ * layout and not listed, whatever its Content-Disposition says -- senders
+ * omit that header, or mark the part inline, or name a file on it, and none of
+ * that means the image is a file the reader should be offered at the top of
+ * the message. Only an explicit `attachment` stays a file. One the HTML does
+ * not refer to is a file like any other -- which is how Apple Mail sends
+ * every photo in a plain text message: inline, with a Content-ID that nothing
+ * refers to. Taking the Content-ID alone as the sign of an inline image left
+ * every one of those photos invisible here, in the text and out of the
+ * attachment list.
  *
  * A forwarded message attached whole (`message/rfc822`) is a file whatever
  * its disposition says, and is named after its own subject when the part
@@ -937,7 +941,7 @@ export const listAttachments = (body, headers, depth = 0, shown = null) => {
   // to see, once nothing in the message shows it.
   const looseImage = Boolean(cid) && type.startsWith('image/');
   if (!attachedMessage && !looseImage && disposition.type !== 'attachment' && !filename) return [];
-  if (disposition.type === 'inline' && cid && referenced.has(cid)) return [];
+  if (cid && referenced.has(cid) && disposition.type !== 'attachment') return [];
 
   const encoding = (headers.get('content-transfer-encoding') || '').toLowerCase();
   return [{

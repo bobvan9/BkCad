@@ -64,7 +64,7 @@ describe('inbox zero, then one failed check', () => {
     box.checked = true;
     box.dispatchEvent(new Event('change'));
     await settle(50);
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(800);
     expect([...root.querySelectorAll('.row')].filter((row) => !row.hidden)).toHaveLength(0);
 
@@ -74,7 +74,7 @@ describe('inbox zero, then one failed check', () => {
     await settle(400);
     broken = false;
 
-    await openFolder('Archive');
+    await openFolder('Trash');
 
     // Mail is delivered to the inbox.
     const { objectsPath } = mailbox;

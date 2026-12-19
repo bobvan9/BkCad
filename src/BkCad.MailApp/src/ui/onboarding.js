@@ -65,7 +65,7 @@ export function openOnboarding({ onNotify = null, notificationsOn = false } = {}
     row('shield', 'Your mail stays yours',
       'Messages stay on your mail server. BkCad stores only the account settings and a local copy of the mail it has read. BkCad never deletes messages on the mail server.'),
     row('mailOpen', 'Safe rendering',
-      'Messages open as plain text. You can show the original formatting per message; it renders in a sandbox where scripts cannot run and remote images stay blocked until you allow them.'),
+      'Messages open with the sender\'s original formatting. They render in a sandbox where scripts cannot run.'),
     row('star', 'Follows your account',
       'What you have read and starred is kept for your mailbox, so it is the same each time you open Mail.'),
     row('send', 'Sending',

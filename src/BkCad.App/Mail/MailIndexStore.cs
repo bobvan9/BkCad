@@ -1,8 +1,8 @@
 // The mailbox index: which messages (file names, UIDs, sizes, dates) each
-// folder holds, persisted per account as index.json. IMAP is the source of
-// truth; the index is what makes listing, opening and flag lookups instant
-// and lets the app's virtual file system stay stable while the server is not
-// being asked anything.
+// folder holds, plus each folder's sync watermark and the custom folders the
+// server reported last time, persisted per account as index.json. IMAP is the
+// source of truth for new mail; listing, opening and flag lookups read only
+// this index and the cached message files beside it.
 
 using System.Text.Json;
 
@@ -24,12 +24,23 @@ internal sealed class MailBoxIndex
 {
     public string? Folder { get; set; }
     public uint UidValidity { get; set; }
+    public bool Initialized { get; set; }
+    public uint HighWaterUid { get; set; }
     public List<MailEntry> Entries { get; set; } = new();
+}
+
+internal sealed class MailFolderRecord
+{
+    public string Box { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public int Depth { get; set; }
 }
 
 internal sealed class MailIndexData
 {
     public Dictionary<string, MailBoxIndex> Boxes { get; set; } = new(StringComparer.Ordinal);
+    public List<MailFolderRecord> CustomFolders { get; set; } = new();
 
     public MailBoxIndex Box(string box)
     {
@@ -46,12 +57,12 @@ internal sealed class MailIndexStore
 {
     private readonly object _lock = new();
     private readonly string _path;
-    private readonly MailIndexData _data;
+    private MailIndexData _data;
 
     public MailIndexStore(string path)
     {
         _path = path;
-        _data = Load(path);
+        _data = LoadOrEmpty(path);
         if (RepairSubjects(_data)) SaveLocked();
     }
 
@@ -79,39 +90,90 @@ internal sealed class MailIndexStore
         return changed;
     }
 
-    private static MailIndexData Load(string path)
+    private static void Normalize(MailIndexData data)
     {
+        data.Boxes = new Dictionary<string, MailBoxIndex>(data.Boxes ?? new(), StringComparer.Ordinal);
+        foreach (var key in data.Boxes.Keys.ToList())
+        {
+            var b = data.Boxes[key];
+            if (b == null)
+            {
+                data.Boxes.Remove(key);
+                continue;
+            }
+            b.Entries ??= new();
+            b.Entries.RemoveAll(e => e == null);
+        }
+        data.CustomFolders ??= new();
+        data.CustomFolders.RemoveAll(f => f == null);
+    }
+
+    /// <summary>
+    /// Reads an index file without modifying anything. A missing file is an
+    /// empty index; an unreadable or damaged one returns false so callers can
+    /// leave that account untouched instead of overwriting it.
+    /// </summary>
+    public static bool TryLoadFile(string path, out MailIndexData data)
+    {
+        data = new MailIndexData();
+        if (!File.Exists(path)) return true;
         try
         {
             var loaded = JsonSerializer.Deserialize<MailIndexData>(File.ReadAllText(path));
-            if (loaded != null)
+            if (loaded == null)
             {
-                loaded.Boxes = new Dictionary<string, MailBoxIndex>(loaded.Boxes ?? new(), StringComparer.Ordinal);
-                foreach (var b in loaded.Boxes.Values) b.Entries ??= new();
-                return loaded;
+                AppLog.Warn($"Mail: index is empty or invalid: {path}");
+                return false;
             }
+            Normalize(loaded);
+            data = loaded;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // Missing or damaged: rebuild from the server.
-            AppLog.Warn($"Mail: index could not be read: {path}; rebuilding from the server.", ex);
+            AppLog.Warn($"Mail: index could not be read: {path}", ex);
+            return false;
         }
-        return new MailIndexData();
     }
 
-    private void SaveLocked()
+    private static MailIndexData LoadOrEmpty(string path) =>
+        TryLoadFile(path, out var data) ? data : new MailIndexData();
+
+    public static bool TrySaveFile(string path, MailIndexData data)
     {
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(_data));
-            File.Move(temp, _path, overwrite: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(temp, JsonSerializer.Serialize(data));
+            File.Move(temp, path, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The next change saves again.
-            AppLog.Warn($"Mail: index could not be saved: {_path}", ex);
+            AppLog.Warn($"Mail: index could not be saved: {path}", ex);
+            try
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"Mail: temporary index file could not be removed: {temp}", cleanup);
+            }
+            return false;
+        }
+    }
+
+    private void SaveLocked() => TrySaveFile(_path, _data);
+
+    public bool Reload()
+    {
+        lock (_lock)
+        {
+            if (!TryLoadFile(_path, out var loaded)) return false;
+            _data = loaded;
+            if (RepairSubjects(_data)) SaveLocked();
+            return true;
         }
     }
 

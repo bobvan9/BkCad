@@ -823,6 +823,15 @@ describe('attachment-only messages', () => {
     ];
     const withHtml = ['--rel', 'Content-Type: text/html', '', '<p><img src="cid:logo@x"></p>', ...image].join(CRLF);
     expect(listAttachments(withHtml, shown)).toEqual([]);
+    // Senders often leave Content-Disposition off an inline image entirely.
+    const noDisposition = image.filter((line) => !line.startsWith('Content-Disposition:'));
+    const undisposed = ['--rel', 'Content-Type: text/html', '', '<p><img src="cid:logo@x"></p>', ...noDisposition].join(CRLF);
+    expect(listAttachments(undisposed, shown)).toEqual([]);
+    // An explicit attachment is still a file to hand over.
+    const attachedImage = image.map((line) => (line.startsWith('Content-Disposition:')
+      ? 'Content-Disposition: attachment; filename=logo.png' : line));
+    const explicit = ['--rel', 'Content-Type: text/html', '', '<p><img src="cid:logo@x"></p>', ...attachedImage].join(CRLF);
+    expect(listAttachments(explicit, shown).map((a) => a.filename)).toEqual(['logo.png']);
     // The same part under HTML that never refers to it is a file to hand over.
     const unshown = ['--rel', 'Content-Type: text/html', '', '<p>no logo here</p>', ...image].join(CRLF);
     expect(listAttachments(unshown, shown).map((a) => a.filename)).toEqual(['logo.png']);

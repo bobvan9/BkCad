@@ -23,45 +23,37 @@ public sealed class MailPreferencesTests
         var path = Path.Combine(tmp.Path, "preferences.json");
         var missing = MailPreferencesStore.Load(path);
         Assert.Equal("default", missing.Density);
-        Assert.True(missing.ConversationView);
-        Assert.False(missing.AutoAdvance);
         Assert.Equal(5, missing.UndoSendSeconds);
         Assert.Equal("", missing.Signature);
 
         MailPreferencesStore.Save(new MailPreferences
         {
             Density = "compact",
-            ConversationView = false,
-            AutoAdvance = true,
             UndoSendSeconds = 0,
             Signature = "  Ada\r\nSoftware\r--  \r\n",
         }, path);
         var loaded = MailPreferencesStore.Load(path);
         Assert.Equal("compact", loaded.Density);
-        Assert.False(loaded.ConversationView);
-        Assert.True(loaded.AutoAdvance);
         Assert.Equal(0, loaded.UndoSendSeconds);
         Assert.Equal("Ada\nSoftware\n--", loaded.Signature);
         Assert.True(loaded.SameAs(new MailPreferences
         {
             Density = "compact",
-            ConversationView = false,
-            AutoAdvance = true,
             UndoSendSeconds = 0,
             Signature = "Ada\nSoftware\n--   ",
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {
-            Density = "default", ConversationView = false, AutoAdvance = true, UndoSendSeconds = 0, Signature = "Ada\nSoftware\n--",
+            Density = "default", UndoSendSeconds = 0, Signature = "Ada\nSoftware\n--",
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {
-            Density = "compact", ConversationView = true, AutoAdvance = true, UndoSendSeconds = 0, Signature = "Ada\nSoftware\n--",
+            Density = "compact", UndoSendSeconds = 5, Signature = "Ada\nSoftware\n--",
         }));
 
         var invalid = new MailPreferences
         {
-            Density = "tiny", ConversationView = true, AutoAdvance = false, UndoSendSeconds = 600, Signature = "   ",
+            Density = "tiny", UndoSendSeconds = 600, Signature = "   ",
         }.Normalized();
         Assert.Equal("default", invalid.Density);
         Assert.Equal(5, invalid.UndoSendSeconds);
@@ -76,11 +68,11 @@ public sealed class MailPreferencesTests
         using var tmp = new TempDir();
         var path = Path.Combine(tmp.Path, "preferences.json");
 
-        File.WriteAllText(path, "{\"Density\":\"compact\"}");
+        // Preferences saved by an older version may still carry retired
+        // conversation-view keys; loading ignores them.
+        File.WriteAllText(path, "{\"Density\":\"compact\",\"ConversationView\":false,\"AutoAdvance\":true}");
         var older = MailPreferencesStore.Load(path);
         Assert.Equal("compact", older.Density);
-        Assert.True(older.ConversationView);
-        Assert.False(older.AutoAdvance);
         Assert.Equal(5, older.UndoSendSeconds);
         Assert.Equal("", older.Signature);
 

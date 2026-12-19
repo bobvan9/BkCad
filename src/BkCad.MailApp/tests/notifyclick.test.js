@@ -111,7 +111,7 @@ describe('a new-mail notification', () => {
 
   it('opens it out of another folder and a search', async () => {
     await mount();
-    [...root.querySelectorAll('.nav-item')].find((n) => n.textContent.includes('Archive')).click();
+    [...root.querySelectorAll('.nav-item')].find((n) => n.textContent.includes('Trash')).click();
     await settle();
     const input = root.querySelector('.search-input');
     input.value = 'nothing-matches-this';

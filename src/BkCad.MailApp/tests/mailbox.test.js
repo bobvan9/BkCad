@@ -281,7 +281,7 @@ describe('enrichMessage', () => {
     expect(patch.hasAttachments).toBe(true);
   });
 
-  it('carries the headers the conversation view groups on', async () => {
+  it('returns the headers a row shows, without grouping fields', async () => {
     const raw = [
       'From: Jane Doe <jane@example.com>',
       'To: you@puter.com',
@@ -296,18 +296,12 @@ describe('enrichMessage', () => {
     ].join('\r\n');
     const fs = makeFs({ '2026-08-17': { 'a--x': raw } });
     const patch = await enrichMessage(fs, messageFor('a--x'));
-    // The same 8 KB head read the sender and the preview line come from, so
-    // grouping a folder costs no reads of its own.
-    expect(patch.messageId).toBe('<two@example.com>');
-    expect(patch.references).toEqual(['<one@example.com>']);
-  });
-
-  it('records a message with no Message-ID as having none', async () => {
-    // An empty id is an answer, so the head is not read again looking for one.
-    const fs = makeFs({ '2026-08-17': { 'a--x': rawMessage() } });
-    const patch = await enrichMessage(fs, messageFor('a--x'));
-    expect(patch.messageId).toBe('');
-    expect(patch.references).toEqual([]);
+    // The row only shows the sender and preview line; grouping is not part of
+    // the header patch any more.
+    expect(patch.from).toEqual({ name: 'Jane Doe', email: 'jane@example.com' });
+    expect(patch.snippet).toBe('Answering the first one.');
+    expect(patch).not.toHaveProperty('messageId');
+    expect(patch).not.toHaveProperty('references');
   });
 
   it('reads only the requested head bytes of large messages', async () => {
@@ -363,7 +357,6 @@ describe('enrichMessage', () => {
     expect(requested[1]).toBeGreaterThan(raw.indexOf('\r\n\r\n'));
     expect(patch.from).toEqual({ name: 'Ana Petrova', email: 'ana@example.com' });
     expect(patch.snippet).toBe('Hello from behind the headers.');
-    expect(patch.messageId).toBe('<big@example.com>');
   });
 
   it('does not read twice for a message whose head fits, or whose file ends inside it', async () => {
@@ -591,12 +584,12 @@ describe('boxPath', () => {
   it('puts every folder beside objects/ under .mail', () => {
     expect(boxPath('/alice/.mail', 'inbox')).toBe('/alice/.mail/objects');
     expect(boxPath('/alice/.mail', 'sent')).toBe('/alice/.mail/sent');
-    expect(boxPath('/alice/.mail', 'archive')).toBe('/alice/.mail/archive');
+    expect(boxPath('/alice/.mail', 'snoozed')).toBe('/alice/.mail/snoozed');
     expect(boxPath('/alice/.mail', 'trash')).toBe('/alice/.mail/trash');
   });
 
   it('covers the folders the app knows about', () => {
-    expect(Object.keys(BOX_DIRS)).toEqual(['inbox', 'sent', 'archive', 'snoozed', 'trash']);
+    expect(Object.keys(BOX_DIRS)).toEqual(['inbox', 'sent', 'snoozed', 'trash']);
   });
 });
 
@@ -645,29 +638,29 @@ describe('moveMessage', () => {
 
   it('makes the folder it is moving into, parents and all', async () => {
     const fs = spyFs();
-    await moveMessage({ fs, mailPath: MAIL, message, to: 'archive' });
-    // Nothing has ever created archive/ or the day folder under it: move does
+    await moveMessage({ fs, mailPath: MAIL, message, to: 'snoozed' });
+    // Nothing has ever created snoozed/ or the day folder under it: move does
     // not, and the whole thing came back 404 because of it.
-    expect(fs.calls.mkdirs[0].path).toBe(`${MAIL}/archive/2026-08-17`);
+    expect(fs.calls.mkdirs[0].path).toBe(`${MAIL}/snoozed/2026-08-17`);
     expect(fs.calls.mkdirs[0].opts.createMissingParents).toBe(true);
-    expect(fs.folders.has(`${MAIL}/archive/2026-08-17`)).toBe(true);
+    expect(fs.folders.has(`${MAIL}/snoozed/2026-08-17`)).toBe(true);
   });
 
   it('files a second message on the same day into the folder it made', async () => {
     const fs = spyFs();
-    await moveMessage({ fs, mailPath: MAIL, message, to: 'archive' });
+    await moveMessage({ fs, mailPath: MAIL, message, to: 'snoozed' });
     const second = { ...message, name: 'a2--x', path: `${OBJECTS}/2026-08-17/a2--x` };
-    const path = await moveMessage({ fs, mailPath: MAIL, message: second, to: 'archive' });
+    const path = await moveMessage({ fs, mailPath: MAIL, message: second, to: 'snoozed' });
     // The folder is already there, which mkdir says so by refusing; the move
     // is the operation that has to succeed.
-    expect(path).toBe(`${MAIL}/archive/2026-08-17/a2--x`);
+    expect(path).toBe(`${MAIL}/snoozed/2026-08-17/a2--x`);
     expect(fs.calls.moves).toHaveLength(2);
   });
 
   it('reports a move that failed rather than the folder it could not make', async () => {
     const fs = spyFs();
     fs.mkdir = async () => { throw new Error('permission denied'); };
-    await expect(moveMessage({ fs, mailPath: MAIL, message, to: 'archive' }))
+    await expect(moveMessage({ fs, mailPath: MAIL, message, to: 'snoozed' }))
       .rejects.toThrow('subject_does_not_exist');
   });
 
@@ -675,7 +668,7 @@ describe('moveMessage', () => {
     const fs = spyFs();
     const dirs = new Map();
     await Promise.all(Array.from({ length: 50 }, (unused, i) => moveMessage({
-      fs, mailPath: MAIL, to: 'archive', dirs,
+      fs, mailPath: MAIL, to: 'snoozed', dirs,
       message: { ...message, name: `a${i}--x`, path: `${OBJECTS}/2026-08-17/a${i}--x` },
     })));
     expect(fs.calls.mkdirs).toHaveLength(1);
@@ -685,11 +678,11 @@ describe('moveMessage', () => {
   it('makes a remembered folder again when it has gone, or could not be made', async () => {
     const fs = spyFs();
     const dirs = new Map();
-    await moveMessage({ fs, mailPath: MAIL, message, to: 'archive', dirs });
-    fs.folders.delete(`${MAIL}/archive/2026-08-17`);
+    await moveMessage({ fs, mailPath: MAIL, message, to: 'snoozed', dirs });
+    fs.folders.delete(`${MAIL}/snoozed/2026-08-17`);
     const second = { ...message, name: 'a2--x', path: `${OBJECTS}/2026-08-17/a2--x` };
-    expect(await moveMessage({ fs, mailPath: MAIL, message: second, to: 'archive', dirs }))
-      .toBe(`${MAIL}/archive/2026-08-17/a2--x`);
+    expect(await moveMessage({ fs, mailPath: MAIL, message: second, to: 'snoozed', dirs }))
+      .toBe(`${MAIL}/snoozed/2026-08-17/a2--x`);
     expect(fs.calls.mkdirs).toHaveLength(2);
     // A folder refused once (no write permission yet) is asked for again on
     // the retry that follows the grant.
@@ -705,7 +698,7 @@ describe('moveMessage', () => {
 
   it('is exactly reversible, which is what undo relies on', async () => {
     const fs = spyFs();
-    const moved = { ...message, path: await moveMessage({ fs, mailPath: MAIL, message, to: 'archive' }) };
+    const moved = { ...message, path: await moveMessage({ fs, mailPath: MAIL, message, to: 'snoozed' }) };
     const back = await moveMessage({ fs, mailPath: MAIL, message: moved, to: 'inbox' });
     expect(back).toBe(message.path);
   });
@@ -811,7 +804,7 @@ describe('sync', () => {
     await mailbox.open();
     expect(names(mailbox)).toEqual(['b1--x']);
 
-    // Archive everything on the page: the page is empty, the folder is not.
+    // Delete everything on the page: the page is empty, the folder is not.
     mailbox.remove(mailbox.messages[0]);
     expect(await mailbox.sync()).toEqual([]);
     expect(names(mailbox)).toEqual([]);
@@ -1053,7 +1046,7 @@ describe('one entry per message', () => {
 
     mailbox.remove(mailbox.messages.find((m) => m.name === 'a--1'));
     // Left behind, a search would have offered a row for a file that has
-    // been archived or deleted.
+    // been deleted.
     expect((await mailbox.listAll()).map((m) => m.name)).toEqual(['b--1']);
   });
 

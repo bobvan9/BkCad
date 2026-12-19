@@ -548,7 +548,6 @@ puter-user-menu::part(apps-panel) {
 }
 .row.unread .row-sender,
 .row.unread .row-subject,
-.row.unread .row-count,
 .row.unread .row-when { font-weight: 700; color: var(--ink); }
 
 .star-btn {
@@ -588,9 +587,8 @@ puter-user-menu::part(apps-panel) {
 .row-pending .row-sender::after { width: 110px; }
 .row-pending .row-when::after { width: 40px; }
 
-/* The people column: who is in the conversation, and how many messages they
-   sent. One fixed width for the pair, so a long list of names is what gives
-   way rather than the count -- which is the half that cannot be guessed. */
+/* The people column: who sent the message. One fixed width, so a long name
+   is what gives way rather than the rest of the row. */
 .row-people {
   flex: none;
   display: flex;
@@ -605,15 +603,6 @@ puter-user-menu::part(apps-panel) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Hidden for a conversation of one, which is most of them, so a row of
-   ordinary mail looks exactly as it did. */
-.row-count {
-  flex: none;
-  font-size: 12px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
 }
 
 .row-text {
@@ -645,8 +634,8 @@ puter-user-menu::part(apps-panel) {
   font-variant-numeric: tabular-nums;
 }
 
-/* Archive and delete take the timestamp's place while the pointer or the
-   keyboard is on the row: the date is not what you want at that moment. */
+/* Delete takes the timestamp's place while the pointer or the keyboard is on
+   the row: the date is not what you want at that moment. */
 .row-actions {
   display: none;
   align-items: center;
@@ -801,193 +790,22 @@ puter-user-menu::part(apps-panel) {
   margin-right: 6px;
 }
 
-/* -- the conversation ------------------------------------------------------- */
-
-/* How many messages are in it, next to the subject. */
-.msg-count {
-  margin-left: 8px;
-  font-size: 15px;
-  font-weight: 400;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
+/* -- the open message ------------------------------------------------------- */
 
 .msg-thread {
   display: flex;
   flex-direction: column;
 }
 
-.thread-pages {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-.thread-pages[hidden], .print-conversation { display: none; }
-.thread-page-status { color: var(--ink-2); font-size: 13px; }
-
-/* A conversation of one is the message view this app has always had, so it
-   gets none of the separation below: :only-child is what tells them apart. */
-.msg-item:not(:only-child) { padding: 6px 0 14px; }
-.msg-item:not(:only-child) + .msg-item { border-top: 1px solid var(--hairline); }
-
-/* The header. Expanded it is the block a single message has always shown;
-   collapsed it is one line -- who wrote, the preview, the date. The star is a
-   sibling of the part that expands, so it stays a control of its own. */
+/* The header: who wrote, to whom, when, and the controls for the message.
+   It keeps the sender and the date on one line while both fit, and drops
+   the date to a line of its own when they do not. */
 .msg-item-head {
-  gap: 2px;
-  margin-bottom: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
-.msg-item.is-open .msg-item-head { margin-bottom: 20px; }
-
-.msg-item-open {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-/* An open header keeps the sender and the date on one line while both fit, and
-   drops the date to a line of its own when they do not -- which is what the
-   pane does on a phone, and what a long address does on any width. The wrap is
-   decided by how wide the sender actually is: `.msg-who` asks for its content
-   rather than for nothing, capped at the room left beside the avatar so that
-   it is the date that gives way and never the avatar. */
-.msg-item.is-open .msg-item-open { flex-wrap: wrap; row-gap: 4px; }
-.msg-item.is-open .msg-who { flex: 1 1 auto; max-width: calc(100% - 52px); }
-/* On a line of its own the date lines up with the sender above it rather than
-   stranding itself at the right margin. On a shared line the sender grows into
-   the space instead, so the date still ends where it always did. */
-.msg-item.is-open .msg-side { margin-left: 52px; }
-
-.msg-item:not(.is-open) .msg-item-open { align-items: center; }
-/* A smaller disc, because a collapsed message is a line rather than a block --
-   but it keeps the width of the expanded one, so every sender in the stack
-   starts at the same place. Left aligned at 28px it did not: the names of the
-   collapsed messages sat 12px inside the names of the open ones. */
-.msg-item:not(.is-open) .avatar {
-  width: 28px;
-  height: 28px;
-  margin-right: 12px;
-  font-size: 12px;
-}
-/* One line rather than a stack: the preview sits beside the name and takes
-   whatever room is left. */
-.msg-item:not(.is-open) .msg-who {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  overflow: hidden;
-}
-.msg-item:not(.is-open) .msg-from { flex: none; }
-
-.msg-item-snippet {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The part of the header that expands the message under the pointer. It is a
-   click target, so it says so on hover -- and the padding that gives the hover
-   something to fill is pulled back out on the left, so the avatar still lines
-   up with the body underneath it. */
-.msg-item-toggle {
-  padding: 6px 8px;
-  margin-left: -8px;
-  border-radius: var(--radius-s);
-  cursor: pointer;
-}
-.msg-item-toggle:hover { background: var(--hover); }
-
-/* The name is the control the keyboard and a screen reader open and close the
-   message with: a real button, styled as the name it was, so the menu and the
-   Unsubscribe link beside it are controls of their own rather than the
-   children of one. */
-.msg-expander {
-  font: inherit;
-  font-weight: 700;
-  color: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 3px;
-}
-.msg-expander:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* One message of a conversation waiting on its file, or saying it could not be
-   read. The placeholder .center draws is sized for a pane it has all of --
-   which is what a single message has, and what a card in a stack does not: it
-   put 220px of nothing between a header and the message under it, then took it
-   all back when the read landed. Here it is a line under the header it belongs
-   to. */
-.msg-item:not(:only-child) .msg-full > .center {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 10px;
-  height: auto;
-  min-height: 0;
-  padding: 4px 0 12px;
-  text-align: left;
-}
-.msg-item:not(:only-child) .msg-full > .center svg { width: 20px; height: 20px; }
-
-/* The quoted copy of the message above, folded away behind it. Sits inside the
-   pre, so it has to hold a line of its own without stretching one -- but it is
-   still a button, and at 31x15 it was the one control in the app too small to
-   aim at. 24px tall is the floor a pointer needs; the line it sits on grows by
-   two pixels for it, which is nothing next to the paragraph above. */
-.msg-quoted {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 10px;
-  position: relative;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  letter-spacing: 1.5px;
-  color: var(--ink-2);
-  background: var(--surface-2);
-  border: 1px solid var(--hairline-strong);
-  border-radius: 999px;
-  cursor: pointer;
-  vertical-align: middle;
-}
-.msg-quoted:hover { background: var(--hover); color: var(--ink); }
-/* With the quote out, this is the way back in, so it reads as held down --
-   and it is a keyboard stop inside the body, so it shows where the focus is. */
-.msg-quoted[aria-expanded="true"] {
-  background: var(--hover);
-  color: var(--ink);
-  border-color: var(--ink-3);
-}
-.msg-quoted:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The copy of the message above, unfolded. Set back behind a rule the way every
-   mail client sets a quote back, so what was written now and what is being
-   answered read as two things. */
-.msg-quote {
-  display: block;
-  margin-top: 6px;
-  padding-left: 12px;
-  border-left: 2px solid var(--hairline-strong);
-  color: var(--ink-2);
-}
+.msg-item-head .msg-who { flex: 1 1 auto; }
+.msg-item-head .msg-side { margin-left: auto; }
 
 .calendar-invite {
   display: flex;
@@ -1079,33 +897,6 @@ puter-user-menu::part(apps-panel) {
 .attachment-size { color: var(--ink-3); }
 .attachment-dl { display: flex; color: var(--accent); }
 
-/* The plain text / original formatting switch. Text stays the default; this
-   bar is how the second view is asked for. */
-.msg-format {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 8px 8px 12px;
-  background: var(--surface-2);
-  border-radius: var(--radius-s);
-  font-size: 13px;
-}
-.msg-format-note { color: var(--ink-2); }
-.msg-format .btn { margin-left: auto; }
-
-/* Nothing to explain, so nothing to read: without the note this is only a way
-   in to the other view, and a tonal strip across the message is far more than
-   that is worth. The button keeps its own padding out of the text column so
-   its label starts where the message does. */
-.msg-format-quiet {
-  margin-bottom: 10px;
-  padding: 0;
-  background: none;
-}
-.msg-format-quiet .btn { margin-left: -10px; }
-
 /* -- the sandboxed HTML view ------------------------------------------------- */
 
 .msg-html {
@@ -1113,36 +904,22 @@ puter-user-menu::part(apps-panel) {
   flex-direction: column;
   gap: 8px;
 }
+.msg-html[hidden] { display: none; }
 
 .msg-frame {
   display: block;
   width: 100%;
-  /* No same-origin access to the frame means its content height cannot be
-     measured, by design. So it opens at a readable height, scrolls internally,
-     and the reader can drag it as tall as they like -- which a max-height
-     would have quietly capped after 40px or so of dragging. */
-  height: min(560px, 75vh);
-  resize: vertical;
-  overflow: auto;
+  /* The sandboxed document shares the app's origin only so its height can be
+     measured here; scripts stay blocked. The parent sets the height after load
+     and on content changes, so a message flows in the reader and the message
+     pane owns the only scrollbar. */
+  height: 1px;
+  border: 0;
+  border-radius: 0;
   background: #fff;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-s);
 }
 
-.msg-images {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-s);
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-/* The sender check: louder than the images bar, since it is about whether the
-   message is what it says it is. */
+/* The sender check: whether the message is what it says it is. */
 .msg-sender-check {
   display: flex;
   align-items: flex-start;
@@ -1164,19 +941,6 @@ puter-user-menu::part(apps-panel) {
   font-weight: 500;
 }
 .msg-sender-check.is-fail .msg-sender-check-icon { color: var(--danger); }
-
-.msg-images-icon { display: flex; color: var(--ink-3); }
-.msg-images-text { flex: 1 1 16rem; min-width: 0; }
-/* One group, so the two choices wrap together rather than the second one
-   stranding itself on the next line at the far left. */
-.msg-images-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-left: auto;
-}
-.msg-images .btn { flex: none; }
 
 .msg-body {
   margin: 0;
@@ -1218,45 +982,87 @@ puter-user-menu::part(apps-panel) {
   font-size: 12px;
   line-height: 1.55;
   color: var(--ink-2);
-  background: var(--surface-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-s);
-  padding: 14px;
-  overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-/* Reply, Reply all and Forward, wrapping rather than overflowing on a narrow
-   reading pane. */
+/* Reply, Reply all and Forward stand in the reader's top row, beside the
+   message actions. */
 .msg-reply {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 24px;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.msg-reply[hidden] { display: none; }
+.msg-reply-btn {
+  padding: 5px 11px;
+  font-size: 13px;
+  white-space: nowrap;
+  flex: none;
+}
+.msg-reply-btn .btn-icon { margin-right: 5px; }
+@media (max-width: 800px) {
+  .msg-reply-btn { padding: 5px 8px; }
+  .msg-reply-btn .btn-icon { display: none; margin-right: 0; }
+}
+@media (max-width: 560px) {
+  .msg-toolbar { gap: 2px; padding-right: 6px; }
+  .msg-reply-btn { width: 32px; height: 32px; padding: 0; }
+  .msg-reply-btn .btn-icon { display: inline-flex; }
+  .msg-reply-btn .btn-label { display: none; }
 }
 
 /* -- compose dialog ----------------------------------------------------------------- */
 
 .modal-panel.compose-panel {
-  width: min(560px, 100%);
+  width: 80vw;
+  min-width: 80vw;
+  max-width: calc(100vw - 32px);
+  min-height: min(360px, calc(100dvh - 48px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
   /* The footer owns the bottom padding and stays outside the scroll area. */
   padding-bottom: 0;
 }
+@media (max-width: 639px) {
+  /* A bottom sheet ignores any desktop resize until it is opened wider again. */
+  .modal-panel.compose-panel {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+  .compose-panel .compose-resize { display: none; }
+}
 
 .compose-panel .modal-head { flex: none; }
 .compose-panel .compose-form {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
 .compose-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.compose-content > * { flex: none; }
+/* The editor takes whatever height the dialog has beyond the field stack, so
+   a taller composer grows the writing area instead of leaving a blank gap. */
+.compose-content > .rte {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.compose-content > .rte > * { flex: none; }
+.compose-content > .rte > .rte-body { flex: 1 1 auto; }
 .compose-content :focus-visible { outline-offset: -2px; }
 
 .compose-dock {
@@ -1309,8 +1115,36 @@ puter-user-menu::part(apps-panel) {
 .compose-dock-restore > span:first-child { display: flex; flex: none; }
 .compose-dock-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.modal-panel.compose-expanded { width: min(1080px, 100%); }
-.compose-expanded .rte-body { min-height: 45vh; max-height: 58vh; }
+.compose-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  width: 22px;
+  height: 22px;
+  padding: 0 4px 4px 0;
+  border: 0;
+  border-radius: 0 0 24px 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.compose-resize:hover { color: var(--ink-2); }
+.compose-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  color: var(--accent);
+}
+.compose-resize svg { display: block; pointer-events: none; }
+.compose-panel.resizing-compose,
+.compose-panel.resizing-compose * {
+  cursor: nwse-resize !important;
+  user-select: none !important;
+}
 .compose-panel .modal-title { margin-right: auto; }
 .compose-save-state { margin-left: auto; font-size: 11px; color: var(--ink-3); text-align: right; }
 .compose-save-state.error { color: var(--danger); }
@@ -1592,10 +1426,6 @@ puter-user-menu::part(apps-panel) {
 .rte-body {
   position: relative;
   min-height: 200px;
-  /* Capped so a long message scrolls inside the field rather than pushing the
-     Send button off the bottom of the dialog. */
-  max-height: 42vh;
-  overflow-y: auto;
   padding: 14px 8px;
   font: inherit;
   line-height: 1.6;
@@ -1603,11 +1433,7 @@ puter-user-menu::part(apps-panel) {
   overflow-wrap: break-word;
 }
 
-.rte-body:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-  border-radius: 4px;
-}
+.rte-body:focus-visible { outline: none; }
 
 /* Out of flow, so it never sits between the caret and the first character. */
 .rte-body.is-empty::before {
@@ -1979,15 +1805,9 @@ puter-user-menu::part(apps-panel) {
   .msg-scroll { padding: 16px 16px 36px; }
   .msg-subject { font-size: 18px; }
   .msg-meta { flex-wrap: wrap; }
-  /* A collapsed message gives its preview a line of its own, for the same
-     reason the list rows do. */
-  .msg-item:not(.is-open) .msg-who { display: block; }
-  .msg-item:not(.is-open) .msg-item-snippet { font-size: 12.5px; }
   /* On a phone the frame opens at the height it can have without pushing the
      rest of the message off the screen. */
   .msg-frame { height: 65vh; }
-  .msg-format .btn,
-  .msg-images-actions { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2010,22 +1830,11 @@ puter-user-menu::part(apps-panel) {
   .nav-item { min-height: 44px; }
   .btn-more { min-height: 44px; }
   .attachment { min-height: 44px; }
-  /* The fold in the message body. A 44px pill would be a lump in the middle of
-     a paragraph, so the pill stays the size the text can carry and the target
-     it answers to reaches 44px past it -- five pixels into the leading above
-     and below, which is short of the lines either side. */
-  .msg-quoted { min-height: 34px; padding: 0 16px; }
-  .msg-quoted::after {
-    content: "";
-    position: absolute;
-    inset: -5px -2px;
-  }
   .compose-field input { height: 51px; }
   .compose-field.compose-recipients { --recipient-height: 36px; }
   .recipient-box input { height: var(--recipient-height); padding: 0 6px; }
   .recipient-box .recipient-chip .chip-remove { width: 30px; height: 30px; }
   .rte-btn { width: 40px; height: 40px; }
-  .rte-body { max-height: 34vh; }
   .chip { padding: 7px 7px 7px 12px; }
   .chip-remove { width: 28px; height: 28px; }
 }
@@ -2052,7 +1861,8 @@ puter-user-menu::part(apps-panel) {
   background: var(--surface-2);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-s);
-  resize: vertical;
+  overflow: hidden;
+  resize: none;
 }
 .signature-input:focus-visible {
   outline: 2px solid var(--accent);
@@ -2133,21 +1943,19 @@ puter-user-menu::part(apps-panel) {
 
 /* -- print --------------------------------------------------------------------------- */
 
-/* On paper the open conversation is the page: no frame around it, no list
-   behind it, no controls on it, and nothing left scrolling inside a box. */
+/* On paper the open message is the page: no frame around it, no list behind
+   it, no controls on it, and nothing left scrolling inside a box. */
 @media print {
   html, body, #app { height: auto; }
   body { background: #fff; color: #000; }
 
-  /* `.msg-more` is the menu beside each message's date, and `.compose-dock`
+  /* `.msg-more` is the menu beside the message's date, and `.compose-dock`
      the strip of minimized drafts across the foot of the window: both are
-     controls, both were printing -- the menu as a dangling ⋮ next to every
-     message, the dock as a half-written message under the conversation. */
-  .topbar, .sidebar, .nav-scrim, .list-view, .msg-toolbar,
-  .msg-reply, .toast-region, .star-btn, .msg-unsubscribe, .msg-format, .calendar-actions,
-  .msg-images, .msg-quoted, .msg-more, .compose-dock, .boot, .thread-pages button { display: none !important; }
-  .msg-scroll:has(.print-conversation) > .message:not(.print-conversation) { display: none !important; }
-  .print-conversation { display: block; }
+     controls.
+     */
+  .topbar, .sidebar, .nav-scrim, .list-view, .msg-toolbar, .preview-empty,
+  .pane-splitter, .toast-region, .star-btn, .msg-unsubscribe, .calendar-actions,
+  .msg-more, .compose-dock, .boot { display: none !important; }
 
   .app-frame, .app-body, .content, .card, .message-view, .msg-scroll {
     display: block !important;
@@ -2160,9 +1968,6 @@ puter-user-menu::part(apps-panel) {
   .card { border-radius: 0; background: transparent; }
   .message { max-width: none; }
 
-  /* A collapsed message prints as its own line, which is what it is on
-     screen; the button that opens it is not a button here. */
-  .msg-item-toggle, .msg-expander { cursor: auto; }
   .msg-item { break-inside: avoid-page; }
   .msg-item-head { border: none; }
 
@@ -2226,9 +2031,9 @@ puter-user-menu::part(apps-panel) {
 /* -- the reader's toolbar on a narrow screen ---------------------------------------- */
 
 /* Expand all, Print and View source stand as buttons where there is room for
-   them, and go behind one More button where there is not: nine 44px buttons
-   is wider than a phone, and the last of them were cut off at the card's
-   edge. */
+   them, and go behind one More button where there is not: the reader's
+   toolbar cannot hold every labelled button at a finger's size on a phone,
+   and the last of them were cut off at the card's edge. */
 .msg-tools-anchor { display: none; }
 @media (max-width: 800px) {
   .msg-toolbar .msg-tool-wide { display: none; }
@@ -2255,8 +2060,6 @@ puter-user-menu::part(apps-panel) {
   align-items: center;
   justify-content: center;
   min-height: 160px;
-  max-height: min(70vh, 720px);
-  overflow: auto;
   background: var(--surface-2);
   border-radius: var(--radius-s);
 }
@@ -2368,7 +2171,7 @@ puter-user-menu::part(apps-panel) {
   .skeleton-subject { grid-row: 2; }
   .skeleton-date { grid-column: 2; grid-row: 1; }
   .density-compact .skeleton-row { height: 71px; }
-  /* Reserve the preview line while unthreaded rows receive their headers. */
+  /* Reserve the preview line while rows receive their headers. */
   .row-snippet { min-height: 1.5em; }
 }
 
@@ -2381,7 +2184,7 @@ puter-user-menu::part(apps-panel) {
    reversed. The preview is isolated so an RTL subject and an RTL preview
    beside it are not reordered into one run. */
 .row-people, .row-subject, .msg-subject, .msg-from-name,
-.msg-item-snippet, .msg-body:not(.msg-source) { unicode-bidi: plaintext; }
+.msg-body:not(.msg-source) { unicode-bidi: plaintext; }
 .row-snippet { unicode-bidi: isolate; }
 .msg-subject, .msg-body { text-align: start; }
 
@@ -2395,3 +2198,172 @@ puter-user-menu::part(apps-panel) {
   background: var(--surface-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-s);
 }
 .snooze-preset { flex-wrap: wrap; }
+
+/* -- three-column desktop layout ---------------------------------------------------- */
+
+/* On a wide window the list keeps its place on the left and the reader stands
+   beside it as a preview column, so clicking from one message to the next
+   never takes the list away. Narrower windows keep the single-pane reader. */
+
+.preview-empty {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px 24px;
+  text-align: center;
+  color: var(--ink-3);
+}
+.preview-empty-icon { display: flex; color: var(--ink-3); opacity: 0.55; margin-bottom: 4px; }
+.preview-empty-title { margin: 0; font-size: 15px; font-weight: 500; color: var(--ink-2); }
+.preview-empty-note { margin: 0; max-width: 280px; font-size: 13px; }
+
+.pane-splitter { display: none; }
+
+@media (min-width: 1120px) {
+  .card {
+    flex-direction: row;
+    --list-pane-width: clamp(390px, 34%, 560px);
+  }
+
+  /* The splitter is a slim hit target on top of a hairline, centred between
+     the list and the reader. Its keyboard/pointer state is mirrored in ARIA
+     and persisted by app.js; CSS clamps the stored width so the reader never
+     collapses below 420px. */
+  .pane-splitter {
+    display: block;
+    position: relative;
+    flex: 0 0 6px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    outline: none;
+    background: transparent;
+    z-index: 1;
+  }
+  .pane-splitter::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-0.5px);
+    background: var(--hairline);
+    transition: background-color 0.12s ease, width 0.12s ease;
+  }
+  .pane-splitter:hover::before,
+  .pane-splitter:focus-visible::before,
+  .pane-splitter.is-dragging::before {
+    width: 2px;
+    transform: translateX(-1px);
+    background: var(--accent);
+  }
+  .app-frame.resizing-list,
+  .app-frame.resizing-list * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+  .app-frame.resizing-list .msg-frame { pointer-events: none; }
+
+  .list-view,
+  .reading .list-view {
+    display: flex;
+    flex: 0 0 clamp(280px, var(--list-pane-width), calc(100% - 426px));
+    min-width: 0;
+    container-type: inline-size;
+    container-name: list-pane;
+  }
+
+  .message-view,
+  .reading .message-view {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    container-type: inline-size;
+    container-name: reader-pane;
+  }
+
+  .app-frame:not(.reading) .msg-toolbar,
+  .app-frame:not(.reading) .msg-scroll { display: none; }
+  .preview-empty { display: flex; }
+
+  .list-toolbar { padding-inline: 12px; }
+  .row { gap: 6px; padding: 0 12px; }
+  .row-people { width: 140px; }
+  .row-end { min-width: 78px; justify-content: flex-end; }
+  .msg-scroll { padding: 20px 32px 48px; }
+  .message { margin-inline: auto; }
+  .msg-toolbar { flex-wrap: wrap; row-gap: 4px; }
+  .skeleton-row {
+    grid-template-columns: 120px minmax(0, 1fr) 44px;
+    gap: 12px;
+    padding: 0 12px 0 64px;
+  }
+}
+
+@container list-pane (max-width: 520px) {
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    row-gap: 1px;
+    align-items: center;
+    height: auto;
+    min-height: 56px;
+    padding: 7px 12px 7px 10px;
+  }
+  .row-marks { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+  .row-people { grid-column: 2; grid-row: 1; width: auto; overflow: hidden; }
+  .row-end { grid-column: 3; grid-row: 1; justify-self: end; min-width: 100px; }
+  .row-actions { grid-column: 3; grid-row: 1; justify-self: end; align-self: center; }
+  .row:hover .row-end,
+  .row:focus-visible .row-end,
+  .row:focus-within .row-end { visibility: hidden; }
+  .row-text {
+    grid-column: 2 / span 2;
+    grid-row: 2;
+    white-space: normal;
+  }
+  .row-subject,
+  .row-snippet {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-snippet:not(:empty)::before { content: none; }
+  .density-compact .row {
+    min-height: 46px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+}
+
+@container reader-pane (max-width: 760px) {
+  .msg-reply-btn { padding: 5px 8px; }
+  .msg-reply-btn .btn-icon { display: none; margin-right: 0; }
+  .msg-position { display: none; }
+}
+@container reader-pane (max-width: 700px) {
+  .msg-toolbar .msg-tool-wide { display: none; }
+  .msg-toolbar .msg-tools-anchor { display: block; }
+}
+@container reader-pane (max-width: 620px) {
+  .msg-reply-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .msg-reply-btn .btn-icon { display: inline-flex; }
+  .msg-reply-btn .btn-label { display: none; }
+}
+
+/* The list is a title list: the body preview belongs to the reader pane, so
+   rows show the subject only and keep the snippet out of the visual layout. */
+.msglist .row-snippet { display: none; }

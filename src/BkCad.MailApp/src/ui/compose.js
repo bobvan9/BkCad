@@ -13,7 +13,13 @@ import { mergeContacts, rankContacts } from '../lib/contacts.js';
 import { formatSize, initialFor, hueFor } from '../lib/format.js';
 import { fileSentCopy } from '../lib/mailbox.js';
 import { isEmptyDraft } from '../lib/drafts.js';
-import { MOD } from './shortcuts.js';
+
+const COMPOSE_SIZE_LS_PREFIX = 'puter-mail:compose-size:';
+const COMPOSE_MIN_WIDTH_RATIO = 0.8;
+const COMPOSE_MIN_HEIGHT = 360;
+const COMPOSE_RESIZE_STEP = 16;
+const COMPOSE_RESIZE_STEP_LARGE = 64;
+const COMPOSE_RESIZE_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M11 5 5 11M11 9 9 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
 /**
  * Compose dialog, wired to the `useremailtx` backend extension:
@@ -417,9 +423,6 @@ export function openCompose({
       },
       onkeydown: (event) => {
         if (event.isComposing || event.keyCode === 229) return;
-        // The dialog's send chord, wherever in the dialog it is pressed: the
-        // completion list must not answer it as "take the highlighted one".
-        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) return;
         if (!list.hidden && handleSuggestionKey(event)) return;
         const typed = input.value.trim();
         if ((event.key === ',' || event.key === ';') && !midAddress(input.value)) {
@@ -436,8 +439,7 @@ export function openCompose({
         // entering an address, or one press after removing the last, sent
         // the message. That is the one action in this dialog nobody can take
         // back, one stray keystroke away, in the field where the same key's
-        // other meaning is "yes, that address". The chord that sends is
-        // ⌘Enter, and it is printed on the button.
+        // other meaning is "yes, that address".
         if (event.key === 'Enter') {
           event.preventDefault();
           if (typed) commit();
@@ -1218,7 +1220,6 @@ export function openCompose({
 
   const sendBtn = el('button.btn.btn-primary', {
     type: 'submit',
-    title: tf('Send ({x}Enter)', MOD),
   }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
 
   /**
@@ -1271,28 +1272,7 @@ export function openCompose({
       : tf('{x} attachments were not saved with this draft. Add them again before sending.', draft.attachments))
     : null;
 
-  /**
-   * Send from the keyboard.
-   *
-   * Every field in this form except one submits on Enter, and the one that
-   * does not is the message -- where Enter is a new line and always will be,
-   * and where the writer is standing when the message is finished. So the way
-   * out of a finished message was to leave the keyboard, find the pointer and
-   * come back: the single most common thing anyone does in this dialog was the
-   * only one with no key.
-   *
-   * The button rather than the form, so a send already in flight -- which is
-   * exactly when the button is disabled -- is not started a second time by an
-   * impatient second press.
-   */
-  const onFormKey = (event) => {
-    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
-    event.preventDefault();
-    sendBtn.click();
-  };
-
-  const form = el('form.compose-form', { onkeydown: onFormKey },
+  const form = el('form.compose-form', {},
     el('div.compose-content', {},
       el('div.compose-from', {},
         el('span.compose-from-label', {}, 'From'),
@@ -1348,6 +1328,7 @@ export function openCompose({
     addFiles([...(event.dataTransfer.files ?? [])]);
   });
 
+  let composeResizeLifecycle = null;
   const modal = openModal({
     title: draft ? 'Draft'
       : prefill.kind === 'reply' ? 'Reply'
@@ -1384,6 +1365,8 @@ export function openCompose({
     },
     onClose: () => {
       closed = true;
+      composeResizeLifecycle?.abort();
+      composeResizeLifecycle = null;
       openDrafts.delete(pendingKey(draftId));
       removeDockItem();
       flushSave();
@@ -1456,16 +1439,178 @@ export function openCompose({
   const expandBtn = el('button.icon-btn', {
     type: 'button', html: icon('maximize', 17), title: 'Expand composer',
     'aria-label': 'Expand composer', 'aria-pressed': 'false',
-    onclick: () => {
-      const expanded = modal.panel.classList.toggle('compose-expanded');
-      expandBtn.setAttribute('aria-pressed', String(expanded));
-      expandBtn.setAttribute('aria-label', t(expanded ? 'Restore composer size' : 'Expand composer'));
-      expandBtn.title = t(expanded ? 'Restore composer size' : 'Expand composer');
-    },
+    onclick: () => toggleComposeExpanded(),
   });
   const closeDialogBtn = modal.panel.querySelector(`[aria-label="${t('Close dialog')}"]`);
   modal.panel.querySelector('.modal-head').insertBefore(minimizeBtn, closeDialogBtn);
   modal.panel.querySelector('.modal-head').insertBefore(expandBtn, closeDialogBtn);
+
+  const composeSizeKey = `${COMPOSE_SIZE_LS_PREFIX}${username || 'local'}`;
+  const composeBounds = () => {
+    const root = modal.panel.closest('.modal-root');
+    const rect = root?.getBoundingClientRect?.();
+    const width = Math.round(rect?.width || document.documentElement.clientWidth || window.innerWidth || 0);
+    const height = Math.round(rect?.height || document.documentElement.clientHeight || window.innerHeight || 0);
+    const compact = width <= 639;
+    const maxWidth = Math.max(0, width - (compact ? 0 : 32));
+    const minWidth = compact ? maxWidth : Math.min(maxWidth, Math.ceil(width * COMPOSE_MIN_WIDTH_RATIO));
+    const maxHeight = Math.max(0, height - (compact ? 40 : 48));
+    const minHeight = Math.min(COMPOSE_MIN_HEIGHT, maxHeight);
+    return { minWidth, maxWidth, minHeight, maxHeight };
+  };
+  const applyComposeSize = (width, height) => {
+    const bounds = composeBounds();
+    if (Number.isFinite(width) && bounds.maxWidth > 0) {
+      const clamped = Math.min(Math.max(Math.round(width), bounds.minWidth), bounds.maxWidth);
+      modal.panel.style.width = `${clamped}px`;
+    }
+    if (Number.isFinite(height) && bounds.maxHeight > 0) {
+      const clamped = Math.min(Math.max(Math.round(height), bounds.minHeight), bounds.maxHeight);
+      modal.panel.style.height = `${clamped}px`;
+    }
+  };
+  const currentComposeSize = () => {
+    const rect = modal.panel.getBoundingClientRect();
+    const bounds = composeBounds();
+    const styledWidth = Number.parseFloat(modal.panel.style.width);
+    const styledHeight = Number.parseFloat(modal.panel.style.height);
+    return {
+      width: rect.width > 0 ? rect.width : Number.isFinite(styledWidth) ? styledWidth : bounds.minWidth,
+      height: rect.height > 0 ? rect.height : Number.isFinite(styledHeight) ? styledHeight : bounds.maxHeight,
+    };
+  };
+  const storeComposeSize = () => {
+    try {
+      const styledWidth = Number.parseFloat(modal.panel.style.width);
+      const styledHeight = Number.parseFloat(modal.panel.style.height);
+      window.localStorage.setItem(composeSizeKey, JSON.stringify({
+        width: Number.isFinite(styledWidth) ? Math.round(styledWidth) : null,
+        height: Number.isFinite(styledHeight) ? Math.round(styledHeight) : null,
+      }));
+    } catch {
+      // Storage being unavailable only costs the remembered size.
+    }
+  };
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(composeSizeKey) || 'null');
+    if (stored && typeof stored === 'object') {
+      applyComposeSize(
+        Number.isFinite(stored.width) ? stored.width : NaN,
+        Number.isFinite(stored.height) ? stored.height : NaN,
+      );
+    }
+  } catch {
+    // A malformed stored size falls back to the stylesheet default.
+  }
+  let expanded = false;
+  let preExpandSize = null;
+  const syncExpandBtn = () => {
+    const label = t(expanded ? 'Restore composer size' : 'Expand composer');
+    expandBtn.setAttribute('aria-pressed', String(expanded));
+    expandBtn.setAttribute('aria-label', label);
+    expandBtn.title = label;
+  };
+  const leaveExpanded = () => {
+    if (!expanded) return;
+    expanded = false;
+    preExpandSize = null;
+    syncExpandBtn();
+  };
+  const toggleComposeExpanded = () => {
+    if (expanded) {
+      const restore = preExpandSize;
+      expanded = false;
+      preExpandSize = null;
+      modal.panel.style.width = restore?.width ?? '';
+      modal.panel.style.height = restore?.height ?? '';
+      if (restore?.width) applyComposeSize(Number.parseFloat(restore.width), NaN);
+      if (restore?.height) applyComposeSize(NaN, Number.parseFloat(restore.height));
+      syncExpandBtn();
+      return;
+    }
+    preExpandSize = { width: modal.panel.style.width, height: modal.panel.style.height };
+    expanded = true;
+    const bounds = composeBounds();
+    if (bounds.maxWidth > 0) modal.panel.style.width = `${bounds.maxWidth}px`;
+    if (bounds.maxHeight > 0) modal.panel.style.height = `${bounds.maxHeight}px`;
+    syncExpandBtn();
+  };
+  const resizeGrip = el('button.compose-resize', {
+    type: 'button',
+    'aria-label': t('Resize compose window'),
+    title: t('Resize compose window'),
+    html: COMPOSE_RESIZE_SVG,
+  });
+  modal.panel.append(resizeGrip);
+  composeResizeLifecycle = new AbortController();
+  const resizeSignal = composeResizeLifecycle.signal;
+  let resizeDrag = null;
+  resizeGrip.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const rect = modal.panel.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    resizeDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startWidth: rect.width,
+      startHeight: rect.height,
+      moved: false,
+    };
+    modal.panel.classList.add('resizing-compose');
+    resizeGrip.focus({ preventScroll: true });
+    try { resizeGrip.setPointerCapture?.(event.pointerId); } catch {}
+    event.preventDefault();
+  });
+  const onResizeMove = (event) => {
+    if (!resizeDrag) return;
+    if (resizeDrag.pointerId != null && event.pointerId != null && event.pointerId !== resizeDrag.pointerId) return;
+    const dx = event.clientX - resizeDrag.startX;
+    const dy = event.clientY - resizeDrag.startY;
+    if (dx === 0 && dy === 0) return;
+    resizeDrag.moved = true;
+    leaveExpanded();
+    applyComposeSize(
+      resizeDrag.startWidth + dx,
+      dy !== 0 ? resizeDrag.startHeight + dy : NaN,
+    );
+  };
+  const finishComposeResize = (event) => {
+    if (!resizeDrag) return;
+    if (resizeDrag.pointerId != null && event?.pointerId != null && event.pointerId !== resizeDrag.pointerId) return;
+    const { pointerId, moved } = resizeDrag;
+    resizeDrag = null;
+    modal.panel.classList.remove('resizing-compose');
+    try {
+      if (pointerId != null && resizeGrip.hasPointerCapture?.(pointerId)) {
+        resizeGrip.releasePointerCapture(pointerId);
+      }
+    } catch {}
+    if (moved) storeComposeSize();
+  };
+  document.addEventListener('pointermove', onResizeMove, { signal: resizeSignal });
+  document.addEventListener('pointerup', finishComposeResize, { signal: resizeSignal });
+  document.addEventListener('pointercancel', finishComposeResize, { signal: resizeSignal });
+  window.addEventListener('blur', () => finishComposeResize(), { signal: resizeSignal });
+  resizeGrip.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? COMPOSE_RESIZE_STEP_LARGE : COMPOSE_RESIZE_STEP;
+    let dw = 0;
+    let dh = 0;
+    if (event.key === 'ArrowRight') dw = step;
+    else if (event.key === 'ArrowLeft') dw = -step;
+    else if (event.key === 'ArrowDown') dh = step;
+    else if (event.key === 'ArrowUp') dh = -step;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = currentComposeSize();
+    leaveExpanded();
+    applyComposeSize(
+      dw ? current.width + dw : NaN,
+      dh ? current.height + dh : NaN,
+    );
+    storeComposeSize();
+  });
   for (const attachment of prefill.attachments ?? []) attach(attachment);
   if (!draft) untouchedKey = keyOf(currentDraft());
   if (missingFiles && drafts?.loadAttachments) {

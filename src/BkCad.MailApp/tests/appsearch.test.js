@@ -131,7 +131,7 @@ describe('undoing a move', () => {
     const before = root.querySelectorAll('.row').length;
     expect(before).toBeGreaterThan(1);
 
-    bulk('Archive');
+    bulk('Delete');
     await settle(1500);
     expect(root.querySelectorAll('.row')).toHaveLength(0);
     expect(root.querySelector('.center')).not.toBeNull();
@@ -143,21 +143,19 @@ describe('undoing a move', () => {
     // rebuild the list rather than filter one that is no longer in the page.
     expect(root.querySelectorAll('.row')).toHaveLength(before);
     expect(rows()).toHaveLength(before);
-    // Fourteen messages in twelve rows: the sample inbox holds one
-    // conversation of three, and the rows are conversations.
-    expect(root.querySelector('.list-meta').textContent)
-      .toBe(`14 messages in ${before} conversations, 14 unread`);
+    // Each sample message is a row of its own.
+    expect(root.querySelector('.list-meta').textContent).toBe('14 messages, 14 unread');
   });
 });
 
 describe('searching a folder', () => {
-  it('keeps selective search counts and candidates correct through archive and undo', async () => {
+  it('keeps selective search counts and candidates correct through delete and undo', async () => {
     mount();
     await settle(200);
     await search('subject:Q3 from:petrova');
     expect(root.querySelector('.list-meta').textContent).toBe('1 result in 14 messages');
     const row = rows()[0];
-    row.querySelector('[aria-label^="Archive"]').click();
+    row.querySelector('[aria-label^="Delete"]').click();
     await settle(200);
     expect(root.querySelector('.list-meta').textContent).toBe('0 results in 13 messages');
     const undo = [...document.querySelectorAll('.toast button')].find(button => button.textContent === 'Undo');
@@ -203,7 +201,7 @@ describe('searching a folder', () => {
     const slow = { ...fs,
       read: async (...args) => { if (readGate) await readGate; return fs.read(...args); },
       readdir: async (path) => {
-        if (path === `${mailPath}/archive`) { await listingGate; return []; }
+        if (path === `${mailPath}/trash`) { await listingGate; return []; }
         return fs.readdir(path);
       },
     };
@@ -214,7 +212,7 @@ describe('searching a folder', () => {
     readGate = new Promise((resolve) => { releaseReads = resolve; });
     try {
       await search('zzzzqqq');
-      click('Archive');
+      click('Trash');
       expect(root.querySelector('.loading-list')).not.toBeNull();
       releaseReads();
       await settle(600);
@@ -237,7 +235,7 @@ describe('searching a folder', () => {
     const slow = { ...fs,
       read: async (...args) => { if (gate) await gate; return fs.read(...args); },
       readdir: async (path) => {
-        if (path === `${mailPath}/archive`) throw new Error('offline');
+        if (path === `${mailPath}/trash`) throw new Error('offline');
         return fs.readdir(path);
       },
     };
@@ -249,7 +247,7 @@ describe('searching a folder', () => {
     try {
       await search('zzzzqqq');
       expect(root.querySelector('.list-meta').textContent).toMatch(/searching \d+ of 14/);
-      click('Archive');
+      click('Trash');
       await settle(200);
       expect(root.querySelector('.center').textContent).toContain('Could not search this folder: offline');
       release();

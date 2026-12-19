@@ -44,8 +44,8 @@ const MESSAGES = [
       ``,
       `A few things worth knowing:`,
       ``,
-      `- Messages render as plain text, which keeps tracking pixels and`,
-      `  scripts out of your inbox.`,
+      `- Messages keep the sender's original formatting, in a sandbox where`,
+      `  scripts cannot run.`,
       `- Attachments can be downloaded from the message view.`,
       `- Your read/unread state stays on this device.`,
       ``,
@@ -196,10 +196,9 @@ const MESSAGES = [
     },
   },
   {
-    // Three messages of one conversation, with the Message-ID and References
-    // chain a real client writes -- so the sample inbox exercises the grouping
-    // the list does rather than only describing it. The two replies carry the
-    // quoted copy of what they answer, which is what the reader folds away.
+    // Three messages of one reply chain, with the Message-ID and References
+    // headers a real client writes. The two replies carry the quoted copy of
+    // what they answer.
     daysAgo: 0, hour: 10, minute: 12,
     subject: 'Re: Thursday walkthrough',
     raw: (date, to) => join([
@@ -430,7 +429,7 @@ export function createSampleMailbox(now = new Date()) {
   const objectsPath = `${mailPath}/objects`;
 
   // One flat map of path -> file, so the fs below can serve any folder under
-  // .mail rather than only `objects/`. Archive, Trash and the moves between
+  // .mail rather than only `objects/`. Trash and Snoozed and the moves between
   // them are then the same code path the real mailbox takes.
   const files = new Map();
 

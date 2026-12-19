@@ -39,17 +39,16 @@ afterEach(() => {
 });
 
 describe('snooze actions', () => {
-  it('snoozes a whole conversation, shows its time, and can undo from Snoozed', async () => {
+  it('snoozes a message, shows its time, and can undo from Snoozed', async () => {
     action(THREAD, 'Snooze');
     await choose();
     expect(rowFor(THREAD)).toBeUndefined();
     expect(lastToast()).toContain('It will come back when Mail is open.');
     await folder('Snoozed');
-    expect(rowFor(THREAD).querySelector('.row-count').textContent).toBe('3');
     expect(rowFor(THREAD).textContent).toContain('Until ');
     const dayFolders = await mailbox.fs.readdir(`${mailbox.mailPath}/snoozed`);
     const files = (await Promise.all(dayFolders.map((day) => mailbox.fs.readdir(day.path)))).flat();
-    expect(files).toHaveLength(3);
+    expect(files).toHaveLength(1);
     await undo();
     expect(rowFor(THREAD)).toBeUndefined();
     await folder('Inbox');
@@ -81,7 +80,7 @@ describe('snooze actions', () => {
     expect(rowFor(SUBJECT).textContent).toContain('Until ');
   });
 
-  it('offers Snooze on the reader, selection toolbar, and keyboard sheet', async () => {
+  it('offers Snooze on the reader and selection toolbar', async () => {
     rowFor(SUBJECT).click();
     await settle();
     expect(root.querySelector('.msg-actions-bar [aria-label="Snooze"]')).toBeTruthy();
@@ -90,13 +89,6 @@ describe('snooze actions', () => {
     row.querySelector('.row-check').click();
     expect(root.querySelector('.bulk-actions [aria-label="Snooze"]')
       ?? root.querySelector('.list-toolbar [aria-label="Snooze"]')).toBeTruthy();
-    row.focus();
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
-    expect(document.querySelector('[aria-label="Snooze until"]')).toBeTruthy();
-    document.querySelector('[aria-label="Close dialog"]').click();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
-    expect(document.querySelector('.shortcuts').textContent).toContain('Snooze or change wake time');
-    expect(document.querySelector('.shortcuts').textContent).toContain('Go to Snoozed');
   });
 
   it('wakes overdue account records on load before listing and only notifies once', async () => {

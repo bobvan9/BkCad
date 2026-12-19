@@ -21,6 +21,7 @@ const mount = () => {
 
 const rows = () => [...root.querySelectorAll('.row')].filter((row) => !row.hidden);
 const subjects = () => rows().map((row) => row.querySelector('.row-subject').textContent);
+const labels = () => rows().map((row) => row.getAttribute('aria-label'));
 const nav = (label) => [...root.querySelectorAll('.nav-item')]
   .find((item) => item.textContent.includes(label));
 const openFolder = async (label) => {
@@ -58,34 +59,36 @@ afterEach(() => {
 });
 
 describe('dragging a row onto a folder', () => {
-  it('archives it, with an Undo', async () => {
+  it('deletes it, with an Undo', async () => {
     mount();
     await settle(400);
-    const subject = subjects()[0];
-    expect(await drag(rows()[0], 'Archive')).toBe(true);
-    expect(subjects()).not.toContain(subject);
-    // The first row is a conversation, and a conversation moves whole.
-    expect(lastToast()).toMatch(/Moved (1 message|\d+ messages) to Archive/);
+    const before = rows().length;
+    const row = rows()[0];
+    const label = row.getAttribute('aria-label');
+    expect(await drag(row, 'Trash')).toBe(true);
+    expect(rows()).toHaveLength(before - 1);
+    expect(labels()).not.toContain(label);
+    expect(lastToast()).toMatch(/Moved 1 message to Trash/);
 
     [...document.querySelectorAll('.toast-action')].pop().click();
     await settle();
-    expect(subjects()).toContain(subject);
+    expect(rows()).toHaveLength(before);
+    expect(labels()).toContain(label);
   });
 
   it('puts a row back unfaded when the drop is undone', async () => {
     mount();
     await settle(400);
     const row = rows()[1];
-    const subject = row.querySelector('.row-subject').textContent;
-    await drag(row, 'Archive');
-    expect(subjects()).not.toContain(subject);
+    const label = row.getAttribute('aria-label');
+    await drag(row, 'Trash');
+    expect(labels()).not.toContain(label);
 
-    // Undo brings the same node back, so the drag's fade has to have gone
-    // with the drop rather than waiting for a `dragend` that had nothing left
-    // to clear.
+    // Undo brings the row back, so the drag's fade has to have gone with the
+    // drop rather than waiting for a `dragend` that had nothing left to clear.
     [...document.querySelectorAll('.toast-action')].pop().click();
     await settle();
-    const back = rows().find((r) => r.querySelector('.row-subject').textContent === subject);
+    const back = rows().find((r) => r.getAttribute('aria-label') === label);
     expect(back).toBeTruthy();
     expect(back.classList.contains('is-dragging')).toBe(false);
   });
@@ -93,16 +96,18 @@ describe('dragging a row onto a folder', () => {
   it('moves the ticked rows together when one of them is dragged', async () => {
     mount();
     await settle(400);
-    const [a, b] = subjects();
+    const [a, b] = rows().slice(0, 2).map((row) => row.getAttribute('aria-label'));
+    const before = rows().length;
     for (const row of rows().slice(0, 2)) {
       const check = row.querySelector('.row-check');
       check.checked = true;
       check.dispatchEvent(new Event('change'));
     }
     await drag(rows()[0], 'Trash');
-    expect(subjects()).not.toContain(a);
-    expect(subjects()).not.toContain(b);
-    expect(lastToast()).toMatch(/Moved \d+ messages to Trash/);
+    expect(rows()).toHaveLength(before - 2);
+    expect(labels()).not.toContain(a);
+    expect(labels()).not.toContain(b);
+    expect(lastToast()).toMatch(/Moved 2 messages to Trash/);
   });
 
   it('refuses a folder the rows cannot go to from here', async () => {
@@ -118,18 +123,23 @@ describe('dragging a row onto a folder', () => {
   it('brings a message back to the inbox from Trash, and forgets where it was', async () => {
     mount();
     await settle(400);
-    const subject = subjects()[0];
-    await drag(rows()[0], 'Trash');
+    const row = rows()[0];
+    const subject = row.querySelector('.row-subject').textContent;
+    const label = row.getAttribute('aria-label');
+    await drag(row, 'Trash');
     await openFolder('Trash');
-    expect(subjects()).toEqual([subject]);
-    await drag(rows()[0], 'Archive');
-    expect(lastToast()).toMatch(/Moved (1 message|\d+ messages) to Archive/);
+    expect(labels()).toEqual([label]);
+    await drag(rows()[0], 'Inbox');
+    expect(lastToast()).toMatch(/Moved 1 message to Inbox/);
 
-    await openFolder('Archive');
-    expect(subjects()).toEqual([subject]);
-    // Restore from here goes to the inbox, not back into the Trash it was
-    // dragged out of.
-    [...rows()[0].querySelectorAll('.row-action')]
+    await openFolder('Inbox');
+    expect(labels()).toContain(label);
+    // Answering from the inbox again goes to Trash, not back to where the
+    // message was before Trash.
+    await drag(rows().find((r) => r.getAttribute('aria-label') === label), 'Trash');
+    await openFolder('Trash');
+    const trashed = rows().find((r) => r.getAttribute('aria-label') === label);
+    [...trashed.querySelectorAll('.row-action')]
       .find((b) => (b.getAttribute('aria-label') || '').startsWith('Restore')).click();
     await settle();
     expect(lastToast()).toMatch(/^Restored( \d+ messages)? to Inbox\./);
@@ -139,11 +149,11 @@ describe('dragging a row onto a folder', () => {
     mount();
     await settle(400);
     rows()[0].dispatchEvent(dragEvent('dragstart'));
-    nav('Archive').dispatchEvent(dragEvent('dragenter'));
-    expect(nav('Archive').classList.contains('is-drop-target')).toBe(true);
+    nav('Trash').dispatchEvent(dragEvent('dragenter'));
+    expect(nav('Trash').classList.contains('is-drop-target')).toBe(true);
     nav('Inbox').dispatchEvent(dragEvent('dragenter'));
     expect(nav('Inbox').classList.contains('is-drop-target')).toBe(false);
     rows()[0].dispatchEvent(dragEvent('dragend'));
-    expect(nav('Archive').classList.contains('is-drop-target')).toBe(false);
+    expect(nav('Trash').classList.contains('is-drop-target')).toBe(false);
   });
 });

@@ -31,14 +31,14 @@ afterEach(() => {
 });
 
 describe('rows taken off the list', () => {
-  it('are no longer observed once archived', async () => {
+  it('are no longer observed once deleted', async () => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     renderApp(root, { fs, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle(400);
     const box = root.querySelector('.select-all');
     box.checked = true;
     box.dispatchEvent(new Event('change'));
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(600);
     expect(root.querySelectorAll('.row')).toHaveLength(0);
     expect([...watched].filter((target) => !target.isConnected)).toHaveLength(0);

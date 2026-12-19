@@ -24,13 +24,11 @@ internal sealed class ImapMailBackend : IMailBackend
     private static readonly Dictionary<string, string[]> CreateNames = new(StringComparer.Ordinal)
     {
         ["sent"] = new[] { "Sent", "Sent Items" },
-        ["archive"] = new[] { "Archive" },
         ["trash"] = new[] { "Trash", "Deleted Items" },
         ["snoozed"] = new[] { "Snoozed" },
     };
 
     private static readonly string[] SentNames = { "Sent", "Sent Items", "Sent Messages", "Sent Mail", "已发送", "已发送邮件" };
-    private static readonly string[] ArchiveNames = { "Archive", "Archives", "归档", "已归档" };
     private static readonly string[] TrashNames = { "Trash", "Deleted Items", "Deleted Messages", "Deleted", "已删除", "已删除邮件", "垃圾箱", "废纸篓" };
     private static readonly string[] SnoozedNames = { "Snoozed" };
 
@@ -49,7 +47,7 @@ internal sealed class ImapMailBackend : IMailBackend
         public IMailFolder? Selected;
     }
 
-    private sealed record FolderInfo(string Path, string Name, int Depth, FolderAttributes Attrs);
+    internal sealed record FolderInfo(string Path, string Name, int Depth, FolderAttributes Attrs);
 
     public ImapMailBackend(MailAccount account, int recentLimit = MailStorageSettings.DefaultRecentCount)
     {
@@ -59,8 +57,8 @@ internal sealed class ImapMailBackend : IMailBackend
 
     // ---- public surface -------------------------------------------------
 
-    public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct)
+    public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity, bool initialized,
+        uint highWaterUid, IReadOnlyCollection<uint> knownUids, CancellationToken ct)
     {
         return RunAsync(async conn =>
         {
@@ -72,47 +70,47 @@ internal sealed class ImapMailBackend : IMailBackend
                 var validity = f.UidValidity;
                 var all = await f.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
                 var delta = new MailBoxDelta { Folder = path, UidValidity = validity };
-                var reset = validity != uidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
+                var reset = !initialized || validity != uidValidity || !string.Equals(folder, path, StringComparison.Ordinal);
                 delta.Reset = reset;
                 var serverUids = new HashSet<uint>();
-                foreach (var u in all) serverUids.Add(u.Id);
-                // Only the newest messages of the folder are read; older ones
-                // stay on the server untouched, so a mailbox with tens of
-                // thousands of messages opens as quickly as a small one.
-                var window = MailRecentWindow.Pick(serverUids, _recentLimit);
+                uint maxUid = 0;
+                foreach (var u in all)
+                {
+                    serverUids.Add(u.Id);
+                    if (u.Id > maxUid) maxUid = u.Id;
+                }
                 var wanted = new List<uint>();
                 if (reset)
                 {
-                    wanted.AddRange(window);
+                    // The first sync only downloads the newest configured messages;
+                    // older ones stay on the server untouched.
+                    wanted.AddRange(MailRecentWindow.Pick(serverUids, _recentLimit));
                     wanted.Sort();
+                    delta.HighWaterUid = maxUid;
                 }
                 else
                 {
                     var known = new HashSet<uint>();
                     foreach (var k in knownUids) if (k != 0) known.Add(k);
-                    foreach (var u in window) if (!known.Contains(u)) wanted.Add(u);
+                    foreach (var u in serverUids)
+                        if (u > highWaterUid && !known.Contains(u)) wanted.Add(u);
                     wanted.Sort();
-                    foreach (var k in known) if (!window.Contains(k)) delta.Removed.Add(k);
+                    foreach (var k in known)
+                        if (!serverUids.Contains(k)) delta.Removed.Add(k);
+                    delta.Removed.Sort();
+                    // Anything already at or below the watermark has been handled,
+                    // including messages deleted locally by the size limit.
+                    delta.HighWaterUid = Math.Max(highWaterUid, maxUid);
                 }
                 if (wanted.Count == 0) return delta;
-                var total = wanted.Count;
-                var sliced = maxCount > 0 && total > maxCount;
-                if (sliced)
-                {
-                    // One paced batch at a time, newest arrivals first; the
-                    // caller asks again for the rest (Remaining).
-                    delta.Remaining = total - maxCount;
-                    wanted = wanted.GetRange(total - maxCount, maxCount);
-                }
                 // Headers are what cost on a big fetch: the server answers an
                 // ENVELOPE fetch for 200 messages in about 3 s and throttles
                 // past a few thousand, while UID, date and size come back for
-                // 1000 messages in ~55 ms. When a large recent-message limit
-                // brings in more than EnvelopeBudget messages at once, only the
-                // newest EnvelopeBudget get their envelope -- the ones the first
-                // pages show -- the rest are listed with their date and size;
-                // the app reads a head for their subject when it needs one.
-                if (total <= EnvelopeBudget)
+                // 1000 messages in ~55 ms. When a sync brings in more than
+                // EnvelopeBudget messages at once, only the newest
+                // EnvelopeBudget get their envelope -- the ones the first pages
+                // show -- the rest are listed with their date and size.
+                if (wanted.Count <= EnvelopeBudget)
                 {
                     delta.Added.AddRange(await DescribeWithEnvelopesAsync(f, wanted, ct).ConfigureAwait(false));
                     return delta;
@@ -120,20 +118,8 @@ internal sealed class ImapMailBackend : IMailBackend
                 var metas = await DescribeMetaAsync(f, wanted, ct).ConfigureAwait(false);
                 if (metas.Count == 0) return delta;
                 metas.Sort((a, b) => a.Uid.CompareTo(b.Uid));
-                List<UniqueId> newest;
-                if (sliced)
-                {
-                    // With paced batches the EnvelopeBudget newest arrivals of
-                    // the folder are the ones whose headers are fetched, so the
-                    // batches that carry them come back with a subject.
-                    var withEnvelope = MailRecentWindow.Pick(window, EnvelopeBudget);
-                    newest = metas.Where(m => withEnvelope.Contains(m.Uid)).Select(m => new UniqueId(m.Uid)).ToList();
-                }
-                else
-                {
-                    newest = metas.OrderByDescending(m => m.Date ?? DateTimeOffset.MinValue)
-                        .Take(EnvelopeBudget).Select(m => new UniqueId(m.Uid)).ToList();
-                }
+                var newest = metas.OrderByDescending(m => m.Date ?? DateTimeOffset.MinValue)
+                    .Take(EnvelopeBudget).Select(m => new UniqueId(m.Uid)).ToList();
                 var envelopes = new Dictionary<uint, IMessageSummary>();
                 for (var i = 0; i < newest.Count; i += FetchBatch)
                 {
@@ -199,21 +185,24 @@ internal sealed class ImapMailBackend : IMailBackend
         return metas;
     }
 
-    public Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct)
+    public Task DownloadAsync(string box, uint uid, Stream destination, CancellationToken ct)
     {
-        if (count <= 0 || offset < 0) return Task.FromResult(Array.Empty<byte>());
+        if (!destination.CanSeek)
+            throw new ArgumentException("The download destination must be seekable.", nameof(destination));
         return RunAsync(async conn =>
         {
             try
             {
+                // RunAsync retries a transient failure once, so every attempt
+                // starts the destination over instead of appending to a partial copy.
+                destination.Position = 0;
+                destination.SetLength(0);
                 var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false)
                     ?? throw MailBackendException.NotFound("The message's folder does not exist.");
                 var f = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
-                if (offset > int.MaxValue) return Array.Empty<byte>();
-                using var stream = await f.GetStreamAsync(new UniqueId(uid), (int)offset, count, ct).ConfigureAwait(false);
-                using var ms = new MemoryStream();
-                await stream.CopyToAsync(ms, ct).ConfigureAwait(false);
-                return ms.ToArray();
+                using var stream = await f.GetStreamAsync(new UniqueId(uid), ct).ConfigureAwait(false);
+                await stream.CopyToAsync(destination, 81920, ct).ConfigureAwait(false);
+                return true;
             }
             catch (FolderNotFoundException)
             {
@@ -484,46 +473,66 @@ internal sealed class ImapMailBackend : IMailBackend
         return await CreateFolderAsync(client, box, ct).ConfigureAwait(false);
     }
 
-    private async Task RebuildFolderMapAsync(ImapClient client, CancellationToken ct)
+    /// <summary>
+    /// Walks the folder tree breadth-first. A folder is only treated as a leaf
+    /// when the server explicitly says \HasNoChildren: servers without the
+    /// CHILDREN capability omit both child attributes even for parents.
+    /// </summary>
+    internal static async Task<List<FolderInfo>> WalkFolderTreeAsync<T>(
+        IEnumerable<T> roots,
+        Func<T, (string Path, string Name, FolderAttributes Attributes)> describe,
+        Func<T, CancellationToken, Task<IList<T>>> getChildren,
+        int maxDepth,
+        CancellationToken ct)
     {
         var folders = new List<FolderInfo>();
+        var queue = new Queue<(T Node, int Depth)>();
+        foreach (var root in roots) queue.Enqueue((root, 0));
+        while (queue.Count > 0)
+        {
+            var (node, depth) = queue.Dequeue();
+            if (depth >= maxDepth) continue;
+            var children = await getChildren(node, ct).ConfigureAwait(false);
+            foreach (var child in children)
+            {
+                var (path, name, attrs) = describe(child);
+                if ((attrs & FolderAttributes.NonExistent) != 0) continue;
+                folders.Add(new FolderInfo(path, name, depth, attrs));
+                if ((attrs & FolderAttributes.HasNoChildren) == 0)
+                    queue.Enqueue((child, depth + 1));
+            }
+        }
+        return folders;
+    }
+
+    private async Task RebuildFolderMapAsync(ImapClient client, CancellationToken ct)
+    {
+        var roots = new List<IMailFolder>();
         foreach (var ns in client.PersonalNamespaces)
         {
-            IMailFolder root;
             try
             {
-                root = client.GetFolder(ns);
+                roots.Add(client.GetFolder(ns));
             }
             catch (Exception ex) when (ex is FolderNotFoundException or ImapCommandException)
             {
                 AppLog.Warn($"Mail: IMAP namespace '{ns}' could not be opened; skipping it.", ex);
-                continue;
-            }
-            var queue = new Queue<(IMailFolder Folder, int Depth)>();
-            queue.Enqueue((root, 0));
-            while (queue.Count > 0)
-            {
-                var (folder, depth) = queue.Dequeue();
-                if (depth >= MaxFolderDepth) continue;
-                IList<IMailFolder> children;
-                try
-                {
-                    children = await folder.GetSubfoldersAsync(false, ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
-                {
-                    AppLog.Warn($"Mail: subfolders of '{folder.FullName}' could not be listed.", ex);
-                    continue;
-                }
-                foreach (var c in children)
-                {
-                    if ((c.Attributes & FolderAttributes.NonExistent) != 0) continue;
-                    folders.Add(new FolderInfo(c.FullName, c.Name, depth, c.Attributes));
-                    if ((c.Attributes & FolderAttributes.HasChildren) != 0)
-                        queue.Enqueue((c, depth + 1));
-                }
             }
         }
+        async Task<IList<IMailFolder>> ListChildrenAsync(IMailFolder folder, CancellationToken token)
+        {
+            try
+            {
+                return await folder.GetSubfoldersAsync(false, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
+            {
+                AppLog.Warn($"Mail: subfolders of '{folder.FullName}' could not be listed.", ex);
+                return Array.Empty<IMailFolder>();
+            }
+        }
+        var folders = await WalkFolderTreeAsync(roots,
+            f => (f.FullName, f.Name, f.Attributes), ListChildrenAsync, MaxFolderDepth, ct).ConfigureAwait(false);
 
         bool Named(FolderInfo f, string[] names) =>
             names.Any(n => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase) ||
@@ -540,7 +549,6 @@ internal sealed class ImapMailBackend : IMailBackend
         {
             ["inbox"] = null,
             ["sent"] = Pick(f => (f.Attrs & FolderAttributes.Sent) != 0) ?? Pick(f => Named(f, SentNames)),
-            ["archive"] = Pick(f => (f.Attrs & FolderAttributes.Archive) != 0) ?? Pick(f => Named(f, ArchiveNames)),
             ["trash"] = Pick(f => (f.Attrs & FolderAttributes.Trash) != 0) ?? Pick(f => Named(f, TrashNames)),
             ["snoozed"] = Pick(f => Named(f, SnoozedNames)),
         };
@@ -550,12 +558,14 @@ internal sealed class ImapMailBackend : IMailBackend
         // Every other real folder is a custom folder the user made; virtual
         // cross-folder views (All, Flagged, Important) are not listed.
         var claimed = new HashSet<string>(map.Values, StringComparer.Ordinal);
+        var inboxPath = client.Inbox.FullName;
         const FolderAttributes virtualViews =
             FolderAttributes.All | FolderAttributes.Flagged | FolderAttributes.Important;
         var custom = new List<MailFolderInfo>();
         foreach (var f in folders)
         {
             if (claimed.Contains(f.Path)) continue;
+            if (string.Equals(f.Path, inboxPath, StringComparison.OrdinalIgnoreCase)) continue;
             if ((f.Attrs & virtualViews) != 0) continue;
             custom.Add(new MailFolderInfo(MailFolderIds.ForPath(f.Path), f.Name, f.Path, f.Depth));
         }

@@ -213,7 +213,7 @@ describe('snooze storage and schedules', () => {
     expect(second).toMatchObject({ background: false, reason: 'too_many_requests' });
   });
 
-  it.each(['archive', 'trash'])('cancels and clears before filing into %s', async (box) => {
+  it.each(['sent', 'trash'])('cancels and clears before filing into %s', async (box) => {
     const first = await snooze.snooze(message, NOW + 3600000, { background: true });
     const next = snoozedMessage(first);
     events.removeSchedule.mockRejectedValueOnce({ code: 'events_schedule_not_found' });
@@ -232,7 +232,7 @@ describe('snooze storage and schedules', () => {
     expect(stored()).toBeTruthy();
   });
 
-  it.each(['archive', 'trash', 'objects'])('restores the background wake after a failed move to %s', async (box) => {
+  it.each(['sent', 'trash', 'objects'])('restores the background wake after a failed move to %s', async (box) => {
     const first = await snooze.snooze(message, NOW + 3600000, { background: true });
     events.onSchedule.mockResolvedValueOnce({ scheduleId: 'schedule-2' });
     let invalidatedToken;

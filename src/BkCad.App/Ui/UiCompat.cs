@@ -228,6 +228,7 @@ public class MouseEventArgs : EventArgs
     public int Y { get; init; }
     public int Delta { get; init; }
     public Point Location => new(X, Y);
+    public bool Handled { get; set; }
 }
 
 public class KeyEventArgs : EventArgs

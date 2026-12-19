@@ -73,9 +73,9 @@ describe('leaving the inbox before its first listing finishes', () => {
       ...mailbox, sample: false, account: { username: 'tester' },
       drafts: createDraftStore('tester', memoryStorage()), onCompose: () => {},
     });
-    // Straight to Archive while the inbox is still being listed.
+    // Straight to Trash while the inbox is still being listed.
     await settle(20);
-    [...root.querySelectorAll('.nav-item')].find((i) => i.textContent.includes('Archive')).click();
+    [...root.querySelectorAll('.nav-item')].find((i) => i.textContent.includes('Trash')).click();
     await settle(400);
     slow = false;
     // The tab comes back into view: the app checks for new mail.

@@ -905,20 +905,17 @@
   font-size: 11px;
 }
 
-/* Hand tool and Space-drag panning */
-.editor[data-tool='hand'] .workspace,
-.editor.space-pan .workspace {
+/* Hand tool panning */
+.editor[data-tool='hand'] .workspace {
   cursor: grab;
 }
 .editor.panning .workspace {
   cursor: grabbing;
 }
-.editor[data-tool='hand'] .page-slot *,
-.editor.space-pan .page-slot * {
+.editor[data-tool='hand'] .page-slot * {
   pointer-events: none !important;
 }
-.editor[data-tool='hand'] .page-slot,
-.editor.space-pan .page-slot {
+.editor[data-tool='hand'] .page-slot {
   user-select: none;
 }
 

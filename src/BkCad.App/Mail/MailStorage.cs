@@ -1,8 +1,10 @@
-// Local mail storage and reading rules: where the account index, cached sent
-// copies and the WebView2 profile live, how many of the newest messages each
-// folder reads, and how the folder stays within its size limit. When the limit
-// is exceeded the oldest local cached copies are deleted; the server mailbox is
-// never touched and anything removed can be downloaded again.
+// Local mail storage and reading rules: where the account index, cached
+// messages and the WebView2 profile live, how often the background sync checks
+// the server, how many of the newest messages a folder downloads on its first
+// sync, and how the folder stays within its size limit. The window reads only
+// this local store. When the limit is exceeded the oldest local copies are
+// deleted together with their index entries; the server mailbox is never
+// touched and those deleted messages are not downloaded again.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -19,10 +21,14 @@ public sealed class MailStorageSettings
     public const int DefaultRecentCount = 100;
     public const int MinRecentCount = 1;
     public const int MaxRecentCount = 10000;
+    public const int DefaultSyncMinutes = 15;
+    public const int MinSyncMinutes = 1;
+    public const int MaxSyncMinutes = 1440;
 
     public string Folder { get; set; } = "";
     public int LimitMb { get; set; } = DefaultLimitMb;
     public int RecentCount { get; set; } = DefaultRecentCount;
+    public int SyncMinutes { get; set; } = DefaultSyncMinutes;
 
     /// <summary>This PC keeps its folder path to itself; the path is neither uploaded nor taken from the cloud.</summary>
     public bool KeepLocalFolder { get; set; }
@@ -32,6 +38,7 @@ public sealed class MailStorageSettings
         Folder = Folder,
         LimitMb = LimitMb,
         RecentCount = RecentCount,
+        SyncMinutes = SyncMinutes,
         KeepLocalFolder = KeepLocalFolder,
     };
 
@@ -40,12 +47,14 @@ public sealed class MailStorageSettings
         Folder = (Folder ?? "").Trim(),
         LimitMb = Math.Max(0, LimitMb),
         RecentCount = RecentCount < MinRecentCount ? DefaultRecentCount : Math.Min(RecentCount, MaxRecentCount),
+        SyncMinutes = SyncMinutes < MinSyncMinutes ? DefaultSyncMinutes : Math.Min(SyncMinutes, MaxSyncMinutes),
         KeepLocalFolder = KeepLocalFolder,
     };
 
     public bool SameAs(MailStorageSettings other) =>
         LimitMb == other.LimitMb &&
         RecentCount == other.RecentCount &&
+        SyncMinutes == other.SyncMinutes &&
         KeepLocalFolder == other.KeepLocalFolder &&
         string.Equals((Folder ?? "").Trim(), (other.Folder ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 }
@@ -337,6 +346,24 @@ internal sealed record MailQuotaResult(long LimitBytes, long BeforeBytes, long A
 
 internal static class MailStorageQuota
 {
+    private sealed class AccountState
+    {
+        public string AccountDir { get; init; } = "";
+        public string IndexPath { get; init; } = "";
+        public MailIndexData Data { get; init; } = new();
+        public HashSet<string> Pending { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> DeletedIds { get; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed class Candidate
+    {
+        public long At { get; init; }
+        public string Id { get; init; } = "";
+        public FileInfo File { get; init; } = null!;
+        public AccountState? Account { get; init; }
+        public bool IsEml { get; init; }
+    }
+
     public static long Measure(MailStorageLayout layout) =>
         MeasureTree(layout.AccountsRoot) + MeasureTree(layout.WebViewDir);
 
@@ -349,25 +376,36 @@ internal static class MailStorageQuota
         var before = Measure(layout);
         if (limitBytes <= 0 || before <= limitBytes)
             return new MailQuotaResult(limitBytes, before, before, 0, 0);
+        var accounts = LoadAccounts(layout);
         var estimated = before;
         var removed = 0;
         long removedBytes = 0;
-        foreach (var file in Candidates(layout))
+        foreach (var candidate in Candidates(layout, accounts))
         {
             if (estimated <= limitBytes) break;
             try
             {
-                var length = file.Length;
-                file.Delete();
+                var length = candidate.File.Length;
+                candidate.File.Delete();
                 removed++;
                 removedBytes += length;
                 estimated -= length;
+                if (candidate.IsEml && candidate.Account != null) candidate.Account.DeletedIds.Add(candidate.Id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Locked or already gone; try the next oldest.
-                AppLog.Warn($"Mail quota: cached message could not be removed: {file.FullName}", ex);
+                AppLog.Warn($"Mail quota: cached message could not be removed: {candidate.File.FullName}", ex);
             }
+        }
+        foreach (var account in accounts)
+        {
+            if (account.DeletedIds.Count == 0) continue;
+            var removedEntries = 0;
+            foreach (var box in account.Data.Boxes.Values)
+                removedEntries += box.Entries.RemoveAll(e => account.DeletedIds.Contains(e.Id));
+            if (removedEntries > 0)
+                MailIndexStore.TrySaveFile(account.IndexPath, account.Data);
         }
         var after = Measure(layout);
         return new MailQuotaResult(limitBytes, before, after, removed, removedBytes);
@@ -399,83 +437,101 @@ internal static class MailStorageQuota
         return total;
     }
 
-    private static List<FileInfo> Candidates(MailStorageLayout layout)
+    private static List<AccountState> LoadAccounts(MailStorageLayout layout)
     {
-        var ranked = new List<(long At, string Id, FileInfo File)>();
+        var accounts = new List<AccountState>();
         try
         {
-            if (!Directory.Exists(layout.AccountsRoot)) return new List<FileInfo>();
+            if (!Directory.Exists(layout.AccountsRoot)) return accounts;
             foreach (var accountDir in Directory.EnumerateDirectories(layout.AccountsRoot))
             {
-                var cacheDir = Path.Combine(accountDir, "cache");
-                if (!Directory.Exists(cacheDir)) continue;
-                var pending = PendingIds(Path.Combine(accountDir, "index.json"));
-                foreach (var path in Directory.EnumerateFiles(cacheDir, "*", SearchOption.TopDirectoryOnly))
+                var indexPath = Path.Combine(accountDir, "index.json");
+                if (!MailIndexStore.TryLoadFile(indexPath, out var data))
                 {
-                    var name = Path.GetFileName(path);
-                    var isTemp = name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
-                    if (!isTemp && !name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)) continue;
-                    var id = isTemp ? name : Path.GetFileNameWithoutExtension(path);
-                    if (!isTemp && pending.Contains(id)) continue;
-                    try
-                    {
-                        var file = new FileInfo(path);
-                        var at = isTemp ? 0 : MailUuid.MsFromUuid(id);
-                        if (at <= 0) at = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
-                        ranked.Add((at, id, file));
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        AppLog.Warn($"Mail quota: cached file could not be inspected: {path}", ex);
-                    }
+                    // Never delete cached files whose ownership we cannot read;
+                    // otherwise a damaged index would leave the mailbox inconsistent.
+                    continue;
                 }
+                var state = new AccountState { AccountDir = accountDir, IndexPath = indexPath, Data = data };
+                foreach (var box in data.Boxes.Values)
+                foreach (var entry in box.Entries)
+                {
+                    if (entry.Uid == 0 && !string.IsNullOrEmpty(entry.Id)) state.Pending.Add(entry.Id);
+                }
+                accounts.Add(state);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppLog.Warn($"Mail quota: cache folders could not be enumerated: {layout.AccountsRoot}", ex);
+            AppLog.Warn($"Mail quota: account folders could not be enumerated: {layout.AccountsRoot}", ex);
         }
-        return ranked
-            .OrderBy(item => item.At)
-            .ThenBy(item => item.Id, StringComparer.Ordinal)
-            .ThenBy(item => item.File.FullName, StringComparer.OrdinalIgnoreCase)
-            .Select(item => item.File)
-            .ToList();
+        return accounts;
     }
 
-    private static HashSet<string> PendingIds(string indexPath)
+    private static List<Candidate> Candidates(MailStorageLayout layout, List<AccountState> accounts)
     {
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        var ranked = new List<Candidate>();
+        foreach (var account in accounts)
         {
-            if (!File.Exists(indexPath)) return ids;
-            using var doc = JsonDocument.Parse(File.ReadAllText(indexPath));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                !doc.RootElement.TryGetProperty("Boxes", out var boxes) ||
-                boxes.ValueKind != JsonValueKind.Object) return ids;
-            foreach (var box in boxes.EnumerateObject())
+            var cacheDir = Path.Combine(account.AccountDir, "cache");
+            var stagingDir = Path.Combine(account.AccountDir, "staging");
+            if (!Directory.Exists(cacheDir) && !Directory.Exists(stagingDir)) continue;
+            try
             {
-                if (box.Value.ValueKind != JsonValueKind.Object ||
-                    !box.Value.TryGetProperty("Entries", out var entries) ||
-                    entries.ValueKind != JsonValueKind.Array) continue;
-                foreach (var entry in entries.EnumerateArray())
+                if (Directory.Exists(cacheDir))
                 {
-                    if (entry.ValueKind != JsonValueKind.Object) continue;
-                    if (!entry.TryGetProperty("Uid", out var uidEl) ||
-                        uidEl.ValueKind != JsonValueKind.Number ||
-                        !uidEl.TryGetInt64(out var uid) || uid != 0) continue;
-                    if (entry.TryGetProperty("Id", out var idEl) &&
-                        idEl.ValueKind == JsonValueKind.String &&
-                        idEl.GetString() is { Length: > 0 } id)
-                        ids.Add(id);
+                    foreach (var path in Directory.EnumerateFiles(cacheDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        var name = Path.GetFileName(path);
+                        var isTemp = name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
+                        var isEml = name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase);
+                        if (!isTemp && !isEml) continue;
+                        var id = isTemp ? name : Path.GetFileNameWithoutExtension(path);
+                        if (isEml && account.Pending.Contains(id)) continue;
+                        try
+                        {
+                            var file = new FileInfo(path);
+                            var mtime = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                            var at = isEml ? MailUuid.MsFromUuid(id) : mtime;
+                            if (at <= 0) at = mtime;
+                            ranked.Add(new Candidate { At = at, Id = id, File = file, Account = account, IsEml = isEml });
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            AppLog.Warn($"Mail quota: cached file could not be inspected: {path}", ex);
+                        }
+                    }
+                }
+                if (Directory.Exists(stagingDir))
+                {
+                    foreach (var path in Directory.EnumerateFiles(stagingDir, "*.tmp", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            var file = new FileInfo(path);
+                            var mtime = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                            ranked.Add(new Candidate { At = mtime, Id = Path.GetFileName(path), File = file });
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            AppLog.Warn($"Mail quota: staged file could not be inspected: {path}", ex);
+                        }
+                    }
                 }
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"Mail quota: cache folder could not be enumerated: {cacheDir}", ex);
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        ranked.Sort((a, b) =>
         {
-            // No readable index: treat every cached copy as disposable.
-            AppLog.Warn($"Mail quota: mailbox index could not be read: {indexPath}", ex);
-        }
-        return ids;
+            var byTime = a.At.CompareTo(b.At);
+            if (byTime != 0) return byTime;
+            var byId = string.Compare(a.Id, b.Id, StringComparison.Ordinal);
+            if (byId != 0) return byId;
+            return string.Compare(a.File.FullName, b.File.FullName, StringComparison.OrdinalIgnoreCase);
+        });
+        return ranked;
     }
 }

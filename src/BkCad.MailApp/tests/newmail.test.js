@@ -37,8 +37,7 @@ const mount = async () => {
   await settle();
 };
 
-// A reply to the sample inbox's three-message conversation, carrying the
-// headers that put it there.
+// A reply to the sample inbox's three-message reply chain.
 const REPLY = [
   'From: Tom Beckett <tom@northgate.example>',
   'To: sample@puter.com',
@@ -92,26 +91,28 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe('mail that arrives under the open conversation', () => {
-  it('goes under the reader without being announced as new', async () => {
+describe('mail that arrives while a message is open', () => {
+  it('stays a message of its own and is counted by the new-mail pill', async () => {
     await mount();
     [...root.querySelectorAll('.row')]
       .find((row) => row.querySelector('.row-subject').textContent === 'Thursday walkthrough')
       .click();
     await settle(500);
-    expect(root.querySelectorAll('.msg-item')).toHaveLength(3);
+    expect(root.querySelectorAll('.msg-item')).toHaveLength(1);
 
-    // A reply to what is being read is put under it, opened and read -- so
-    // it is not news the pill has to break when the reader is closed.
+    // A reply to what is being read is not added to the open message.
     await deliver(REPLY, 'Re: Thursday walkthrough', 'fffffffe-ffff-7fff-8fff-ffffffffffff');
-    expect(root.querySelectorAll('.msg-item')).toHaveLength(4);
+    expect(root.querySelectorAll('.msg-item')).toHaveLength(1);
+    expect(root.querySelector('.msg-subject').firstChild.textContent).toBe('Thursday walkthrough');
     const pill = root.querySelector('.new-mail');
-    expect(pill.hidden).toBe(true);
-
-    // Mail for some other conversation still is.
-    await deliver();
     expect(pill.hidden).toBe(false);
     expect(pill.textContent).toBe('1 new message');
+
+    // Mail for anything else is counted too.
+    await deliver();
+    expect(root.querySelectorAll('.msg-item')).toHaveLength(1);
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toBe('2 new messages');
   });
 });
 

@@ -101,7 +101,7 @@ export function onCloseRequested(handler) {
   closeHandlers.add(handler);
 }
 
-/** The host's title bar menus and shortcut search ask to run a ribbon command by id. */
+/** The host's title bar menus and command search ask to run a ribbon command by id. */
 export function onCommandRequested(handler) {
   listen();
   commandHandlers.add(handler);

@@ -4,7 +4,7 @@
  * innermost, an outside press or a chosen item closes them all, and focus returns to
  * whatever opened the outermost.
  *
- * items: [{ label, icon?, shortcut? ("Mod+Shift+S"), hint?, onSelect, disabled?, checked?, danger? },
+ * items: [{ label, icon?, hint?, onSelect, disabled?, checked?, danger? },
  *         { label, icon?, items: [...] },   // a submenu
  *         { separator: true }, { header: 'Label' }]
  *
@@ -12,7 +12,7 @@
  * and closes it, so the click that follows would reopen it at once. Suppress that click,
  * however long the pointer is held.
  */
-import { ariaShortcut, el, formatShortcut, icon } from './ui.js';
+import { el, icon } from './ui.js';
 
 const HOVER_OPEN_MS = 90;
 const HOVER_CLOSE_MS = 220;
@@ -144,7 +144,6 @@ export function openMenu({
         'aria-checked': isCheck ? String(!!item.checked) : null,
         'aria-haspopup': opensChild ? 'menu' : null,
         'aria-expanded': opensChild ? 'false' : null,
-        'aria-keyshortcuts': item.shortcut ? ariaShortcut(item.shortcut) : null,
         disabled: !!item.disabled,
         tabindex: -1,
         class: `menu-item${item.danger ? ' danger' : ''}${item.checked ? ' checked' : ''}`,
@@ -190,12 +189,6 @@ export function openMenu({
         item.label,
         item.hint && el('span', { class: 'menu-hint' }, item.hint),
       ),
-      item.shortcut &&
-        el(
-          'span',
-          { class: 'menu-shortcut', 'aria-hidden': 'true' },
-          formatShortcut(item.shortcut),
-        ),
       opensChild &&
         el('span', { class: 'menu-arrow', 'aria-hidden': 'true' }, icon('ChevronRight', 14)),
     );

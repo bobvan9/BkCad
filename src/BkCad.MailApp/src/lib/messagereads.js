@@ -1,6 +1,6 @@
 /**
- * Session-local reads of immutable delivered messages. Rows, search and
- * threading share in-flight header requests; reopening a message reuses its
+ * Session-local reads of immutable delivered messages. Rows, search and the
+ * reader share in-flight header requests; reopening a message reuses its
  * original bytes. No remote cache or KV requests are involved.
  */
 export function createMessageReads(fs, { maxBytes = 16 * 1024 * 1024, maxEntries = 32,

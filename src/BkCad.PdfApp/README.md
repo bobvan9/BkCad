@@ -43,7 +43,7 @@ The workspace follows the layout of desktop PDF editors (Adobe Acrobat was the r
 - **Compare files:** two versions side by side with insertions, deletions, replacements, formatting and picture changes, and added, removed, or moved pages, plus a report PDF.
 - **Prepare for accessibility:** a full accessibility check with fixes (autotag, title, language, alternate text, field descriptions, tab order, bookmarks from headings). **PDF standards:** check PDF/A compliance and save as PDF/A.
 - **Measure:** distances, perimeters, and areas at a chosen unit and scale, saved as labelled comments.
-- Headers and footers with Bates numbering, watermarks, and page numbers can be removed again; Document details shows the fonts and edits the initial view (layout, panel, page, magnification, title); View offers Read mode, Full screen, Read out loud, and the Hand tool (or Space-drag).
+- Headers and footers with Bates numbering, watermarks, and page numbers can be removed again; Document details shows the fonts and edits the initial view (layout, panel, page, magnification, title); View offers Read mode, Full screen, Read out loud, and the Hand tool.
 
 - No sign-in needed to work: the app opens straight into a blank PDF. Open local files, drop a PDF anywhere, edit, download, and print, all without an account. Puter asks for a sign-in at the first action that needs the cloud: saving, opening a cloud file, or the library, which lives at `#library` (the back arrow in the editor).
 - Open local files, drop a PDF anywhere, open a blank PDF, or try the built-in sample from the library. Pictures become PDFs too: choose or drop PNG and JPEG files (several at once) and each lands on its own Letter or A4 sheet, turned to match and fitted to the page; phone photos are set upright from their EXIF orientation. The Page menu inserts pictures as pages after the current page.
@@ -51,9 +51,9 @@ The workspace follows the layout of desktop PDF editors (Adobe Acrobat was the r
 - Puter library with search, sorting, download, rename, duplicate, and confirmed delete.
 - Comments panel: a Comments tab beside Pages lists every sticky note and markup in the PDF by page, with its text, author, date, and color; choosing one goes to its page and opens the note or selects the highlight. The tab shows the count.
 - Outline (bookmarks) panel: PDFs with an outline get an Outline tab beside Pages, a folding tree whose items jump to their pages, with arrow-key navigation and the current page marked. Add a bookmark for the current page from the Page menu; rename or remove any bookmark from its right-click or long-press menu in the Outline tab. Deleting a page redirects bookmarks and internal links that target it to the next page (the previous page when deleting the last one), preserving nested bookmarks and destinations to surviving pages.
-- High-fidelity PDF.js rendering, selectable text, lazy thumbnails named by the PDF's own page labels when it has them (front matter in roman numerals, for instance), fit-width, fit-page, and 25–400% zoom with zoom buttons, keyboard shortcuts, and Ctrl / Command + wheel or trackpad pinch zooming around the pointer, page navigation, and find with a match count that steps match by match across pages, highlighting every hit on the page and the current one in orange (Enter and Shift+Enter move between matches).
+- High-fidelity PDF.js rendering, selectable text, lazy thumbnails named by the PDF's own page labels when it has them (front matter in roman numerals, for instance), fit-width, fit-page, and 25–400% zoom with zoom buttons and Ctrl / Command + wheel or trackpad pinch zooming around the pointer, page navigation, and find with a match count that steps match by match across pages, highlighting every hit on the page and the current one in orange (Enter and Shift+Enter move between matches).
 - Selection properties live in a fixed right sidebar, or a bottom dock on smaller screens. Text, images, shapes, highlights, notes, and crop actions share this area; text formatting stays in the contextual toolbar, and move/resize handles stay on the page.
-- Use Select to pick up and drag text, images, and shapes. Click a text box to select it and double-click to edit, or use Text to add or edit words directly on the page. Changes are kept when you click away, select another object, or save; no Apply or Add text button is needed. Click blank page or workspace to deselect. Adjacent fragments form one editable line while retaining mixed fonts and colors; compatible aligned lines form paragraphs that reflow as you type or change their width. Adjust paragraph width by dragging, with arrow keys, or by entering a width in points. Move text, adjust its size and color, change bold or italic (Noto Sans faces), underline, and strikethrough from the selected text’s toolbar, drag its outline while typing, cancel with Escape, or finish with Ctrl / Command Enter.
+- Use Select to pick up and drag text, images, and shapes. Click a text box to select it and double-click to edit, or use Text to add or edit words directly on the page. Changes are kept when you click away, select another object, or save; no Apply or Add text button is needed. Click blank page or workspace to deselect. Adjacent fragments form one editable line while retaining mixed fonts and colors; compatible aligned lines form paragraphs that reflow as you type or change their width. Adjust paragraph width by dragging, with arrow keys, or by entering a width in points. Move text, adjust its size and color, change bold or italic (Noto Sans faces), underline, and strikethrough from the selected text’s toolbar, drag its outline while typing, or cancel with Escape.
 - Highlight selected text across lines, or choose Area to highlight scanned content. Underline and strikethrough are text formatting controls beside Bold and Italic; their lines stay attached when text moves, resizes, or changes, including after export and reopen. Existing highlight, underline, and strikethrough annotations from other editors remain selectable, recolorable, and deletable.
 - Sticky notes: choose Note and click the page to leave a comment as a native Text annotation with a popup that other readers open beside its icon. Click a note in Select to read it with its author and time, change its text or color, or delete it, including notes from other editors.
 - Headers and footers (Insert menu): text in any of the six corner and center positions along the top and bottom edges, with {page}, {pages}, {date}, {title}, and {file} filled in per page, upright on rotated pages and tagged as pagination artifacts.
@@ -63,8 +63,8 @@ The workspace follows the layout of desktop PDF editors (Adobe Acrobat was the r
 - Stamps (Insert menu): APPROVED, REVIEWED, COMPLETED, FINAL, DRAFT, CONFIDENTIAL, VOID, SIGN HERE, or any short text in a chosen color, placed in the middle of the page as one vector object that is selected right away for moving, resizing, or recoloring.
 - Sign PDFs: draw a signature with a mouse, pen, or finger, type your name in a script font, or upload a PNG/JPEG. The signature lands in the middle of the page, selected, ready to drag and resize, upright on rotated pages. Drawn and typed signatures become single vector objects that stay editable; signatures made in a session can be reused, and, only when you tick "Remember", drawn and typed ones are kept in this browser.
 - Fill AcroForm text fields, checkboxes, choices, and radio groups directly on the page in Select, with the Fill forms dialog as an alternative. Checkbox groups whose boxes carry their own export values tick one box at a time and save the chosen value. Shared widgets stay synchronized; field drafts support Undo/Redo and commit on save, download, navigation, or tool changes.
-- Print (File menu or Ctrl / Command P) prepares every page, the current page, or a typed range at printer resolution, one page per sheet with landscape pages on landscape sheets, and hands them to the browser's print dialog; the browser's own print command still prints the page on screen.
-- File, Edit, View, Page, and Insert menus under the title, laid out like the neighboring Documents and Spreadsheet apps, with keyboard navigation and shortcuts shown beside the items. On phones the menus fold into one Menu button.
+- Print (File menu) prepares every page, the current page, or a typed range at printer resolution, one page per sheet with landscape pages on landscape sheets, and hands them to the browser's print dialog; the browser's own print command still prints the page on screen.
+- File, Edit, View, Page, and Insert menus under the title, laid out like the neighboring Documents and Spreadsheet apps, with keyboard navigation. On phones the menus fold into one Menu button.
 - Crop pages (Page menu): drag over the part of the page to keep, then crop that page or every page with the same margins, or type exact margins in points; the content stays in the file and Remove crop shows the full page again. Margins follow the page as displayed, so one crop fits rotated pages too.
 - Rotate pages either way, reorder, insert, duplicate, delete, and merge pages (Insert pages from PDF… takes all or a range of another PDF's pages and puts them after the current page, at the end, or at the beginning), and extract the current page or a page range such as `1-3, 5` into a new, smaller PDF. In the pages panel, Ctrl / Command-click or Shift-click thumbnails to choose several pages and let the Page tab's Organize commands rotate, move, duplicate, extract, or delete them together; drag a thumbnail with a mouse or pen to reorder pages, and use each thumbnail's menu button or right-click menu to rotate, move, insert after, extract, or delete that page while staying on the page you are reading. The Page menu can also turn every page at once, and any page can be downloaded as a PNG picture at 144 dpi with its annotations. File → Download pages as images… saves all or chosen pages as PNG or JPEG at 72, 144, or 300 dpi, several at once in a ZIP, behind a progress dialog that can cancel the export.
 - Split PDF (File menu): every page as its own PDF, every N pages, or new parts before chosen pages, downloaded together as one ZIP with each part named after its page range.
@@ -74,7 +74,7 @@ The workspace follows the layout of desktop PDF editors (Adobe Acrobat was the r
 - Transactional edits, bounded undo/redo, dirty-state tracking, leave protection, and real PDF exports.
 - Explicit Save to Puter, Save a copy, and Save to another folder. Originals are not overwritten until Save is explicitly chosen. New files use Puter's atomic name deduplication. Without a session the Save button reads "Sign in to save", and leaving unsaved work offers Keep editing, Leave without saving, or Sign in and save.
 - Dark page colors (View menu) invert the page, its thumbnails, form fields, and text drafts for reading at night, remembered on the device; printing and downloads are unaffected.
-- System theme by default, persistent light/dark overrides, responsive layout, keyboard shortcuts, labeled controls, native modal focus handling, reduced-motion handling, and live feedback.
+- System theme by default, persistent light/dark overrides, responsive layout, labeled controls, native modal focus handling, reduced-motion handling, and live feedback.
 - Puter desktop launch/open events and close protection. No sign-out option or sign-out call in `puter.env === 'app'`.
 
 ## Privacy and storage
@@ -83,7 +83,7 @@ PDF parsing, rendering, and editing run on the device. Local files are uploaded 
 
 Cloud PDFs are ordinary blobs written with `puter.fs.write` in `PDF Editor/`, relative to the user's application-specific Puter AppData folder. Files opened through a Puter picker can save to the selected path. The file library lists the app folder, so files saved elsewhere are accessed with Open from Puter. No public sharing links are created.
 
-Saving is explicit, not automatic. In-session undo is limited to 25 snapshots and approximately 100 MB of retained history, with at least one snapshot retained. Undo and Redo shortcuts run in order even during page redraws; saving or downloading waits for queued history to finish. Reloading the tab discards unsaved work; the browser close prompt is best effort, especially on mobile. Saving in several tabs uses last-writer-wins for an explicitly opened path. A cloud failure keeps local edits available for retry or download.
+Saving is explicit, not automatic. In-session undo is limited to 25 snapshots and approximately 100 MB of retained history, with at least one snapshot retained. Undo and Redo run in order even during page redraws; saving or downloading waits for queued history to finish. Reloading the tab discards unsaved work; the browser close prompt is best effort, especially on mobile. Saving in several tabs uses last-writer-wins for an explicitly opened path. A cloud failure keeps local edits available for retry or download.
 
 ## Editing and engine boundaries
 
@@ -134,23 +134,7 @@ regenerate the favicons, Apple touch icon, and 192/512 px app icons in `public/`
 - `tests/`: unit, integration, and accessibility tests.
 - `docs/ENGINE_AND_LICENSES.md`: engine choice, licensing, and limitations.
 
-## Keyboard shortcuts
-
-| Action               | Shortcut                          |
-| -------------------- | --------------------------------- |
-| Open PDF or pictures | Ctrl / Command O                  |
-| Save to Puter        | Ctrl / Command S                  |
-| Download PDF         | Ctrl / Command Shift S            |
-| Undo                 | Ctrl / Command Z                  |
-| Redo                 | Ctrl / Command Shift Z, or Ctrl Y |
-| Find                 | Ctrl / Command F                  |
-| Find next / previous | Ctrl / Command G, with Shift; F3  |
-| Print                | Ctrl / Command P                  |
-| Zoom in / out        | Ctrl / Command + / -              |
-| Fit page             | Ctrl / Command 0                  |
-| Actual size          | Ctrl / Command 1                  |
-| Fit width            | Ctrl / Command 2                  |
-| Previous / next page | Alt Left / Right                  |
+## Keyboard accessibility
 
 The text/highlight/shape tools also offer a keyboard-accessible placement action. Freehand drawing requires a pointer. Use Tab to move through form fields, on to the next page with fields, or open Fill forms. Enter applies a single-line field; Ctrl / Command Enter applies multiline fields. Escape restores the current field’s value before the draft. Saving and navigation apply all pending field changes.
 

@@ -66,14 +66,16 @@ internal sealed class MenuPopup : Form
     private MenuPopup? _child;
     private bool _ignoreDeactivate;
     private readonly bool _parentMenu;
+    private readonly Form? _rootOwner;
     private readonly Action<int>? _onNavigate;
     private readonly bool _focusLast;
 
-    private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Action<int>? onNavigate = null, bool focusLast = false)
+    private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Form? rootOwner, Action<int>? onNavigate = null, bool focusLast = false)
     {
         _items = items;
         _parentMenu = parentMenu;
         _theme = theme;
+        _rootOwner = rootOwner;
         _onNavigate = onNavigate;
         _focusLast = focusLast;
         FormBorderStyle = FormBorderStyle.None;
@@ -92,7 +94,7 @@ internal sealed class MenuPopup : Form
     {
         CloseAll();
         var menu = new MenuPopup(items.Where(i => i != null).ToList(), parentMenu: false, theme ?? ThemeManager.Active,
-            onNavigate, focusLast);
+            owner, onNavigate, focusLast);
         menu.ComputeSize();
         menu.Place(anchor, alignRight);
         Open.Add(menu);
@@ -395,7 +397,7 @@ internal sealed class MenuPopup : Form
             var s = ChromeStyle.Scale(this);
             var pt = PointToScreen(new Point((int)((r.Right - 2) * s), (int)((r.Y - 4) * s)));
             var screen = Screen.FromPoint(pt).WorkingArea;
-            var child = new MenuPopup(it.Submenu, parentMenu: true, _theme);
+            var child = new MenuPopup(it.Submenu, parentMenu: true, _theme, _rootOwner);
             child.ComputeSize();
             _ignoreDeactivate = true;
             child.Place(new Rectangle(pt.X, pt.Y, 0, 0), alignRight: false);
@@ -408,8 +410,21 @@ internal sealed class MenuPopup : Form
             return;
         }
         var action = it.Action;
+        var owner = _rootOwner;
         CloseAll();
+        // Destroying the active child popup and its owner popup in one pass leaves Windows no
+        // active window to fall back to, so the foreground lands on another application. Hand
+        // it back to the window the menu belongs to before the command runs.
+        RestoreOwner(owner);
         action?.Invoke();
+    }
+
+    private static void RestoreOwner(Form? owner)
+    {
+        if (owner == null || owner.IsDisposed || !owner.Visible || owner.WindowState == FormWindowState.Minimized) return;
+        owner.Activate();
+        var hwnd = owner.Handle;
+        if (hwnd != IntPtr.Zero && GetForegroundWindow() != hwnd) SwitchToThisWindow(hwnd, false);
     }
 
     protected override void OnDeactivate(EventArgs e)
@@ -472,6 +487,7 @@ internal sealed class MenuPopup : Form
                 return true;
             case Keys.Tab:
                 CloseAll();
+                RestoreOwner(_rootOwner);
                 return true;
         }
         if (keyData >= Keys.A && keyData <= Keys.Z)

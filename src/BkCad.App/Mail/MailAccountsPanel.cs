@@ -12,7 +12,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
     private readonly ListBox _list;
     private readonly Button _edit, _remove, _use;
     private readonly Label _emptyHint;
-    private readonly TextBox _storageFolder, _storageLimit, _recentLimit;
+    private readonly TextBox _storageFolder, _storageLimit, _recentLimit, _syncMinutes;
     private readonly CheckBox _keepLocalFolder;
     private readonly Label _message;
     private readonly List<MailAccount> _accounts;
@@ -79,10 +79,14 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
 
         AddRow(Dlg.Section("Accounts", _list, buttons, _emptyHint));
 
+        _syncMinutes = Dlg.Input(_currentStorage.SyncMinutes.ToString(CultureInfo.InvariantCulture), 120);
         _recentLimit = Dlg.Input(_currentStorage.RecentCount.ToString(CultureInfo.InvariantCulture), 120);
         AddRow(Dlg.Section("Mailbox",
-            Dlg.Field("Recent messages to read", _recentLimit,
-                "Each folder only reads its newest messages; older messages stay on the mail server.", out var recentHint)));
+            Dlg.Field("Check for new mail every (minutes)", _syncMinutes,
+                "New mail is downloaded in the background at this interval. The mailbox window shows only messages saved on this computer.", out var syncHint),
+            Dlg.Field("Messages to download initially", _recentLimit,
+                "The first sync of each folder downloads this many of its newest messages. Later syncs only download new mail.", out var recentHint)));
+        syncHint!.MaximumSize = new Size(hintWidth, 0);
         recentHint!.MaximumSize = new Size(hintWidth, 0);
 
         _storageFolder = Dlg.Input(_currentStorage.Folder);
@@ -117,7 +121,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
             _keepLocalFolder,
             keepHint,
             Dlg.Field("Size limit (MB)", _storageLimit,
-                "0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay.", out var limitHint)));
+                "0 means no limit. When the folder exceeds this size, the oldest local message copies are deleted from this computer, not from the mail server, and are not downloaded again.", out var limitHint)));
         folderHint!.MaximumSize = new Size(hintWidth, 0);
         limitHint!.MaximumSize = new Size(hintWidth, 0);
 
@@ -317,11 +321,19 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
                 MailStorageSettings.MinRecentCount, MailStorageSettings.MaxRecentCount);
             return null;
         }
+        if (!int.TryParse(_syncMinutes.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var syncMinutes) ||
+            syncMinutes < MailStorageSettings.MinSyncMinutes || syncMinutes > MailStorageSettings.MaxSyncMinutes)
+        {
+            error = Loc.F("Enter a whole number of minutes from {0} to {1}.",
+                MailStorageSettings.MinSyncMinutes, MailStorageSettings.MaxSyncMinutes);
+            return null;
+        }
         var storage = new MailStorageSettings
         {
             Folder = folder,
             LimitMb = limit,
             RecentCount = recent,
+            SyncMinutes = syncMinutes,
             KeepLocalFolder = _keepLocalFolder.Checked,
         };
         if (!MailStorageMigration.Validate(MailStorageLayout.For(_currentStorage), MailStorageLayout.For(storage), out var storageError))

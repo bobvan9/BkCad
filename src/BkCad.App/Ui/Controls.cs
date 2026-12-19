@@ -890,6 +890,7 @@ public class ComboBox : Control
         {
             var next = Math.Clamp(_selectedIndex + (e.Delta < 0 ? 1 : -1), 0, _items.Count - 1);
             SelectedIndex = next;
+            e.Handled = true;
             return;
         }
         base.OnMouseWheel(e);
@@ -1195,6 +1196,7 @@ public class ListBox : Control
             var contentH = _items.Count * _itemHeight;
             _scroll = Math.Clamp(_scroll - Math.Sign(e.Delta) * _itemHeight * 3, 0, Math.Max(0, contentH - viewH));
             InvalidateVisual();
+            e.Handled = true;
             return;
         }
         base.OnMouseWheel(e);

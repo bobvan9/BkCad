@@ -239,8 +239,7 @@ body {
 .menu-item-icon { display: flex; color: var(--ink-2); }
 .menu-item.danger .menu-item-icon { color: var(--danger); }
 /* A label wraps rather than being cut short: a menu is at most 280px wide,
-   and a setting whose name ran to "Open the next conversation after ..." was
-   a setting nobody could read before choosing it. */
+   and a long setting name was one nobody could read before choosing it. */
 .menu-item-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .menu-item-check { display: flex; color: var(--accent); }
 .menu-item-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-3); }
@@ -354,75 +353,6 @@ body {
   margin-top: 20px;
 }
 
-/* -- keyboard shortcuts sheet ---------------------------------------------------- */
-
-.shortcuts { padding-top: 4px; }
-
-.shortcut-group + .shortcut-group { margin-top: 20px; }
-
-.shortcut-heading {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.shortcut-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The keys in a column of their own, so the eye runs down them looking for a
-   key rather than down a ragged edge of prose. */
-.shortcut {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 4px 0;
-  font-size: 13.5px;
-}
-
-.shortcut-keys {
-  flex: none;
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 104px;
-}
-
-.shortcut-join {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-.shortcut-label { color: var(--ink-2); }
-
-.shortcut-key {
-  display: inline-block;
-  min-width: 22px;
-  padding: 2px 6px;
-  font-family: var(--font);
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ink);
-  text-align: center;
-  background: var(--surface-2);
-  border: 1px solid var(--hairline-strong);
-  border-radius: 5px;
-}
-
-.shortcuts-note {
-  margin: 20px 0 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--hairline);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink-3);
-}
-
 /* -- toast ---------------------------------------------------------------------- */
 
 .toast-region {
@@ -430,7 +360,7 @@ body {
   bottom: max(18px, env(safe-area-inset-bottom));
   /* Both edges rather than left: 50% and a transform: a box placed from the
      middle shrinks to fit the half of the window right of it, so on a phone
-     every toast longer than ~190px wrapped, "Archived 3 messages." included. */
+     every toast longer than ~190px wrapped, "Moved 3 messages." included. */
   left: max(16px, env(safe-area-inset-left));
   right: max(16px, env(safe-area-inset-right));
   z-index: 200;

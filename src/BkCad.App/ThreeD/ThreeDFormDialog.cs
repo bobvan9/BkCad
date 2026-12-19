@@ -252,7 +252,8 @@ internal abstract class ThreeDFormDialog : Form
             AutoSize = true,
             Font = ChromeStyle.Ui(13),
             Text = text,
-            BackColor = ThreeDTheme.Color("--panel"),
+            // Transparent: the dialog paints the rounded box and its fill behind the child.
+            BackColor = Color.Transparent,
             ForeColor = ThreeDTheme.Color("--text"),
             Visible = false,
             TabIndex = _inputs.Count,
@@ -337,8 +338,6 @@ internal abstract class ThreeDFormDialog : Form
     {
         if (!IsHandleCreated) return;
         var s = ChromeStyle.Scale(this);
-        var backNormal = ThreeDTheme.Color("--panel");
-        var backInvalid = ThreeDTheme.Color("--danger-weak");
         var fore = ThreeDTheme.Color("--text");
         foreach (var spec in _inputs)
         {
@@ -361,8 +360,6 @@ internal abstract class ThreeDFormDialog : Form
             var y = (int)Math.Round(boxTop + Math.Max(0, (boxH - tbH) / 2));
             var bounds = new Rectangle(x, y, w, tbH);
             if (box.Bounds != bounds) box.Bounds = bounds;
-            var back = spec.Invalid ? backInvalid : backNormal;
-            if (box.BackColor != back) box.BackColor = back;
             if (box.ForeColor != fore) box.ForeColor = fore;
             // A field scrolled outside the body viewport must not paint over the head or footer.
             var viewTop = _headH;

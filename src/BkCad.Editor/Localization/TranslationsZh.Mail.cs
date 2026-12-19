@@ -26,13 +26,10 @@ public static partial class TranslationsZh
         m["Sent"] = "已发送";
         m["Drafts"] = "草稿";
         m["Snoozed"] = "已延后";
-        m["Archive"] = "归档";
         m["Trash"] = "垃圾箱";
-        m["Search messages"] = "搜索邮件";
         m["Select all on this page"] = "全选本页邮件";
         m["Clear selection"] = "取消选择";
         m["Mark all as read"] = "全部标为已读";
-        m["Back to list"] = "返回列表";
 
         // Account dialog.
         m["Mail account"] = "邮箱账号";
@@ -71,13 +68,20 @@ public static partial class TranslationsZh
         m["Enter the IMAP server address."] = "请输入 IMAP 服务器地址。";
         m["Port numbers must be between 1 and 65535."] = "端口号必须在 1 到 65535 之间。";
 
-        // Reading settings.
+        // Reading and sync settings.
         m["Mailbox"] = "邮箱";
         m["Reading"] = "阅读";
         m["Recent messages to read"] = "读取最近的邮件数";
         m["Each folder only reads its newest messages; older messages stay on the mail server."] =
             "每个文件夹只读取最新的这么多封邮件，更早的邮件保留在邮件服务器上。";
+        m["Check for new mail every (minutes)"] = "每隔多少分钟检查新邮件";
+        m["New mail is downloaded in the background at this interval. The mailbox window shows only messages saved on this computer."] =
+            "后台按此间隔下载新邮件。邮件窗口只显示已保存在本机的邮件，不读取服务器。";
+        m["Messages to download initially"] = "首次下载的邮件数";
+        m["The first sync of each folder downloads this many of its newest messages. Later syncs only download new mail."] =
+            "每个文件夹首次同步时下载最新的这么多封邮件，之后只下载新邮件。";
         m["Enter a number from {0} to {1}."] = "请输入 {0} 到 {1} 之间的整数。";
+        m["Enter a whole number of minutes from {0} to {1}."] = "请输入 {0} 到 {1} 之间的整数分钟。";
 
         // Local storage settings.
         m["Local storage"] = "本地存储";
@@ -104,6 +108,8 @@ public static partial class TranslationsZh
         m["Size limit (MB)"] = "大小上限 (MB)";
         m["0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay."] =
             "0 表示不限制。超过上限时会删除最早的本地邮件副本；服务器上的邮件不受影响。";
+        m["0 means no limit. When the folder exceeds this size, the oldest local message copies are deleted from this computer, not from the mail server, and are not downloaded again."] =
+            "0 表示不限制。超过上限时会删除本机最早的本地邮件副本；不会删除邮件服务器上的邮件，也不会再次下载这些邮件。";
         m["The storage folder cannot be used. {0}"] = "无法使用该存放文件夹。{0}";
         m["The size limit must be 0 (no limit) or a whole number of megabytes."] =
             "大小上限必须为 0（不限制）或整数 MB。";
@@ -122,8 +128,6 @@ public static partial class TranslationsZh
         m["Density"] = "密度";
         m["Compact"] = "紧凑";
         m["Compact rows fit more messages on screen."] = "紧凑列表每屏可以显示更多邮件。";
-        m["Conversation view"] = "会话视图";
-        m["Open the next conversation after archiving or deleting"] = "归档或删除后打开下一会话";
         m["Writing"] = "撰写";
         m["Undo send"] = "撤销发送";
         m["No undo send"] = "不提供撤销发送";
@@ -149,6 +153,7 @@ public static partial class TranslationsZh
         m["The upload data is damaged."] = "上传的数据已损坏。";
         m["The upload does not match its declared size."] = "上传的数据与声明的大小不符。";
         m["The upload is no longer active."] = "上传已失效。";
+        m["The folder kept changing while it was being synchronized."] = "文件夹在同步期间不断发生变化。";
         m["The value to store is missing."] = "缺少要保存的值。";
         m["Unknown request."] = "未知请求。";
 

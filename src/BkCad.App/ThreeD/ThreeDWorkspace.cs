@@ -333,7 +333,6 @@ internal sealed partial class ThreeDWorkspace : Control
         ResetAssemblyState(_active, null);
         _active.Parent = null;
         _active.ParentLeafId = null;
-        if (_ribbonTab == "assembly") SetRibbonTab("edit");
         _location = null;
         _active.SourcePath = null;
         ResetMeshDetail(_active);
@@ -403,8 +402,6 @@ internal sealed partial class ThreeDWorkspace : Control
             // Built when the window is first switched to (RebuildNow on restore).
             win.HasCamera = false;
             win.History = new List<CameraState>();
-            if (assembly != null) win.RibbonTab = "assembly";
-            else if (win.RibbonTab == "assembly") win.RibbonTab = "edit";
             win.RebuildRequest++;
             win.Stale = true;
             return;
@@ -414,8 +411,6 @@ internal sealed partial class ThreeDWorkspace : Control
         cam.SetState(cam.State() with { Rot = Camera.Views[ViewNames.Trimetric] });
         RebuildNow();
         HideStartCard();
-        if (assembly != null) SetRibbonTab("assembly");
-        else if (_ribbonTab == "assembly") SetRibbonTab("edit");
         LayoutTree();
         SyncChrome();
         Invalidate();
@@ -853,18 +848,7 @@ internal sealed partial class ThreeDWorkspace : Control
         using (var panel = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(panel, 0, 0, _leftW, paneH);
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, _leftW - 0.5f, 0, _leftW - 0.5f, paneH);
-        if (_panel == null)
-        {
-            if (_ribbonTab == "assembly")
-            {
-                if (_assembly == null && ParentWindow == null)
-                    PaintPaneHint(g, innerW, "Open a STEP assembly to see its components here.");
-            }
-            else
-            {
-                PaintPm(g, innerW, paneH);
-            }
-        }
+        if (_panel == null && _assembly == null && ParentWindow == null) PaintPm(g, innerW, paneH);
         if (_splitDrag || _hoverTag == "splitter")
         {
             using var hi = new SolidBrush(ThreeDTheme.Color("--accent-border"));

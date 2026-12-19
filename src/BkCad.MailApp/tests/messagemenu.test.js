@@ -3,28 +3,27 @@ import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
- * The menu beside each open message in a conversation: answering that
- * message rather than the newest, and downloading it as a file.
+ * The menu beside the open message: copying its sender, showing its headers
+ * and downloading it as a file.
  */
 
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
-let prefills;
 
-const mount = ({ canSend = true } = {}) => {
+const mount = () => {
   const { fs, mailPath, objectsPath } = createSampleMailbox();
   renderApp(root, {
     fs, mailPath, objectsPath, sample: true, account: { username: 'sample' },
-    ...(canSend ? { onCompose: (prefill) => prefills.push(prefill) } : {}),
   });
 };
 
-const open = async (subject) => {
+const open = async (subject, sender = null) => {
   // The folder lists after mount, and the row has to be there to be opened.
   if (!root.querySelector('.row')) await settle(400);
   [...root.querySelectorAll('.row')]
-    .find((row) => row.querySelector('.row-subject').textContent === subject)
+    .find((row) => row.querySelector('.row-subject').textContent === subject
+      && (sender === null || row.querySelector('.row-sender').textContent === sender))
     .click();
   await settle(400);
 };
@@ -38,7 +37,6 @@ beforeEach(() => {
   root = document.createElement('div');
   root.id = 'app';
   document.body.append(root);
-  prefills = [];
 });
 
 afterEach(() => {
@@ -48,55 +46,11 @@ afterEach(() => {
   document.querySelectorAll('.toast, .menu, .modal-root').forEach((node) => node.remove());
 });
 
-describe('the per-message menu', () => {
-  it('answers the message it belongs to, not the newest one', async () => {
-    mount();
-    await open('Thursday walkthrough');
-    // All three arrive unread, so all three are open and carry a menu.
-    expect(cards()).toHaveLength(3);
-    expect(cards().every((card) => moreOf(card))).toBe(true);
-
-    moreOf(cards()[0]).click();
-    await settle(50);
-    expect(itemNamed('Reply')).toBeTruthy();
-    itemNamed('Reply').click();
-    await settle(50);
-
-    expect(prefills).toHaveLength(1);
-    // The oldest message is the first in the stack.
-    expect(prefills[0].inReplyTo).toBe('<walkthrough-1@northgate.example>');
-    expect(prefills[0].kind).toBe('reply');
-
-    // The block at the foot still answers the newest.
-    [...root.querySelectorAll('.msg-reply .btn')]
-      .find((btn) => btn.textContent.trim() === 'Reply').click();
-    expect(prefills[1].inReplyTo).toBe('<walkthrough-3@northgate.example>');
-  });
-
-  it('forwards the one message, with its own text', async () => {
-    mount();
-    await open('Thursday walkthrough');
-    moreOf(cards()[1]).click();
-    await settle(50);
-    itemNamed('Forward').click();
-    await settle(50);
-    expect(prefills[0].kind).toBe('forward');
-    expect(prefills[0].subject).toMatch(/^Fwd: /);
-  });
-
-  it('offers no reply on a message that is on its own', async () => {
+describe('the message menu', () => {
+  it('offers the actions about the message as a file', async () => {
     mount();
     await open('Welcome to your Puter mailbox');
     expect(cards()).toHaveLength(1);
-    moreOf(cards()[0]).click();
-    await settle(50);
-    expect(menuItems().map((item) => item.textContent.trim()))
-      .toEqual(['Copy sender\'s address', 'Show details', 'Download original (.eml)']);
-  });
-
-  it('offers no reply where nothing can be sent', async () => {
-    mount({ canSend: false });
-    await open('Thursday walkthrough');
     moreOf(cards()[0]).click();
     await settle(50);
     expect(menuItems().map((item) => item.textContent.trim()))
@@ -123,16 +77,6 @@ describe('the per-message menu', () => {
     expect(clicked).toEqual(['Welcome to your Puter mailbox.eml']);
     expect(made[0].type).toBe('message/rfc822');
     expect(await made[0].text()).toContain('Subject: Welcome to your Puter mailbox');
-  });
-
-  it('is not on a collapsed message, whose file has not been read', async () => {
-    mount();
-    await open('Thursday walkthrough');
-    root.querySelector('[aria-label="Back to list"]').click();
-    await open('Thursday walkthrough');
-    const closed = cards().filter((card) => !card.classList.contains('is-open'));
-    expect(closed.length).toBeGreaterThan(0);
-    expect(closed.every((card) => !moreOf(card))).toBe(true);
   });
 });
 
@@ -182,8 +126,9 @@ describe('Copy sender\'s address', () => {
 describe('Show details', () => {
   it('lays the headers out as a table', async () => {
     mount();
-    await open('Thursday walkthrough');
-    moreOf(cards()[2]).click();
+    await open('Re: Thursday walkthrough', 'Priya Raman');
+    expect(cards()).toHaveLength(1);
+    moreOf(cards()[0]).click();
     await settle(50);
     itemNamed('Show details').click();
     await settle(50);
@@ -197,7 +142,7 @@ describe('Show details', () => {
     expect(row('Message-ID')).toBe('<walkthrough-3@northgate.example>');
     expect(row('In-Reply-To')).toBe('<walkthrough-2@northgate.example>');
     expect(row('Subject')).toBe('Re: Thursday walkthrough');
-    expect(row('From')).toContain('@');
+    expect(row('From')).toContain('priya@northgate.example');
     expect(row('Cc')).toContain('tom@northgate.example');
     // Nothing is shown for a header the message does not have.
     expect(names).not.toContain('Reply-To');
@@ -215,21 +160,5 @@ describe('Show details', () => {
     const names = [...dialog.querySelectorAll('.details-name')].map((n) => n.textContent);
     const values = [...dialog.querySelectorAll('.details-value')].map((n) => n.textContent);
     expect(values[names.indexOf('Attachments')]).toContain('q3-usage.csv');
-  });
-});
-
-describe('controls inside a message head', () => {
-  it('do not collapse the message they sit in', async () => {
-    mount();
-    await open('Thursday walkthrough');
-    const card = cards()[0];
-    expect(card.classList.contains('is-open')).toBe(true);
-    moreOf(card).click();
-    await settle(50);
-    expect(card.classList.contains('is-open')).toBe(true);
-    expect(menuItems().length).toBeGreaterThan(0);
-    // The head itself still does.
-    card.querySelector('.msg-item-toggle').click();
-    expect(card.classList.contains('is-open')).toBe(false);
   });
 });

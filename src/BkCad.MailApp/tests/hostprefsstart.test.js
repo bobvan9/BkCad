@@ -24,7 +24,7 @@ describe('desktop preferences reach the running mail app', () => {
     const root = document.createElement('div');
     root.id = 'app';
     document.body.append(root);
-    const prefs = { density: 'default', conversationView: true, autoAdvance: false, undoSend: 5, signature: '' };
+    const prefs = { density: 'default', undoSend: 5, signature: '' };
     globalThis.__bkcadMail = { account: null, lang: 'en', prefs, prefsStored: true };
     try {
       await import('../src/main.js');
@@ -35,15 +35,15 @@ describe('desktop preferences reach the running mail app', () => {
       onMessage({ data: {
         type: 'notice',
         kind: 'preferences',
-        preferences: { density: 'compact', conversationView: false, autoAdvance: true, undoSend: 0, signature: 'Bye' },
+        preferences: { density: 'compact', undoSend: 0, signature: 'Bye' },
       } });
       expect(await waitFor(() => root.querySelector('.app-frame').classList.contains('density-compact'))).toBe(true);
-      expect(globalThis.__bkcadMail.prefs).toMatchObject({ density: 'compact', autoAdvance: true, undoSend: 0, signature: 'Bye' });
+      expect(globalThis.__bkcadMail.prefs).toMatchObject({ density: 'compact', undoSend: 0, signature: 'Bye' });
 
       onMessage({ data: {
         type: 'notice',
         kind: 'preferences',
-        preferences: { density: 'default', conversationView: true, autoAdvance: false, undoSend: 5, signature: '' },
+        preferences: { density: 'default', undoSend: 5, signature: '' },
       } });
       expect(await waitFor(() => !root.querySelector('.app-frame').classList.contains('density-compact'))).toBe(true);
     } finally {

@@ -125,33 +125,7 @@ internal sealed class ShortcutsDialog : ShellDialog
         ]),
     ];
 
-    private static readonly (string Group, (string Label, string Keys)[] Rows)[] PictureShortcuts =
-    [
-        ("General",
-        [
-            ("Command search", "Ctrl+K"), ("Undo", "Ctrl+Z"), ("Redo", "Ctrl+Y"),
-            ("Copy", "Ctrl+C"), ("Paste", "Ctrl+V"), ("Cancel", "Esc"), ("Help", "F1"),
-        ]),
-        ("Files",
-        [
-            ("New picture", "Ctrl+N"), ("Open picture", "Ctrl+O"), ("Save picture", "Ctrl+S"),
-            ("Save picture as", "Ctrl+Shift+S"),
-        ]),
-        ("Tools",
-        [
-            ("Brush", "B"), ("Eraser", "E"), ("Fill", "G"), ("Color picker", "I"),
-            ("Line", "L"), ("Arrow", "A"), ("Rectangle", "R"), ("Ellipse", "O"),
-            ("Text", "T"), ("Highlight", "H"), ("Number", "N"), ("Mosaic", "M"),
-            ("Blur", "U"), ("Crop", "C"),
-        ]),
-        ("View",
-        [
-            ("Zoom in", "Ctrl++"), ("Zoom out", "Ctrl+-"), ("Fit to window", "Ctrl+0"),
-            ("Actual size", "Ctrl+1"), ("Pan", "Middle drag"),
-        ]),
-    ];
-
-    private ShortcutsDialog((string Group, (string Label, string Keys)[] Rows)[]? shortcuts = null) : base("Keyboard shortcuts", 560)
+    private ShortcutsDialog() : base("Keyboard shortcuts", 560)
     {
         var s = ChromeStyle.Scale(this);
         var inner = new TableLayoutPanel
@@ -164,7 +138,7 @@ internal sealed class ShortcutsDialog : ShellDialog
         };
         inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var row = 0;
-        foreach (var (group, rows) in shortcuts ?? Shortcuts)
+        foreach (var (group, rows) in Shortcuts)
         {
             var section = Dlg.Section(group, HelpRows.Kv(rows.Select(r => (r.Label, r.Keys)), monoLeft: false, monoRight: true));
             section.Dock = DockStyle.Top;
@@ -182,12 +156,6 @@ internal sealed class ShortcutsDialog : ShellDialog
     public static void Show(IWin32Window owner)
     {
         using var dlg = new ShortcutsDialog();
-        dlg.ShowDialog(owner);
-    }
-
-    public static void ShowPicture(IWin32Window owner)
-    {
-        using var dlg = new ShortcutsDialog(PictureShortcuts);
         dlg.ShowDialog(owner);
     }
 }

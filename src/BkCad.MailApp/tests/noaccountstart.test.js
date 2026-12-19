@@ -11,7 +11,7 @@ describe('desktop startup with no account set up', () => {
     expect(root.querySelector('.gate')).toBeNull();
     expect(document.querySelector('.modal-root')).toBeNull();
     const labels = [...root.querySelectorAll('.nav-label')].map((node) => node.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['收件箱', '星标', '已发送', '草稿', '已延后', '归档', '垃圾箱']));
+    expect(labels).toEqual(expect.arrayContaining(['收件箱', '星标', '已发送', '草稿', '已延后', '垃圾箱']));
     expect(root.textContent).toContain('还没有邮件。');
   });
 });

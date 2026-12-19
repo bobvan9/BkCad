@@ -71,9 +71,9 @@ const mount = async ({ sample = false } = {}) => {
   await settle();
 };
 
-// Subjects of single-message conversations in the sample inbox: the sample
-// also carries a three-message thread, and a test that picked a row by
-// position could land on it, where losing one message does not lose the row.
+// Subjects of ordinary rows in the sample inbox: the sample also carries a
+// reply chain with repeated subjects, and a test that picked a row by subject
+// could land on the wrong message.
 const RECEIPT = 'Your receipt from Nimbus Coffee';
 const REPORT = 'Q3 usage report attached';
 const NOTES = 'Notes from the roadmap session';
@@ -145,7 +145,7 @@ describe('locate', () => {
 
   it('knows a folder-level path from a message', () => {
     expect(locate(MAIL, `${MAIL}/objects`)).toEqual({ box: 'inbox', day: null, name: null });
-    expect(locate(MAIL, `${MAIL}/archive/2026-08-17`)).toEqual({ box: 'archive', day: '2026-08-17', name: null });
+    expect(locate(MAIL, `${MAIL}/trash/2026-08-17`)).toEqual({ box: 'trash', day: '2026-08-17', name: null });
     // Deeper than a message can be is not a message either.
     expect(locate(MAIL, `${MAIL}/objects/2026-08-17/dir/file`).name).toBeNull();
   });
@@ -170,10 +170,10 @@ describe('planChanges', () => {
 
   it('reads a move as leaving one folder and being filed in another', () => {
     const from = at('inbox', '2026-08-17', 'a--x');
-    const to = at('archive', '2026-08-17', 'a--x');
+    const to = at('trash', '2026-08-17', 'a--x');
     const plan = planChanges(MAIL, [{ op: 'move', from, path: to }]);
     expect([...plan.left.get('inbox')]).toEqual([from]);
-    expect([...plan.filed.get('archive')]).toEqual([to]);
+    expect([...plan.filed.get('trash')]).toEqual([to]);
     expect(plan.arrived.size).toBe(0);
   });
 
@@ -188,8 +188,8 @@ describe('planChanges', () => {
     expect(quiet.arrived.size + quiet.filed.size + quiet.disturbed.size).toBe(0);
     const gone = planChanges(MAIL, [{ op: 'remove', path: `${MAIL}/objects/2026-08-18` }]);
     expect([...gone.disturbed]).toEqual(['inbox']);
-    const moved = planChanges(MAIL, [{ op: 'move', from: `${MAIL}/trash/2026-08-18`, path: `${MAIL}/archive/2026-08-18` }]);
-    expect([...moved.disturbed].sort()).toEqual(['archive', 'trash']);
+    const moved = planChanges(MAIL, [{ op: 'move', from: `${MAIL}/trash/2026-08-18`, path: `${MAIL}/snoozed/2026-08-18` }]);
+    expect([...moved.disturbed].sort()).toEqual(['snoozed', 'trash']);
   });
 
   it('reads a gap as a gap, whatever else came with it', () => {
@@ -331,16 +331,16 @@ describe('what another device does', () => {
     expect(rows()).toEqual(kept);
   });
 
-  it('files an archived message where the other device put it', async () => {
+  it('files a deleted message where the other device put it', async () => {
     await mount();
     const file = await fileFor(REPORT);
-    const to = `${MAIL}/archive/${file.day}`;
+    const to = `${MAIL}/trash/${file.day}`;
     const { path } = await mailbox.fs.move(file.path, to);
     events.emit({ op: 'move', from: file.path, path });
     await acted();
 
     expect(subjects()).not.toContain(REPORT);
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([REPORT]);
   });
 
@@ -349,9 +349,9 @@ describe('what another device does', () => {
     const order = subjects();
     // Filed away here -- and the server says so, as it would ...
     const was = (await fileFor(REPORT)).path;
-    await actOn(REPORT, 'Archive');
+    await actOn(REPORT, 'Delete');
     expect(subjects()).not.toContain(REPORT);
-    const file = await fileFor(REPORT, `${MAIL}/archive`);
+    const file = await fileFor(REPORT, `${MAIL}/trash`);
     events.emit({ op: 'move', from: was, path: file.path, self: true });
     await acted();
     await openFolder('Trash');
@@ -379,15 +379,15 @@ describe('what another device does', () => {
 describe('what this shell does itself', () => {
   it('is not mistaken for another device when the events for it arrive', async () => {
     await mount();
-    await actOn(NOTES, 'Archive');
+    await actOn(NOTES, 'Delete');
     const after = rows();
-    const file = await fileFor(NOTES, `${MAIL}/archive`);
+    const file = await fileFor(NOTES, `${MAIL}/trash`);
     const from = `${mailbox.objectsPath}/${file.day}/${file.name}`;
     events.emit({ op: 'move', from, path: file.path, self: true });
     await acted();
 
     expect(rows()).toEqual(after);
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([NOTES]);
   });
 

@@ -1,6 +1,6 @@
 /**
  * Per-message flags: read/unread and starred, plus where a message came from
- * before it was archived or deleted.
+ * before it was deleted.
  *
  * Flags belong to the account, not to a browser. They are kept in two places
  * at once: a synchronous local cache the list renders from immediately, and
@@ -148,9 +148,8 @@ function createFlagStore({ key, storage, remote = null, onChange = null }) {
   /**
    * One write per burst of changes rather than one per flag. Serialising the
    * whole set is the cost of a change -- a quarter of a megabyte at the cap --
-   * and "mark all as read" over a folder, or a conversation of twelve opening,
-   * paid it once per message: three hundred flags was two seconds with the
-   * page frozen. A microtask runs before the event loop moves on, so the write
+   * and "mark all as read" over a folder opened it once per message: three
+   * hundred flags was two seconds with the page frozen. A microtask runs before the event loop moves on, so the write
    * has landed before any later event -- pagehide included -- can run, and a
    * second store opened over the same storage afterwards reads it.
    */
@@ -252,16 +251,15 @@ export function createStarState(scope, storage = window.localStorage, options = 
       store.set(name, next);
       return next;
     },
-    // A conversation's star is the star of the messages in it, so the caller
-    // needs to be able to say which way rather than only "the other way": one
-    // click has to clear a star that could be on any of five messages.
+    // A row's star can be set either way rather than only toggled, so the
+    // caller says which way rather than "the other way".
     set: (name, on) => store.set(name, Boolean(on)),
     pull: store.pull,
   };
 }
 
 /**
- * Where a message was before it was archived or deleted, so restoring puts it
+ * Where a message was before it was deleted, so restoring puts it
  * back where it came from rather than always in the inbox. Local only: it
  * describes a move this device made a moment ago, and it is cleared as soon
  * as the message is restored.
@@ -304,7 +302,7 @@ export function createOriginState(scope, storage = window.localStorage) {
 
   // A bulk move records one origin per message as each move lands, each in a
   // task of its own, and serialising the whole set every time was most of the
-  // CPU of archiving a folder: 17 of 21 seconds for ten thousand messages.
+  // CPU of moving a folder: 17 of 21 seconds for ten thousand messages.
   // One write per burst instead.
   const persist = () => {
     if (timer) return;
@@ -329,46 +327,6 @@ export function createOriginState(scope, storage = window.localStorage) {
     /** Write anything still waiting for its timer. */
     flush() {
       if (timer) write();
-    },
-  };
-}
-
-/**
- * Senders whose remote images the user has chosen to always show. Per sender
- * rather than globally, because "I trust this newsletter" is not "load every
- * tracking pixel that ever arrives".
- */
-export function createImageState(scope, storage = window.localStorage) {
-  const key = `puter-mail:images:${scope}`;
-  const load = () => {
-    try {
-      const value = JSON.parse(storage.getItem(key) || '{}');
-      // Sender headers are untrusted keys. Inherited Object properties are
-      // never consent, including a malformed address such as <constructor>.
-      return Object.assign(Object.create(null),
-        value && typeof value === 'object' && !Array.isArray(value) ? value : {});
-    } catch {
-      return Object.create(null);
-    }
-  };
-
-  let senders = load();
-  const id = (sender = '') => String(sender).trim().toLowerCase();
-
-  return {
-    allows: (sender) => Boolean(senders[id(sender)]),
-    allow(sender) {
-      const key = id(sender);
-      if (!key || senders[key]) return;
-      senders[key] = 1;
-      const names = Object.keys(senders);
-      if (names.length > 500) {
-        senders = Object.assign(Object.create(null),
-          Object.fromEntries(names.slice(names.length - 500).map((n) => [n, 1])));
-      }
-      try {
-        storage.setItem(`puter-mail:images:${scope}`, JSON.stringify(senders));
-      } catch {}
     },
   };
 }

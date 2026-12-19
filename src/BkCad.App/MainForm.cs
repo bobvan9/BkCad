@@ -1885,7 +1885,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog);
-        SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
+        var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
+        if (outcome == SettingsDialogOutcome.SyncCloud) RunRoamManualAsync(upload: false);
+        else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
     }
 
     private ThreeDSettings GetThreeDSettings()
@@ -2477,15 +2479,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
-        if (_mailMode)
-        {
-            var pk = keyData & Keys.KeyCode;
-            var pc = (keyData & Keys.Control) != 0;
-            var pa = (keyData & Keys.Alt) != 0;
-            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
-            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
+        if (_mailMode) return base.ProcessCmdKey(ref msg, keyData);
         if (_erpMode)
         {
             var pk = keyData & Keys.KeyCode;
@@ -2837,7 +2831,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Toast(text);
     }
 
-    /// <summary>ERP Tools menu: push the local configuration to the cloud or pull the cloud copy.</summary>
+    /// <summary>Manual upload/download from the ERP Tools menu and Options &gt; General.</summary>
     internal async void RunRoamManualAsync(bool upload)
     {
         RoamManualResult result;
@@ -2876,20 +2870,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         RunNamedCommand(name);
     }
 
-    /// <summary>The title bar's help button (F1): shortcuts for the active workspace.</summary>
+    /// <summary>The title bar's help button (F1): help for the active workspace.</summary>
     public void ShowHelp()
     {
-        if (_pdfMode)
-        {
-            _pdf.RunCommand("shortcuts");
-            return;
-        }
-        if (_paintMode)
-        {
-            ShortcutsDialog.ShowPicture(this);
-            return;
-        }
-        if (_mailMode || _erpMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();

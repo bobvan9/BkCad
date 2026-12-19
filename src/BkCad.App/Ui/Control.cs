@@ -806,7 +806,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
             Y = (int)Math.Round(pt.Y),
         };
         OnMouseWheel(args);
-        e.Handled = true;
+        e.Handled = args.Handled;
     }
 
     protected override void OnMouseEnter(WpfMouseEventArgs e)

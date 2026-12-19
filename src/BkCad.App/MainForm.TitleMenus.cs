@@ -258,27 +258,33 @@ public sealed partial class MainForm
             CadItem("STYLE", "Text Styles"),
             CadItem("DIMSTYLE", "Dimension Styles"),
         }),
-        ("Tools", () => new List<MenuItem>
+        ("Tools", () =>
         {
-            CadItem("UNITS"),
-            CadItem("DSETTINGS"),
-            Sep(),
-            CadItem("LINETYPE"),
-            CadItem("LTSCALE"),
-            Sep(),
-            CadSub("Measure", "measure-dist", () => new List<MenuItem>
+            var items = new List<MenuItem>
             {
-                CadItem("DIST", "Distance", "measure-dist"),
-                CadItem("AREA", "Area", "measure-area"),
-                CadItem("ID", "Point coordinates", "id-point"),
-                CadItem("LIST", "List", "list"),
-            }),
-            CadItem("QSELECT"),
-            CadItem("SELECTSIMILAR", "Select similar"),
-            Sep(),
-            CadItem("PURGE"),
-            Sep(),
-            CadItem("OPTIONS"),
+                CadItem("UNITS"),
+                CadItem("DSETTINGS"),
+                Sep(),
+                CadItem("LINETYPE"),
+                CadItem("LTSCALE"),
+                Sep(),
+                CadSub("Measure", "measure-dist", () => new List<MenuItem>
+                {
+                    CadItem("DIST", "Distance", "measure-dist"),
+                    CadItem("AREA", "Area", "measure-area"),
+                    CadItem("ID", "Point coordinates", "id-point"),
+                    CadItem("LIST", "List", "list"),
+                }),
+                CadItem("QSELECT"),
+                CadItem("SELECTSIMILAR", "Select similar"),
+                Sep(),
+                CadItem("PURGE"),
+                Sep(),
+            };
+            items.AddRange(RoamConfigItems());
+            items.Add(Sep());
+            items.Add(CadItem("OPTIONS"));
+            return items;
         }),
         ("Help", () => new List<MenuItem>
         {
@@ -405,20 +411,20 @@ public sealed partial class MainForm
                 // A PDF just opened shows its pure viewing page: no save until Edit brings the tools.
                 if (_pdf.Viewing)
                 {
-                    items.Add(PdfItem("open", "Open", "folder-open", "Ctrl+O"));
+                    items.Add(PdfItem("open", "Open", "folder-open"));
                     items.Add(Sep());
-                    items.Add(PdfItem("print", "Print", "printer", "Ctrl+P"));
+                    items.Add(PdfItem("print", "Print", "printer"));
                 }
                 else
                 {
-                    items.Add(PdfItem("open", "Open…", "folder-open", "Ctrl+O"));
+                    items.Add(PdfItem("open", "Open…", "folder-open"));
                     items.Add(PdfItem("new", "New blank PDF", "file-plus"));
                     items.Add(Sep());
-                    items.Add(PdfItem("save", "Save", "save", "Ctrl+S"));
-                    items.Add(PdfItem("save-as", "Save as…", "save-all", "Ctrl+Shift+S"));
+                    items.Add(PdfItem("save", "Save", "save"));
+                    items.Add(PdfItem("save-as", "Save as…", "save-all"));
                     items.Add(PdfItem("save-copy", "Save a copy…", "copy-clip"));
                     items.Add(Sep());
-                    items.Add(PdfItem("print", "Print…", "printer", "Ctrl+P"));
+                    items.Add(PdfItem("print", "Print…", "printer"));
                     items.Add(PdfItem("export", "Export a PDF", "download"));
                 }
                 items.Add(Sep());
@@ -430,8 +436,8 @@ public sealed partial class MainForm
         {
             menus.Add(("Edit", () => new List<MenuItem>
             {
-                PdfItem("undo", "Undo", "undo", "Ctrl+Z", _pdf.CanUndo),
-                PdfItem("redo", "Redo", "redo", "Ctrl+Y", _pdf.CanRedo),
+                PdfItem("undo", "Undo", "undo", _pdf.CanUndo),
+                PdfItem("redo", "Redo", "redo", _pdf.CanRedo),
                 Sep(),
                 PdfItem("tool-text", "Add text", "type"),
                 PdfItem("edit-content", "Edit text and images", "pencil"),
@@ -447,9 +453,9 @@ public sealed partial class MainForm
                 PdfItem("tool-select", "Select", "select-all"),
                 PdfItem("tool-textbox-home", "Add text comment", "type"),
                 Sep(),
-                PdfItem("select-all", "Select all text", "select-all", "Ctrl+A"),
-                PdfItem("goto", "Go to page…", "hash", "Ctrl+Alt+G"),
-                PdfItem("find", "Find in PDF", "search", "Ctrl+F"),
+                PdfItem("select-all", "Select all text", "select-all"),
+                PdfItem("goto", "Go to page…", "hash"),
+                PdfItem("find", "Find in PDF", "search"),
             }));
             menus.Add(("Comment", () => new List<MenuItem>
             {
@@ -556,12 +562,12 @@ public sealed partial class MainForm
         {
             var items = new List<MenuItem>
             {
-                PdfItem("zoom-in", "Zoom in", "zoom-in", "Ctrl+="),
-                PdfItem("zoom-out", "Zoom out", "zoom-out", "Ctrl+-"),
+                PdfItem("zoom-in", "Zoom in", "zoom-in"),
+                PdfItem("zoom-out", "Zoom out", "zoom-out"),
                 Sep(),
-                PdfItem("fit-width", "Fit width", "zoom-extents", "Ctrl+2"),
-                PdfItem("fit-page", "Fit page", "maximize", "Ctrl+0"),
-                PdfItem("actual-size", "Actual size", "expand", "Ctrl+1"),
+                PdfItem("fit-width", "Fit width", "zoom-extents"),
+                PdfItem("fit-page", "Fit page", "maximize"),
+                PdfItem("actual-size", "Actual size", "expand"),
             };
             if (!_pdf.Viewing)
             {
@@ -573,7 +579,7 @@ public sealed partial class MainForm
                 items.Add(PdfItem("show-cover", "Show cover page", "file-text"));
             }
             items.Add(Sep());
-            items.Add(PdfItem("fullscreen", "Full screen mode", "maximize", "Ctrl+L"));
+            items.Add(PdfItem("fullscreen", "Full screen mode", "maximize"));
             items.Add(PdfReadModeItem());
             items.Add(PdfItem("dark-pages", "Dark page colors", "moon"));
             if (!_pdf.Viewing)
@@ -641,16 +647,14 @@ public sealed partial class MainForm
                 }),
             }));
         }
-        menus.Add(("Tools", () => new List<MenuItem>
+        menus.Add(("Tools", () =>
         {
-            OptionsItem(),
-        }));
-        menus.Add(("Help", () =>
-        {
-            var items = new List<MenuItem> { PdfItem("shortcuts", "Keyboard shortcuts…", "keyboard"), Sep() };
-            items.AddRange(AppHelpItems());
+            var items = RoamConfigItems();
+            items.Add(Sep());
+            items.Add(OptionsItem());
             return items;
         }));
+        menus.Add(("Help", () => AppHelpItems()));
         return menus.ToArray();
     }
 
@@ -668,11 +672,10 @@ public sealed partial class MainForm
         return item;
     }
 
-    private MenuItem PdfItem(string command, string label, string icon, string? keys = null, bool enabled = true) => new()
+    private MenuItem PdfItem(string command, string label, string icon, bool enabled = true) => new()
     {
         Label = label,
         Icon = MenuIcon.FromName(icon),
-        Shortcut = keys,
         Disabled = !enabled,
         Action = () => _pdf.RunCommand(command),
     };
@@ -682,21 +685,27 @@ public sealed partial class MainForm
         Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions,
     };
 
+    internal List<MenuItem> RoamConfigItems() => new()
+    {
+        new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
+        new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
+    };
+
     private void ShowOptions() => ShowSettingsDialog();
 
     private List<TitleQuick> PdfTitleQuick(float width)
     {
         var items = new List<TitleQuick>
         {
-            new("OPEN", "folder-open", "Open", "Ctrl+O", true, () => RunAppCommand("OPEN")),
+            new("OPEN", "folder-open", "Open", null, true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close PDF", null, true, () => RunAppCommand("CLOSE")),
         };
         if (!_pdf.Viewing)
         {
-            items.Add(new("SAVE", "save", "Save", "Ctrl+S", true, () => RunAppCommand("SAVE")));
+            items.Add(new("SAVE", "save", "Save", null, true, () => RunAppCommand("SAVE")));
             items.Add(TitleQuick.Sep());
-            items.Add(new("UNDO", "undo", "Undo", "Ctrl+Z", _pdf.CanUndo, () => _pdf.RunCommand("undo")));
-            items.Add(new("REDO", "redo", "Redo", "Ctrl+Y", _pdf.CanRedo, () => _pdf.RunCommand("redo")));
+            items.Add(new("UNDO", "undo", "Undo", null, _pdf.CanUndo, () => _pdf.RunCommand("undo")));
+            items.Add(new("REDO", "redo", "Redo", null, _pdf.CanRedo, () => _pdf.RunCommand("redo")));
         }
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
@@ -713,20 +722,20 @@ public sealed partial class MainForm
                 var items = new List<MenuItem>();
                 if (!_paint.Viewing)
                 {
-                    items.Add(PicItem("New picture", "file-plus", "Ctrl+N", () => _paint.NewPicture()));
-                    items.Add(PicItem("Open picture...", "folder-open", "Ctrl+O", () => _paint.OpenPicture()));
+                    items.Add(PicItem("New picture", "file-plus", () => _paint.NewPicture()));
+                    items.Add(PicItem("Open picture...", "folder-open", () => _paint.OpenPicture()));
                     items.Add(Sep());
-                    items.Add(PicItem("Save picture", "save", "Ctrl+S", () => _paint.Save(), _paint.HasDocument));
-                    items.Add(PicItem("Save picture as...", "save-all", "Ctrl+Shift+S", () => _paint.SaveAs(), _paint.HasDocument));
-                    items.Add(PicItem("Export picture...", "download", null, () => _paint.ExportPicture(), _paint.HasDocument));
+                    items.Add(PicItem("Save picture", "save", () => _paint.Save(), _paint.HasDocument));
+                    items.Add(PicItem("Save picture as...", "save-all", () => _paint.SaveAs(), _paint.HasDocument));
+                    items.Add(PicItem("Export picture...", "download", () => _paint.ExportPicture(), _paint.HasDocument));
                     items.Add(Sep());
-                    items.Add(PicItem("Merge pictures...", "layers", null, () => _paint.MergePictures()));
-                    items.Add(PicItem("Batch compress...", "images", null, () => _paint.BatchCompress()));
+                    items.Add(PicItem("Merge pictures...", "layers", () => _paint.MergePictures()));
+                    items.Add(PicItem("Batch compress...", "images", () => _paint.BatchCompress()));
                 }
                 else
                 {
                     // A picture just opened shows its pure viewing page: no save until Edit brings the tools.
-                    items.Add(PicItem("Open picture...", "folder-open", "Ctrl+O", () => _paint.OpenPicture()));
+                    items.Add(PicItem("Open picture...", "folder-open", () => _paint.OpenPicture()));
                 }
                 items.Add(Sep());
                 items.Add(new() { Label = "Close picture", Icon = MenuIcon.FromName("x"), Disabled = !_paint.HasDocument, Action = () => RunAppCommand("CLOSE") });
@@ -737,28 +746,28 @@ public sealed partial class MainForm
         {
             menus.Add(("Edit", () => new List<MenuItem>
             {
-                PicItem("Undo", "undo", "Ctrl+Z", _paint.Undo, _paint.CanUndo),
-                PicItem("Redo", "redo", "Ctrl+Y", _paint.Redo, _paint.CanRedo),
+                PicItem("Undo", "undo", _paint.Undo, _paint.CanUndo),
+                PicItem("Redo", "redo", _paint.Redo, _paint.CanRedo),
                 Sep(),
-                PicItem("Copy", "copy", "Ctrl+C", _paint.CopyToClipboard, _paint.HasDocument),
-                PicItem("Paste", "paste", "Ctrl+V", _paint.PasteFromClipboard),
+                PicItem("Copy", "copy", _paint.CopyToClipboard, _paint.HasDocument),
+                PicItem("Paste", "paste", _paint.PasteFromClipboard),
                 Sep(),
-                PicItem("Rotate left 90°", "rotate-ccw", null, () => _paint.Rotate(-1), _paint.HasDocument),
-                PicItem("Rotate right 90°", "rotate-cw", null, () => _paint.Rotate(1), _paint.HasDocument),
-                PicItem("Rotate by angle...", "rotate", null, _paint.RotateByAngle, _paint.HasDocument),
-                PicItem("Flip horizontal", "flip-horizontal", null, () => _paint.Flip(true), _paint.HasDocument),
-                PicItem("Flip vertical", "flip-vertical", null, () => _paint.Flip(false), _paint.HasDocument),
+                PicItem("Rotate left 90°", "rotate-ccw", () => _paint.Rotate(-1), _paint.HasDocument),
+                PicItem("Rotate right 90°", "rotate-cw", () => _paint.Rotate(1), _paint.HasDocument),
+                PicItem("Rotate by angle...", "rotate", _paint.RotateByAngle, _paint.HasDocument),
+                PicItem("Flip horizontal", "flip-horizontal", () => _paint.Flip(true), _paint.HasDocument),
+                PicItem("Flip vertical", "flip-vertical", () => _paint.Flip(false), _paint.HasDocument),
                 Sep(),
-                PicItem("Resize picture...", "scale", null, _paint.ResizePicture, _paint.HasDocument),
+                PicItem("Resize picture...", "scale", _paint.ResizePicture, _paint.HasDocument),
             }));
         }
         menus.Add(("View", () => new List<MenuItem>
         {
-            PicItem("Zoom in", "zoom-in", "Ctrl++", _paint.ZoomIn, _paint.HasDocument),
-            PicItem("Zoom out", "zoom-out", "Ctrl+-", _paint.ZoomOut, _paint.HasDocument),
+            PicItem("Zoom in", "zoom-in", _paint.ZoomIn, _paint.HasDocument),
+            PicItem("Zoom out", "zoom-out", _paint.ZoomOut, _paint.HasDocument),
             Sep(),
-            PicItem("Fit to window", "maximize", "Ctrl+0", _paint.FitToWindow, _paint.HasDocument),
-            PicItem("Actual size", "expand", "Ctrl+1", _paint.ActualSize, _paint.HasDocument),
+            PicItem("Fit to window", "maximize", _paint.FitToWindow, _paint.HasDocument),
+            PicItem("Actual size", "expand", _paint.ActualSize, _paint.HasDocument),
             Sep(),
             PicViewModeItem(),
         }));
@@ -780,25 +789,18 @@ public sealed partial class MainForm
                 });
                 items.Add(Sep());
             }
+            items.AddRange(RoamConfigItems());
+            items.Add(Sep());
             items.Add(OptionsItem());
             return items;
         }));
-        menus.Add(("Help", () =>
-        {
-            var items = new List<MenuItem>
-            {
-                PicItem("Keyboard shortcuts", "keyboard", null, () => ShortcutsDialog.ShowPicture(this)),
-                Sep(),
-            };
-            items.AddRange(AppHelpItems());
-            return items;
-        }));
+        menus.Add(("Help", AppHelpItems));
         return menus.ToArray();
     }
 
     private MenuItem PicViewModeItem()
     {
-        var item = PicItem("View mode", "eye", null, () => _paint.SetViewing(!_paint.Viewing), _paint.HasDocument);
+        var item = PicItem("View mode", "eye", () => _paint.SetViewing(!_paint.Viewing), _paint.HasDocument);
         item.Checked = _paint.Viewing;
         return item;
     }
@@ -807,25 +809,25 @@ public sealed partial class MainForm
     {
         var ws = _paint;
         var list = new List<MenuItem>();
-        void Tool(PaintTool tool, string label, string icon, string key) => list.Add(new MenuItem
+        void Tool(PaintTool tool, string label, string icon) => list.Add(new MenuItem
         {
-            Label = label, Icon = MenuIcon.FromName(icon), Shortcut = key, Radio = true,
+            Label = label, Icon = MenuIcon.FromName(icon), Radio = true,
             Checked = ws.Tool == tool, Action = () => ws.SetTool(tool),
         });
-        Tool(PaintTool.Pen, "Brush", "pencil", "B");
-        Tool(PaintTool.Eraser, "Eraser", "erase", "E");
-        Tool(PaintTool.Fill, "Fill", "paint-bucket", "G");
-        Tool(PaintTool.Picker, "Color picker", "pipette", "I");
-        Tool(PaintTool.Line, "Line", "diagonal", "L");
-        Tool(PaintTool.Arrow, "Arrow", "arrow-up-right", "A");
-        Tool(PaintTool.Rect, "Rectangle", "square", "R");
-        Tool(PaintTool.Ellipse, "Ellipse", "ring", "O");
-        Tool(PaintTool.Text, "Text", "type", "T");
-        Tool(PaintTool.Highlight, "Highlight", "highlighter", "H");
-        Tool(PaintTool.Number, "Number", "hash", "N");
-        Tool(PaintTool.Mosaic, "Mosaic", "grid-3x3", "M");
-        Tool(PaintTool.Blur, "Blur", "droplet", "U");
-        Tool(PaintTool.Crop, "Crop", "crop", "C");
+        Tool(PaintTool.Pen, "Brush", "pencil");
+        Tool(PaintTool.Eraser, "Eraser", "erase");
+        Tool(PaintTool.Fill, "Fill", "paint-bucket");
+        Tool(PaintTool.Picker, "Color picker", "pipette");
+        Tool(PaintTool.Line, "Line", "diagonal");
+        Tool(PaintTool.Arrow, "Arrow", "arrow-up-right");
+        Tool(PaintTool.Rect, "Rectangle", "square");
+        Tool(PaintTool.Ellipse, "Ellipse", "ring");
+        Tool(PaintTool.Text, "Text", "type");
+        Tool(PaintTool.Highlight, "Highlight", "highlighter");
+        Tool(PaintTool.Number, "Number", "hash");
+        Tool(PaintTool.Mosaic, "Mosaic", "grid-3x3");
+        Tool(PaintTool.Blur, "Blur", "droplet");
+        Tool(PaintTool.Crop, "Crop", "crop");
         return list;
     }
 
@@ -889,11 +891,10 @@ public sealed partial class MainForm
             _paint.SetColor(new SKColor(col.R, col.G, col.B, 255));
     }
 
-    private static MenuItem PicItem(string label, string icon, string? keys, Action action, bool enabled = true) => new()
+    private static MenuItem PicItem(string label, string icon, Action action, bool enabled = true) => new()
     {
         Label = label,
         Icon = MenuIcon.FromName(icon),
-        Shortcut = keys,
         Disabled = !enabled,
         Action = action,
     };
@@ -902,15 +903,15 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
-            new("OPEN", "folder-open", "Open picture...", "Ctrl+O", true, () => RunAppCommand("OPEN")),
+            new("OPEN", "folder-open", "Open picture...", null, true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close picture", null, _paint.HasDocument, () => RunAppCommand("CLOSE")),
         };
         if (!_paint.Viewing)
         {
-            items.Add(new("SAVE", "save", "Save picture", "Ctrl+S", _paint.HasDocument, () => RunAppCommand("SAVE")));
+            items.Add(new("SAVE", "save", "Save picture", null, _paint.HasDocument, () => RunAppCommand("SAVE")));
             items.Add(TitleQuick.Sep());
-            items.Add(new("UNDO", "undo", "Undo", "Ctrl+Z", _paint.CanUndo, _paint.Undo));
-            items.Add(new("REDO", "redo", "Redo", "Ctrl+Y", _paint.CanRedo, _paint.Redo));
+            items.Add(new("UNDO", "undo", "Undo", null, _paint.CanUndo, _paint.Undo));
+            items.Add(new("REDO", "redo", "Redo", null, _paint.CanRedo, _paint.Redo));
         }
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
@@ -922,70 +923,44 @@ public sealed partial class MainForm
     {
         ("File", () => new List<MenuItem>
         {
-            MailCommandItem("Compose", "pencil", "Ctrl+N", "compose", enabled: _mail.CanCompose),
-            MailCommandItem("Refresh", "refresh", "F5", "refresh"),
+            MailCommandItem("Compose", "pencil", "compose", enabled: _mail.CanCompose),
+            MailCommandItem("Refresh", "refresh", "refresh"),
             Sep(),
             new() { Label = "Account settings...", Icon = MenuIcon.FromName("user"), Action = OpenMailAccountSettings },
         }),
         ("Edit", () => new List<MenuItem>
         {
-            MailCommandItem("Reply", "reply", "R", "reply", enabled: _mail.CanReply),
-            MailCommandItem("Reply all", "reply-all", "A", "replyAll", enabled: _mail.CanReplyAll),
-            MailCommandItem("Forward", "forward", "F", "forward", enabled: _mail.CanForward),
+            MailCommandItem("Reply", "reply", "reply", enabled: _mail.CanReply),
+            MailCommandItem("Reply all", "reply-all", "replyAll", enabled: _mail.CanReplyAll),
+            MailCommandItem("Forward", "forward", "forward", enabled: _mail.CanForward),
             Sep(),
-            MailCommandItem("Select all on this page", "select-all", null, "selectAll", enabled: _mail.CanSelectAll),
-            MailCommandItem("Clear selection", "x", null, "clearSelection", enabled: _mail.HasSelection),
-            MailCommandItem("Mark all as read", "check", null, "markAllRead", enabled: _mail.CanMarkAllRead),
-            Sep(),
-            MailCommandItem("Search messages", "search", "Ctrl+F", "search"),
+            MailCommandItem("Select all on this page", "select-all", "selectAll", enabled: _mail.CanSelectAll),
+            MailCommandItem("Clear selection", "x", "clearSelection", enabled: _mail.HasSelection),
+            MailCommandItem("Mark all as read", "check", "markAllRead", enabled: _mail.CanMarkAllRead),
         }),
-        ("View", () => new List<MenuItem>
+        ("Tools", () =>
         {
-            MailFolderItem("inbox", "Inbox", "inbox", "i"),
-            MailFolderItem("starred", "Starred", "star", "s"),
-            MailFolderItem("sent", "Sent", "send", "t"),
-            MailFolderItem("drafts", "Drafts", "pencil", "d"),
-            MailFolderItem("snoozed", "Snoozed", "clock", "z"),
-            MailFolderItem("archive", "Archive", "archive", "a"),
-            MailFolderItem("trash", "Trash", "trash", "#"),
-            Sep(),
-            MailCommandItem("Back to list", "chevron-left", "Esc", "back", enabled: _mail.IsReading),
-        }),
-        ("Tools", () => new List<MenuItem>
-        {
-            OptionsItem(),
+            var items = RoamConfigItems();
+            items.Add(Sep());
+            items.Add(OptionsItem());
+            return items;
         }),
         ("Help", () =>
         {
-            var items = new List<MenuItem>
-            {
-                MailCommandItem("Keyboard shortcuts", "keyboard", null, "shortcuts"),
-                Sep(),
-            };
+            var items = new List<MenuItem>();
             items.AddRange(AppHelpItems());
             items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
             return items;
         }),
     };
 
-    private MenuItem MailCommandItem(string label, string icon, string? keys, string command,
-        string? folder = null, bool enabled = true) => new()
+    private MenuItem MailCommandItem(string label, string icon, string command,
+        bool enabled = true) => new()
     {
         Label = label,
         Icon = MenuIcon.FromName(icon),
-        Shortcut = keys,
         Disabled = !enabled,
-        Action = () => _mail.Execute(command, folder),
-    };
-
-    private MenuItem MailFolderItem(string id, string label, string icon, string key) => new()
-    {
-        Label = label,
-        Icon = MenuIcon.FromName(icon),
-        Shortcut = "g " + key,
-        Radio = true,
-        Checked = _mail.CurrentFolder == id,
-        Action = () => _mail.Execute("folder", id),
+        Action = () => _mail.Execute(command),
     };
 
     private void OpenMailAccountSettings() => _mail.OpenAccountSettings(this);
@@ -994,8 +969,8 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
-            new("COMPOSE", "pencil", "Compose", "Ctrl+N", _mail.CanCompose, () => _mail.Execute("compose")),
-            new("REFRESH", "refresh", "Refresh", "F5", true, () => _mail.Execute("refresh")),
+            new("COMPOSE", "pencil", "Compose", null, _mail.CanCompose, () => _mail.Execute("compose")),
+            new("REFRESH", "refresh", "Refresh", null, true, () => _mail.Execute("refresh")),
             TitleQuick.Sep(),
             new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),
         };
@@ -1013,12 +988,12 @@ public sealed partial class MainForm
             new() { Label = "ERP home", Icon = MenuIcon.FromName("home"), Action = () => _erp.GoHome() },
             new() { Label = "Open in browser", Icon = MenuIcon.FromName("arrow-up-right"), Action = () => _erp.OpenExternal() },
         }),
-        ("Tools", () => new List<MenuItem>
+        ("Tools", () =>
         {
-            new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
-            new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
-            Sep(),
-            OptionsItem(),
+            var items = RoamConfigItems();
+            items.Add(Sep());
+            items.Add(OptionsItem());
+            return items;
         }),
         ("Help", () =>
         {

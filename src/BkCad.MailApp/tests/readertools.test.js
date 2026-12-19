@@ -4,9 +4,9 @@ import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
  * The More menu at the end of the reader's toolbar, which on a narrow screen
- * stands in for the Expand all, Print and View source buttons. The CSS decides
- * when it is shown; what is checked here is that it offers the same three
- * things and that choosing one of them presses the same control.
+ * stands in for the Print and View source buttons. The CSS decides when it is
+ * shown; what is checked here is that it offers the same two things and that
+ * choosing one of them presses the same control.
  */
 
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,7 +31,6 @@ const open = async (subject) => {
 const more = () => root.querySelector('.msg-toolbar .msg-tools');
 const menuItems = () => [...document.querySelectorAll('.menu [role^="menuitem"]')];
 const item = (label) => menuItems().find((node) => node.textContent.trim() === label);
-const openCards = () => [...root.querySelectorAll('.msg-item.is-open')];
 
 beforeEach(() => {
   root = document.createElement('div');
@@ -44,7 +43,7 @@ afterEach(() => {
 });
 
 describe('the reader toolbar\'s More menu', () => {
-  it('is hidden until the conversation has been read, like the buttons it stands for', async () => {
+  it('is hidden until the message has been read, like the buttons it stands for', async () => {
     mount();
     await settle(400);
     expect(more().hidden).toBe(true);
@@ -53,39 +52,39 @@ describe('the reader toolbar\'s More menu', () => {
     expect(root.querySelector('.msg-toolbar [aria-label="Print"]').hidden).toBe(false);
   });
 
-  it('offers to fold a conversation, print it, and show its source', async () => {
+  it('prints the open message, and shows and hides its source', async () => {
     mount();
     await open('Thursday walkthrough');
-    more().click();
-    expect(menuItems().map((node) => node.textContent.trim()))
-      .toEqual(['Collapse all', 'Print', 'View source']);
-    // View source is on or off, not one of a set.
-    expect(item('View source').getAttribute('role')).toBe('menuitemcheckbox');
-    expect(item('View source').getAttribute('aria-checked')).toBe('false');
+    let printed = 0;
+    const original = window.print;
+    window.print = () => { printed++; };
+    try {
+      more().click();
+      expect(menuItems().map((node) => node.textContent.trim()))
+        .toEqual(['Print', 'View source']);
+      // View source is on or off, not one of a set.
+      expect(item('View source').getAttribute('role')).toBe('menuitemcheckbox');
+      expect(item('View source').getAttribute('aria-checked')).toBe('false');
 
-    item('Collapse all').click();
-    await settle(50);
-    expect(openCards()).toHaveLength(0);
-    expect(document.querySelector('.menu')).toBeNull();
+      item('Print').click();
+      await settle(50);
+      expect(printed).toBe(1);
+      expect(document.querySelector('.menu')).toBeNull();
 
-    more().click();
-    expect(item('Expand all')).toBeTruthy();
-    item('View source').click();
-    await settle(50);
-    expect(root.querySelector('.msg-toolbar [aria-label="View source"]').getAttribute('aria-pressed')).toBe('true');
+      more().click();
+      item('View source').click();
+      await settle(50);
+      expect(root.querySelector('.msg-toolbar [aria-label="View source"]').getAttribute('aria-pressed')).toBe('true');
 
-    more().click();
-    expect(item('View source').getAttribute('aria-checked')).toBe('true');
-    item('View source').click();
-    await settle(50);
-    expect(root.querySelector('.msg-toolbar [aria-label="View source"]').getAttribute('aria-pressed')).toBe('false');
-  });
-
-  it('leaves folding out of a conversation of one', async () => {
-    mount();
-    await open('Welcome to your Puter mailbox');
-    more().click();
-    expect(menuItems().map((node) => node.textContent.trim())).toEqual(['Print', 'View source']);
+      more().click();
+      expect(item('View source').getAttribute('aria-checked')).toBe('true');
+      item('View source').click();
+      await settle(50);
+      expect(root.querySelector('.msg-toolbar [aria-label="View source"]').getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      if (original === undefined) delete window.print;
+      else window.print = original;
+    }
   });
 
   it('goes with the reader when it closes', async () => {

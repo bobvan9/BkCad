@@ -1,5 +1,10 @@
 using System.Windows.Threading;
 
+// Every scenario shares one STA dispatcher (and process-wide Loc / BKCad_DATA state), so test
+// collections must not run concurrently: an async WebView scenario can resume inside another
+// scenario's PumpIdle and steal keyboard focus from its dialog.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace BkCad.PdfUi.Tests;
 
 /// <summary>

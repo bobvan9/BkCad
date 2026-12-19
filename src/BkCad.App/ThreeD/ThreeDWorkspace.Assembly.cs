@@ -117,9 +117,9 @@ internal sealed partial class ThreeDWorkspace
     private void SyncTreeFromViewport(SelItem? item, bool cleared)
     {
         if (_assembly == null) return;
-        // The tree belongs to the assembly pane; on other ribbon tabs and in panels only the view's
-        // own selection changes, and any component highlight left over from the tree steps aside.
-        if (_tree != null && _panel == null && _ribbonTab == "assembly")
+        // The tree belongs to the assembly pane; in panels only the view's own selection
+        // changes, and any component highlight left over from the tree steps aside.
+        if (_tree != null && _panel == null && (_assembly != null || ParentWindow != null))
         {
             _syncingTreeSelection = true;
             try
@@ -202,7 +202,7 @@ internal sealed partial class ThreeDWorkspace
     {
         if (_tree == null) return;
         var parent = ParentWindow;
-        var show = _activated && _panel == null && _ribbonTab == "assembly" && (_assembly != null || parent != null);
+        var show = _activated && _panel == null && (_assembly != null || parent != null);
         _tree.Visible = show;
         if (!show) return;
         if (_assembly != null)
@@ -293,7 +293,6 @@ internal sealed partial class ThreeDWorkspace
         });
         var seed = new ComponentSource(sourceAssembly, leafIds, rotation ?? Quat.Identity, offset ?? Vec3.Zero, scale, parent.Session.Builder);
         LoadPartDocument(win, doc, null, component: seed);
-        SetRibbonTab("assembly");
         win.Session.Store.Dirty = true;
         RefreshWindowBar();
         SyncChrome();

@@ -36,29 +36,29 @@ afterEach(() => {
 });
 
 describe('undo after looking in the destination folder', () => {
-  it('takes the row out of Archive when the archive is undone from there', async () => {
+  it('takes the row out of Trash when the delete is undone from there', async () => {
     mount();
     await settle();
-    await actOn(SUBJECT, 'Archive');
+    await actOn(SUBJECT, 'Delete');
     const undoBtn = [...document.querySelectorAll('.toast-action')].pop();
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([SUBJECT]);
     undoBtn.click();
     await settle();
     // The file is back in the inbox...
     await openFolder('Inbox');
     expect(subjects()).toContain(SUBJECT);
-    // ...and no longer in Archive.
-    await openFolder('Archive');
+    // ...and no longer in Trash.
+    await openFolder('Trash');
     expect(subjects()).toEqual([]);
   });
 
-  it('while still looking at Archive', async () => {
+  it('while still looking at Trash', async () => {
     mount();
     await settle();
-    await actOn(SUBJECT, 'Archive');
+    await actOn(SUBJECT, 'Delete');
     const undoBtn = [...document.querySelectorAll('.toast-action')].pop();
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([SUBJECT]);
     undoBtn.click();
     await settle();

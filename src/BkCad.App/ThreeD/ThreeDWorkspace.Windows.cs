@@ -44,7 +44,6 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public bool CoarseFirst;
         public double MeshQuality = double.NaN;
         public PropertyPanel? Panel;
-        public string RibbonTab = "edit";
         public CameraState Camera;
         public bool HasCamera;
         public List<CameraState> History = new();
@@ -77,7 +76,6 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     private bool _coarseFirst { get => _active.CoarseFirst; set => _active.CoarseFirst = value; }
     private double _meshQuality { get => _active.MeshQuality; set => _active.MeshQuality = value; }
     private PropertyPanel? _panel { get => _active.Panel; set => _active.Panel = value; }
-    private string _ribbonTab { get => _active.RibbonTab; set => _active.RibbonTab = value; }
     private AssemblyModel? _assembly { get => _active.Assembly; set => _active.Assembly = value; }
     private HashSet<string> _hiddenLeaves => _active.HiddenLeaves;
     private HashSet<string> _expanded => _active.Expanded;
@@ -204,7 +202,6 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             cam.SetState(w.Camera);
         }
         _viewport.RestoreHistory(w.History);
-        _ribbon?.SelectTab(w.RibbonTab);
         if (_panel != null)
         {
             _panel.OnFilterChange = () => _viewport.RehoverSoon();
@@ -319,7 +316,6 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             _windows.Remove(w);
             DetachChildren(w);
         }
-        if (_active.Assembly == null && ParentWindow == null && _active.RibbonTab == "assembly") SetRibbonTab("edit");
         RefreshWindowBar();
         LayoutTree();
         _commands?.NotifyChanged();

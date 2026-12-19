@@ -25,7 +25,7 @@ const raw = (subject) => `From: a@b.c\r\nSubject: ${subject}\r\nDate: Mon, 17 Au
 describe('switching folder while on page 2 of search results', () => {
   it('starts the new folder on its first page', async () => {
     const mailbox = createSampleMailbox();
-    for (const box of ['objects', 'archive']) {
+    for (const box of ['objects', 'trash']) {
       for (let i = 0; i < 130; i++) {
         const name = mailFilename(`Report ${box} ${i}`, new Date(Date.UTC(2026, 7, 10, 0, i)));
         await mailbox.fs.write(`${mailbox.mailPath}/${box}/2026-08-10/${name}`, new Blob([raw(`Report ${box} ${i}`)]));
@@ -40,7 +40,7 @@ describe('switching folder while on page 2 of search results', () => {
     [...root.querySelectorAll('.result-pages button')].find((button) => button.textContent === 'Next results').click();
     await settle(300);
     expect(root.querySelector('.result-pages span')?.textContent).toMatch(/^61/);
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(input.value).toBe('report');
     expect(root.querySelector('.result-pages span')?.textContent).toMatch(/^1\D/);
   });

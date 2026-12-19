@@ -9,6 +9,14 @@ using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App.Chrome;
 
+/// <summary>What the Options dialog asked the shell to do after it closed.</summary>
+internal enum SettingsDialogOutcome
+{
+    None,
+    SyncCloud,
+    UploadCloud,
+}
+
 /// <summary>The shell callbacks and 3D/mail snapshots the Options dialog edits.</summary>
 internal sealed record SettingsDialogActions(
     Action<string, object> SetSetting,
@@ -38,6 +46,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly MailPreferencesPanel _mailPrefsPanel;
     private readonly TabStrip _tabs;
     private readonly int _mailTabIndex;
+
+    internal SettingsDialogOutcome Outcome { get; private set; }
 
     private SettingsDialog(EditorSettings s, ThemeMode theme, SettingsDialogActions actions)
         : base("Options", 580)
@@ -98,10 +108,36 @@ internal sealed class SettingsDialog : ShellDialog
             toolGrid.Controls.Add(check, i % 3, i / 3);
         }
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
+        var syncCloud = Dlg.SmallButton("Sync cloud settings");
+        syncCloud.Click += (_, _) =>
+        {
+            Outcome = SettingsDialogOutcome.SyncCloud;
+            DialogResult = DialogResult.Cancel;
+        };
+        var uploadCloud = Dlg.SmallButton("Upload local settings to cloud");
+        uploadCloud.Click += (_, _) =>
+        {
+            if (!Apply()) return;
+            Outcome = SettingsDialogOutcome.UploadCloud;
+            DialogResult = DialogResult.Cancel;
+        };
+        var syncRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        syncRow.Controls.Add(syncCloud);
+        syncRow.Controls.Add(uploadCloud);
+        var syncHint = Dlg.Label("Sync replaces this computer's settings with the cloud copy; upload overwrites the cloud copy.", muted: true);
+        syncHint.MaximumSize = new Size(540, 0);
         var pageGeneral = Page(
             Section("Language", langRow, langHint),
             Section("Modules", moduleGrid, moduleHint),
-            Section("Tray menu", toolGrid, toolHint));
+            Section("Tray menu", toolGrid, toolHint),
+            Section("Cloud sync", syncRow, syncHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -145,7 +181,7 @@ internal sealed class SettingsDialog : ShellDialog
             Dlg.Field("Image quality", _quality),
             _zoom));
 
-        // Email: mailbox accounts and local storage beside the display, reading and writing preferences.
+        // Email: mailbox accounts and local storage beside the display and writing preferences.
         const int emailHintWidth = 208;
         _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, emailHintWidth);
         _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, emailHintWidth);
@@ -283,10 +319,11 @@ internal sealed class SettingsDialog : ShellDialog
         return page;
     }
 
-    public static void Show(IWin32Window owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
+    public static SettingsDialogOutcome Show(IWin32Window owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
     {
         using var dlg = new SettingsDialog(settings, theme, actions);
         dlg.ShowDialog(owner);
+        return dlg.Outcome;
     }
 
     private bool Apply()

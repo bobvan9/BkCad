@@ -84,12 +84,14 @@ public sealed class PictureViewTests
         // The host title bar drops the editing menus and quick tools while viewing.
         var menuText = ReadMenus(form);
         Assert.DoesNotContain("Edit:", menuText);
+        Assert.DoesNotContain("Keyboard shortcuts", menuText);
         Assert.Contains("File:[Open picture... | --- | Close picture]", menuText);
         Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
-        Assert.Contains("Tools:[Options...]", menuText);
+        Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | --- | Options...]", menuText);
         Assert.Equal(new[] { "OPEN", "CLOSE", "OPTIONS" }, QuickIds(form));
+        AssertNoPicShortcuts(form);
 
-        // Editing is locked: tools, colours, saving and edit shortcuts do nothing.
+        // Editing is locked: tools, colours, saving and editing keys do nothing.
         var toolType = toolProp.PropertyType;
         var initialTool = toolProp.GetValue(paint);
         var initialColor = colorProp.GetValue(paint);
@@ -101,7 +103,7 @@ public sealed class PictureViewTests
         Assert.Equal(false, Invoke(paint, "SaveAs"));
         Assert.Equal(false, handleKey.Invoke(paint, new object[] { Keys.B }));
         Assert.Equal(initialTool, toolProp.GetValue(paint));
-        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.S }));
+        Assert.Equal(false, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.S }));
 
         // Dragging the picture pans it instead of painting on it.
         var stateBefore = stateProp.GetValue(paint);
@@ -138,14 +140,20 @@ public sealed class PictureViewTests
         Assert.Equal(ribbon.Height, canvas.Top);
         var editingMenus = ReadMenus(form);
         Assert.Contains("Edit:", editingMenus);
+        Assert.DoesNotContain("Keyboard shortcuts", editingMenus);
         Assert.Contains("New picture", editingMenus);
         Assert.Contains("Save picture as...", editingMenus);
         Assert.DoesNotContain("View mode [x]", editingMenus);
         Assert.Equal(new[] { "OPEN", "CLOSE", "SAVE", "UNDO", "REDO", "OPTIONS" }, QuickIds(form));
         Assert.Same(stateBefore, stateProp.GetValue(paint));
         Assert.False((bool)dirtyProp.GetValue(paint)!);
+        AssertNoPicShortcuts(form);
 
-        Invoke(paint, "SetTool", Enum.Parse(toolType, "Rect"));
+        var rectTool = Enum.Parse(toolType, "Rect");
+        Invoke(paint, "SetTool", rectTool);
+        Assert.Equal("Rect", toolProp.GetValue(paint)!.ToString());
+        foreach (var key in new[] { Keys.B, Keys.F, Keys.Oemplus, Keys.Control | Keys.Z, Keys.Control | Keys.S })
+            Assert.Equal(false, handleKey.Invoke(paint, new object[] { key }));
         Assert.Equal("Rect", toolProp.GetValue(paint)!.ToString());
 
         // The host View mode command re-enters the viewer, and Escape leaves it.
@@ -227,6 +235,41 @@ public sealed class PictureViewTests
             ids.Add((string)t.GetProperty("Id")!.GetValue(q)!);
         }
         return ids;
+    }
+
+    private static void AssertNoPicShortcuts(MainForm form)
+    {
+        var menus = (Array)typeof(MainForm).GetMethod("PicTitleMenus", AnyInstance)!.Invoke(form, null)!;
+        foreach (var entry in menus)
+        {
+            var et = entry!.GetType();
+            var menuLabel = (string)et.GetField("Item1")!.GetValue(entry)!;
+            var factory = (Delegate)et.GetField("Item2")!.GetValue(entry)!;
+            var items = (IEnumerable)factory.DynamicInvoke()!;
+            AssertNoMenuShortcuts(menuLabel, items);
+        }
+        var quick = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!
+            .Invoke(form, new object[] { 1280f })!;
+        foreach (var q in quick)
+        {
+            var t = q!.GetType();
+            if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+            Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
+                $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
+        }
+    }
+
+    private static void AssertNoMenuShortcuts(string menu, IEnumerable items)
+    {
+        foreach (var item in items)
+        {
+            var t = item!.GetType();
+            if ((bool)t.GetField("Separator")!.GetValue(item)!) continue;
+            Assert.True(string.IsNullOrEmpty((string?)t.GetField("Shortcut")!.GetValue(item)),
+                $"{menu} > {t.GetField("Label")!.GetValue(item)} still shows a shortcut");
+            if (t.GetField("Submenu")!.GetValue(item) is IEnumerable submenu)
+                AssertNoMenuShortcuts(menu, submenu);
+        }
     }
 
     private static string WriteSamplePng(string dir)

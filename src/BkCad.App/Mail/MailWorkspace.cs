@@ -29,7 +29,6 @@ internal sealed class MailWorkspace : Panel
     private sealed class UiState
     {
         public string Folder = "inbox";
-        public bool Reading;
         public bool CanCompose = true;
         public bool CanReply;
         public bool CanReplyAll;
@@ -64,6 +63,10 @@ internal sealed class MailWorkspace : Panel
     private long _quotaCheckedAt;
     private int _pendingTrimCount;
     private bool _pendingPrefsNotice;
+    private bool _pendingFoldersNotice;
+    private IReadOnlyList<MailFolderInfo>? _pendingFolders;
+    private readonly Dictionary<string, int> _pendingBoxSyncs = new(StringComparer.Ordinal);
+    private bool _quotaRerun;
     private UiState _ui = new();
 
     private static readonly object EnvGate = new();
@@ -77,7 +80,6 @@ internal sealed class MailWorkspace : Panel
     public string Title { get; private set; } = "Mail";
 
     public string CurrentFolder { get { lock (_uiLock) return _ui.Folder; } }
-    public bool IsReading { get { lock (_uiLock) return _ui.Reading; } }
     public bool CanCompose { get { lock (_uiLock) return _ui.CanCompose; } }
     public bool CanReply { get { lock (_uiLock) return _ui.CanReply; } }
     public bool CanReplyAll { get { lock (_uiLock) return _ui.CanReplyAll; } }
@@ -209,7 +211,7 @@ internal sealed class MailWorkspace : Panel
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
 
-    /// <summary>Reloads the mail app (re-syncing every folder from the server).</summary>
+    /// <summary>Reloads the mail app; it lists from the local store while background sync keeps that store current.</summary>
     public void Reload()
     {
         if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
@@ -330,8 +332,6 @@ internal sealed class MailWorkspace : Panel
     private static Dictionary<string, object?> PreferencesPayload(MailPreferences p) => new()
     {
         ["density"] = p.Density,
-        ["conversationView"] = p.ConversationView,
-        ["autoAdvance"] = p.AutoAdvance,
         ["undoSend"] = p.UndoSendSeconds,
         ["signature"] = p.Signature,
     };
@@ -340,10 +340,6 @@ internal sealed class MailWorkspace : Panel
     {
         var next = fallback.Clone();
         if (ReadStringOrNull(p, "density") is { } density) next.Density = density;
-        if (p.TryGetProperty("conversationView", out var view) && view.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            next.ConversationView = view.GetBoolean();
-        if (p.TryGetProperty("autoAdvance", out var advance) && advance.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            next.AutoAdvance = advance.GetBoolean();
         if (ReadIntOrNull(p, "undoSend") is { } undo) next.UndoSendSeconds = undo;
         if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
         return next.Normalized();
@@ -1164,15 +1160,22 @@ internal sealed class MailWorkspace : Panel
         if (account == null) return null;
         lock (_sessionLock)
         {
-            var key = SessionKey(account, _storageSettings.RecentCount);
+            var key = SessionKey(account, _storageSettings.RecentCount, _storageSettings.SyncMinutes);
             if (_session != null && _sessionKey == key) return _session;
             if (_session != null) DropSessionLocked();
             _sessionKey = key;
             var dir = MailStorageLayout.For(_storageSettings).AccountDir(account.Email);
             _session = new MailSession(account, dir,
-                recentLimit: _storageSettings.RecentCount, boxSynced: OnBoxSynced);
+                recentLimit: _storageSettings.RecentCount,
+                syncInterval: TimeSpan.FromMinutes(_storageSettings.SyncMinutes),
+                boxSynced: OnBoxSynced, foldersChanged: OnFoldersChanged, syncCompleted: OnSyncCompleted);
             return _session;
         }
+    }
+
+    private MailSession? CurrentSession()
+    {
+        lock (_sessionLock) return _session;
     }
 
     private MailSession RequireSession() =>
@@ -1195,13 +1198,13 @@ internal sealed class MailWorkspace : Panel
         });
     }
 
-    /// <summary>A paced sync batch landed: asks the page to list that folder again.</summary>
-    private void OnBoxSynced(string box, int added, bool more)
+    /// <summary>A folder was refreshed in the local store: asks the page to list it again.</summary>
+    private void OnBoxSynced(string box, int added)
     {
         if (IsDisposed) return;
         if (InvokeRequired)
         {
-            try { BeginInvoke(() => OnBoxSynced(box, added, more)); }
+            try { BeginInvoke(() => OnBoxSynced(box, added)); }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {
                 AppLog.Warn("Mail: sync notice was dropped because the workspace is closing.", ex);
@@ -1211,51 +1214,143 @@ internal sealed class MailWorkspace : Panel
         if (IsDisposed) return;
         lock (_noticeLock)
         {
-            if (!_pageReady) return;
-            try
+            if (!_pageReady)
             {
-                PostRaw($"{{\"type\":\"notice\",\"kind\":\"mail-sync\",\"box\":{JsonSerializer.Serialize(box)},\"added\":{added},\"more\":{(more ? "true" : "false")}}}");
+                _pendingBoxSyncs.TryGetValue(box, out var pending);
+                _pendingBoxSyncs[box] = pending + added;
+                return;
             }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Mail: sync notice could not be posted to the page.", ex);
-            }
+            PostBoxSyncNoticeLocked(box, added);
         }
     }
 
-    private static string SessionKey(MailAccount a, int recentCount) => string.Join('\n', a.Email, a.Username, a.Password,
+    private void OnFoldersChanged(IReadOnlyList<MailFolderInfo> folders)
+    {
+        var copy = folders.ToList();
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => OnFoldersChanged(copy)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                AppLog.Warn("Mail: folder notice was dropped because the workspace is closing.", ex);
+            }
+            return;
+        }
+        if (IsDisposed) return;
+        lock (_noticeLock)
+        {
+            if (!_pageReady)
+            {
+                _pendingFolders = copy;
+                _pendingFoldersNotice = true;
+                return;
+            }
+            PostFoldersNoticeLocked(copy);
+        }
+    }
+
+    private void OnSyncCompleted()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => OnSyncCompleted()); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                AppLog.Warn("Mail: quota check after sync was dropped because the workspace is closing.", ex);
+            }
+            return;
+        }
+        if (IsDisposed) return;
+        _ = EnforceQuotaAsync(force: true);
+    }
+
+    private void PostBoxSyncNoticeLocked(string box, int added)
+    {
+        try
+        {
+            PostRaw(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["type"] = "notice",
+                ["kind"] = "mail-sync",
+                ["box"] = box,
+                ["added"] = added,
+            }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: sync notice could not be posted to the page.", ex);
+        }
+    }
+
+    private void PostFoldersNoticeLocked(IReadOnlyList<MailFolderInfo> folders)
+    {
+        try
+        {
+            var payload = folders.Select(f => new Dictionary<string, object?>
+            {
+                ["box"] = f.Box,
+                ["name"] = f.Name,
+                ["path"] = f.Path,
+                ["depth"] = f.Depth,
+            }).ToList();
+            PostRaw(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["type"] = "notice",
+                ["kind"] = "mail-folders",
+                ["folders"] = payload,
+            }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: folder notice could not be posted to the page.", ex);
+        }
+    }
+
+    private static string SessionKey(MailAccount a, int recentCount, int syncMinutes) => string.Join('\n', a.Email, a.Username, a.Password,
         a.ImapHost, a.ImapPort, a.ImapSecurity, a.SmtpHost, a.SmtpPort, a.SmtpSecurity,
-        recentCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        recentCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        syncMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     // Storage quota ----------------------------------------------------------
 
     private async Task EnforceQuotaAsync(bool force = false)
     {
-        var settings = _storageSettings;
-        if (settings.LimitMb <= 0) return;
+        if (!force && _storageSettings.LimitMb <= 0) return;
         var now = Environment.TickCount64;
         if (!force && now - Interlocked.Read(ref _quotaCheckedAt) < 30_000) return;
-        if (!_quotaGate.Wait(0)) return;
+        if (!_quotaGate.Wait(0))
+        {
+            if (force) _quotaRerun = true;
+            return;
+        }
         try
         {
-            if (IsDisposed) return;
-            Interlocked.Exchange(ref _quotaCheckedAt, Environment.TickCount64);
-            var result = await Task.Run(() => MailStorageQuota.Enforce(settings));
-            if (IsDisposed) return;
-            if (result.StillOver)
+            do
             {
-                if (_webView.CoreWebView2 is { } core)
+                _quotaRerun = false;
+                if (IsDisposed) return;
+                var settings = _storageSettings;
+                if (settings.LimitMb <= 0) return;
+                Interlocked.Exchange(ref _quotaCheckedAt, Environment.TickCount64);
+                var result = await EnforceQuotaCoreAsync(settings).ConfigureAwait(true);
+                if (IsDisposed) return;
+                if (result.StillOver)
                 {
-                    try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
-                    catch (Exception ex)
+                    if (_webView.CoreWebView2 is { } core)
                     {
-                        AppLog.Warn("Mail: WebView disk cache could not be cleared while enforcing the quota.", ex);
+                        try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
+                        catch (Exception ex)
+                        {
+                            AppLog.Warn("Mail: WebView disk cache could not be cleared while enforcing the quota.", ex);
+                        }
                     }
+                    if (!IsDisposed)
+                        result = await EnforceQuotaCoreAsync(settings).ConfigureAwait(true);
                 }
-                if (!IsDisposed)
-                    result = await Task.Run(() => MailStorageQuota.Enforce(settings));
-            }
-            if (result.Trimmed) QueueTrimNotice(result.RemovedCount);
+                if (result.Trimmed) QueueTrimNotice(result.RemovedCount);
+            } while (_quotaRerun && !IsDisposed);
         }
         catch (Exception ex)
         {
@@ -1267,6 +1362,24 @@ internal sealed class MailWorkspace : Panel
         }
     }
 
+    private async Task<MailQuotaResult> EnforceQuotaCoreAsync(MailStorageSettings settings)
+    {
+        var session = CurrentSession();
+        if (session != null)
+        {
+            try
+            {
+                return await session.RunExclusiveAsync(
+                    () => Task.Run(() => MailStorageQuota.Enforce(settings))).ConfigureAwait(true);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The session was dropped while waiting; enforce without it.
+            }
+        }
+        return await Task.Run(() => MailStorageQuota.Enforce(settings)).ConfigureAwait(true);
+    }
+
     private void QueueTrimNotice(int count)
     {
         if (count <= 0) return;
@@ -1274,29 +1387,57 @@ internal sealed class MailWorkspace : Panel
         {
             if (_pageReady)
             {
-                PostRaw($"{{\"type\":\"notice\",\"kind\":\"storage-trimmed\",\"count\":{count}}}");
+                PostTrimNoticeLocked(count);
                 return;
             }
             _pendingTrimCount += count;
         }
     }
 
+    private void PostTrimNoticeLocked(int count)
+    {
+        try
+        {
+            PostRaw(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["type"] = "notice",
+                ["kind"] = "storage-trimmed",
+                ["count"] = count,
+            }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: storage trimmed notice could not be posted to the page.", ex);
+        }
+    }
+
     private void FlushPendingNotices()
     {
-        int count;
         lock (_noticeLock)
         {
             _pageReady = true;
-            count = _pendingTrimCount;
-            _pendingTrimCount = 0;
             if (_pendingPrefsNotice)
             {
                 _pendingPrefsNotice = false;
                 PostPreferencesNoticeLocked();
             }
+            if (_pendingFoldersNotice)
+            {
+                _pendingFoldersNotice = false;
+                var folders = _pendingFolders;
+                _pendingFolders = null;
+                if (folders != null) PostFoldersNoticeLocked(folders);
+            }
+            if (_pendingBoxSyncs.Count > 0)
+            {
+                var boxes = _pendingBoxSyncs.ToList();
+                _pendingBoxSyncs.Clear();
+                foreach (var (box, added) in boxes) PostBoxSyncNoticeLocked(box, added);
+            }
+            var count = _pendingTrimCount;
+            _pendingTrimCount = 0;
+            if (count > 0) PostTrimNoticeLocked(count);
         }
-        if (count > 0)
-            PostRaw($"{{\"type\":\"notice\",\"kind\":\"storage-trimmed\",\"count\":{count}}}");
     }
 
     private void FlushPendingCommands()
@@ -1326,7 +1467,6 @@ internal sealed class MailWorkspace : Panel
         lock (_uiLock)
         {
             _ui.Folder = folder;
-            _ui.Reading = ReadBool(p, "reading");
             _ui.CanCompose = ReadBool(p, "canCompose", true);
             _ui.CanReply = ReadBool(p, "canReply");
             _ui.CanReplyAll = ReadBool(p, "canReplyAll");

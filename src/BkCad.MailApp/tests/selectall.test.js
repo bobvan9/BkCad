@@ -19,6 +19,7 @@ const mount = () => {
 };
 
 const rows = () => [...root.querySelectorAll('.row')].filter((row) => !row.hidden);
+const labels = () => rows().map((row) => row.getAttribute('aria-label'));
 const note = () => root.querySelector('.select-note');
 const meta = () => root.querySelector('.list-meta').textContent;
 const tickAll = async () => {
@@ -60,22 +61,22 @@ describe('a move of many says how far it has got', () => {
     });
     await settle(400);
     await tickAll();
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(170);
-    expect(meta()).toMatch(/^Archiving \d+ of 7…$/);
+    expect(meta()).toMatch(/^Moving \d+ of 7…$/);
     await settle(900);
-    expect(meta()).not.toMatch(/Archiving/);
+    expect(meta()).not.toMatch(/Moving/);
     expect(rows()).toHaveLength(0);
   });
 });
 
 describe('selecting the whole folder', () => {
-  it('keeps older messages reachable after archiving only the loaded page', async () => {
+  it('keeps older messages reachable after deleting only the loaded page', async () => {
     mount();
     await settle(400);
-    const archived = rows().map((row) => row.querySelector('.row-subject').textContent);
+    const deleted = labels();
     await tickAll();
-    root.querySelector('.list-actions [aria-label="Archive"]').click();
+    root.querySelector('.list-actions [aria-label="Delete"]').click();
     await settle(600);
     expect(rows()).toHaveLength(0);
     expect(root.querySelector('.msglist').textContent).not.toContain('No mail yet.');
@@ -85,7 +86,7 @@ describe('selecting the whole folder', () => {
     more.click();
     await settle(400);
     expect(rows().length).toBeGreaterThan(0);
-    expect(rows().every((row) => !archived.includes(row.querySelector('.row-subject').textContent))).toBe(true);
+    expect(rows().every((row) => !deleted.includes(row.getAttribute('aria-label')))).toBe(true);
   });
 
   it('is offered once every row on the page is ticked, and there is more', async () => {
@@ -124,13 +125,13 @@ describe('selecting the whole folder', () => {
     await settle();
 
     [...root.querySelectorAll('.list-actions .icon-btn')]
-      .find((btn) => btn.getAttribute('aria-label') === 'Archive').click();
+      .find((btn) => btn.getAttribute('aria-label') === 'Delete').click();
     await settle(600);
 
     // Nothing left in the inbox at all, not only on the first page.
     expect(rows()).toHaveLength(0);
     expect(root.querySelector('.msglist').textContent).toContain('No mail yet.');
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(rows().length).toBeGreaterThan(0);
     // More than a page went across.
     expect(root.querySelector('.btn-more')).not.toBe(null);

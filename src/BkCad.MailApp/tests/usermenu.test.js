@@ -136,18 +136,4 @@ describe('with <puter-user-menu> in the SDK', () => {
     applyTheme('system');
     expect(element().hasAttribute('theme')).toBe(false);
   });
-
-  it('leaves the keys pressed inside it to the element', async () => {
-    mount();
-    await settle();
-    // `/` puts the keyboard in the search box from anywhere else on the page.
-    const elsewhere = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
-    root.querySelector('[aria-label="Settings"]').dispatchEvent(elsewhere);
-    expect(elsewhere.defaultPrevented).toBe(true);
-    // A key pressed in the element's shadow tree reaches the page with the
-    // element itself as its target.
-    const inside = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
-    element().dispatchEvent(inside);
-    expect(inside.defaultPrevented).toBe(false);
-  });
 });

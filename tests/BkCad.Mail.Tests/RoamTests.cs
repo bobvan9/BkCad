@@ -116,8 +116,6 @@ public sealed class RoamTests
         MailPreferencesStore.Save(new MailPreferences
         {
             Density = "compact",
-            ConversationView = false,
-            AutoAdvance = true,
             UndoSendSeconds = 20,
             Signature = "  Ada\r\nSoftware  \r\n",
         });
@@ -126,6 +124,7 @@ public sealed class RoamTests
             Folder = "",
             LimitMb = 2048,
             RecentCount = 300,
+            SyncMinutes = 30,
         });
     }
 
@@ -169,14 +168,15 @@ public sealed class RoamTests
         Assert.Equal("briefcase", (string?)accounts[0]!["icon"]);
         var prefs = payload["mail"]!["preferences"]!;
         Assert.Equal("compact", (string?)prefs["density"]);
-        Assert.False((bool)prefs["conversationView"]!);
-        Assert.True((bool)prefs["autoAdvance"]!);
+        Assert.Null(prefs["conversationView"]);
+        Assert.Null(prefs["autoAdvance"]);
         Assert.Equal(20, (int)prefs["undoSend"]!);
         Assert.Equal("Ada\nSoftware", (string?)prefs["signature"]);
         var storage = payload["mail"]!["storage"]!;
         Assert.Equal("", (string?)storage["folder"]);
         Assert.Equal(2048, (int)storage["limitMb"]!);
         Assert.Equal(300, (int)storage["recentCount"]!);
+        Assert.Equal(30, (int)storage["syncMinutes"]!);
 
         var hash1 = RoamPayload.Hash(payload);
         Assert.Matches("^[0-9A-F]{64}$", hash1);
@@ -242,8 +242,6 @@ public sealed class RoamTests
 
             var prefs = MailPreferencesStore.Load();
             Assert.Equal("compact", prefs.Density);
-            Assert.False(prefs.ConversationView);
-            Assert.True(prefs.AutoAdvance);
             Assert.Equal(20, prefs.UndoSendSeconds);
             Assert.Equal("Ada\nSoftware", prefs.Signature);
 
@@ -251,6 +249,7 @@ public sealed class RoamTests
             Assert.Equal("", storage.Folder);
             Assert.Equal(2048, storage.LimitMb);
             Assert.Equal(300, storage.RecentCount);
+            Assert.Equal(30, storage.SyncMinutes);
             Assert.False(storage.KeepLocalFolder);
             Assert.Null(MailRoamFolderStore.Load());
 
@@ -284,8 +283,6 @@ public sealed class RoamTests
         Assert.False(result.Failed);
         var prefs = MailPreferencesStore.Load();
         Assert.Equal("default", prefs.Density);
-        Assert.True(prefs.ConversationView);
-        Assert.True(prefs.AutoAdvance);
         Assert.Equal(5, prefs.UndoSendSeconds);
         Assert.Equal("Bob", prefs.Signature);
     }
@@ -341,6 +338,45 @@ public sealed class RoamTests
         Assert.Equal(@"E:\MailStore", pending!.Folder);
         Assert.Equal(@"E:\MailStore", MailRoamFolderStore.Take()!.Folder);
         Assert.Null(MailRoamFolderStore.Load());
+    }
+
+    [Fact]
+    public void StorageSyncMinutesRoamsAndFallsBackWhenAbsent()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailStorageSettingsStore.Save(new MailStorageSettings
+            {
+                Folder = "",
+                LimitMb = 512,
+                RecentCount = 50,
+                SyncMinutes = 45,
+            });
+        });
+        Assert.Equal(45, (int)payload["mail"]!["storage"]!["syncMinutes"]!);
+        using var scope = new DataDirScope();
+        Assert.True(RoamPayload.Apply(payload).Mail);
+        Assert.Equal(45, MailStorageSettingsStore.Load().SyncMinutes);
+
+        // Older clients that never heard of the sync interval leave this PC's value alone.
+        var absent = payload.DeepClone().AsObject();
+        absent["mail"]!["storage"]!.AsObject().Remove("syncMinutes");
+        MailStorageSettingsStore.Save(new MailStorageSettings
+        {
+            Folder = "", LimitMb = 512, RecentCount = 50, SyncMinutes = 20,
+        });
+        Assert.True(RoamPayload.Apply(absent).Mail);
+        Assert.Equal(20, MailStorageSettingsStore.Load().SyncMinutes);
+
+        var invalid = payload.DeepClone().AsObject();
+        invalid["mail"]!["storage"]!["syncMinutes"] = 0;
+        Assert.True(RoamPayload.Apply(invalid).Mail);
+        Assert.Equal(15, MailStorageSettingsStore.Load().SyncMinutes);
+
+        var huge = payload.DeepClone().AsObject();
+        huge["mail"]!["storage"]!["syncMinutes"] = 5000;
+        Assert.True(RoamPayload.Apply(huge).Mail);
+        Assert.Equal(1440, MailStorageSettingsStore.Load().SyncMinutes);
     }
 
     [Fact]

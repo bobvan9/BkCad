@@ -91,20 +91,20 @@ describe('Mark all as read', () => {
       fs: interrupted, mailPath, objectsPath, sample: true, account: { username: 'sample' },
     });
     await settle(400);
-    rows()[0].querySelector('[aria-label^="Archive"]').click();
+    rows()[0].querySelector('[aria-label^="Delete"]').click();
     await settle(400);
-    await openFolder('Archive');
-    const archivedUnread = unreadRows().length;
-    expect(archivedUnread).toBeGreaterThan(0);
+    await openFolder('Trash');
+    const trashedUnread = unreadRows().length;
+    expect(trashedUnread).toBeGreaterThan(0);
     await openFolder('Inbox');
     failNext = true;
     button().click();
     await settle(50);
     expect(rejectListing).toBeTypeOf('function');
-    await openFolder('Archive');
+    await openFolder('Trash');
     rejectListing(new Error('offline'));
     await settle();
-    expect(unreadRows()).toHaveLength(archivedUnread);
+    expect(unreadRows()).toHaveLength(trashedUnread);
     expect(lastToast()).toContain('Could not mark all as read: offline');
     expect(button().disabled).toBe(false);
   });

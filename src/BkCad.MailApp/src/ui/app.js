@@ -9,7 +9,6 @@ import { toast } from './toast.js';
 import { applyTheme, currentTheme, THEMES } from './theme.js';
 import { notify as hostNotify } from '../lib/host.js';
 import { userMenu } from './usermenu.js';
-import { openShortcuts, FOLDER_KEYS } from './shortcuts.js';
 import { openSnooze } from './snooze.js';
 import { createSnooze, snoozeTime } from '../lib/snooze.js';
 import { openSignatureDialog } from './signature.js';
@@ -23,10 +22,10 @@ import {
   createMailbox, enrichMessage, moveMessage, boxPath, BOX_DIRS, dayFolder, messageOrder,
 } from '../lib/mailbox.js';
 import { createMessageReads } from '../lib/messagereads.js';
-import { checkAbort, yieldTask } from '../lib/work.js';
+import { yieldTask } from '../lib/work.js';
 import { mailSubject, locate, planChanges } from '../lib/watch.js';
 import {
-  createReadState, createStarState, createOriginState, createImageState,
+  createReadState, createStarState, createOriginState,
   memoryStorage, flagId,
 } from '../lib/readstate.js';
 import { draftToMessage } from '../lib/drafts.js';
@@ -37,7 +36,7 @@ import {
   splitMessage, parseHeaders, parseAddress, parseAddressList, decodeWords, decodeBytes, subjectFromFilename,
   extractBodyText, extractHtml, listAttachments, listInlineParts, parseListUnsubscribe, referencedCids, listCalendarInvites,
 } from '../lib/mime.js';
-import { sanitizeHtml, hasRemoteContent } from '../lib/sanitize.js';
+import { sanitizeHtml } from '../lib/sanitize.js';
 import { parseSenderAuth, senderNotice } from '../lib/senderauth.js';
 import { linkify } from '../lib/linkify.js';
 import {
@@ -51,23 +50,24 @@ import {
   parseQuery, matchesQuery, needsIndexFor, needsSearchRead, mayMatchSubject, createSearchIndex,
 } from '../lib/search.js';
 import {
-  groupThreads, singleThread, makeThread, normalizeSubject, conversationHistory,
-  parseMessageId, parseReferences, splitQuotedTail,
-} from '../lib/thread.js';
+  parseMessageId, parseReferences,
+} from '../lib/message.js';
 
-const ENRICH_CONCURRENCY = 6;
 /**
- * Reads in flight while a folder is being grouped into conversations. Higher
- * than the row enrichment above because nothing is on screen yet: this is the
- * one read the list waits for rather than one it does behind the reader.
+ * Reads in flight while a folder's headers are read for the page about to be
+ * shown. Higher than the row enrichment above because these rows are about to
+ * be drawn and each head is kept in the index, so it is read once rather than
+ * again as the list scrolls. Not as many as a search over the rest of a
+ * folder, which the user is waiting on.
  */
 const HEAD_CONCURRENCY = 12;
+const ENRICH_CONCURRENCY = 6;
 /**
  * Reads in flight while a search indexes the rest of the folder. The results
  * are what the user is waiting on -- a search over a folder of thousands is
  * the one place the app makes them wait on the index -- so it gets as many
  * reads as the visible rows do; at three, a folder of fifteen hundred took
- * twice as long to search as it does now. Not as many as grouping takes,
+ * twice as long to search as it does now. Not as many as the row enrichment,
  * which leaves room for the rows and the message being read meanwhile.
  */
 const INDEX_CONCURRENCY = 6;
@@ -75,9 +75,14 @@ const INDEX_FLUSH_MS = 2000;
 const SEARCH_DEBOUNCE_MS = 200;
 const RESULT_PAGE_SIZE = 60;
 const FOLDER_WINDOW_SIZE = 300;
-const THREAD_PAGE_SIZE = 60;
 const NAV_LS_KEY = 'puter-mail:nav';
-const THREAD_LS_KEY = 'puter-mail:conversations';
+const LIST_WIDTH_LS_KEY = 'puter-mail:list-width';
+/** Matches the list-pane clamp and splitter width in app.css. */
+const LIST_MIN_WIDTH = 280;
+const PREVIEW_MIN_WIDTH = 420;
+const SPLITTER_WIDTH = 6;
+const LIST_WIDTH_STEP = 16;
+const LIST_WIDTH_STEP_LARGE = 64;
 // New-mail notifications are on unless turned off here; this marks the off.
 const NOTIFY_OFF_LS_KEY = 'puter-mail:notify-off';
 // Set once this device has been asked; after that only the menu asks.
@@ -127,11 +132,11 @@ const mobile = () => matchMedia('(max-width: 800px)').matches;
  * and polls only where it cannot.
  *
  * A folder is a mailbox listing plus a way of reading it. Inbox, Sent,
- * Archive and Trash are separate mailboxes over sibling folders under
- * `.mail`, all read by the same listing code; Starred is the inbox filtered
- * by the star flags. Sent only exists where sending does.
+ * Snoozed and Trash are separate mailboxes over sibling folders under `.mail`,
+ * all read by the same listing code; Starred is the inbox filtered by the
+ * star flags. Sent only exists where sending does.
  *
- * Archive and delete are moves between those folders, which is what makes
+ * Moving and deleting are moves between those folders, which is what makes
  * undo exact: the reverse move restores the file, and read and star flags are
  * keyed on the filename, so they survive both.
  */
@@ -205,15 +210,15 @@ export function renderApp(root, ctx) {
   // carries a `box` id that is safe as a path segment and is read and moved
   // into like the built-in boxes. Entries without a usable id or name, or
   // whose id is already taken, are skipped rather than drawn twice.
-  const CUSTOM_FOLDERS = [];
-  {
+  const normalizeCustomFolders = (entries) => {
+    const out = [];
     const seen = new Set(Object.keys(BOX_DIRS));
-    for (const entry of Array.isArray(ctx.customFolders) ? ctx.customFolders : []) {
+    for (const entry of Array.isArray(entries) ? entries : []) {
       if (typeof entry?.box !== 'string' || !/^f-[A-Za-z0-9_-]+$/.test(entry.box)) continue;
       if (typeof entry.name !== 'string' || !entry.name) continue;
       if (seen.has(entry.box)) continue;
       seen.add(entry.box);
-      CUSTOM_FOLDERS.push({
+      out.push({
         box: entry.box,
         label: entry.name,
         icon: 'folder',
@@ -221,13 +226,23 @@ export function renderApp(root, ctx) {
         depth: Number.isInteger(entry.depth) && entry.depth > 0 ? entry.depth : 0,
       });
     }
-  }
-  const CUSTOM_IDS = new Set(CUSTOM_FOLDERS.map((f) => f.box));
+    return out;
+  };
+  let CUSTOM_FOLDERS = normalizeCustomFolders(ctx.customFolders);
+  let CUSTOM_IDS = new Set(CUSTOM_FOLDERS.map((f) => f.box));
   // A folder name shown in a sentence: the user's own folder names are not UI
   // text and are never translated.
   const viewLabel = (v) => (v?.custom ? v.label : t(v?.label ?? ''));
 
-  const boxes = {
+  const customMailbox = (f) => createMailbox({
+    fs: ctx.fs,
+    objectsPath: boxPath(ctx.mailPath, f.box),
+    box: f.box,
+    promotions: snooze.promotions,
+    ...(ctx.pageSize ? { pageSize: ctx.pageSize } : {}),
+  });
+
+  let boxes = {
     ...Object.fromEntries(Object.keys(BOX_DIRS)
       .filter((box) => box !== 'sent' || canSend)
       .map((box) => [box, createMailbox({
@@ -239,26 +254,20 @@ export function renderApp(root, ctx) {
         // is reached over a sample mailbox of thirteen messages.
         ...(ctx.pageSize ? { pageSize: ctx.pageSize } : {}),
       })])),
-    ...Object.fromEntries(CUSTOM_FOLDERS.map((f) => [f.box, createMailbox({
-      fs: ctx.fs,
-      objectsPath: boxPath(ctx.mailPath, f.box),
-      box: f.box,
-      promotions: snooze.promotions,
-      ...(ctx.pageSize ? { pageSize: ctx.pageSize } : {}),
-    })])),
+    ...Object.fromEntries(CUSTOM_FOLDERS.map((f) => [f.box, customMailbox(f)])),
     ...(draftsBox ? { drafts: draftsBox } : {}),
   };
 
-  const VIEWS = [
+  const customView = (f) => ({ id: f.box, label: f.label, icon: f.icon, box: f.box, custom: true, depth: f.depth });
+  const BUILTIN_VIEWS = [
     { id: 'inbox', label: 'Inbox', icon: 'inbox', box: 'inbox' },
     { id: 'starred', label: 'Starred', icon: 'star', box: 'inbox' },
     ...(canSend ? [{ id: 'sent', label: 'Sent', icon: 'send', box: 'sent' }] : []),
     ...(draftsBox ? [{ id: 'drafts', label: 'Drafts', icon: 'pencil', box: 'drafts' }] : []),
     { id: 'snoozed', label: 'Snoozed', icon: 'clock', box: 'snoozed' },
-    { id: 'archive', label: 'Archive', icon: 'archive', box: 'archive' },
     { id: 'trash', label: 'Trash', icon: 'trash', box: 'trash' },
-    ...CUSTOM_FOLDERS.map((f) => ({ id: f.box, label: f.label, icon: f.icon, box: f.box, custom: true, depth: f.depth })),
   ];
+  let VIEWS = [...BUILTIN_VIEWS, ...CUSTOM_FOLDERS.map(customView)];
 
   /**
    * What each folder offers on a row and in the message toolbar. Every action
@@ -266,7 +275,6 @@ export function renderApp(root, ctx) {
    * message on the mail server, so there is no permanent delete to offer.
    */
   const ACTIONS = {
-    archive: { label: 'Archive', icon: 'archive', to: 'archive', done: 'Archived', busy: 'Archiving' },
     snooze: { label: 'Snooze', icon: 'clock', to: 'snoozed', done: 'Snoozed', busy: 'Snoozing' },
     resnooze: { label: 'Change snooze time', icon: 'clock' },
     unsnooze: { label: 'Unsnooze', icon: 'restore', to: 'inbox', done: 'Unsnoozed', busy: 'Unsnoozing' },
@@ -275,17 +283,16 @@ export function renderApp(root, ctx) {
     discard: { label: 'Discard draft', icon: 'trash', danger: true },
   };
   const ACTIONS_BY_VIEW = {
-    inbox: ['archive', 'snooze', 'trash'],
-    starred: ['archive', 'snooze', 'trash'],
+    inbox: ['snooze', 'trash'],
+    starred: ['snooze', 'trash'],
     sent: ['trash'],
     drafts: ['discard'],
-    archive: ['restore', 'trash'],
-    snoozed: ['unsnooze', 'resnooze', 'archive', 'trash'],
+    snoozed: ['unsnooze', 'resnooze', 'trash'],
     trash: ['restore'],
   };
-  // A custom folder on the server offers the two ways out: file it in Archive
-  // or move it to Trash -- the same places a row dragged out of one can land.
-  const CUSTOM_ACTIONS = ['archive', 'trash'];
+  // A custom folder on the server offers one way out: move its mail to Trash,
+  // the same place a row dragged out of one can land.
+  const CUSTOM_ACTIONS = ['trash'];
   const actionsFor = (id) => ACTIONS_BY_VIEW[id] ?? (CUSTOM_IDS.has(id) ? CUSTOM_ACTIONS : []);
   // Which listings have been read at least once, so a folder is listed when
   // it is first opened rather than at launch.
@@ -293,9 +300,9 @@ export function renderApp(root, ctx) {
   /**
    * A folder whose contents changed behind its listing -- a message filed
    * into it, a sent copy written, a change heard from another device. It is
-   * listed again when next opened, and the catalog that search and the
-   * reader's conversation history run over is read again when next asked
-   * for, rather than answering from before the change.
+   * listed again when next opened, and the catalog that search runs over is
+   * read again when next asked for, rather than answering from before the
+   * change.
    */
   const outdate = (box) => {
     listed.delete(box);
@@ -317,7 +324,6 @@ export function renderApp(root, ctx) {
   const readState = createReadState(scope, storage, flagOptions);
   const starState = createStarState(scope, storage, flagOptions);
   const originState = createOriginState(scope, storage);
-  const imageState = createImageState(scope, storage);
   // Preferences that are not flags on a message. Shared with whoever mounted
   // the shell when it has one -- main.js scopes it to the account -- and kept
   // in memory otherwise, which is what the tests want.
@@ -333,11 +339,6 @@ export function renderApp(root, ctx) {
     return DENSITIES.includes(value) ? value : 'default';
   };
   const applyDensity = () => frame.classList.toggle('density-compact', density() === 'compact');
-
-  // Whether archiving or deleting from the reader opens the next conversation
-  // rather than going back to the list. Off by default:
-  // going back is the safer answer for anyone who has not asked otherwise.
-  const autoAdvance = () => settings.get('autoAdvance', false) === true;
 
   const undoSendSeconds = () => {
     const value = settings.get('undoSend', UNDO_SEND_DEFAULT);
@@ -358,7 +359,7 @@ export function renderApp(root, ctx) {
   };
 
   let opened = null;      // message currently shown in the message view
-  // Reply, Reply all and Forward for the open conversation, once its newest message has been read.
+  // Reply, Reply all and Forward for the open message, once it has been read.
   let replyActions = null;
   let queryText = '';     // what is in the search field
   let query = parseQuery('');
@@ -367,47 +368,6 @@ export function renderApp(root, ctx) {
   // Sender and preview per filename, so the mailbox is read once for search
   // rather than once per search.
   const searchIndex = createSearchIndex(scope, storage);
-
-  /**
-   * A row is a conversation, and the reader stacks its messages. Turning it
-   * off makes every conversation one message long, which is
-   * the same list this app had before threading -- so there is one code path
-   * rather than two.
-   */
-  let threading = managed
-    ? settings.get('conversationView', true) !== false
-    : (() => {
-      try {
-        return storage.getItem(THREAD_LS_KEY) !== 'off';
-      } catch {
-        return true;
-      }
-    })();
-
-  const applyThreading = async (on, { persist = true, announce = true } = {}) => {
-    if (on === threading) return;
-    threading = on;
-    if (persist) {
-      try {
-        storage.setItem(THREAD_LS_KEY, on ? 'on' : 'off');
-      } catch {}
-    }
-    // The open message belongs to a conversation that is about to stop
-    // existing in the form it was opened in.
-    if (frame.classList.contains('reading')) closeReader({ focusRow: false });
-    clearSelection();
-    // Grouping needs a message id per message, and the folder was listed
-    // without reading for them.
-    if (on && threadable()) {
-      showListLoading();
-      await readHeads(mailbox().messages);
-    }
-    regroup();
-    if (searching()) renderResults({ force: true });
-    else renderList();
-    if (announce) toast(on ? 'Conversation view is on.' : 'Conversation view is off.', { iconName: 'inbox' });
-  };
-  const setThreading = (on) => applyThreading(on);
 
   const view = () => VIEWS.find((v) => v.id === folder) ?? VIEWS[0];
   const mailbox = () => boxes[view().box];
@@ -419,15 +379,10 @@ export function renderApp(root, ctx) {
 
   /**
    * A row in Sent or Drafts shows who the message went to, so an index entry
-   * written before recipients were recorded is no answer for one -- and the
-   * conversation view needs a message id, so an entry written before there was
-   * threading is no answer for that.
+   * written before recipients were recorded is no answer for one.
    */
-  const hydrate = (message, { needsThread = false } = {}) =>
-    searchIndex.hydrate(message, {
-      needsRecipients: OUTGOING.has(message.box),
-      needsThread,
-    });
+  const hydrate = (message) =>
+    searchIndex.hydrate(message, { needsRecipients: OUTGOING.has(message.box) });
 
   // The inbox is about who wrote to you; Sent and Drafts are about who you
   // wrote to.
@@ -441,33 +396,37 @@ export function renderApp(root, ctx) {
     return rest.length ? `${name}, +${rest.length}` : name;
   };
 
-  // The reader's own addresses, which is what makes a conversation read
-  // "Ana, me, Leo" rather than repeating an address they own. The desktop
-  // host signs the account in as the full mailbox address; the web app signs
-  // in with a bare Puter username on its sending domains.
+  // The reader's own addresses, so the reader and the "to" line call the user
+  // "me" rather than repeating an address they own. The desktop host signs
+  // the account in as the full mailbox address; the web app signs in with a
+  // bare Puter username on its sending domains.
   const ownAddresses = new Set((ctx.account?.username
     ? (ctx.account.username.includes('@')
       ? [ctx.account.username]
       : PUTER_DOMAINS.map((domain) => `${ctx.account.username}@${domain}`))
     : []).map((address) => address.toLowerCase()));
 
-  // -- conversations -----------------------------------------------------------
+  // -- rows ---------------------------------------------------------------------
 
   /**
-   * The list's unit is a conversation, and with the conversation view off it
-   * is a conversation of one. Everything downstream -- rows, selection, the
-   * bulk actions, the reader -- works on these rather than on messages, so
-   * turning threading off changes what is grouped and nothing else.
-   *
-   * `units` mirrors the rows in `optionsEl`, in order, so a row's place in the
-   * folder is `units.indexOf(unit)` and nothing has to be remembered.
+   * Every row is one message. `units` mirrors the rows in `optionsEl`, in
+   * order, so a row's place in the folder is `units.indexOf(unit)` and nothing
+   * has to be remembered.
    */
   let units = [];
   let folderOffset = 0;
 
+  const makeRow = (message) => ({
+    id: message.name,
+    messages: [message],
+    oldest: message,
+    latest: message,
+    subject: message.subject ?? '',
+  });
+
   // Which rows show a message, so a header read or a changed flag repaints
-  // every one of them. A message can be in two units at once: its conversation
-  // in the folder, and a result of its own in a search.
+  // every one of them: the row in the folder or the result of its own in a
+  // search.
   const track = (unit) => {
     for (const message of unit.messages) {
       if (!message.units) message.units = new Set();
@@ -480,40 +439,21 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * Drafts are never threaded. A draft is not in a conversation yet -- it has
-   * no message id, nothing answers it, and its row opens the dialog it came
-   * from rather than a message, so two of them behind one row would have no
-   * answer to which one that is.
-   */
-  const threadable = () => threading && view().box !== 'drafts';
-
-  const groupOf = (messages) => (threadable()
-    ? groupThreads(messages)
-    : messages.map((message) => singleThread(message))).map(track);
-
-  /**
-   * Rebuild the folder's conversations from its listing, keeping the row of
-   * every conversation that is still there -- so a re-listing, a page of older
-   * mail, or the conversation view being switched on does not empty the
-   * scroller under the reader.
+   * Rebuild the folder's rows from its listing, keeping the row element of
+   * every message that is still there -- so a re-listing or a page of older
+   * mail does not empty the scroller under the reader.
    *
-   * Matched on the newest message rather than on the conversation's id,
-   * because loading an older page can put a new *oldest* message in front of a
-   * conversation already on screen, which changes its id and nothing else
-   * about it. Filenames are stable, so this survives a re-listing that built
-   * every message object again.
+   * Keyed by folder as well as filename: a row carries the actions of the
+   * folder it was built in, and the same file exists under both `objects/`
+   * and `trash/` at different times.
    */
   const regroup = () => {
-    // Keyed by folder as well as filename: a row carries the actions of the
-    // folder it was built in, and the same file exists under both `objects/`
-    // and `archive/` at different times.
     const at = (unit) => `${unit.latest.box}/${unit.latest.name}`;
     const previous = new Map(units.map((unit) => [at(unit), unit]));
     for (const unit of units) forget(unit);
-    units = groupOf(mailbox().messages);
+    units = mailbox().messages.map((message) => track(makeRow(message)));
     for (const unit of units) {
-      const old = previous.get(at(unit)) ?? unit.messages
-        .map((message) => previous.get(`${message.box}/${message.name}`)).find(Boolean);
+      const old = previous.get(at(unit));
       if (!old) continue;
       if (old.row) {
         unit.row = old.row;
@@ -526,66 +466,44 @@ export function renderApp(root, ctx) {
       if (opened === old) opened = unit;
     }
     // Whatever the listing no longer holds falls out of the selection: the
-    // action bar went on offering to act on conversations whose rows had been
-    // replaced under it.
+    // action bar went on offering to act on rows that had been replaced under
+    // it.
     const held = new Set(units);
     for (const unit of [...selected]) if (!held.has(unit)) selected.delete(unit);
-    // A row that was kept is a row built for a conversation that has since
-    // changed -- gained an older message, or been split back into its
-    // messages -- so it says what it says now rather than what it said then.
+    // A row that was kept may have been built before its header was read, so
+    // it says what it says now rather than what it said then.
     for (const unit of units) if (unit.row) updateRow(unit);
-    // A conversation the listing no longer holds cannot stay open over it.
+    // A message the listing no longer holds cannot stay open over it.
     if (opened && !searching() && !units.includes(opened)) closeReader({ focusRow: false });
   };
 
-  /**
-   * A conversation shown as one result of a search. Search answers about
-   * messages, not conversations, so a result is a conversation of one -- kept
-   * per message so its row survives the repaints that indexing drives.
-   */
+  // A message shown as one result of a search, kept per message so its row
+  // survives the repaints that indexing drives.
   const resultUnits = new WeakMap();
   const resultUnit = (message) => {
     let unit = resultUnits.get(message);
     if (!unit) {
-      unit = track(singleThread(message));
+      unit = track(makeRow(message));
       resultUnits.set(message, unit);
     }
     return unit;
   };
 
-  // Whichever set of rows is on screen: the folder's conversations, or the
-  // search results.
+  // Whichever set of rows is on screen: the folder's rows, or the search
+  // results.
   const shownUnits = () => (searching() ? results.slice(resultOffset, resultOffset + RESULT_PAGE_SIZE).map(resultUnit) : folderWindow());
 
-  const unitStarred = (unit) => unit.messages.some((m) => starState.isStarred(m.name));
-  const unitUnread = (unit) => unit.messages.some((m) => isUnread(m));
-  const unitClipped = (unit) => unit.messages.some((m) => m.hasAttachments);
+  const unitStarred = (unit) => starState.isStarred(unit.latest.name);
+  const unitUnread = (unit) => isUnread(unit.latest);
+  const unitClipped = (unit) => Boolean(unit.latest.hasAttachments);
   // The subject a filename gave can be corrected by the header read, so it is
   // asked for rather than cached.
-  const unitSubject = (unit) => unit.oldest?.subject || unit.latest?.subject || '';
+  const unitSubject = (unit) => unit.latest?.subject ?? '';
+  const personLabel = (unit) => personLabelFor(unit.latest);
 
-  /**
-   * Who a conversation names. One message names its sender, exactly as it
-   * always did. More than one names everyone who wrote, in the order they
-   * first did, beside the message count.
-   */
-  const personLabel = (unit) => {
-    if (unit.count === 1) return personLabelFor(unit.latest);
-    const names = [];
-    for (const message of unit.messages) {
-      const person = personFor(message);
-      const email = (person?.email || '').toLowerCase();
-      const label = ownAddresses.has(email)
-        ? t('me')
-        : (person?.name || person?.email || '…');
-      if (!names.includes(label)) names.push(label);
-    }
-    return names.join(', ');
-  };
-
-  /** Every message the actions on a conversation apply to. */
-  const messagesOf = (list) => list.flatMap((unit) => unit.messages);
-  const countOf = (list) => list.reduce((n, unit) => n + unit.count, 0);
+  /** Every message the actions on these rows apply to. */
+  const messagesOf = (list) => list.map((unit) => unit.latest);
+  const countOf = (list) => list.length;
 
   // -- top bar ----------------------------------------------------------------
 
@@ -608,8 +526,9 @@ export function renderApp(root, ctx) {
     },
   });
 
-  // In BkCad the gear menu's options live in the desktop Options dialog
-  // (Options > Email); the page keeps only the account button on this side.
+  // In BkCad the gear menu's options and mailbox account settings live in the
+  // desktop Options dialog (Options > Email); the page keeps only the account
+  // switcher on this side.
   const themeBtn = !managed && el('button.icon-btn', {
     type: 'button', html: icon('settings', 20), 'aria-label': 'Settings', title: 'Settings',
   });
@@ -632,30 +551,6 @@ export function renderApp(root, ctx) {
         applyDensity();
       },
     })),
-    { separator: true },
-    { header: 'Reading' },
-    {
-      label: 'Conversation view',
-      icon: 'inbox',
-      checked: threading,
-      // On or off, not one of a set.
-      toggle: true,
-      onSelect: () => setThreading(!threading),
-    },
-    {
-      label: 'Open the next conversation after archiving or deleting',
-      icon: 'chevronRight',
-      checked: autoAdvance(),
-      toggle: true,
-      onSelect: () => {
-        const on = !autoAdvance();
-        settings.set('autoAdvance', on);
-        toast(on
-          ? 'Archiving or deleting an open conversation opens the next one.'
-          : 'Archiving or deleting an open conversation goes back to the list.',
-        { iconName: 'chevronRight' });
-      },
-    },
     // Writing only exists where sending does.
     canSend && { separator: true },
     canSend && { header: 'Writing' },
@@ -709,14 +604,6 @@ export function renderApp(root, ctx) {
       checked: previewsOn(),
       toggle: true,
       onSelect: () => setPreviews(!previewsOn()),
-    },
-    { separator: true },
-    // `?` opens the same sheet, and is on it. This is how anyone who has never
-    // pressed `?` finds out that they could.
-    {
-      label: 'Keyboard shortcuts',
-      icon: 'keyboard',
-      onSelect: () => openShortcuts({ folders: VIEWS, canCompose: Boolean(ctx.onCompose) }),
     },
   ], { beforeOpen: ctx.canPush ? () => refreshPushStatus() : null });
 
@@ -784,10 +671,6 @@ export function renderApp(root, ctx) {
           if (!a.active) ctx.onSwitchAccount?.(a.email);
         },
       })) : []),
-      manyAccounts && { separator: true },
-      ctx.onAccountSettings && {
-        label: 'Account settings…', icon: 'settings', onSelect: ctx.onAccountSettings,
-      },
       ctx.onSignOut && { separator: true },
       ctx.onSignOut && { label: 'Sign out', icon: 'logout', danger: true, onSelect: ctx.onSignOut },
     ]);
@@ -825,10 +708,6 @@ export function renderApp(root, ctx) {
             if (!a.active) ctx.onSwitchAccount?.(a.email);
           },
         })) : []),
-        manyAccounts && { separator: true },
-        ctx.onAccountSettings && {
-          label: 'Account settings…', icon: 'settings', onSelect: ctx.onAccountSettings,
-        },
         ctx.onSignOut && { separator: true },
         ctx.onSignOut && { label: 'Sign out', icon: 'logout', danger: true, onSelect: ctx.onSignOut },
       ];
@@ -873,12 +752,7 @@ export function renderApp(root, ctx) {
     ...extra,
     onFiled: async (path) => {
       own(path);
-      try {
-        await invalidate('sent');
-        await refreshFiledConversation(path);
-      } catch {
-        toast('Reply saved in Sent. Reopen the conversation to refresh it.', { iconName: 'alert' });
-      }
+      await invalidate('sent');
     },
     onDraftsChanged: draftsBox ? () => invalidate('drafts') : undefined,
     // The address book To and Cc complete against. It is the header index
@@ -917,33 +791,31 @@ export function renderApp(root, ctx) {
    * a row action would act on -- the ticked rows if there are any, else the
    * row under the pointer -- and the drop is the same move the buttons make,
    * with the same Undo. Where a drop can land follows from where the rows
-   * are: Archive and Trash from the inbox, Trash from Sent, Inbox and Trash
-   * from Archive, Inbox and Archive from Trash. A draft is not a file and
-   * cannot be dragged anywhere.
+   * are: Trash from the inbox, Starred, Sent and Snoozed; Inbox from Trash and
+   * Snoozed. A draft is not a file and cannot be dragged anywhere.
    */
-  let dragging = null; // the conversations in flight, or null
+  let dragging = null; // the messages in flight, or null
   const DROP_TARGETS = {
-    inbox: ['archive', 'trash'],
-    starred: ['archive', 'trash'],
+    inbox: ['trash'],
+    starred: ['trash'],
     sent: ['trash'],
-    archive: ['inbox', 'trash'],
-    trash: ['inbox', 'archive'],
-    snoozed: ['inbox', 'archive', 'trash'],
+    trash: ['inbox'],
+    snoozed: ['inbox', 'trash'],
   };
   // Custom folders on the server are both a place mail can be filed and a
   // place it can be filed from: rows from any real folder can be dropped on
-  // one, and rows in one can be dropped on Inbox, Archive, Trash or another
-  // custom folder. Starred is a view of the inbox, so its rows can go to a
-  // custom folder the same way they can go to Archive.
+  // one, and rows in one can be dropped on Inbox, Trash or another custom
+  // folder. Starred is a view of the inbox, so its rows can go to a custom
+  // folder the same way they can go to Trash.
   const canDropOn = (id) => {
     if (!dragging) return false;
     const customFrom = CUSTOM_IDS.has(view().box);
     const customTo = CUSTOM_IDS.has(id);
     if (customFrom) {
       if (id === folder) return false;
-      return customTo || ['inbox', 'archive', 'trash'].includes(id);
+      return customTo || ['inbox', 'trash'].includes(id);
     }
-    if (customTo) return ['inbox', 'starred', 'sent', 'archive'].includes(folder);
+    if (customTo) return ['inbox', 'starred', 'sent'].includes(folder);
     return (DROP_TARGETS[folder] ?? []).includes(id);
   };
 
@@ -961,11 +833,11 @@ export function renderApp(root, ctx) {
     if (!to) return;
     const at = Math.max(0, visibleRows().indexOf(list[0].row));
     const from = view().box;
-    // Leaving Archive or Trash is a restore, whatever it is dropped on:
-    // recording Trash as where a message came from would send the next
-    // Restore straight back into it.
+    // Leaving Trash is a restore, whatever it is dropped on: recording Trash
+    // as where a message came from would send the next Restore straight back
+    // into it.
     const { moved, failed } = await move(list, to, {
-      restoring: from === 'archive' || from === 'trash', unsnoozing: from === 'snoozed' && to === 'inbox',
+      restoring: from === 'trash', unsnoozing: from === 'snoozed' && to === 'inbox',
       onProgress: progressLine('Moving', countOf(list)),
     });
     renderAfterChange();
@@ -1015,12 +887,12 @@ export function renderApp(root, ctx) {
     return { id, item, count };
   };
 
-  const builtInNavs = VIEWS.filter((v) => !v.custom).map((v) => navItem(v.id, v.icon, v.label));
-  const customNavs = VIEWS.filter((v) => v.custom).map((v) =>
-    navItem(v.id, v.icon, v.label, { custom: true, depth: v.depth }));
-  const navs = [...builtInNavs, ...customNavs];
+  const builtInNavs = BUILTIN_VIEWS.map((v) => navItem(v.id, v.icon, v.label));
+  let customNavs = CUSTOM_FOLDERS.map((f) =>
+    navItem(f.box, f.icon, f.label, { custom: true, depth: f.depth }));
+  let navs = [...builtInNavs, ...customNavs];
   // A hairline separates the built-in boxes from the user's own server folders.
-  const navSep = customNavs.length ? el('div.nav-sep', { 'aria-hidden': 'true' }) : null;
+  let navSep = customNavs.length ? el('div.nav-sep', { 'aria-hidden': 'true' }) : null;
 
   const sidebar = el('nav.sidebar', { 'aria-label': 'Folders' },
     composeBtn || refreshBtn,
@@ -1140,6 +1012,37 @@ export function renderApp(root, ctx) {
     if (drafts) drafts.count.textContent = draftStore.count ? String(draftStore.count) : '';
   };
 
+  // The desktop host refreshes the server's folder list in the background and
+  // announces changes as a `mail-folders` notice. Built-in boxes stay put;
+  // custom folders are added, renamed, re-indented or removed in place.
+  const applyCustomFolders = (entries) => {
+    const next = normalizeCustomFolders(entries);
+    const same = next.length === CUSTOM_FOLDERS.length && next.every((f, i) =>
+      f.box === CUSTOM_FOLDERS[i].box && f.label === CUSTOM_FOLDERS[i].label && f.depth === CUSTOM_FOLDERS[i].depth);
+    if (same) return;
+    const nextIds = new Set(next.map((f) => f.box));
+    const removed = CUSTOM_FOLDERS.filter((f) => !nextIds.has(f.box));
+    CUSTOM_FOLDERS = next;
+    CUSTOM_IDS = nextIds;
+    VIEWS = [...BUILTIN_VIEWS, ...next.map(customView)];
+    for (const f of removed) {
+      boxes[f.box]?.cancelLoad?.();
+      listed.delete(f.box);
+      delete boxes[f.box];
+    }
+    for (const f of next)
+      if (!Object.prototype.hasOwnProperty.call(boxes, f.box)) boxes[f.box] = customMailbox(f);
+    for (const n of customNavs) n.item.remove();
+    if (navSep) navSep.remove();
+    customNavs = next.map((f) => navItem(f.box, f.icon, f.label, { custom: true, depth: f.depth }));
+    navSep = customNavs.length ? el('div.nav-sep', { 'aria-hidden': 'true' }) : null;
+    navs = [...builtInNavs, ...customNavs];
+    if (navSep) sidebar.append(navSep, ...customNavs.map((n) => n.item));
+    for (const n of navs) n.item.setAttribute('aria-current', String(n.id === folder));
+    updateNavCounts();
+    if (!VIEWS.some((v) => v.id === folder)) setFolder('inbox');
+  };
+
   // -- content card: list view -------------------------------------------------
 
   const meta = el('p.list-meta', { 'aria-live': 'polite' });
@@ -1225,8 +1128,8 @@ export function renderApp(root, ctx) {
     listEl,
   );
 
-  // Rebuilt per folder: Trash offers restore and a permanent delete, the
-  // inbox offers archive and delete, and Sent offers only delete.
+  // Rebuilt per folder: Trash offers restore, the inbox offers snooze and
+  // delete, and Sent offers only delete.
   const renderActionBar = () => {
     clear(actionBar);
     append(actionBar, [
@@ -1264,11 +1167,9 @@ export function renderApp(root, ctx) {
     title: 'View source', 'aria-pressed': 'false', hidden: true,
   });
   /**
-   * Print the open conversation. The page's print stylesheet already prints
-   * the reader and nothing else, so ⌘P has done this since there was a
-   * reader; the button is how anyone finds out. Every message in the
-   * conversation is opened first, because a printed page with `···` lines
-   * standing for half the conversation is not the conversation.
+   * Print the open message. The page's print stylesheet already prints the
+   * reader and nothing else, so the browser's own Print command has done this
+   * since there was a reader; the button is how anyone finds out.
    */
   const printBtn = el('button.icon-btn.msg-tool-wide', {
     type: 'button', html: icon('print', 18), 'aria-label': 'Print',
@@ -1276,77 +1177,52 @@ export function renderApp(root, ctx) {
     onclick: async () => {
       const unit = opened;
       printBtn.disabled = true;
-      let printView;
       try {
         await readerReady;
         if (opened !== unit || !frame.isConnected) return;
-        if (msgScroll.querySelector('.history-status')) {
-          toast('Retry conversation history before printing.', { iconName: 'alert' });
-          return;
-        }
-        if (readerMessages.length <= THREAD_PAGE_SIZE) {
-          await expandCards(cards, () => opened === unit && frame.isConnected);
-          if (opened === unit && cards.every(card => card.data)) window.print?.();
-          return;
-        }
-        // Print is an explicit full-document export. Only its inert rendered
-        // nodes accumulate; parsed bodies are released after each small batch.
-        const messages = readerMessages;
-        const loaded = new Map([...cards, latestCard].filter(card => card?.data)
-          .map(card => [card.message.path, card]));
-        const revision = readerRevision;
-        const current = () => opened === unit && readerRevision === revision && frame.isConnected;
-        printView = el('article.message.print-conversation', {}, headingEl.cloneNode(true));
-        msgScroll.append(printView);
-        for (let at = 0; at < messages.length && current(); at += 4) {
-          const batch = messages.slice(at, at + 4).map(message =>
-            loaded.get(message.path) ?? messageCard(message, { count: messages.length }));
-          try {
-            await expandCards(batch, current);
-            if (!current()) return;
-            if (batch.some(card => !card.data)) {
-              toast('Could not read every message for printing. Please try again.', { iconName: 'alert' });
-              return;
-            }
-            for (const card of batch) printView.append(card.node.cloneNode(true));
-          } finally {
-            for (const card of batch) if (!loaded.has(card.message.path)) card.dispose();
-          }
-          await yieldTask();
-        }
-        if (current()) window.print?.();
+        if (currentCard && (!currentCard.open || !currentCard.data)) await currentCard.expand();
+        if (opened === unit && currentCard?.data) window.print?.();
       } finally {
-        printView?.remove();
         printBtn.disabled = false;
       }
     },
   });
   const msgScroll = el('div.msg-scroll');
+  const previewEmpty = el('div.preview-empty', {},
+    el('span.preview-empty-icon', { html: icon('mail', 34, 1.4), 'aria-hidden': 'true' }),
+    el('p.preview-empty-title', {}, t('Select a message to preview')),
+    el('p.preview-empty-note', {}, t('Choose a message from the list to read it here.')));
   // Filled per message, since which actions apply depends on the folder.
   const msgActions = el('div.msg-actions-bar', { role: 'group', 'aria-label': 'Message actions' });
+  // Reply, Reply all and Forward, built once the message has been read.
+  const replyBar = el('div.msg-reply', { role: 'group', 'aria-label': 'Reply actions', hidden: true });
+  const resetReplies = () => {
+    replyActions = null;
+    clear(replyBar);
+    replyBar.hidden = true;
+  };
 
   /**
-   * The conversation before and after the open one, in the order the list
-   * shows them, so a folder can be read through without going back to the
-   * list between messages. Newer is to the left and older to the right, as
-   * the list runs top to bottom. `j` and `k` are
-   * the same two moves from the keyboard.
+   * The message before and after the open one, in the order the list shows
+   * them, so a folder can be read through without going back to the list
+   * between messages. Newer is to the left and older to the right, as the
+   * list runs top to bottom.
    */
   const newerBtn = el('button.icon-btn', {
-    type: 'button', html: icon('chevronLeft', 20), 'aria-label': 'Newer conversation',
+    type: 'button', html: icon('chevronLeft', 20), 'aria-label': 'Newer message',
     title: 'Newer', onclick: () => step(-1),
   });
   const olderBtn = el('button.icon-btn', {
-    type: 'button', html: icon('chevronRight', 20), 'aria-label': 'Older conversation',
+    type: 'button', html: icon('chevronRight', 20), 'aria-label': 'Older message',
     title: 'Older', onclick: () => step(1),
   });
-  // Where the open conversation is in the list: "3 of 42".
+  // Where the open message is in the list: "3 of 42".
   const position = el('span.msg-position', { 'aria-live': 'polite' });
   const readerNav = el('div.msg-nav', {
     role: 'group', 'aria-label': 'Move through the list', hidden: true,
   }, position, newerBtn, olderBtn);
 
-  /** The conversation `offset` rows from the open one, or null at the end. */
+  /** The message `offset` rows from the open one, or null at the end. */
   const neighbour = (offset) => {
     if (searching()) {
       const at = opened ? results.indexOf(opened.latest) : -1;
@@ -1373,79 +1249,31 @@ export function renderApp(root, ctx) {
   const step = (offset) => {
     const next = neighbour(offset);
     if (!next) return false;
-    // Whatever the reader was doing with the keyboard, the next conversation
+    // Whatever the reader was doing with the keyboard, the next message
     // starts at its subject, the way one opened from the list does.
-    openConversation(next);
+    openMessage(next);
     return true;
   };
 
   /**
-   * Every message in the conversation open, or every one folded to a line.
-   * The reader opens what was unread and the newest, which is the right
-   * default and not always what is wanted: reading a long thread from the
-   * top means opening its messages one at a time, and putting a long one
-   * away again means the reverse. One control, whose label says which of
-   * the two it will do; hidden on a conversation of one, where there is
-   * nothing to fold.
-   */
-  const foldBtn = el('button.icon-btn.msg-tool-wide', {
-    type: 'button', html: icon('chevronsUpDown', 18), 'aria-label': 'Expand all',
-    title: 'Expand all', hidden: true,
-    onclick: async () => {
-      if (!opened || cards.length < 2) return;
-      if (cards.every((card) => card.open)) {
-        for (const card of cards) card.collapse();
-      } else {
-        foldBtn.disabled = true;
-        const unit = opened;
-        await expandCards(cards, () => opened === unit && frame.isConnected);
-        foldBtn.disabled = false;
-      }
-      syncFold();
-    },
-  });
-
-  const syncFold = () => {
-    const many = Boolean(opened) && cards.length > 1 && frame.classList.contains('reading');
-    foldBtn.hidden = !many;
-    if (!many) return;
-    const allOpen = cards.length > 0 && cards.every((card) => card.open);
-    const label = readerMessages.length > THREAD_PAGE_SIZE
-      ? (allOpen ? 'Collapse messages on this page' : 'Expand messages on this page')
-      : (allOpen ? 'Collapse all' : 'Expand all');
-    foldBtn.innerHTML = icon(allOpen ? 'chevronsDownUp' : 'chevronsUpDown', 18);
-    foldBtn.setAttribute('aria-label', t(label));
-    foldBtn.title = t(label);
-  };
-
-  /**
    * On a narrow screen the toolbar cannot hold every control at a size a
-   * finger can hit: nine buttons of 44px is wider than a phone, and the last
-   * of them were cut off at the edge of the card. There, Expand all, Print
-   * and View source move behind one button at the end of the toolbar, whose
-   * menu presses the same three; on a wide screen those stand as buttons and
-   * this one is not shown. Shown and hidden with them, since all three wait
-   * on the newest message being read.
+   * finger can hit: buttons of 44px are wider than a phone, and the last of
+   * them were cut off at the edge of the card. There, Print and View source
+   * move behind one button at the end of the toolbar, whose menu presses the
+   * same two; on a wide screen those stand as buttons and this one is not
+   * shown. Shown and hidden with them, since both wait on the message being
+   * read.
    */
   const toolsBtn = el('button.icon-btn.msg-tools', {
     type: 'button', html: icon('more', 20), 'aria-label': 'More actions', title: 'More', hidden: true,
   });
-  attachMenu(toolsBtn, () => {
-    const many = cards.length > 1;
-    const allOpen = many && cards.every((card) => card.open);
-    return [
-      many && {
-        label: foldBtn.getAttribute('aria-label'),
-        icon: allOpen ? 'chevronsDownUp' : 'chevronsUpDown',
-        onSelect: () => foldBtn.click(),
-      },
-      { label: 'Print', icon: 'print', onSelect: () => printBtn.click() },
-      {
-        label: 'View source', icon: 'source', toggle: true, checked: showingSource,
-        onSelect: () => sourceBtn.click(),
-      },
-    ];
-  });
+  attachMenu(toolsBtn, () => [
+    { label: 'Print', icon: 'print', onSelect: () => printBtn.click() },
+    {
+      label: 'View source', icon: 'source', toggle: true, checked: showingSource,
+      onSelect: () => sourceBtn.click(),
+    },
+  ]);
   const showReaderTools = (on) => {
     sourceBtn.hidden = !on;
     printBtn.hidden = !on;
@@ -1454,8 +1282,9 @@ export function renderApp(root, ctx) {
 
   const messageView = el('div.message-view', {},
     el('div.msg-toolbar', {},
-      backBtn, msgActions, el('span.spacer'), foldBtn, readerNav, printBtn, sourceBtn,
+      backBtn, replyBar, msgActions, el('span.spacer'), readerNav, printBtn, sourceBtn,
       el('span.menu-anchor.msg-tools-anchor', {}, toolsBtn)),
+    previewEmpty,
     msgScroll,
   );
 
@@ -1476,7 +1305,15 @@ export function renderApp(root, ctx) {
       })));
   };
 
-  const content = el('main.content', {}, el('div.card', {}, listView, messageView));
+  const paneSplitter = el('div.pane-splitter', {
+    role: 'separator',
+    'aria-orientation': 'vertical',
+    'aria-label': t('Resize message list'),
+    title: t('Resize message list'),
+    tabindex: '0',
+  });
+  const card = el('div.card', {}, listView, paneSplitter, messageView);
+  const content = el('main.content', {}, card);
 
   const frame = el('div.app-frame', {},
     topbar,
@@ -1499,6 +1336,133 @@ export function renderApp(root, ctx) {
   // the stored rail state.
   syncMenuBtn();
 
+  // -- list / preview splitter ---------------------------------------------------
+  //
+  // On wide windows the list and the preview share the content card, and the
+  // separator between them can be dragged (or nudged with the arrow keys).
+  // CSS clamps the chosen width to the current card so a width picked on a
+  // wide window never squeezes the preview away when the window shrinks.
+
+  const readListWidth = () => {
+    try {
+      const raw = Number.parseFloat(storage.getItem(LIST_WIDTH_LS_KEY) ?? '');
+      return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+  const storeListWidth = (width) => {
+    try {
+      storage.setItem(LIST_WIDTH_LS_KEY, String(Math.round(width)));
+    } catch {}
+  };
+  const splitMetrics = () => {
+    const cardWidth = card.getBoundingClientRect().width;
+    const splitterWidth = paneSplitter.getBoundingClientRect().width || SPLITTER_WIDTH;
+    const maxListWidth = Math.max(LIST_MIN_WIDTH, Math.round(cardWidth - splitterWidth - PREVIEW_MIN_WIDTH));
+    const renderedWidth = listView.getBoundingClientRect().width;
+    const customWidth = Number.parseFloat(card.style.getPropertyValue('--list-pane-width'));
+    const currentWidth = Math.round(
+      renderedWidth > 0 ? renderedWidth
+        : Number.isFinite(customWidth) && customWidth > 0 ? customWidth
+          : Math.min(390, maxListWidth),
+    );
+    return { cardWidth, maxListWidth, currentWidth };
+  };
+  const syncSplitterAria = (overrideNow = null) => {
+    const { maxListWidth, currentWidth } = splitMetrics();
+    const raw = overrideNow ?? currentWidth;
+    const now = Math.min(Math.max(Math.round(raw), LIST_MIN_WIDTH), maxListWidth);
+    paneSplitter.setAttribute('aria-valuemin', String(LIST_MIN_WIDTH));
+    paneSplitter.setAttribute('aria-valuemax', String(maxListWidth));
+    paneSplitter.setAttribute('aria-valuenow', String(now));
+    return now;
+  };
+  const applyListWidth = (width, { persist = false } = {}) => {
+    const { maxListWidth } = splitMetrics();
+    const clamped = Math.min(Math.max(Math.round(width), LIST_MIN_WIDTH), maxListWidth);
+    card.style.setProperty('--list-pane-width', `${clamped}px`);
+    syncSplitterAria(clamped);
+    if (persist) storeListWidth(clamped);
+    return clamped;
+  };
+
+  const storedListWidth = readListWidth();
+  if (storedListWidth != null) card.style.setProperty('--list-pane-width', `${storedListWidth}px`);
+  syncSplitterAria();
+
+  let listResize = null;
+  const finishListResize = () => {
+    if (!listResize) return;
+    const { pointerId, lastWidth, moved } = listResize;
+    listResize = null;
+    frame.classList.remove('resizing-list');
+    paneSplitter.classList.remove('is-dragging');
+    try {
+      if (pointerId != null && paneSplitter.hasPointerCapture?.(pointerId)) {
+        paneSplitter.releasePointerCapture(pointerId);
+      }
+    } catch {}
+    if (moved) storeListWidth(lastWidth);
+    syncSplitterAria();
+  };
+  paneSplitter.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    if (!(paneSplitter.getBoundingClientRect().width > 0)) return;
+    const metrics = splitMetrics();
+    if (!(metrics.cardWidth > 0)) return;
+    listResize = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: metrics.currentWidth,
+      lastWidth: metrics.currentWidth,
+      moved: false,
+    };
+    frame.classList.add('resizing-list');
+    paneSplitter.classList.add('is-dragging');
+    paneSplitter.focus({ preventScroll: true });
+    try {
+      paneSplitter.setPointerCapture?.(event.pointerId);
+    } catch {}
+    event.preventDefault();
+  });
+  document.addEventListener('pointermove', (event) => {
+    if (!listResize) return;
+    if (listResize.pointerId != null && event.pointerId !== listResize.pointerId) return;
+    const dx = event.clientX - listResize.startX;
+    if (dx !== 0) listResize.moved = true;
+    listResize.lastWidth = applyListWidth(listResize.startWidth + dx);
+    event.preventDefault();
+  }, listening);
+  const endListResize = (event) => {
+    if (!listResize) return;
+    if (listResize.pointerId != null && event?.pointerId != null && event.pointerId !== listResize.pointerId) return;
+    finishListResize();
+  };
+  document.addEventListener('pointerup', endListResize, listening);
+  document.addEventListener('pointercancel', endListResize, listening);
+  window.addEventListener('blur', endListResize, listening);
+  paneSplitter.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? LIST_WIDTH_STEP_LARGE : LIST_WIDTH_STEP;
+    const { currentWidth, maxListWidth } = splitMetrics();
+    let next;
+    if (event.key === 'ArrowLeft') next = currentWidth - step;
+    else if (event.key === 'ArrowRight') next = currentWidth + step;
+    else if (event.key === 'Home') next = LIST_MIN_WIDTH;
+    else if (event.key === 'End') next = maxListWidth;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyListWidth(next, { persist: true });
+  });
+  if (typeof ResizeObserver !== 'undefined') {
+    const splitObserver = new ResizeObserver(() => syncSplitterAria());
+    splitObserver.observe(card);
+    shellListeners.signal.addEventListener('abort', () => splitObserver.disconnect(), { once: true });
+  } else {
+    window.addEventListener('resize', () => syncSplitterAria(), listening);
+  }
+
   // -- header enrichment ---------------------------------------------------------
 
   // Sender and preview come from reading just the head of each file; rows
@@ -1518,9 +1482,6 @@ export function renderApp(root, ctx) {
       observer.unobserve(entry.target);
       const unit = rowUnit.get(entry.target);
       if (!unit) continue;
-      // A conversation was grouped from its messages' headers, so those are
-      // already read; this is the unthreaded case, and the odd message a
-      // conversation picked up without one.
       for (const message of unit.messages) {
         if (message.from !== undefined || message.queued) continue;
         // The search index holds exactly what a row shows, so a message that
@@ -1556,43 +1517,6 @@ export function renderApp(root, ctx) {
     }
   };
 
-  /**
-   * Read the headers grouping needs, for a batch the list is about to show.
-   *
-   * This is the one read the list waits on rather than doing behind the
-   * reader: a conversation cannot be drawn before it is known which messages
-   * are in it, so the rows cannot be built from filenames alone the way they
-   * are without threading. It is not an extra read -- it is the same 8 KB head
-   * every row was going to cost as it scrolled past -- and the header index
-   * keeps it, so a folder is only ever grouped from the filesystem once.
-   */
-  const readHeads = async (messages, { signal, active = () => true } = {}) => {
-    const pending = [];
-    for (const message of messages) {
-      // A draft has no file behind it: reading its path failed and overwrote
-      // the row with the failure, leaving no preview line and "(no recipient)"
-      // where the draft's own recipient had been.
-      if (!message.path || (message.messageId !== undefined && !message.unreadable)) continue;
-      if (hydrate(message, { needsThread: true })) continue;
-      pending.push(message);
-    }
-    if (!pending.length) return;
-
-    const total = pending.length;
-    let next = 0;
-    const worker = async () => {
-      for (;;) {
-        if (signal?.aborted || !active() || !frame.isConnected) return;
-        const message = pending[next++];
-        if (!message) return;
-        Object.assign(message, await enrichMessage(messageReads, message));
-        remember(message);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(HEAD_CONCURRENCY, total) }, worker));
-    searchIndex.flush();
-  };
-
   // -- rows ------------------------------------------------------------------------
 
   const rowPending = (unit) => Boolean(unit.latest.path && unit.latest.from === undefined);
@@ -1604,7 +1528,6 @@ export function renderApp(root, ctx) {
     bits.push(rowPending(unit) ? t('Loading message details') : OUTGOING.has(unit.latest.box)
       ? tf('To {x}', personLabel(unit))
       : tf('From {x}', personLabel(unit)));
-    if (unit.count > 1) bits.push(tf('{x} messages', unit.count));
     bits.push(unitSubject(unit) || t('no subject'));
     if (!rowPending(unit)) bits.push(formatWhen(unit.latest));
     if (unit.latest.box === 'snoozed' && snooze.get(unit.latest.name)) {
@@ -1614,11 +1537,10 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * `what` names the thing being starred, because there is more than one star
-   * on screen now: a row per conversation in the list, and one per message in
-   * an open conversation. A stack of controls all called "Star" is no answer
-   * to which message a screen reader is about to star -- and the row's other
-   * controls already name their row this way.
+   * `what` names the thing being starred, because the star appears on the row
+   * and again in the reader. A stack of controls all called "Star" is no
+   * answer to which message a screen reader is about to star -- and the row's
+   * other controls already name their message this way.
    */
   const syncStarBtn = (btn, starred, what = '') => {
     const verb = starred ? 'Unstar' : 'Star';
@@ -1636,18 +1558,12 @@ export function renderApp(root, ctx) {
     for (const message of unit.messages) {
       if (message.from === undefined) hydrate(message);
     }
-    // The row is about the conversation, and what it shows of it is the
-    // newest message, including its preview and date.
     const message = unit.latest;
     const pending = rowPending(unit);
     row.classList.toggle('row-pending', pending);
     row.setAttribute('aria-busy', String(pending));
     const subject = unitSubject(unit);
-    const what = unit.count > 1 ? t('this conversation') : t('this message');
     row.querySelector('.row-sender').textContent = pending ? '' : personLabel(unit);
-    const count = row.querySelector('.row-count');
-    count.textContent = unit.count > 1 ? String(unit.count) : '';
-    count.hidden = unit.count < 2;
     row.querySelector('.row-when').textContent = pending ? '' : formatWhen(message);
     row.querySelector('.row-subject').textContent = subject || t('(no subject)');
     const wake = message.box === 'snoozed' && snooze.get(message.name);
@@ -1658,7 +1574,7 @@ export function renderApp(root, ctx) {
     // and falling through to initialFor('')/hueFor('') painted a red "?" disc
     // -- alarm colours on what is really a skeleton. Draw a neutral disc.
     const avatar = row.querySelector('.row-avatar');
-    const person = personFor(unit.oldest);
+    const person = personFor(message);
     const label = person?.name || person?.email || '';
     avatar.classList.toggle('avatar-pending', !label);
     avatar.textContent = label ? initialFor(label) : '';
@@ -1672,30 +1588,21 @@ export function renderApp(root, ctx) {
       readBtn.innerHTML = icon(unread ? 'mailOpen' : 'mail', 16);
       readBtn.title = unread ? t('Mark as read') : t('Mark as unread');
       readBtn.setAttribute('aria-label',
-        tf('{x}: {x}', t(unread ? 'Mark as read' : 'Mark as unread'), subject || what));
+        tf('{x}: {x}', t(unread ? 'Mark as read' : 'Mark as unread'), subject || t('this message')));
     }
     row.classList.toggle('is-selected', selected.has(unit));
     row.setAttribute('aria-selected', String(selected.has(unit) || unit === opened));
     row.querySelector('.row-check').checked = selected.has(unit);
-    row.querySelector('.row-check').setAttribute('aria-label', tf('Select {x}', subject || what));
-    syncStarBtn(row.querySelector('.star-btn'), unitStarred(unit), subject || what);
+    row.querySelector('.row-check').setAttribute('aria-label', tf('Select {x}', subject || t('this message')));
+    syncStarBtn(row.querySelector('.star-btn'), unitStarred(unit), subject || t('this message'));
     row.setAttribute('aria-label', rowLabel(unit));
     // A failed/evicted header has no cache entry. Reused rows must be observed
     // again too, so visible messages can retry through the bounded read queue.
-    if (unit.messages.some(message => message.path && message.from === undefined)) observer.observe(row);
+    if (message.path && message.from === undefined) observer.observe(row);
   };
 
-  /**
-   * A conversation reads as starred when any message in it is, so one click
-   * has to be able to clear a star that could be on any of them. Turning it on
-   * marks the newest message, which is the one the row is about.
-   */
   const toggleStar = (unit) => {
-    if (unitStarred(unit)) {
-      for (const message of unit.messages) starState.set(message.name, false);
-    } else {
-      starState.set(unit.latest.name, true);
-    }
+    starState.set(unit.latest.name, !unitStarred(unit));
     updateRow(unit);
     if (opened === unit) syncCardStars();
     if (folder === 'starred' || searching()) {
@@ -1712,19 +1619,13 @@ export function renderApp(root, ctx) {
     let row;
     /**
      * What this row stands for *now*. A row is kept across a regrouping -- a
-     * re-listing, a page of older mail, the conversation view being switched
-     * off -- and the conversation it stands for changes under it, so closing
-     * over the one it was built for left the row opening a conversation that
-     * no longer existed.
+     * re-listing or a page of older mail -- so it reads the unit the row is
+     * bound to now rather than the one it was built for.
      */
     const current = () => rowUnit.get(row) ?? unit;
-    const what = () => {
-      const now = current();
-      return unitSubject(now) || (now.count > 1 ? t('this conversation') : t('this message'));
-    };
+    const what = () => unitSubject(current()) || t('this message');
     // The star and the tick sit inside the option row; they stay out of the
-    // Tab order (both are reachable from the keyboard through the list's own
-    // shortcuts) so 60 rows do not add 120 tab stops.
+    // Tab order so 60 rows do not add 120 tab stops.
     const starBtn = el('button.star-btn', {
       type: 'button', tabindex: -1, html: icon('star', 18),
       onclick: (e) => { e.stopPropagation(); toggleStar(current()); },
@@ -1744,7 +1645,6 @@ export function renderApp(root, ctx) {
       onclick: (e) => {
         e.stopPropagation();
         const now = current();
-        // A mixed selection follows the conversation that was clicked.
         setRead(targets(now), unitUnread(now));
       },
     });
@@ -1787,12 +1687,8 @@ export function renderApp(root, ctx) {
     },
       el('span.row-marks', {}, check, starBtn),
       el('span.avatar.row-avatar', { 'aria-hidden': 'true' }, ''),
-      // The count belongs to the people, not to the subject, so it lives
-      // inside their column and is what survives when the names are too long
-      // for it.
       el('span.row-people', {},
         el('span.row-sender', {}, '…'),
-        el('span.row-count', { 'aria-hidden': 'true', hidden: true }),
       ),
       el('span.row-text', {},
         el('span.row-subject', {}, unitSubject(unit) || t('(no subject)')),
@@ -1811,7 +1707,7 @@ export function renderApp(root, ctx) {
       // A draft has no file to read: it opens back into the dialog it came
       // from, which is the only place it can be worked on.
       if (box === 'drafts') compose(null, { draft: current().latest.draft });
-      else openConversation(current());
+      else openMessage(current());
     });
     if (box === 'drafts') row.classList.add('row-draft');
     unit.row = row;
@@ -1829,7 +1725,7 @@ export function renderApp(root, ctx) {
    * controls: clicking a star or a tick box focuses that button, and reading
    * that as "no row" sent the next arrow key to the top of the list rather
    * than to the next message. -1 when the keyboard is somewhere else entirely,
-   * which is the ordinary case for `j` pressed while reading.
+   * which is the ordinary case while reading.
    */
   const focusedRowIndex = (rows = visibleRows()) => {
     const focused = document.activeElement?.closest?.('.row');
@@ -1865,14 +1761,8 @@ export function renderApp(root, ctx) {
   };
 
   listEl.addEventListener('keydown', (e) => {
-    // A mail shortcut is a bare keypress. A modifier combination belongs to
-    // the browser and the OS: Cmd+S has to save the page rather than star the
-    // focused row, and Cmd+Down has to scroll to the end of the list.
+    // A modifier combination belongs to the browser and the OS.
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // The second key of a `g` chord names a folder and nothing else; the
-    // document's handler answers it after this one. Answered here too, `g s`
-    // starred the focused row on its way to Starred and `g e` archived it.
-    if (chording) return;
     const rows = visibleRows();
     if (!rows.length) return;
     const focused = document.activeElement?.closest?.('.row');
@@ -1890,54 +1780,13 @@ export function renderApp(root, ctx) {
       && current >= 0 && document.activeElement === focused) {
       e.preventDefault();
       rows[current].click();
-    } else if (current >= 0) {
-      // The row controls are deliberately out of the Tab order, so the
-      // keyboard reaches them the way mail clients have always done it.
-      const unit = rowUnit.get(rows[current]);
-      if (!unit) return;
-      if (e.key === 'x') {
-        e.preventDefault();
-        setSelected(unit, !selected.has(unit));
-        syncSelection();
-      } else if (e.key === 's') {
-        e.preventDefault();
-        toggleStar(unit);
-      } else if (e.key === 'u' || e.key === 'U') {
-        // The same key both ways, like the row's own toggle.
-        e.preventDefault();
-        setRead(targets(unit), unitUnread(unit));
-      } else if (e.key === 'b' && (actionsFor(folder).includes('snooze') || folder === 'snoozed')) {
-        e.preventDefault();
-        runAction(folder === 'snoozed' ? 'resnooze' : 'snooze', targets(unit));
-      } else if (e.key === 'e' && actionsFor(folder).includes('archive')) {
-        e.preventDefault();
-        moveFocus(rows, current);
-        runAction('archive', targets(unit));
-      } else if ((e.key === 'Delete' || e.key === 'Backspace' || e.key === '#')
-        && actionsFor(folder).includes('trash')) {
-        e.preventDefault();
-        moveFocus(rows, current);
-        runAction('trash', targets(unit));
-      }
     }
   });
 
-  // A row about to leave the list must hand its focus somewhere, or the
-  // keyboard lands back at the top of the page.
-  const moveFocus = (rows, current) => {
-    const next = rows[current + 1] ?? rows[current - 1];
-    if (next) {
-      next.tabIndex = 0;
-      next.focus();
-    } else {
-      listRefreshBtn.focus();
-    }
-  };
-
   /**
    * A control that has just removed itself takes the keyboard with it: the
-   * Archive button on a row, or in the message toolbar of the message it
-   * archives, or a bulk action whose toolbar empties out behind it. Focus
+   * Delete button on a row, or in the message toolbar of the message it
+   * deletes, or a bulk action whose toolbar empties out behind it. Focus
    * fell back to the document, so the next Tab started again from the top of
    * the page and the reader lost their place in the folder.
    *
@@ -1962,7 +1811,7 @@ export function renderApp(root, ctx) {
 
   // -- selection ---------------------------------------------------------------
 
-  // Conversations ticked in the current folder. Switching folder empties it:
+  // Messages ticked in the current folder. Switching folder empties it:
   // the rows it referred to are no longer on screen.
   const selected = new Set();
 
@@ -1997,11 +1846,11 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * The conversations an action on the selection applies to. Ordinarily the
-   * ticked rows; with the whole folder selected, those plus every message the
-   * folder holds that no row stands for, each as a conversation of one --
-   * which is all that is known about a message that was never paged in. In
-   * Starred the rest are the starred rest, since that is what the view is.
+   * The messages an action on the selection applies to. Ordinarily the ticked
+   * rows; with the whole folder selected, those plus every message the folder
+   * holds that no row stands for -- which is all that is known about a message
+   * that was never paged in. In Starred the rest are the starred rest, since
+   * that is what the view is.
    */
   const selection = () => {
     const ticked = [...selected];
@@ -2009,10 +1858,10 @@ export function renderApp(root, ctx) {
     const shown = new Set(ticked.flatMap((unit) => unit.messages));
     const rest = folderEntries.filter((message) => !shown.has(message)
       && (folder !== 'starred' || starState.isStarred(message.name)));
-    return [...ticked, ...rest.map((message) => singleThread(message))];
+    return [...ticked, ...rest.map((message) => track(makeRow(message)))];
   };
 
-  const selectionCount = () => messagesOf(selection()).length;
+  const selectionCount = () => selection().length;
 
   /**
    * The strip above the rows: that the page is selected, and the way to the
@@ -2060,7 +1909,7 @@ export function renderApp(root, ctx) {
       selectNoteBtn.textContent = t('Clear selection');
     } else {
       const total = searching() ? results.length : mailbox().total;
-      selectNoteText.textContent = tf('All {x} on this page are selected.', describeUnits(rows.length));
+      selectNoteText.textContent = tf('All {x} on this page are selected.', describe(rows.length));
       selectNoteBtn.textContent = total
         ? tf('Select all {x} in {x}', describe(total), label)
         : tf('Select everything in {x}', label);
@@ -2071,12 +1920,7 @@ export function renderApp(root, ctx) {
   // The selection toolbar replaces the folder counts while anything is
   // ticked, the way it does in every mail client.
   //
-  // The tick box at the head of the list is about the rows under it, so it is
-  // counted in rows: a conversation is one row whether it holds one message or
-  // five. Counting the messages instead made "all of them" a bigger number
-  // than there are rows, so selecting every row left the box looking empty --
-  // neither checked nor indeterminate -- and the click that should have
-  // cleared the selection only set it again, with no way back out from there.
+  // The tick box at the head of the list is about the rows under it.
   const syncSelection = () => {
     const rows = visibleRows();
     const count = selected.size;
@@ -2091,7 +1935,7 @@ export function renderApp(root, ctx) {
     updateMeta();
   };
 
-  // -- archive, delete, restore --------------------------------------------------
+  // -- move, delete, restore -----------------------------------------------------
 
   // Moving mail needs write access to .mail. Asking on launch would mean a
   // permission dialog every single launch, so -- exactly like sending -- the
@@ -2119,8 +1963,8 @@ export function renderApp(root, ctx) {
 
   /**
    * Moves and deletes in flight at once during a bulk action. Each is one
-   * request, and a whole folder is hundreds of them: one after another, an
-   * archive of three hundred was most of a minute; a few at a time it is
+   * request, and a whole folder is hundreds of them: one after another, a
+   * deletion of three hundred was most of a minute; a few at a time it is
    * seconds, and asks no more of the server than the header reads do.
    */
   const WRITE_CONCURRENCY = 4;
@@ -2140,15 +1984,15 @@ export function renderApp(root, ctx) {
     ? tf('{x} message', count)
     : tf('{x} messages', count));
 
-  // Messages with a move or a delete in flight. A second press of Archive --
-  // a double click, `e` twice -- arrives before the first move has taken the
-  // row away, and moving the same file twice failed the second time: it said
-  // "Could not archive" under "Archived", and asked for write permission.
+  // Messages with a move or a delete in flight. A second press of Delete --
+  // a double click, Delete twice -- arrives before the first move has taken
+  // the row away, and moving the same file twice failed the second time: it
+  // said "Could not delete" under "Moved", and asked for write permission.
   const writing = new Set();
   const idle = (list) => list.filter((unit) => !unit.messages.some((message) => writing.has(message)));
 
   /**
-   * The meta line counting a bulk operation down: "Archiving 40 of 300…".
+   * The meta line counting a bulk operation down: "Moving 40 of 300…".
    * Every move is one request, and a whole folder is hundreds of them in a
    * row. The rows on screen leave as their files do, which is progress enough
    * for a page -- but the rest of the folder has no rows, and for the minute
@@ -2164,10 +2008,7 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * Take the messages that have left a conversation out of the list. A whole
-   * conversation is the normal case -- every action here applies to all of it
-   * -- and then the row goes with it; a part of one can only come of a move
-   * that failed halfway, and leaves the row showing what is left.
+   * Take a message that has left the list out of it: its row goes with it.
    *
    * Returns where the row was, so the keyboard can carry on from there.
    */
@@ -2178,9 +2019,9 @@ export function renderApp(root, ctx) {
     // the folder they went to, where the same names are the messages that
     // have just arrived.
     if (at === -1 && !searching() && from && view().box === from) {
-      // A listing made while the move was in flight rebuilt this conversation
-      // over entries of its own for the same files, and those are the rows on
-      // screen: left alone, an archived message stayed in the inbox.
+      // A listing made while the move was in flight rebuilt this row over an
+      // entry of its own for the same file, and that is the row on screen:
+      // left alone, a deleted message stayed in the inbox.
       const names = new Set(gone.map((message) => message.name));
       for (const other of units.filter((candidate) => candidate !== unit
         && candidate.messages.some((message) => names.has(message.name)))) {
@@ -2189,41 +2030,37 @@ export function renderApp(root, ctx) {
     }
     const left = unit.messages.filter((message) => !gone.includes(message));
     for (const message of gone) message.units?.delete(unit);
-    // Assigned before the branch below, not after it: an emptied conversation
-    // keeps its object so an undo can put it back, and leaving the messages on
-    // it meant the undo added them to a conversation that still listed them --
-    // three messages restored into a row that then said six.
     unit.messages = left;
-    if (!left.length) {
-      if (at !== -1) units.splice(at, 1);
-      // A row that never scrolled into view is still observed, and the
-      // observer held it -- and its conversation -- after it had gone. An
-      // undo that puts the row back observes it again if it still needs to.
-      if (unit.row) observer.unobserve(unit.row);
-      unit.row?.remove();
-      selected.delete(unit);
-      if (opened === unit) closeReader({ focusRow: false });
+    if (left.length) {
+      unit.oldest = left[0];
+      unit.latest = left[left.length - 1];
+      unit.subject = unit.latest.subject ?? '';
+      updateRow(unit);
       return at === -1 ? 0 : at;
     }
-    Object.assign(unit, makeThread(left));
-    updateRow(unit);
-    if (opened === unit) openConversation(unit);
+    if (at !== -1) units.splice(at, 1);
+    // A row that never scrolled into view is still observed, and the
+    // observer held it after it had gone. An undo that puts the row back
+    // observes it again if it still needs to.
+    if (unit.row) observer.unobserve(unit.row);
+    unit.row?.remove();
+    selected.delete(unit);
+    if (opened === unit) closeReader({ focusRow: false });
     return at === -1 ? 0 : at;
   };
 
   /**
-   * Put messages back into a conversation, and the conversation back into the
-   * list at the place its newest message gives it. Day and filename both sort
-   * newest-first as text, so the position is found rather than remembered --
-   * correct even if other mail arrived in between.
+   * Put a message back into the list at the place its filename gives it. Day
+   * and filename both sort newest-first as text, so the position is found
+   * rather than remembered -- correct even if other mail arrived in between.
    */
   const grow = (unit, back, owners) => {
     if (view().box === back[0]?.box && !searching()) {
       // A listing made while the undo was in flight may already show these
       // files, as rows of its own; putting this one back as well listed the
-      // conversation twice. `owners` -- which conversation on screen holds
-      // each file -- is built once per undo by the caller: built here, an undo
-      // of a whole folder rebuilt it for every conversation it put back.
+      // message twice. `owners` -- which row on screen holds each file -- is
+      // built once per undo by the caller: built here, an undo of a whole
+      // folder rebuilt it for every row it put back.
       back = back.filter((message) => {
         const owner = owners.get(message.name);
         return !owner || owner === unit;
@@ -2231,38 +2068,40 @@ export function renderApp(root, ctx) {
       if (!back.length) return;
       for (const message of back) owners.set(message.name, unit);
     }
-    Object.assign(unit, makeThread([...unit.messages, ...back]));
+    unit.messages = back.length === 1 ? back : [unit.latest, ...back.filter((message) => message !== unit.latest)];
+    unit.oldest = unit.messages[0];
+    unit.latest = unit.messages[unit.messages.length - 1];
+    unit.subject = unit.latest.subject ?? '';
     track(unit);
     if (units.includes(unit)) {
       updateRow(unit);
       return;
     }
     if (view().box !== unit.latest.box) return;
-    const key = (other) => other.messages.map(messageOrder).sort().at(-1);
+    const key = (other) => messageOrder(other.latest);
     const found = units.findIndex((other) => key(other) < key(unit));
     const at = found === -1 ? units.length : found;
     units.splice(at, 0, unit);
     // The row is left to the render that follows every undo, which builds
     // rows for the loaded window only. Built here, an undo of a whole folder
-    // made one per conversation put back -- ten thousand rows, nearly all of
-    // them removed again by that render.
+    // made one per message put back -- ten thousand rows, nearly all of them
+    // removed again by that render.
     if (unit.row) updateRow(unit);
   };
 
   /**
-   * `restoring` marks a move that undoes a filing rather than performing one.
-   * Where a message came from is only worth recording while it is being filed
-   * away: recording it on the way back made Trash the remembered origin of a
-   * message restored *into* Archive, so the next Restore filed it straight
-   * back into Trash -- and said "Restored to Trash" while doing it.
+   * `restoring` marks a move that undoes a deletion rather than performing
+   * one. Where a message came from is only worth recording while it is being
+   * moved to Trash: recording it on the way back made Trash the remembered
+   * origin of a message restored out of it, so the next Restore filed it
+   * straight back into Trash -- and said "Restored to Trash" while doing it.
    */
   const move = async (list, to, { restoring = false, onProgress, until, background = false, unsnoozing = false } = {}) => {
     list = idle(list);
     const moved = [];
     let failed = 0;
-    // A conversation moves whole: filing half of one would leave the rest of
-    // it in a folder it no longer belongs to. Its row goes once every message
-    // in it has answered, in whatever order the answers came.
+    // The last message's answer takes the row away once every message in it
+    // has answered, in whatever order the answers came.
     const gone = new Map(list.map((unit) => [unit, []]));
     const waiting = new Map(list.map((unit) => [unit, unit.messages.length]));
     const jobs = list.flatMap((unit) => unit.messages.map((message) => ({ unit, message })));
@@ -2308,7 +2147,7 @@ export function renderApp(root, ctx) {
         // Restoring should put a message back where it came from, not
         // wherever the default is; Sent mail deleted by mistake is the case
         // that makes the difference.
-        if (!restoring && (to === 'trash' || to === 'archive')) {
+        if (!restoring && to === 'trash') {
           originState.set(message.name, from === 'snoozed' ? 'inbox' : from);
         } else {
           originState.clear(message.name);
@@ -2331,8 +2170,8 @@ export function renderApp(root, ctx) {
     let failed = 0;
     const restoredSnoozes = [];
     const onProgress = progressLine('Restoring', moved.length);
-    // Which messages went back into which conversation, so one is put back
-    // once rather than once per message in it.
+    // Which messages belong to which row, so one is put back once rather than
+    // once per message.
     const back = new Map();
     await eachInFlight([...moved].reverse(), async ({ unit, message, from, was, restoring, oldDay, previousSnooze }) => {
       // Where the move had put it, which for a restore is where it came from.
@@ -2369,18 +2208,17 @@ export function renderApp(root, ctx) {
         message.day = oldDay ?? message.day;
         delete message.wakeAt;
         boxes[from].insert(message);
-        // Undoing a filing forgets the origin the filing recorded. Undoing a
-        // restore puts the message back in the folder it was filed in, and
-        // it came from wherever the restore had just returned it to -- the
-        // origin the restore cleared. Forgetting it here sent a Sent message
-        // that was deleted, restored and un-restored into the inbox on the
-        // next Restore.
+        // Undoing a delete forgets the origin the delete recorded. Undoing a
+        // restore puts the message back in Trash, and it came from wherever
+        // the restore had just returned it to -- the origin the restore
+        // cleared. Forgetting it here sent a Sent message that was deleted,
+        // restored and un-restored into the inbox on the next Restore.
         if (restoring) originState.set(message.name, landed);
         else originState.clear(message.name);
         // Not outdate(from): insert() has put the message back into the
         // listing and its catalog in place, and dropping the catalog detached
         // it from a search running over it, which then went on listing
-        // whatever was archived after the undo.
+        // whatever was deleted after the undo.
         back.set(unit, [...(back.get(unit) ?? []), message]);
       } catch {
         failed++;
@@ -2402,10 +2240,11 @@ export function renderApp(root, ctx) {
   // else only needs the counts brought up to date -- unless the empty panel is
   // what is on screen, because that replaced the whole scroller, options list
   // included. Filtering a list that is no longer in the document left an undo
-  // of "archive everything" showing "No mail yet." over messages it had just
+  // of "delete everything" showing "No mail yet." over messages it had just
   // put back.
   const renderAfterChange = () => {
     if (searching()) renderResults();
+    else if (!listed.has(view().box)) loadFolder().catch(() => {});
     else if (!mailbox().messages.length || !optionsEl.isConnected) renderList();
     else applyFilter();
     syncSelection();
@@ -2536,10 +2375,8 @@ export function renderApp(root, ctx) {
       return;
     }
 
-    // Restore sends each conversation back where it came from, which is not
-    // necessarily the same folder for every one in a selection. A conversation
-    // was filed in one move, so its messages share an origin: the newest one's
-    // answers for all of them.
+    // Restore sends each message back where it came from, which is not
+    // necessarily the same folder for every one in a selection.
     const groups = id === 'restore'
       ? [...list.reduce((map, unit) => {
         const to = originState.get(unit.latest.name);
@@ -2548,13 +2385,13 @@ export function renderApp(root, ctx) {
       }, new Map())]
       : [[ACTIONS[id].to, list]];
 
-    // Filing the open conversation from the reader can carry on to the next
-    // one, where the reader has asked for that. Which one is decided before
-    // the move, while the row is still there to count from; whether it is
-    // still on screen is checked after, because the move may have taken it.
+    // Filing the open message from the reader carries on to the next one, or
+    // the previous one when it was the last. Which one is decided before the
+    // move, while the row is still there to count from; whether it is still on
+    // screen is checked after, because the move may have taken it.
     const fromReader = frame.classList.contains('reading') && opened
       && list.length === 1 && list[0] === opened;
-    const next = fromReader && autoAdvance() ? (neighbour(1) ?? neighbour(-1)) : null;
+    const next = fromReader ? (neighbour(1) ?? neighbour(-1)) : null;
 
     const moved = [];
     let failed = 0;
@@ -2566,7 +2403,7 @@ export function renderApp(root, ctx) {
     }
     renderAfterChange();
     if (next && moved.length && !opened && shownUnits().includes(next) && next.row && !next.row.hidden) {
-      openConversation(next);
+      openMessage(next);
     } else {
       restoreFocus(at);
     }
@@ -2581,9 +2418,7 @@ export function renderApp(root, ctx) {
         ? viewLabel(VIEWS.find((v) => v.box === groups[0][0]) ?? { label: 'Inbox' })
         : null;
     // What moved, then where it went: "Moved 3 messages to Trash". The other
-    // way round read as a folder called "Trash 3 messages" -- and a
-    // conversation makes several messages behind one click the normal case,
-    // not the bulk one.
+    // way round read as a folder called "Trash 3 messages".
     let line = t(ACTIONS[id].done);
     if (count > 1) line = tf('{x} {x}', line, describe(moved.length));
     if (dest) line = isZh() ? `${line}至${dest}` : `${line} to ${dest}`;
@@ -2595,8 +2430,8 @@ export function renderApp(root, ctx) {
     });
   };
 
-  // The target of a row or toolbar action: the ticked conversations if there
-  // are any, otherwise the one the action was clicked on.
+  // The target of a row or toolbar action: the ticked messages if there are
+  // any, otherwise the one the action was clicked on.
   const targets = (unit) => (selected.size ? selection() : [unit]);
 
   /**
@@ -2616,7 +2451,7 @@ export function renderApp(root, ctx) {
   const setRead = (list, read) => {
     // Where the keyboard is, in case this takes the control that has it off
     // the page: the bulk toolbar empties itself behind its own buttons, and
-    // marking the open conversation unread closes the reader around its.
+    // marking the open message unread closes the reader around it.
     const at = Math.max(0, visibleRows().indexOf(list[0]?.row));
     const changed = messagesOf(list).filter((message) =>
       !OUTGOING.has(message.box) && isUnread(message) === read);
@@ -2628,7 +2463,7 @@ export function renderApp(root, ctx) {
     clearSelection();
     refreshList();
     updateNavCounts();
-    // Marking the open conversation unread is a way of putting it back on the
+    // Marking the open message unread is a way of putting it back on the
     // list, so that is where the reader goes.
     if (changed.length && !read && list.includes(opened)) closeReader({ focusRow: false });
     restoreFocus(at);
@@ -2641,9 +2476,9 @@ export function renderApp(root, ctx) {
 
   /**
    * What "everything" is for Mark all as read, where it can be known without
-   * a listing: the results in a search, and the starred conversations in
-   * Starred -- which is what the view is, not the inbox behind it. Null for a
-   * folder, whose answer is the whole folder and costs a listing.
+   * a listing: the results in a search, and the starred messages in Starred --
+   * which is what the view is, not the inbox behind it. Null for a folder,
+   * whose answer is the whole folder and costs a listing.
    */
   const markAllShown = () => {
     if (searching()) return results;
@@ -2704,7 +2539,7 @@ export function renderApp(root, ctx) {
    * wrote is never unread, and neither is a folder they have read.
    *
    * Asked of exactly what the press would act on, which in Starred is the
-   * starred conversations rather than the inbox they are filtered out of.
+   * starred messages rather than the inbox they are filtered out of.
    * Reading the inbox instead offered the button over an empty Starred, and
    * pressing it there did nothing at all -- no toast, no change, no reason
    * given.
@@ -2723,16 +2558,6 @@ export function renderApp(root, ctx) {
   );
 
   const searching = () => !query.empty;
-
-  // Conversations are only worth naming where one of them holds more than a
-  // single message: a folder of singles reads the way it always did.
-  const grouped = () => units.some((unit) => unit.count > 1);
-  const describeUnits = (n) => (n === 1
-    ? tf('{x} conversation', n)
-    : tf('{x} conversations', n));
-  const describeFolder = (total) => (grouped()
-    ? tf('{x} in {x}', describe(total), describeUnits(units.length))
-    : describe(total));
 
   let hostStateKey = null;
   const publishHostState = () => {
@@ -2776,16 +2601,14 @@ export function renderApp(root, ctx) {
     }
     if (folder === 'starred') {
       const shown = visibleRows().length;
-      meta.textContent = grouped()
-        ? tf('{x} starred', describeUnits(shown))
-        : tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown);
+      meta.textContent = tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown);
     } else if (folder === 'drafts') {
       meta.textContent = tf(total === 1 ? '{x} draft' : '{x} drafts', total);
-    } else if (folder === 'sent' || folder === 'archive' || folder === 'trash' || folder === 'snoozed' || view().custom) {
-      meta.textContent = describeFolder(total);
+    } else if (folder === 'sent' || folder === 'trash' || folder === 'snoozed' || view().custom) {
+      meta.textContent = describe(total);
     } else {
       const unread = readState.unreadCount(mailbox().messages.map((m) => m.name));
-      meta.textContent = describeFolder(total) + (unread ? tf(', {x} unread', unread) : '');
+      meta.textContent = describe(total) + (unread ? tf(', {x} unread', unread) : '');
     }
     updateNavCounts();
   };
@@ -2795,11 +2618,7 @@ export function renderApp(root, ctx) {
     isStarred: starState.isStarred(message.name),
   });
 
-  /**
-   * Starred filters conversations -- one starred message makes the whole
-   * conversation starred. Search does not: it
-   * answers about messages, and a result stands for the one message it found.
-   */
+  /** Starred filters by flag; search answers about each message. */
   const matchesMessage = (message) => {
     if (folder === 'starred' && !starState.isStarred(message.name)) return false;
     if (!searching()) return true;
@@ -2824,7 +2643,7 @@ export function renderApp(root, ctx) {
     }
     for (const unit of units) {
       if (unit.row) unit.row.hidden = !matches(unit);
-      // A conversation the filter hides is not something the next bulk action
+      // A message the filter hides is not something the next bulk action
       // should quietly include.
       if (!matches(unit) && selected.has(unit)) setSelected(unit, false);
     }
@@ -2873,16 +2692,16 @@ export function renderApp(root, ctx) {
     listEl.append(el('nav.result-pages.folder-pages', { 'aria-label': 'Loaded message pages' },
       el('button.btn.btn-small', { type: 'button', disabled: folderOffset === 0,
         onclick: () => go(folderOffset - FOLDER_WINDOW_SIZE) }, 'Newer loaded messages'),
-      el('span', {}, `${folderOffset + 1}–${Math.min(count, folderOffset + FOLDER_WINDOW_SIZE)} of ${count} loaded conversations`),
+      el('span', {}, tf('{x}–{x} of {x} loaded messages', folderOffset + 1, Math.min(count, folderOffset + FOLDER_WINDOW_SIZE), count)),
       el('button.btn.btn-small', { type: 'button', disabled: folderOffset + FOLDER_WINDOW_SIZE >= count,
         onclick: () => go(folderOffset + FOLDER_WINDOW_SIZE) }, 'Older loaded messages')));
   };
 
   /**
-   * Make the options list hold exactly these conversations' rows, in this
-   * order. The rows are moved into place rather than cleared and re-appended:
-   * emptying the scroller puts its scroll position back to the top, and
-   * something is being read in there.
+   * Make the options list hold exactly these rows, in this order. The rows are
+   * moved into place rather than cleared and re-appended: emptying the
+   * scroller puts its scroll position back to the top, and something is being
+   * read in there.
    */
   const syncRows = (wanted) => {
     const rows = wanted.map((unit) => unit.row ?? buildRow(unit));
@@ -2917,8 +2736,8 @@ export function renderApp(root, ctx) {
 
   /**
    * Carry a selection across a rebuild. The rows may be new objects over the
-   * same files, so the ticks follow the conversation by name rather than being
-   * left on rows that are gone -- the action bar went on offering to act on
+   * same files, so the ticks follow the message by name rather than being left
+   * on rows that are gone -- the action bar went on offering to act on
    * messages whose rows had been replaced under it.
    */
   const carrySelection = (next) => {
@@ -3060,8 +2879,7 @@ export function renderApp(root, ctx) {
       return;
     }
 
-    // Every result is a conversation of one: search is about the message it
-    // found, not about everything that message is in a thread with.
+    // Each result is the message the search found.
     const wanted = pageResults.map(resultUnit);
     carrySelection(wanted);
     syncRows(wanted);
@@ -3115,6 +2933,38 @@ export function renderApp(root, ctx) {
       flushTimer = null;
       searchIndex.flush();
     }, INDEX_FLUSH_MS);
+  };
+
+  /**
+   * Fill in the headers of a listed page before its rows are drawn. These are
+   * the same 8 KB heads each row would otherwise read as it scrolled past,
+   * kept by the index so a folder pays for them only once.
+   */
+  const readHeads = async (messages, { signal, active = () => true } = {}) => {
+    const pending = [];
+    for (const message of messages) {
+      // A draft has no file behind it: reading its path failed and overwrote
+      // the row with the failure, leaving no preview line and "(no recipient)"
+      // where the draft's own recipient had been.
+      if (!message.path) continue;
+      if (hydrate(message)) continue;
+      pending.push(message);
+    }
+    if (!pending.length) return;
+
+    const total = pending.length;
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        if (signal?.aborted || !active() || !frame.isConnected) return;
+        const message = pending[next++];
+        if (!message) return;
+        Object.assign(message, await enrichMessage(messageReads, message));
+        remember(message);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(HEAD_CONCURRENCY, total) }, worker));
+    searchIndex.flush();
   };
 
   let repaintTimer = null;
@@ -3292,7 +3142,7 @@ export function renderApp(root, ctx) {
   };
 
   const renderList = () => {
-    // regroup() carries the selection and the open conversation across itself.
+    // regroup() carries the selection and the open message across itself.
     regroup();
     releaseResultRows();
     if (!mailbox().messages.length) {
@@ -3316,8 +3166,6 @@ export function renderApp(root, ctx) {
         sent: ['send', 'Nothing sent yet.',
           'A copy of every message you send is filed here, in your own account.'],
         snoozed: ['clock', 'Nothing snoozed.', 'Snoozed messages return to the inbox at the time you choose.'],
-        archive: ['archive', 'Nothing archived.',
-          'Archived messages are kept out of the inbox but never deleted. They stay in your account.'],
         trash: ['trash', 'Trash is empty.',
           'Messages you move to Trash stay in the server\'s Trash folder until you empty it in your mail provider\'s app or web page.'],
         drafts: ['pencil', 'No drafts.',
@@ -3385,11 +3233,9 @@ export function renderApp(root, ctx) {
       more.setAttribute('aria-busy', 'true');
       try {
         const added = await box.loadMore();
-        // Grouping needs a message id per message, so the older page is read
-        // before it is shown -- quietly, because the meta line is the count of
-        // what is already on screen rather than a progress bar.
-        if (threadable()) await readHeads(added, {
-          active: () => box === mailbox() && revision === folderLoadRevision && !searching() });
+        await readHeads(added, {
+          active: () => box === mailbox() && revision === folderLoadRevision && !searching(),
+        });
       } finally {
         loadingPages.delete(box);
         // The user may have returned while this unabortable SDK call was
@@ -3440,9 +3286,7 @@ export function renderApp(root, ctx) {
       // Searching and returning can replace the button while this request
       // runs. Remove the current control before adding its updated version.
       listEl.querySelectorAll('.btn-more').forEach((button) => button.remove());
-      // An older message can belong to a conversation already on screen -- it
-      // is the start of one, usually -- so the page is grouped against what is
-      // listed rather than on its own, and the rows that stay keep their place.
+      // New rows keep the order the folder lists and stay below the ones already on screen.
       regroup();
       folderOffset = Math.max(0, Math.ceil(units.length / FOLDER_WINDOW_SIZE) - 1) * FOLDER_WINDOW_SIZE;
       syncRows(folderWindow());
@@ -3458,63 +3302,36 @@ export function renderApp(root, ctx) {
   // -- message view ---------------------------------------------------------------
 
   /**
-   * The cards of the open conversation. The toolbar's source switch and a star
-   * toggled from the list both have to reach every one of them.
+   * The card of the open message. The toolbar's source switch and a star
+   * toggled from the list both have to reach it.
    */
-  let cards = [];
-  let readerMessages = [];
-  let readerStart = 0;
-  let latestCard = null;
-  let threadPagesEl = null;
+  let currentCard = null;
   let readerReady = Promise.resolve();
 
-  // At most four full bodies are requested at a time by bulk reader actions.
-  // Disposed cards never start another read or parse a late response.
-  const expandCards = async (items, current = () => true) => {
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(4, items.length) }, async () => {
-      while (next < items.length && current()) {
-        const card = items[next++];
-        if (!card.disposed && (!card.open || !card.data)) await card.expand();
-        await yieldTask();
-      }
-    }));
-  };
-
   const releaseCards = () => {
-    for (const card of new Set([...cards, latestCard])) card?.dispose();
-    cards = [];
-    latestCard = null;
-    readerMessages = [];
+    currentCard?.dispose();
+    currentCard = null;
   };
-  // The parts of the open conversation that are added to when it grows: the
-  // heading with its count, the stack the cards go in, the reply block.
+  // The heading and the stack the card goes in.
   let headingEl = null;
   let stackEl = null;
-  let replyBlockEl = null;
   let readerRevision = 0;
-  let historyController = null;
   let showingSource = false;
 
-  const syncCardStars = () => {
-    for (const card of new Set([...cards, latestCard])) card?.syncStar();
-  };
+  const syncCardStars = () => currentCard?.syncStar();
 
   const closeReader = ({ focusRow = true } = {}) => {
-    historyController?.abort();
     readerRevision++;
     frame.classList.remove('reading');
+    previewEmpty.hidden = false;
     showReaderTools(false);
     readerNav.hidden = true;
-    foldBtn.hidden = true;
     showingSource = false;
     sourceBtn.setAttribute('aria-pressed', 'false');
     releaseCards();
-    threadPagesEl = null;
     headingEl = null;
     stackEl = null;
-    replyBlockEl = null;
-    replyActions = null;
+    resetReplies();
     clear(msgActions);
     clear(msgScroll);
     if (opened?.row) {
@@ -3815,34 +3632,17 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * One message inside the open conversation.
-   *
-   * Collapsed it is a single line -- who wrote, the preview, the date, its own
-   * star -- and its file has not been read. Expanded it reads its own file, so
-   * a conversation of twenty downloads only what is actually opened. A
-   * conversation of one is never collapsible: on its own there is nothing to
-   * collapse it in favour of, and it is the message view this app has always
-   * had.
+   * One message in the reader.
    */
-  const messageCard = (message, thread, onRead = () => {}, onToggle = () => {}) => {
-    /**
-     * Whether this is one message among several, which is what decides if it
-     * folds to a line. Asked each time rather than settled once, because a
-     * conversation grows under its reader -- the history behind it arrives,
-     * a reply lands -- and a message that was on its own is then one of
-     * several. `card.thread` is the conversation the reader holds now.
-     */
-    const collapsible = () => card.thread.count > 1;
-    // The star is a sibling of the region that expands the message, not a
-    // child of it: a control inside a control is one the keyboard and a screen
-    // reader both have to guess at.
-    const opener = el('div.msg-item-open');
-    const head = el('div.msg-meta.msg-item-head', {}, opener);
-    const full = el('div.msg-full', { hidden: true });
+  const messageCard = (message, onRead = () => {}) => {
+    // The star is a sibling of the header content, not a child of a control.
+    const head = el('div.msg-meta.msg-item-head');
+    const full = el('div.msg-full');
     const node = el('div.msg-item', {}, head, full);
 
     let reading = null; // the read in flight, so two clicks make one read
     let repaintBody = () => {};
+    let frameObserver = null;
 
     const star = el('button.star-btn', {
       type: 'button',
@@ -3850,69 +3650,42 @@ export function renderApp(root, ctx) {
       onclick: () => {
         starState.toggle(message.name);
         card.syncStar();
-        // A star inside a conversation is a star on that message, and the row
-        // shows the conversation's -- so the row has to be told.
         for (const other of message.units ?? []) if (other.row) updateRow(other);
         if (folder === 'starred' || searching()) refreshList();
       },
     });
 
-    // Who wrote this one. The header names them, and so does every control
-    // beside it: in a stack of messages "which message?" is the whole question.
-    // Until the file has been read this is what the row knew, and '…' after
-    // that -- the same placeholder the row shows at the same moment.
+    // Who wrote this one. Until the file has been read this is what the row
+    // knew, and '…' after that -- the same placeholder the row shows at the
+    // same moment.
     const sender = () => {
       const person = card.data?.from ?? message.from ?? { name: '…', email: '' };
       // The reader's own message reads as "me", as it does in the rows and
       // on the "to" line. The composer sends from the bare address, with no
-      // display name, so a conversation with a reply of the reader's in it
-      // was otherwise three names and one address -- their own.
+      // display name.
       const mine = ownAddresses.has((person.email || '').toLowerCase());
       return { person, mine, name: mine ? t('me') : (person.name || person.email || t('(unknown sender)')) };
     };
 
-    // The name alone is not enough: a conversation is mostly two people
-    // taking turns, so one name repeats, and two controls with one label are
-    // no answer to which message either is about. The date -- said the way
-    // the collapsed line shows it -- is what tells them apart.
     const which = () => tf('the message from {x}, {x}', sender().name, formatWhen(message));
 
     const card = {
       message,
       node,
-      thread,
       open: false,
       disposed: false,
       data: null,
       // Told when the file has been read. The reader points this at its reply
-      // block, and points it there again when the conversation is redrawn
-      // around the card, so a read that lands after that still counts.
+      // block so a read that lands still counts.
       onRead,
       syncStar: () => syncStarBtn(star, starState.isStarred(message.name), which()),
       paint: () => repaintBody(),
     };
-    const toggle = () => (card.open ? card.collapse() : card.expand());
-    /**
-     * In a conversation the name is the control that opens and closes the
-     * message: a real button, so that the menu beside the date and the
-     * Unsubscribe link beside the name are controls of their own rather than
-     * children of one. The whole line used to be the button, with those
-     * inside it -- and a button inside a button is one a screen reader does
-     * not reach, since what is inside a button is taken to be its label. The
-     * line itself stays a click target for the pointer. One element for the
-     * life of the card, like the star, so the keyboard stays on it when the
-     * head is drawn again around it.
-     */
-    const expander = el('button.msg-from-name.msg-expander', { type: 'button', onclick: toggle });
 
     /**
-     * What else can be done with this one message, beside its date. Reply,
-     * Reply all and Forward at the foot of the conversation answer the newest
-     * message, which is usually right and sometimes not: the thing to answer
-     * is the question three messages up, not the "thanks" under it. In a
-     * conversation the menu carries the same three for this message; on its
-     * own, where the block below already answers it, it does not repeat them.
-     * Download original is the message as a file, wherever it is.
+     * What else can be done with this message, beside its date. Reply, Reply
+     * all and Forward live in the reader's top row; this menu holds the
+     * actions that are about the message as a file.
      */
     const moreMenu = () => {
       const anchor = el('span.menu-anchor');
@@ -3922,35 +3695,21 @@ export function renderApp(root, ctx) {
         title: 'More',
       });
       anchor.append(button);
-      attachMenu(button, () => {
-        const answers = collapsible() && ctx.onCompose ? answersFor(card) : null;
-        return [
-          answers && { label: 'Reply', icon: 'reply', onSelect: answers.reply },
-          answers?.replyAll && { label: 'Reply all', icon: 'replyAll', onSelect: answers.replyAll },
-          answers && { label: 'Forward', icon: 'forward', onSelect: answers.forward },
-          answers && { separator: true },
-          card.data?.from?.email && {
-            label: 'Copy sender\'s address', icon: 'copy', onSelect: () => copyAddress(card),
-          },
-          { label: 'Show details', icon: 'info', onSelect: () => showDetails(card) },
-          { label: 'Download original (.eml)', icon: 'fileDown', onSelect: () => downloadMessage(card) },
-        ];
-      });
+      attachMenu(button, () => [
+        card.data?.from?.email && {
+          label: 'Copy sender\'s address', icon: 'copy', onSelect: () => copyAddress(card),
+        },
+        { label: 'Show details', icon: 'info', onSelect: () => showDetails(card) },
+        { label: 'Download original (.eml)', icon: 'fileDown', onSelect: () => downloadMessage(card) },
+      ]);
       return anchor;
     };
 
     const renderHead = () => {
       const { person, mine, name } = sender();
-      const folds = collapsible();
-      // Taking the head apart blurs whatever in it had the keyboard.
-      const hadKeyboard = document.activeElement === expander;
-      if (folds) {
-        expander.textContent = name;
-        expander.setAttribute('aria-expanded', String(card.open));
-        expander.setAttribute('aria-label', tf(card.open ? 'Collapse {x}' : 'Expand {x}', which()));
-      }
-      clear(opener);
-      append(opener, [
+      const hadKeyboard = head.contains(document.activeElement);
+      clear(head);
+      append(head, [
         // The disc is the reader's own, from their address, rather than an M.
         el('span.avatar', {
           'aria-hidden': 'true',
@@ -3958,32 +3717,34 @@ export function renderApp(root, ctx) {
         }, initialFor(mine ? person.email : name)),
         el('div.msg-who', {},
           el('div.msg-from', {},
-            // On its own a message has a name that is only a name.
-            folds ? expander : el('span.msg-from-name', {}, raw(name)),
-            card.open && person.email && person.email !== name
+            el('span.msg-from-name', {}, raw(name)),
+            card.data && person.email && person.email !== name
               && el('span.msg-from-email', {}, raw(`<${person.email}>`)),
-            card.open && unsubscribeControl(card.data),
+            card.data && unsubscribeControl(card.data),
           ),
-          card.open
-            ? [peopleLine('to', card.data?.to ?? message.to), peopleLine('cc', card.data?.cc)]
-            // Collapsed, the preview line is what says which message this is.
-            : el('div.msg-item-snippet', {}, raw(message.snippet ?? '')),
+          card.data && [
+            peopleLine('to', card.data.to ?? message.to),
+            peopleLine('cc', card.data.cc),
+          ].filter(Boolean),
         ),
         el('div.msg-side', {},
           // formatFullDate() answers '' for a Date header that will not parse,
-          // so an expanded message falls back to what the row shows -- which
-          // knows about the file's own timestamp.
-          el('time.msg-date', {}, card.open
-            ? formatFullDate(card.data?.date ?? message.date) || formatWhen(message)
+          // so fall back to what the row shows -- which knows about the file's
+          // own timestamp.
+          el('time.msg-date', {}, card.data
+            ? formatFullDate(card.data.date ?? message.date) || formatWhen(message)
             : formatWhen(message)),
-          card.open && (card.data ? moreMenu()
-            : el('span.msg-more-placeholder', { 'aria-hidden': 'true' })),
+          card.data ? moreMenu()
+            : el('span.msg-more-placeholder', { 'aria-hidden': 'true' }),
         ),
       ]);
-      if (head.lastChild !== star) head.append(star);
+      head.append(star);
       card.syncStar();
-      opener.classList.toggle('msg-item-toggle', folds);
-      if (hadKeyboard && folds) expander.focus({ preventScroll: true });
+      if (hadKeyboard) {
+        // Keep the keyboard on a control in the head if the redraw took it.
+        const focusable = head.querySelector('.msg-more, .msg-unsubscribe, .star-btn');
+        if (focusable && document.activeElement === document.body) focusable.focus({ preventScroll: true });
+      }
     };
 
     // -- the message itself, once its file has been read ----------------------
@@ -4003,13 +3764,12 @@ export function renderApp(root, ctx) {
       const html = extractHtml(body, headers);
       const attachments = listAttachments(body, headers, 0, referencedCids(html));
       const invites = listCalendarInvites(body, headers);
-      const written = extractBodyText(body, headers);
+      const text = extractBodyText(body, headers).text;
       // Kept as it is, empty included, for the same reason the subject above
       // is: a reply and a forward are built on it. A photo sent from a phone
       // with nothing typed under it is a message with no text, and the note
       // the reader shows in its place went out inside the answer to it, as
       // `> (no text content)`. Where it is shown, it is shown as one.
-      const text = written.text;
 
       card.data = {
         raw: source, headers, subject, from, date, attachments, text, html,
@@ -4025,45 +3785,17 @@ export function renderApp(root, ctx) {
 
       const bodyPre = el('pre.msg-body');
 
-      /**
-       * The copy of the message above that a reply carries at the end of
-       * itself. In a conversation it is on screen twice, so it is folded away
-       * behind a control, and only in a conversation,
-       * because a message on its own has nothing above it to repeat.
-       */
-      const folded = splitQuotedTail(text);
-      // What is shown of the message: the reply in front of its quote, in a
-      // conversation; all of it, on its own.
-      const split = () => (collapsible() && folded.quoted ? folded : { text, quoted: '' });
-      let showQuoted = false;
-      const quotedBtn = folded.quoted && el('button.msg-quoted', {
-        type: 'button',
-        'aria-expanded': 'false',
-      }, '···');
-      if (quotedBtn) {
-        quotedBtn.onclick = () => {
-          showQuoted = !showQuoted;
-          repaintBody();
-          // The repaint empties the pre and fills it again, so the button this
-          // click was on left the document and came back. Without this the
-          // keyboard is dropped on <body> by the act of using it.
-          quotedBtn.focus();
-        };
-      }
-
       // -- the HTML view ------------------------------------------------------
       //
-      // Plain text stays the default and stays fully functional. This is a
-      // second view, rendered only when the reader asks for it, in an iframe
-      // with neither allow-scripts nor allow-same-origin: no mail script can
-      // run, and the frame is a unique opaque origin that cannot reach this
-      // app's storage or its Puter token. A CSP inside the frame blocks remote
-      // content, and the markup is sanitized before it gets there anyway.
+      // A message written as HTML is read the way the sender laid it out. It
+      // renders in an iframe without allow-scripts: no mail script can run.
+      // allow-same-origin is there only so the parent can measure the frame and
+      // let the message grow into the reading pane instead of scrolling inside a
+      // fixed box; scripts stay blocked, and the markup is sanitized first
+      // anyway. Remote images load directly, as they do in a desktop mail client.
 
-      // Both of these walk the whole message, and neither is worth anything
-      // until the formatted view is asked for -- which most messages never
-      // are. Done on opening, they were work every message paid for so that
-      // the few that are shown as markup could skip it.
+      // Both of these walk the whole message, and inline images are looked up
+      // lazily the first time the sanitizer resolves a `cid:` reference.
       let inline = null;
       const dataUrls = new Map();
       // An inline image arrived with the message, so it is not remote content:
@@ -4081,36 +3813,28 @@ export function renderApp(root, ctx) {
         return dataUrls.get(cid);
       };
 
-      const sender = (from.email || '').toLowerCase();
-      // What the frame may fetch is decided by what the reader has allowed, not
-      // by what this app managed to spot in the markup: a tracker somewhere
-      // hasRemoteContent does not look must still not load. Detection only
-      // decides whether the reader is told anything is being held back.
-      let remoteContent = null;
-      const blocksImages = () => (remoteContent ??= html ? hasRemoteContent(html) : false);
-      let showImages = imageState.allows(sender);
-
       const htmlWrap = el('div.msg-html', { hidden: true });
 
       const frameDocument = (safe) => [
         '<!doctype html><html><head><meta charset="utf-8">',
-        // What actually stops a tracking pixel: nothing may load unless it is
-        // named here, and remote images are only named once the reader asks.
+        // Scripts, forms, plugins and extra stylesheets stay blocked; images
+        // load directly.
         '<meta http-equiv="Content-Security-Policy" content="',
         "default-src 'none'; base-uri 'none'; form-action 'none'; ",
         "style-src 'unsafe-inline'; ",
-        `img-src data:${showImages ? ' https: http:' : ''}`,
+        'img-src data: https: http:',
         '">',
         '<meta name="referrer" content="no-referrer">',
         '<style>',
         'html{color-scheme:light}',
         // Mail is designed for a white page; rendering it on a dark one is a
         // worse lie than showing it as it was sent.
-        'body{margin:0;padding:12px;background:#fff;color:#1f1f1f;',
+        'body{margin:0;padding:0;background:#fff;color:#1f1f1f;',
         'font:14px/1.5 Roboto,-apple-system,"Segoe UI",Arial,sans-serif;',
         // A wide table scrolls inside the frame rather than dragging the page
-        // sideways.
-        'overflow-x:auto;overflow-wrap:break-word}',
+        // sideways; the frame's height follows the content, so this does not
+        // add a vertical scrollbar.
+        'overflow-x:auto;overflow-y:hidden;overflow-wrap:break-word}',
         'img{max-width:100%;height:auto}',
         'table{max-width:100%}',
         'a{color:#0b57d0}',
@@ -4124,106 +3848,69 @@ export function renderApp(root, ctx) {
         '</body></html>',
       ].join('');
 
-      const renderHtml = () => {
-        clear(htmlWrap);
-        const safe = sanitizeHtml(html, { resolveCid, allowRemoteImages: showImages });
+      const fitFrame = (box) => {
+        const doc = box.contentDocument;
+        if (!doc) return;
+        const root = doc.documentElement;
+        const body = doc.body;
+        const height = Math.max(
+          root?.scrollHeight ?? 0,
+          body?.scrollHeight ?? 0,
+          body?.offsetHeight ?? 0,
+        );
+        if (height > 0 && box.style.height !== `${height}px`) box.style.height = `${height}px`;
+      };
 
-        if (!showImages && blocksImages()) {
-          htmlWrap.append(el('div.msg-images', {},
-            el('span.msg-images-icon', { html: icon('shield', 15) }),
-            el('span.msg-images-text', {},
-              'Remote images are blocked, so nothing in this message can report that you opened it.'),
-            // The two choices stay together in one group: as separate flex
-            // children they broke apart on a narrow reading pane, leaving
-            // "Always from ..." stranded on its own line at the far left.
-            el('span.msg-images-actions', {},
-              el('button.btn.btn-small', {
-                type: 'button',
-                onclick: () => {
-                  showImages = true;
-                  renderHtml();
-                },
-              }, 'Show images'),
-              sender && el('button.btn.btn-small.btn-ghost', {
-                type: 'button',
-                onclick: () => {
-                  imageState.allow(sender);
-                  showImages = true;
-                  renderHtml();
-                  toast(tf('Images from {x} will be shown from now on.', sender), { iconName: 'shield' });
-                },
-              }, `Always from ${sender}`),
-            ),
-          ));
-        }
+      const renderHtml = () => {
+        frameObserver?.disconnect();
+        frameObserver = null;
+        clear(htmlWrap);
+        const safe = sanitizeHtml(html, { resolveCid });
 
         // Built with setAttribute rather than the element helper so the sandbox
         // is exactly this and nothing else.
         const box = document.createElement('iframe');
         box.className = 'msg-frame';
-        box.setAttribute('title', tf('{x} — original formatting', subject || t('(no subject)')));
+        box.setAttribute('title', subject || t('(no subject)'));
         // allow-popups is what lets a link open; allow-popups-to-escape-sandbox
         // means the page it opens is an ordinary tab rather than a crippled
-        // one. Neither allow-scripts nor allow-same-origin is here, which is
-        // the whole point.
-        box.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+        // one. allow-same-origin only lets the parent measure the document;
+        // allow-scripts is deliberately absent, so mail scripts cannot run.
+        box.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-same-origin');
         box.setAttribute('referrerpolicy', 'no-referrer');
+        box.addEventListener('load', () => {
+          fitFrame(box);
+          const doc = box.contentDocument;
+          const target = doc?.documentElement;
+          if (!target || typeof ResizeObserver === 'undefined') return;
+          frameObserver?.disconnect();
+          frameObserver = new ResizeObserver(() => fitFrame(box));
+          frameObserver.observe(target);
+          if (doc.body && doc.body !== target) frameObserver.observe(doc.body);
+        });
         box.srcdoc = frameDocument(safe);
         htmlWrap.append(box);
       };
 
-      let showingHtml = false;
-      const formatBtn = html && el('button.btn.btn-small.btn-ghost', { type: 'button' });
-
       repaintBody = () => {
-        bodyPre.hidden = showingHtml && !showingSource;
-        htmlWrap.hidden = !showingHtml || showingSource;
+        const formatted = Boolean(html);
+        bodyPre.hidden = formatted && !showingSource;
+        htmlWrap.hidden = !formatted || showingSource;
         clear(bodyPre);
         // The source view stays raw and unlinkified: it is there to show what
         // actually arrived.
         if (showingSource) {
           bodyPre.append(document.createTextNode(decodeBytes(source)));
         } else {
-          const shown = split();
           // The note that stands in for a message with nothing in it. Said
           // here, where it is read, rather than in `text`, which is what an
           // answer to this message quotes.
-          append(bodyPre, linkNodes(shown.text || (invites.length ? '' : t(EMPTY_BODY))));
-          if (quotedBtn && shown.quoted) {
-            // It stays on screen once the quote is out, because it is the only
-            // way back: hiding it meant a quote could be unfolded but never
-            // folded again, and left `aria-expanded="true"` on a control a
-            // screen reader could no longer reach.
-            const label = t(showQuoted ? 'Hide the quoted message' : 'Show the quoted message');
-            quotedBtn.setAttribute('aria-expanded', String(showQuoted));
-            quotedBtn.setAttribute('aria-label', label);
-            quotedBtn.title = label;
-            // A line of its own: appended straight after the text it follows,
-            // it read as the last word of the signature above it.
-            bodyPre.append(document.createTextNode('\n'), quotedBtn);
-            // Set apart rather than run on: unfolded, the copy of the message
-            // above was the same ink at the same size as the answer to it, and
-            // where a client fenced its quote off instead of putting '> ' in
-            // front of every line there was nothing at all to tell them apart.
-            if (showQuoted) bodyPre.append(el('span.msg-quote', {}, linkNodes(shown.quoted)));
-          }
+          append(bodyPre, linkNodes(text || (invites.length ? '' : t(EMPTY_BODY))));
         }
         bodyPre.classList.toggle('msg-source', showingSource);
-        if (formatBtn) {
-          formatBtn.textContent = t(showingHtml ? 'Show plain text' : 'Show original formatting');
-          formatBtn.disabled = showingSource;
-        }
       };
 
-      if (formatBtn) {
-        formatBtn.onclick = () => {
-          showingHtml = !showingHtml;
-          // Nothing is rendered until the reader asks for it, and only for this
-          // message.
-          if (showingHtml && !htmlWrap.firstChild) renderHtml();
-          repaintBody();
-        };
-      }
+      if (html) renderHtml();
 
       // Mail the user sent is not checked against anyone's claim.
       const notice = OUTGOING.has(message.box) ? null : senderNotice(parseSenderAuth(headers));
@@ -4268,15 +3955,6 @@ export function renderApp(root, ctx) {
             }),
           );
         })),
-        // The note explains text that came out of an HTML part, which is why
-        // it is only there when it did: a message that was written as text and
-        // carries HTML alongside it -- which is most mail a person types in a
-        // mail client -- was not "sent as HTML" in any sense its reader cares
-        // about, and saying so about the text they are reading is wrong. The
-        // way into the other view stays either way.
-        formatBtn && el(`div.msg-format${written.flattened ? '' : '.msg-format-quiet'}`, {},
-          written.flattened && el('span.msg-format-note', {}, 'This message was sent as HTML.'),
-          formatBtn),
         bodyPre,
         htmlWrap,
       ]);
@@ -4305,10 +3983,6 @@ export function renderApp(root, ctx) {
           clear(full).append(el('div.center', {},
             el('span.center-icon', { html: icon('alert', 28, 1.4) }),
             el('p', {}, tf('Could not read this message: {x}', e?.message ?? e)),
-            // Collapsing and expanding again is the other way to try, and it
-            // is neither obvious nor open to a message that is on its own --
-            // which is the message this happening to matters most for, since
-            // a conversation of one that will not read is the whole screen.
             el('button.btn.btn-small', { type: 'button', onclick: () => load() }, 'Try again'),
           ));
           return null;
@@ -4326,48 +4000,13 @@ export function renderApp(root, ctx) {
       node.classList.add('is-open');
       full.hidden = false;
       renderHead();
-      onToggle();
       return load();
-    };
-
-    card.collapse = () => {
-      if (card.disposed) return;
-      card.open = false;
-      node.classList.remove('is-open');
-      full.hidden = true;
-      renderHead();
-      onToggle();
-    };
-
-    // The whole line opens and closes the message. Its controls -- the name,
-    // which is the toggle the keyboard and a screen reader use, the
-    // Unsubscribe link, the menu beside the date and whatever that menu opens
-    // -- and a press on one of those is not a press on the line: the menu
-    // button used to collapse the message it was about, taking the menu with
-    // it, and the name would now toggle twice.
-    const onControl = (e) => e.target instanceof Element
-      && e.target.closest('button, a, [role="menu"]') !== null;
-    opener.addEventListener('click', (e) => {
-      if (!collapsible() || onControl(e)) return;
-      toggle();
-    });
-
-    /**
-     * The conversation has been redrawn around this message. Nothing about
-     * the card changes unless it has gone from being on its own to being one
-     * of several, or back: then the head gains or loses its toggle, and the
-     * body folds away the quote it carries, or shows it whole again.
-     */
-    card.rethread = (next) => {
-      const was = collapsible();
-      card.thread = next;
-      if (was === collapsible()) return;
-      renderHead();
-      repaintBody();
     };
 
     card.dispose = () => {
       card.disposed = true;
+      frameObserver?.disconnect();
+      frameObserver = null;
       card.data = null;
       card.onRead = () => {};
       repaintBody = () => {};
@@ -4381,9 +4020,8 @@ export function renderApp(root, ctx) {
 
   /**
    * What answering one message means: who a reply goes to, the quote it
-   * carries, and the thread headers that keep it in the conversation. Built
-   * for the newest message into the block at the foot of the reader, and for
-   * any open message from its own menu.
+   * carries, and the headers that point at the message it answers. Built for
+   * the open message.
    */
   const answersFor = (card) => {
     const { headers, subject, from, date, text, attachments } = card.data;
@@ -4393,12 +4031,11 @@ export function renderApp(root, ctx) {
     // sending domains, removed from every reply-all.
     const own = [...ownAddresses];
 
-    // Threading: a reply points at the message it answers and carries the
-    // chain it belongs to, which is what makes the conversation hold together
-    // in the recipient's client -- and what this app groups its own list by.
+    // A reply points at the message it answers and carries the chain it
+    // belongs to, so the recipient's client can show the exchange as a thread.
     const messageId = parseMessageId(headers);
     const chain = parseReferences(headers);
-    const thread = {
+    const replyHeaders = {
       inReplyTo: messageId,
       references: messageId ? [...chain, messageId] : chain,
     };
@@ -4415,7 +4052,7 @@ export function renderApp(root, ctx) {
         cc: cc.join(', '),
         subject: replySubject(subject),
         body: quoted,
-        ...thread,
+        ...replyHeaders,
       });
     };
 
@@ -4454,9 +4091,8 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * Reply, Reply all and Forward, on the conversation's newest message --
-   * which is the one an answer belongs under.
-   * The keyboard's `r`, `a` and `f` press the same three.
+   * Reply, Reply all and Forward in the top row of the reader, answering the
+   * open message.
    */
   const buildReplies = (node, card) => {
     if (!ctx.onCompose || !card?.data) return;
@@ -4464,8 +4100,9 @@ export function renderApp(root, ctx) {
     replyActions = answers;
     publishHostState();
 
-    const actionBtn = (label, iconName, onclick) => el('button.btn', { type: 'button', onclick },
-      el('span.btn-icon', { html: icon(iconName, 15) }), label);
+    const actionBtn = (label, iconName, onclick) => el('button.btn.btn-small.msg-reply-btn', {
+      type: 'button', title: label, 'aria-label': label, onclick,
+    }, el('span.btn-icon', { html: icon(iconName, 15) }), el('span.btn-label', {}, label));
 
     clear(node);
     append(node, [
@@ -4477,102 +4114,16 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * The whole conversation, wherever its messages are filed: the folder's
-   * own, plus the replies sent from here, the original that was archived,
-   * the start of it on a page that has not been loaded. What is found is the
-   * reader's alone -- archiving an inbox conversation must not move its Sent
-   * copies -- so it is kept apart from the folder's unit.
-   *
-   * The folders are asked through the catalogs the shell already keeps, so a
-   * folder is listed once and then answers from memory. Listing them afresh
-   * on every open cost a readdir per day folder of the inbox, Sent and
-   * Archive together -- hundreds of requests behind one click on a mailbox
-   * with a year in it, and the same hundreds again on the next click. A
-   * catalog is dropped when its folder changes (`outdate`), so what is
-   * answered from memory is never older than the last change made here.
-   * Only the messages whose subject could match need their headers read.
+   * Open one message in the reader: its subject, then its card. The body is
+   * read before the reply buttons are built, so they answer the message on
+   * screen.
    */
-  async function conversationMessages(unit, signal) {
-    if (!threadable() || !canSend || unit.latest.box === 'trash') return { messages: unit.messages, failed: false };
-    const key = normalizeSubject(unit.subject);
-    const listings = await Promise.allSettled(['inbox', 'sent', 'archive'].map(async (box) =>
-      (await boxes[box].listAll({ signal })).filter((message) => normalizeSubject(message.subject) === key)));
-    checkAbort(signal);
-    const candidates = listings.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
-    await readHeads(candidates, { signal });
-    checkAbort(signal);
-    return { messages: conversationHistory(unit.messages, candidates, ownAddresses),
-      failed: listings.some(result => result.status === 'rejected') || candidates.some(message => message.unreadable) };
-  }
-
-  /**
-   * A reply sent from here has been filed in Sent: put it under the
-   * conversation it answers, if that is what is open. Judged against what the
-   * reader shows now rather than against the moment the send began, so a
-   * conversation that grew in between -- its history arrived, another reply
-   * landed -- takes the copy in rather than dropping it.
-   */
-  async function refreshFiledConversation(path) {
-    const unit = opened;
-    if (!unit || !threadable()) return;
-    const location = locate(ctx.mailPath, path);
-    if (!location?.name) return;
-    const filed = { ...location, path, subject: subjectFromFilename(location.name) };
-    await readHeads([filed]);
-    if (opened !== unit) return;
-    const messages = conversationHistory(readerMessages, [filed], ownAddresses);
-    if (!messages.some((message) => message.path === path)) return;
-    await openConversation(unit, { messages, refresh: true, reveal: true });
-  }
-
-  /**
-   * The subject once, with how many messages are under it. The count is a
-   * bare numeral, so read out with the heading it came out as "Thursday
-   * walkthrough3"; a label on the heading says what the numeral means -- the
-   * same thing the rows say, which name their count too -- and carries the
-   * subject with it, so what is heard is still what is on screen. Brought up
-   * to date in place when the conversation grows, so a heading that has the
-   * keyboard keeps it.
-   */
-  const syncHeading = (heading, subject, count) => {
-    let badge = heading.querySelector('.msg-count');
-    if (count > 1) {
-      heading.setAttribute('aria-label', tf('{x}, {x} messages', subject, count));
-      if (!badge) {
-        badge = el('span.msg-count', { 'aria-hidden': 'true' });
-        heading.append(badge);
-      }
-      badge.textContent = String(count);
-      badge.title = tf('{x} messages in this conversation', count);
-    } else {
-      heading.removeAttribute('aria-label');
-      badge?.remove();
-    }
-  };
-
-  /**
-   * Open a conversation: the subject once, then the messages in it stacked
-   * oldest to newest. The newest is open; recent unread messages also open
-   * when their complete bytes are already cached. Other messages remain
-   * lines to click, so opening a thread does not fetch their attachments.
-   *
-   * `refresh` is the same conversation growing under its reader: the history
-   * behind it has arrived, a reply has just been sent, one has just landed.
-   * The cards already on screen are kept exactly as they are -- open or
-   * folded, a quote unfolded, the formatted view, the keyboard on whichever
-   * control had it -- and only the messages new to the reader get cards, put
-   * in their place in the stack. Drawing the whole thing again dropped the
-   * keyboard on <body>, folded every quote back, put the plain text back over
-   * the formatted view, read every open message's file a second time, and
-   * scrolled to the foot of the conversation whatever was being read up top.
-   * `reveal` scrolls the newest message into view, for a reply just sent.
-   */
-  function openConversation(unit, options) {
-    readerReady = renderConversation(unit, options);
+  function openMessage(unit) {
+    readerReady = renderMessage(unit);
     return readerReady;
   }
 
-  async function renderConversation(unit, { messages = null, refresh = false, reveal = false, historyResolved = false } = {}) {
+  async function renderMessage(unit) {
     if (searching()) {
       const at = results.indexOf(unit.latest);
       if (at >= 0 && Math.floor(at / RESULT_PAGE_SIZE) * RESULT_PAGE_SIZE !== resultOffset) {
@@ -4581,22 +4132,15 @@ export function renderApp(root, ctx) {
       }
     }
     const revision = ++readerRevision;
-    historyController?.abort();
-    historyController = new AbortController();
-    const { signal } = historyController;
-    // Install the rejection handler immediately: body loading may outlast a
-    // cancelled history request, which must never become an unhandled error.
-    const historyPending = historyResolved ? null : conversationMessages(unit, signal)
-      .catch(error => ({ messages: unit.messages, failed: true, error }));
-    messages ??= unit.messages;
-    // The cards already on screen for this conversation, by file.
-    const kept = refresh && opened === unit && stackEl?.isConnected
-      ? new Map([...new Set([...cards, latestCard])].filter(Boolean).map((card) => [card.message.path, card]))
-      : null;
+    // The card already on screen for this message, when the same one is
+    // opened again (a re-listing, a flag change).
+    const kept = opened === unit && currentCard?.message.path === unit.latest.path && stackEl?.isConnected
+      ? currentCard : null;
     if (opened?.row && opened !== unit) opened.row.setAttribute('aria-selected', String(selected.has(opened)));
     opened = unit;
     unit.row?.setAttribute('aria-selected', 'true');
     frame.classList.add('reading');
+    previewEmpty.hidden = true;
     if (!kept) {
       releaseCards();
       showingSource = false;
@@ -4605,26 +4149,12 @@ export function renderApp(root, ctx) {
     }
     renderMsgActions(unit);
     syncReaderNav();
-    replyActions = null;
+    resetReplies();
     publishHostState();
-    // Oldest first, whatever order they were handed over in: what was found
-    // in other folders is given after what was already on screen.
-    const history = makeThread(messages);
-    messages = history.messages;
-    const lastPage = Math.floor(Math.max(0, messages.length - 1) / THREAD_PAGE_SIZE) * THREAD_PAGE_SIZE;
-    const atLatest = readerStart + THREAD_PAGE_SIZE >= readerMessages.length;
-    const anchor = cards[0]?.message.path;
-    const anchored = anchor ? messages.findIndex(message => message.path === anchor) : -1;
-    readerStart = !kept || reveal || (atLatest && !stackEl?.contains(document.activeElement))
-      ? lastPage : Math.max(0, anchored);
-    readerMessages = messages;
 
-    // Preserve whole-conversation read state, including folded cards and
-    // history found outside this folder. Otherwise loading another page can
-    // make a conversation just opened here appear unread again.
-    const unread = history.messages.filter((message) => isUnread(message));
-    if (unread.length) {
-      for (const message of unread) readState.markRead(message.name);
+    const message = unit.latest;
+    if (isUnread(message)) {
+      readState.markRead(message.name);
       updateRow(unit);
       updateMeta();
       // updateMeta() ends at the meta line during a search -- a search's line
@@ -4635,126 +4165,44 @@ export function renderApp(root, ctx) {
     }
 
     const subject = unitSubject(unit) || t('(no subject)');
-    if (kept) {
-      // Reply, Reply all and Forward answer the newest message, which may
-      // not be the one they were built for.
-      clear(replyBlockEl);
-      replyBlockEl.hidden = true;
-    } else {
+    if (!kept) {
       headingEl = el('h2.msg-subject', { tabindex: -1 }, raw(subject));
       stackEl = el('div.msg-thread');
-      threadPagesEl = el('nav.thread-pages', { 'aria-label': 'Conversation messages', hidden: true });
-      replyBlockEl = el('div.msg-reply', { hidden: true });
-      clear(msgScroll).append(el('article.message', {}, headingEl, threadPagesEl, stackEl, replyBlockEl));
+      clear(msgScroll).append(el('article.message', {}, headingEl, stackEl));
+    } else if (headingEl) {
+      headingEl.textContent = subject;
     }
-    syncHeading(headingEl, subject, history.count);
-    stackEl.setAttribute('aria-busy', String(Boolean(historyPending)));
 
     /**
-     * Reply, Reply all and Forward answer the newest message, so they cannot
-     * be built until it has been read. A message that failed and was tried
-     * again is one the reply block may still be waiting on, which is why the
-     * cards say when they have read rather than only being waited on once.
+     * Reply, Reply all and Forward cannot be built until the message has been
+     * read. A read that failed and was tried again is one the reply buttons
+     * may still be waiting on, which is why the card says when it has read
+     * rather than only being waited on once.
      */
-    const replyBlock = replyBlockEl;
     const readyReplies = () => {
-      if (opened !== unit || revision !== readerRevision || replyBlock.firstChild) return;
-      buildReplies(replyBlock, latestCard);
+      if (opened !== unit || revision !== readerRevision || replyBar.firstChild) return;
+      buildReplies(replyBar, currentCard);
     };
 
-    latestCard = kept?.get(history.latest.path) ?? messageCard(history.latest, history, readyReplies, syncFold);
-    const renderPage = (start, { focus = false, available = null } = {}) => {
-      if (opened !== unit || revision !== readerRevision) return;
-      const previous = available ?? new Map([...new Set([...cards, latestCard])].map(card => [card.message.path, card]));
-      readerStart = Math.max(0, Math.min(start, lastPage));
-      cards = messages.slice(readerStart, readerStart + THREAD_PAGE_SIZE).map(message =>
-        previous.get(message.path) ?? (message === history.latest ? latestCard : messageCard(message, history, readyReplies, syncFold)));
-      const retained = new Set([...cards, latestCard]);
-      for (const card of previous.values()) if (!retained.has(card)) card.dispose();
-      for (const card of retained) {
-        card.onRead = readyReplies;
-        card.rethread(history);
-      }
-      // Move retained nodes in place so a history refresh preserves keyboard,
-      // quotes and formatting on the page being read.
-      const nodes = cards.map(card => card.node);
-      const wanted = new Set(nodes);
-      for (const node of [...stackEl.children]) if (!wanted.has(node)) node.remove();
-      nodes.forEach((node, i) => {
-        if (stackEl.children[i] !== node) stackEl.insertBefore(node, stackEl.children[i] ?? null);
-      });
-      clear(threadPagesEl);
-      threadPagesEl.hidden = messages.length <= THREAD_PAGE_SIZE;
-      if (!threadPagesEl.hidden) {
-        const button = (label, text, at, disabled) => el('button.btn.btn-small', {
-          type: 'button', 'aria-label': label, disabled,
-          onclick: () => renderPage(at, { focus: true }),
-        }, text);
-        threadPagesEl.append(
-          button('First messages in conversation', 'First', 0, readerStart === 0),
-          button('Older messages in conversation', 'Older', readerStart - THREAD_PAGE_SIZE, readerStart === 0),
-          el('span.thread-page-status', { role: 'status' },
-            `Messages ${readerStart + 1}–${readerStart + cards.length} of ${messages.length}`),
-          button('Newer messages in conversation', 'Newer', readerStart + THREAD_PAGE_SIZE,
-            readerStart + cards.length >= messages.length),
-          button('Latest messages in conversation', 'Latest', lastPage,
-            readerStart + cards.length >= messages.length),
-        );
-      }
-      syncFold();
-      if (focus) {
-        for (const card of cards) if (card.data) card.paint();
-        msgScroll.scrollTop = 0;
-        cards[0]?.node.querySelector('.msg-expander')?.focus({ preventScroll: true });
-      }
-    };
-    renderPage(readerStart, { available: kept ?? new Map([[history.latest.path, latestCard]]) });
-
-    // Short messages often arrived in their entirety with the header read.
-    // Expand those unread messages for free, but do not fetch other bodies
-    // (and embedded attachments) until the reader explicitly opens them.
-    const cachedUnread = unread.filter(message => messageReads.hasComplete(message.path)).slice(-5);
-    const openNow = new Set([history.latest, ...cachedUnread]);
-    const reads = [...new Set([...cards, latestCard])]
-      .filter((card) => !kept?.has(card.message.path) && openNow.has(card.message))
-      .map((card) => card.expand());
-
-    if (!kept) {
+    if (kept) {
+      kept.onRead = readyReplies;
+    } else {
+      currentCard = messageCard(message, readyReplies);
+      stackEl.append(currentCard.node);
       msgScroll.scrollTop = 0;
-      if (!refresh) headingEl.focus({ preventScroll: true });
+      headingEl.focus({ preventScroll: true });
     }
 
-    await Promise.all(reads);
+    await currentCard.expand();
     if (opened !== unit || revision !== readerRevision) return; // another reader request won
-    if (reveal) cards[cards.length - 1]?.node.scrollIntoView?.({ block: 'nearest' });
     showReaderTools(true);
     readyReplies();
-    if (historyPending) {
-      const complete = await historyPending;
-      if (signal.aborted || opened !== unit || revision !== readerRevision) return;
-      stackEl.setAttribute('aria-busy', 'false');
-      // What the reader shows may have grown while the folders were being
-      // asked -- a reply sent, one delivered -- so what was found is added to
-      // that rather than put in its place.
-      const shown = new Set(readerMessages.map(message => message.path));
-      const found = complete.messages.filter((message) => !shown.has(message.path));
-      if (found.length) {
-        await openConversation(unit, {
-          messages: [...readerMessages, ...found], refresh: true, historyResolved: true,
-        });
-      }
-      if (complete.failed && opened === unit) {
-        headingEl.after(el('div.history-status', { role: 'status' },
-          'Some conversation history could not be read. ',
-          el('button.btn.btn-small', { type: 'button', onclick: () => openConversation(unit) }, 'Retry history')));
-      }
-    }
   }
 
   sourceBtn.onclick = () => {
     showingSource = !showingSource;
     sourceBtn.setAttribute('aria-pressed', String(showingSource));
-    for (const card of cards) card.paint();
+    currentCard?.paint();
   };
 
   searchInput.addEventListener('search', () => {
@@ -4775,235 +4223,6 @@ export function renderApp(root, ctx) {
     clearTimeout(searchTimer);
     runSearch('');
   });
-
-  // -- the keyboard, outside the list -----------------------------------------------
-
-  /**
-   * The list has answered its own keys since there were rows to press them on,
-   * but only ever while focus was inside it -- so Compose had no key at all,
-   * and Archive had one that stopped working the moment a message was opened.
-   * These are the same shortcuts, asked of the whole app.
-   *
-   * Bound to the document rather than to the frame, because most of the time
-   * there is nothing in the app holding the keyboard at all: closing a message
-   * leaves focus on the body, and a listener on the frame never hears a key
-   * pressed there. What the frame would have given for free -- not firing
-   * under a dialog -- is asked for instead.
-   *
-   * `?` prints the whole list (shortcuts.js), because five shortcuts that
-   * nothing mentions are five shortcuts nobody uses.
-   */
-
-  // Where a keypress is a character being typed rather than a command.
-  // A tick box or a button takes no characters, and treating it as a field
-  // left every shortcut dead from the moment a row's tick box was clicked.
-  const NOT_TYPED = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'color', 'range', 'file']);
-  const typingIn = (target) => target instanceof HTMLElement
-    && (target.isContentEditable
-      || (target.tagName === 'INPUT' && !NOT_TYPED.has(target.type))
-      || target.tagName === 'TEXTAREA'
-      || target.tagName === 'SELECT');
-
-  /**
-   * Whether something in front of the app is holding the keyboard. Every
-   * dialog in this app is an `openModal`, and every dropdown an `attachMenu`,
-   * so both are one query each -- and both answer their own keys, which is
-   * the point: `e` in an open menu is arrowing to Explore, not archiving the
-   * message behind it.
-   */
-  const overlayOpen = () =>
-    Boolean(document.querySelector('.modal-root:not([hidden]), .menu[role="menu"]'));
-
-  // The `g` of a `g i`, and what forgets it. Long enough to be a chord typed
-  // by a person; short enough that a `g` pressed by mistake is not still
-  // waiting to swallow a key half a minute later.
-  const CHORD_MS = 1500;
-  let chording = false;
-  let chordTimer = 0;
-  const endChord = () => {
-    clearTimeout(chordTimer);
-    chording = false;
-  };
-
-  const onShortcut = (e) => {
-    // Signing out renders the gate over the same root, and this listener is
-    // on the document rather than on anything that render replaced -- so the
-    // one left behind has to stand down, the way the poll's listeners below
-    // do.
-    if (!frame.isConnected) return;
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey) {
-      const key = e.key.toLowerCase();
-      if (key === 'f') {
-        if (overlayOpen() || (typingIn(e.target) && e.target !== searchInput)) return;
-        e.preventDefault();
-        if (frame.classList.contains('nav-open')) setNavOpen(false);
-        searchInput.focus();
-        searchInput.select();
-        return;
-      }
-      if (key === 'n' && ctx.onCompose) {
-        if (overlayOpen() || typingIn(e.target)) return;
-        e.preventDefault();
-        if (frame.classList.contains('nav-open')) setNavOpen(false);
-        compose();
-        return;
-      }
-      return;
-    }
-    if (e.key === 'F5' && !e.altKey) {
-      e.preventDefault();
-      if (!overlayOpen()) refresh();
-      return;
-    }
-    // A bare keypress, like the list's own. Shift is not a modifier here:
-    // `?` and `#` are typed with it.
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // A key that only changes what the next key types is not a key of its
-    // own. Shift arrives as a keydown before the `#` it shifts, and ended a
-    // `g` chord before it: `g #` deleted the open conversation instead of
-    // going to Trash.
-    if (e.key === 'Shift' || e.key === 'CapsLock' || e.key === 'AltGraph') return;
-    if (typingIn(e.target) || overlayOpen()) return;
-    // A key pressed inside puter.js's account menu (usermenu.js) is that
-    // menu's: it arrives here from the element itself, and Escape closing
-    // its menu would have closed the open message as well.
-    if (e.target instanceof Element && e.target.closest('puter-user-menu')) return;
-
-    // Mid-chord, the key means a folder and nothing else -- including when it
-    // names no folder, which ends the chord rather than falling through to
-    // whatever that key does on its own.
-    if (chording) {
-      endChord();
-      const to = VIEWS.find((v) => FOLDER_KEYS[v.id] === e.key);
-      if (!to) return;
-      e.preventDefault();
-      setFolder(to.id);
-      return;
-    }
-
-    const reading = frame.classList.contains('reading');
-
-    switch (e.key) {
-      case 'Escape':
-        // The way back: out of the drawer, then out of the open message.
-        // Answered here, on the document, rather than on the frame, because
-        // a click on the text of a message -- to select a line of it, or on
-        // nothing in particular -- leaves the keyboard on the body, and a
-        // listener on the frame never heard a key pressed there: Escape
-        // closed the message only while a control inside it happened to
-        // have focus. The search field answers its own Escape, and is a
-        // field being typed in, so it never reaches this.
-        if (frame.classList.contains('nav-open')) {
-          setNavOpen(false);
-          return;
-        }
-        if (reading) closeReader();
-        return;
-      case 'g':
-        e.preventDefault();
-        chording = true;
-        chordTimer = setTimeout(endChord, CHORD_MS);
-        return;
-      case '/':
-        e.preventDefault();
-        // The open drawer makes the top bar inert, and focusing an inert
-        // field does nothing at all.
-        if (frame.classList.contains('nav-open')) setNavOpen(false);
-        searchInput.focus();
-        searchInput.select();
-        return;
-      case '?':
-        e.preventDefault();
-        openShortcuts({ folders: VIEWS, canCompose: Boolean(ctx.onCompose) });
-        return;
-      case 'c':
-        if (!ctx.onCompose) return;
-        e.preventDefault();
-        // As the Compose pill does: left open, the drawer was still covering
-        // the list when the message was sent.
-        if (frame.classList.contains('nav-open')) setNavOpen(false);
-        compose();
-        return;
-      case 'j':
-      case 'k': {
-        // With a message open, the same keys read on to the next or the
-        // previous conversation, which
-        // lets a folder be read through without going back to the list.
-        // Moving the keyboard through rows covered by the reader, which is
-        // the whole screen on a phone, would put focus where nobody can see.
-        if (reading) {
-          if (opened && step(e.key === 'j' ? 1 : -1)) e.preventDefault();
-          return;
-        }
-        const current = focusedRowIndex();
-        e.preventDefault();
-        focusRow(current < 0 ? 0 : current + (e.key === 'j' ? 1 : -1));
-        return;
-      }
-      default:
-        break;
-    }
-
-    // Everything below acts on the open conversation. While the list has
-    // focus these same keys are the list's, and answering them here as well
-    // would act on the message twice.
-    if (!opened || !reading || listEl.contains(e.target)) return;
-    // The open conversation and nothing else -- which is what the message
-    // toolbar's own buttons act on. A row's key reaches for the selection
-    // instead, because a ticked list is what a row is about; a message that is
-    // open on screen is not, and archiving six other things because they are
-    // still ticked behind the reader is not what `e` looked like it would do.
-    const unit = opened;
-    const here = [unit];
-
-    switch (e.key) {
-      case 'r':
-        if (!replyActions) return;
-        e.preventDefault();
-        replyActions.reply();
-        return;
-      case 'a':
-        if (!replyActions?.replyAll) return;
-        e.preventDefault();
-        replyActions.replyAll();
-        return;
-      case 'f':
-        if (!replyActions) return;
-        e.preventDefault();
-        replyActions.forward();
-        return;
-      case 's':
-        e.preventDefault();
-        toggleStar(unit);
-        return;
-      case 'u':
-      case 'U':
-        e.preventDefault();
-        setRead(here, unitUnread(unit));
-        return;
-      case 'b':
-        if (!actionsFor(folder).includes('snooze') && folder !== 'snoozed') return;
-        e.preventDefault();
-        runAction(folder === 'snoozed' ? 'resnooze' : 'snooze', here);
-        return;
-      case 'e':
-        if (!actionsFor(folder).includes('archive')) return;
-        e.preventDefault();
-        runAction('archive', here);
-        return;
-      case '#':
-      case 'Delete':
-      case 'Backspace':
-        if (!actionsFor(folder).includes('trash')) return;
-        e.preventDefault();
-        runAction('trash', here);
-        return;
-      default:
-    }
-  };
-
-  document.addEventListener('keydown', onShortcut, listening);
 
   // -- loading ---------------------------------------------------------------------
 
@@ -5033,10 +4252,9 @@ export function renderApp(root, ctx) {
     // Another folder may have been opened while this listing was read; its
     // own load is the one that should paint.
     if (!active()) return false;
-    // Conversations cannot be drawn before it is known which messages are in
-    // them, so this is the one read the list waits for. It is the same head
-    // read every row was going to cost anyway, and the index keeps it.
-    if (threadable()) await readHeads(box.messages, { active });
+    // Rows show a sender and preview line, so the page's heads are read once
+    // here and kept in the index rather than read again row by row.
+    await readHeads(box.messages, { active });
     if (!active()) return false;
     // A folder that could not be read at all is listed again when next opened.
     if (!box.listError || box.messages.length) listed.add(box.box);
@@ -5060,16 +4278,36 @@ export function renderApp(root, ctx) {
     }
   };
 
-  // The desktop host reads a folder from the mail server in batches: the
-  // newest few arrive with the first listing and older ones follow, paced,
-  // each batch announced as a `mail-sync` notice. The folder on screen is
-  // listed again for every batch without a loading placeholder; other folders
-  // are left for their next visit.
+  // The desktop host syncs with the mail server in the background and only
+  // reads from the local store for the page. A `mail-sync` notice says a
+  // folder's local store gained mail: the folder on screen is listed again
+  // without a loading placeholder, and other folders wait for their next
+  // visit. `mail-folders` updates the custom folder list in the sidebar, and
+  // `storage-trimmed` says local copies were removed from the oldest end, so
+  // every folder is listed again from the local store.
   const HOST_SYNC_SETTLE_MS = 120;
   const hostSyncDue = new Set();
   let hostSyncTimer = null;
-  const onHostMailSync = (event) => {
+  const onHostNotice = (event) => {
     const notice = event.detail;
+    if (notice?.kind === 'mail-folders') {
+      applyCustomFolders(notice.folders);
+      return;
+    }
+    if (notice?.kind === 'storage-trimmed') {
+      if (!frame.isConnected) return;
+      messageReads.forget();
+      for (const boxId of Object.keys(boxes)) if (boxId !== 'drafts') outdate(boxId);
+      if (searching()) {
+        runSearch(searchInput.value, { relist: true });
+        return;
+      }
+      const boxId = view().box;
+      if (boxId === 'drafts') return;
+      hostSyncDue.add(boxId);
+      if (!hostSyncTimer) hostSyncTimer = setTimeout(flushHostSync, HOST_SYNC_SETTLE_MS);
+      return;
+    }
     if (notice?.kind !== 'mail-sync' || typeof notice.box !== 'string') return;
     const boxId = notice.box;
     if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
@@ -5096,7 +4334,7 @@ export function renderApp(root, ctx) {
     }
     if (hostSyncDue.size) hostSyncTimer = setTimeout(flushHostSync, 200);
   };
-  globalThis.addEventListener?.('bkcad-host-notice', onHostMailSync, listening);
+  globalThis.addEventListener?.('bkcad-host-notice', onHostNotice, listening);
 
   // -- new mail ---------------------------------------------------------------
 
@@ -5354,7 +4592,7 @@ export function renderApp(root, ctx) {
     }
     const one = wanted ? units.find(wanted) : null;
     if (one) {
-      openConversation(one);
+      openMessage(one);
       return;
     }
     if (frame.classList.contains('reading')) closeReader({ focusRow: false });
@@ -5409,62 +4647,24 @@ export function renderApp(root, ctx) {
   };
 
   /**
-   * Prepend whatever has arrived, joining it to the conversation it answers
-   * where there is one. The rows already on screen stay where they are --
-   * scroll anchoring keeps what the reader is looking at in place -- so a
-   * conversation that has grown moves to the top rather than the list being
-   * rebuilt around it.
+   * Prepend whatever has arrived. The rows already on screen stay where they
+   * are -- scroll anchoring keeps what the reader is looking at in place -- so
+   * new mail lands at the top rather than the list being rebuilt around it.
    */
-  const joinConversations = (added) => {
-    // How many went straight under the reader: on screen already, opened and
-    // read, so not news the pill has to break.
-    let shown = 0;
+  const joinArrived = (added) => {
     // Oldest first, so each one lands above the one before it.
     for (const message of [...added].reverse()) {
-      // The same rule the whole folder is grouped by, asked one conversation
-      // at a time. The subject is the cheap half of it, so a conversation that
-      // cannot match is never grouped against.
-      const key = normalizeSubject(message.subject ?? '');
-      const found = threadable() && units.find((unit) => unit.key === key
-        && groupThreads([message, ...unit.messages]).length === 1);
-      if (found) {
-        units.splice(units.indexOf(found), 1);
-        Object.assign(found, makeThread([...found.messages, message]));
-        track(found);
-        units.unshift(found);
-        updateRow(found);
-        optionsEl.prepend(found.row ?? buildRow(found));
-        // The conversation it answers is open: the reply goes under what is
-        // being read, opened. The row
-        // said four messages and the reader three until it was closed and
-        // opened again, with a pill announcing mail that was already there.
-        if (opened === found) {
-          openConversation(found, {
-            messages: [...readerMessages, message], refresh: true,
-          });
-          shown++;
-        }
-        continue;
-      }
-      const unit = track(singleThread(message));
+      const unit = track(makeRow(message));
       units.unshift(unit);
       optionsEl.prepend(buildRow(unit));
     }
     applyFilter();
-    return shown;
   };
 
   /** Show whatever has arrived, without disturbing the reader or the list. */
   const receive = async (added) => {
-    // Grouping needs a message id per message, and mail that has just arrived
-    // has never been read. A handful of heads, so nothing waits long on it.
-    if (threading) await readHeads(added);
+    await readHeads(added);
     if (!frame.isConnected) return;
-    // What went straight under the reader -- a reply to the conversation
-    // being read -- is on screen already, opened and marked read. The pill
-    // announced it as new all the same, and the user closed the reader to
-    // find it counting the message they had just finished reading.
-    let shown = 0;
     if (view().box === 'inbox') {
       if (searching()) {
         // A search is on screen, not the folder: new mail joins the results
@@ -5475,7 +4675,7 @@ export function renderApp(root, ctx) {
         if (headReadNeeded) indexMore(added);
         renderResults();
       } else if (optionsEl.isConnected) {
-        shown = joinConversations(added);
+        joinArrived(added);
       } else {
         renderList(); // the folder was showing its empty panel
       }
@@ -5483,9 +4683,8 @@ export function renderApp(root, ctx) {
     updateNavCounts();
     // Mail arriving under an open message, or above where the user has
     // scrolled to, needs saying out loud rather than silently inserting.
-    const unseen = added.length - shown;
-    if (unseen && (frame.classList.contains('reading') || view().box !== 'inbox' || listEl.scrollTop > 8)) {
-      showNewMail(unseen);
+    if (added.length && (frame.classList.contains('reading') || view().box !== 'inbox' || listEl.scrollTop > 8)) {
+      showNewMail(added.length);
     }
     notifyNewMail(added);
   };
@@ -5545,7 +4744,7 @@ export function renderApp(root, ctx) {
    * beyond the account, and this account's other tabs and devices are exactly
    * what the watch is listening for. A mark is spent by the first event that
    * answers it, so what another device does to the same file next -- restore
-   * what was archived here a moment ago -- is heard; ten seconds is how long
+   * what was deleted here a moment ago -- is heard; ten seconds is how long
    * an unanswered one is kept, long past the settle and any coalescing on the
    * server.
    */
@@ -5579,9 +4778,8 @@ export function renderApp(root, ctx) {
 
   /**
    * Take messages another hand moved or deleted out of the folder they were
-   * listed in, the way an action here would have: the row goes, or the
-   * conversation loses the message, and nothing is re-listed. Returns whether
-   * any of them were held at all.
+   * listed in, the way an action here would have: the row goes, and nothing
+   * is re-listed. Returns whether any of them were held at all.
    */
   const dropMessages = (box, paths) => {
     const gone = paths.map((path) => boxes[box].find(nameOf(path))).filter(Boolean);
@@ -5786,7 +4984,6 @@ export function renderApp(root, ctx) {
     clearInterval(snoozeTimer);
     shellListeners.abort();
     searchController?.abort();
-    historyController?.abort();
     indexQueue.length = 0;
     enrichQueue.length = 0;
     for (const box of Object.values(boxes)) box.cancelLoad?.();
@@ -6047,9 +5244,6 @@ export function renderApp(root, ctx) {
       case 'back':
         if (frame.classList.contains('reading')) closeReader();
         return;
-      case 'shortcuts':
-        openShortcuts({ folders: VIEWS, canCompose: Boolean(ctx.onCompose) });
-        return;
       default:
     }
   };
@@ -6061,8 +5255,6 @@ export function renderApp(root, ctx) {
       if (!next || typeof next !== 'object' || typeof settings.replace !== 'function') return;
       settings.replace(next);
       applyDensity();
-      const wanted = settings.get('conversationView', true) !== false;
-      if (wanted !== threading) await applyThreading(wanted, { persist: false, announce: false });
     },
     async refreshInbox() {
       searchInput.value = '';

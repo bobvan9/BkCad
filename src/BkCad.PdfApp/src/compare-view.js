@@ -430,9 +430,6 @@ export function createCompareView({ oldPdf, newPdf, oldName, newName, result, on
         if (e.key === 'Escape' && !e.defaultPrevented) {
           e.preventDefault();
           onClose?.();
-        } else if (e.key === 'F3' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g')) {
-          e.preventDefault();
-          step(e.shiftKey ? -1 : 1);
         }
       },
     },
@@ -471,7 +468,7 @@ export function createCompareView({ oldPdf, newPdf, oldName, newName, result, on
           : visible.findLastIndex((item) => item.index < selected) + 1;
     const target = visible[Math.max(0, Math.min(visible.length - 1, at + delta))];
     if (!target) return;
-    // From the list (F3 there), the keyboard goes with the chosen change, as arrow keys take it.
+    // From the list, the keyboard goes with the chosen change, as arrow keys take it.
     select(target.index, { focus: !!document.activeElement?.closest?.('.compare-item') });
     options[target.index]?.scrollIntoView({ block: 'nearest' });
     reveal(target);

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  createReadState, createStarState, createOriginState, createImageState, mergeFlags, flagId,
+  createReadState, createStarState, createOriginState, mergeFlags, flagId,
   memoryStorage,
 } from '../src/lib/readstate.js';
 
@@ -10,40 +10,6 @@ const stored = (storage, key) => JSON.parse(storage.getItem(key));
 // A change is written to storage in a microtask, so a burst of them costs one
 // write; a test that reads the storage waits for that.
 const written = () => Promise.resolve();
-
-describe('remote image consent', () => {
-  it('requires explicit consent even for sender names inherited from Object', () => {
-    const storage = memoryStorage();
-    const state = createImageState('user', storage);
-    for (const sender of ['constructor', '__proto__', 'newsletter@example.com']) {
-      expect(state.allows(sender)).toBe(false);
-      state.allow(sender);
-      expect(state.allows(sender)).toBe(true);
-      expect(createImageState('user', storage).allows(sender)).toBe(true);
-      expect(createImageState('other', storage).allows(sender)).toBe(false);
-    }
-  });
-
-  it('keeps consent case insensitive and ignores an empty sender', () => {
-    const state = createImageState('user', memoryStorage());
-    state.allow(' Newsletter@Example.com ');
-    expect(state.allows('newsletter@example.com')).toBe(true);
-    state.allow('');
-    expect(state.allows('')).toBe(false);
-  });
-
-  it('still requires consent after trimming the store or recovering corrupt storage', () => {
-    const storage = memoryStorage();
-    storage.setItem('puter-mail:images:user', '{invalid');
-    const state = createImageState('user', storage);
-    expect(state.allows('constructor')).toBe(false);
-    for (let i = 0; i < 501; i++) state.allow(`sender${i}@example.com`);
-    expect(state.allows('constructor')).toBe(false);
-    expect(state.allows('__proto__')).toBe(false);
-    expect(state.allows('sender0@example.com')).toBe(false);
-    expect(state.allows('sender500@example.com')).toBe(true);
-  });
-});
 
 describe('createReadState', () => {
   it('marks and reports messages as read', () => {
@@ -223,8 +189,8 @@ describe('createOriginState', () => {
 
   it('survives a reload through the same storage', () => {
     const storage = memoryStorage();
-    createOriginState('me', storage).set('a--x', 'archive');
-    expect(createOriginState('me', storage).get('a--x')).toBe('archive');
+    createOriginState('me', storage).set('a--x', 'sent');
+    expect(createOriginState('me', storage).get('a--x')).toBe('sent');
   });
 
   it('is scoped per account', () => {
@@ -247,10 +213,10 @@ describe('createOriginState', () => {
   it('writes on flush, and never lets an old store write over a newer one', () => {
     const storage = memoryStorage();
     const old = createOriginState('me', storage);
-    old.set('a--x', 'archive');
+    old.set('a--x', 'sent');
     // A store opened before the timer fires reads what is waiting...
     const fresh = createOriginState('me', storage);
-    expect(fresh.get('a--x')).toBe('archive');
+    expect(fresh.get('a--x')).toBe('sent');
     fresh.set('b--x', 'sent');
     fresh.flush();
     // ...and the old store has nothing left to write over it.

@@ -98,7 +98,7 @@ describe('a page that lands after a search has taken over', () => {
     root.querySelector('.btn-more').click();
     await settle(60); // day 04 has appended; day 03 is still on the wire
     const nav = label => [...root.querySelectorAll('.nav-item')].find(node => node.textContent.includes(label)).click();
-    nav('Archive');
+    nav('Trash');
     await settle(60);
     nav('Inbox');
     await settle(300);

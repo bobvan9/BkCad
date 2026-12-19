@@ -7,13 +7,13 @@ const settle = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
 
-const mount = ({ accounts = [], onSwitchAccount = vi.fn(), onAccountSettings = vi.fn() } = {}) => {
+const mount = ({ accounts = [], onSwitchAccount = vi.fn() } = {}) => {
   const { fs, mailPath, objectsPath } = createSampleMailbox();
   renderApp(root, {
     fs, mailPath, objectsPath, sample: true, account: { username: 'ada@x.com' },
-    accounts, onSwitchAccount, onAccountSettings,
+    accounts, onSwitchAccount,
   });
-  return { onSwitchAccount, onAccountSettings };
+  return { onSwitchAccount };
 };
 
 const openAccountMenu = () => root.querySelector('.topbar-actions [aria-label="Account"]').click();
@@ -55,32 +55,29 @@ describe('multiple mailbox accounts in the account menu', () => {
     expect(onSwitchAccount).toHaveBeenCalledWith('bob@y.com');
   });
 
-  it('leaves the menu as before when only one account is configured', async () => {
-    const { onAccountSettings } = mount({
+  it('shows no account list and no duplicate account settings entry for a single account', async () => {
+    mount({
       accounts: [{ email: 'ada@x.com', name: 'Ada', active: true }],
     });
     await settle();
     openAccountMenu();
     expect(document.querySelectorAll('.menu [role="menuitemradio"]')).toHaveLength(0);
-    const settings = [...document.querySelectorAll('.menu [role="menuitem"]')]
-      .find((item) => item.textContent.includes('Account settings'));
-    expect(settings).toBeTruthy();
-    settings.click();
-    expect(onAccountSettings).toHaveBeenCalledTimes(1);
+    expect([...document.querySelectorAll('.menu [role="menuitem"]')]
+      .some((item) => item.textContent.includes('Account settings'))).toBe(false);
   });
 });
 
 describe('the account switcher in the brand under the desktop host', () => {
   const mountManaged = ({
     accounts = [], account = { username: 'ada@x.com', email: 'ada@x.com', name: 'Ada', icon: 'mail' },
-    onSwitchAccount = vi.fn(), onAccountSettings = vi.fn(),
+    onSwitchAccount = vi.fn(),
   } = {}) => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     renderApp(root, {
       fs, mailPath, objectsPath, sample: true, account, accounts,
-      settings: createHostSettings({}), onSwitchAccount, onAccountSettings,
+      settings: createHostSettings({}), onSwitchAccount,
     });
-    return { onSwitchAccount, onAccountSettings };
+    return { onSwitchAccount };
   };
   const brand = () => root.querySelector('.brand-account');
   const openBrandMenu = () => brand().click();
@@ -129,8 +126,8 @@ describe('the account switcher in the brand under the desktop host', () => {
     expect(onSwitchAccount).toHaveBeenCalledWith('ada@x.com');
   });
 
-  it('offers Account settings from the brand for a single account and falls back to the default icon', async () => {
-    const { onAccountSettings } = mountManaged({
+  it('shows the single account with a fallback icon and no account settings entry', async () => {
+    mountManaged({
       accounts: [{ email: 'ada@x.com', name: 'Ada', icon: 'unknown', active: true }],
     });
     await settle();
@@ -138,23 +135,19 @@ describe('the account switcher in the brand under the desktop host', () => {
     expect(brand().querySelector('.account-badge').style.getPropertyValue('--account-color')).toBe('#1d4ed8');
     openBrandMenu();
     expect(document.querySelectorAll('.menu [role="menuitemradio"]')).toHaveLength(0);
-    const settings = [...document.querySelectorAll('.menu [role="menuitem"]')]
-      .find((item) => item.textContent.includes('Account settings'));
-    expect(settings).toBeTruthy();
-    settings.click();
-    expect(onAccountSettings).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.menu').textContent).toContain('Ada <ada@x.com>');
+    expect([...document.querySelectorAll('.menu [role="menuitem"]')]
+      .some((item) => item.textContent.includes('Account settings'))).toBe(false);
   });
 
-  it('keeps the brand clickable with no account, showing Mail and opening settings', async () => {
-    const { onAccountSettings } = mountManaged({ account: { username: '' } });
+  it('keeps the brand clickable with no account, showing Mail and no settings entry', async () => {
+    mountManaged({ account: { username: '' } });
     await settle();
     expect(brand().querySelector('.brand-name').textContent).toBe('Mail');
     expect(brand().getAttribute('aria-label')).toBe('Account');
     openBrandMenu();
     expect(document.querySelector('.menu').textContent).toContain('No mailbox account was set up.');
-    const settings = [...document.querySelectorAll('.menu [role="menuitem"]')]
-      .find((item) => item.textContent.includes('Account settings'));
-    settings.click();
-    expect(onAccountSettings).toHaveBeenCalledTimes(1);
+    expect([...document.querySelectorAll('.menu [role="menuitem"]')]
+      .some((item) => item.textContent.includes('Account settings'))).toBe(false);
   });
 });

@@ -15,7 +15,7 @@ import {
 } from './mime.js';
 import { bytesToBase64 } from './compose.js';
 import { cleanSnippet } from './format.js';
-import { parseMessageId, parseReferences, splitQuotedTail } from './thread.js';
+import { splitQuotedTail } from './message.js';
 import { checkAbort, sharedTask, yieldTask } from './work.js';
 import { t } from './i18n.js';
 
@@ -31,7 +31,6 @@ export const SENT_DIR = 'sent';
 export const BOX_DIRS = {
   inbox: 'objects',
   sent: SENT_DIR,
-  archive: 'archive',
   snoozed: 'snoozed',
   trash: 'trash',
 };
@@ -108,7 +107,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
    * paged list and the full catalog are two views of the same mailbox, so
    * they have to be views of the *same* objects: a second object for a file
    * one of them had already listed carried its own row, its own header read
-   * and its own flags, which the other view never saw. A message archived
+   * and its own flags, which the other view never saw. A message deleted
    * after being paged in stayed in the catalog, so a later search offered a
    * row for a file that was no longer there.
    */
@@ -118,7 +117,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
   const removed = new Set();
   /**
    * The `${day}/${name}` of the newest message this listing has held, kept
-   * apart from `messages[0]` because messages leave. Archive every row on the
+   * apart from `messages[0]` because messages leave. Delete every row on the
    * first page of a big inbox and `messages` is empty while the folder is
    * not; sync() took that for a listing that had never happened and listed
    * the folder afresh, which handed back the next sixty *older* messages as
@@ -237,7 +236,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
   };
 
   // Keep the unused part of a busy day in memory. A page is bounded by
-  // messages, not days: threading reads every header in the returned page.
+  // messages, not days.
   const readPage = async () => {
     if (catalog) {
       // History/search already paid for this metadata. Page over the same
@@ -376,7 +375,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
     try {
       if (paginated !== true) root = await readDays();
     } catch (error) {
-      // Sent and Archive are created on first use. An absent root has no
+      // Sent is created on first use. An absent root has no
       // history; leave it uncached so a later filing can be discovered.
       if (isMissingDirectory(error)) return [];
       throw error;
@@ -678,7 +677,7 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
   // The entry for the same file, which is not always the same object: a
   // listing made while a move or an undo was in flight builds entries of its
   // own for the files it finds, and matched by identity the old entry missed
-  // them -- an archived message stayed listed, an undone one was listed twice.
+  // them -- a deleted message stayed listed, an undone one was listed twice.
   //
   // Identity is asked first and natively; the filename only when that misses,
   // because a bulk move or undo asks this once per message of the folder.
@@ -801,8 +800,8 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
     let split = await readHead(headerBytes);
     // No blank line in a read that filled its range: the header block goes
     // on past the cut, and so may every field this is reading for. One more
-    // read, much longer, rather than a row with no sender and no preview --
-    // and, since the ids were among what was cut off, no conversation.
+    // read, much longer, rather than a row with no sender and no preview. As
+    // the ids were among what was cut off, they explain a failed read below.
     if (!split.complete && split.length >= headerBytes) {
       split = await readHead(headerBytes * HEADER_RETRY_FACTOR);
       if (!split.complete && split.length >= headerBytes * HEADER_RETRY_FACTOR) {
@@ -825,7 +824,7 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
       // The preview line is what the writer wrote, not the copy of the message
       // they were answering: a reply of one line used to run straight into
       // "On Wednesday, Tom wrote: > ..." and the row said nothing about the
-      // reply itself. The quoted tail is what the reader folds away too.
+      // reply itself.
       snippet: cleanSnippet(splitQuotedTail(previewText(body, headers)).text),
       // A single-part message that is a file is a message with an attachment,
       // however it is disposed: with no HTML around it, nothing can be showing
@@ -833,12 +832,6 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
       hasAttachments: contentType.type === 'multipart/mixed'
         || contentType.type === 'message/rfc822'
         || disposition.type === 'attachment' || namedFile,
-      // What the conversation view groups on. It rides along on the head read
-      // the row already costs, so threading a folder needs no reads of its
-      // own -- and an empty id is recorded as an empty id, so a message that
-      // simply has no Message-ID is not read again looking for one.
-      messageId: parseMessageId(headers),
-      references: parseReferences(headers),
       unreadable: false,
       searchIncomplete: false,
     };
@@ -855,11 +848,6 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
       to: [],
       snippet: '',
       hasAttachments: false,
-      // A message whose head could not be read cannot be threaded, so it
-      // stands as a conversation of its own rather than being read again on
-      // every regrouping.
-      messageId: '',
-      references: [],
       unreadable: true,
     };
   }
@@ -906,10 +894,10 @@ export const mailFilename = (subject = '', date = new Date(), random) => {
  *
  * The folder is made first, because `move` will not make it. Given a
  * destination it cannot stat, `move` reads the path as a *new name* for the
- * file rather than a folder to put it in -- so archiving the first message of
+ * file rather than a folder to put it in -- so deleting the first message of
  * any day asked for the message to become a file called `2026-08-23`, inside
- * an `archive/` that did not exist either, and the whole thing came back 404.
- * `archive/`, `trash/` and their day folders are this app's to create, and
+ * a `trash/` that did not exist either, and the whole thing came back 404.
+ * `trash/`, `snoozed/` and their day folders are this app's to create, and
  * nothing had ever created them.
  *
  * Naming the file explicitly settles the same ambiguity from the other side:
@@ -920,7 +908,7 @@ export const mailFilename = (subject = '', date = new Date(), random) => {
 export async function moveMessage({ fs, mailPath, message, to, dirs = null }) {
   const dir = `${boxPath(mailPath, to)}/${message.day}`;
   // `dirs` remembers the day folders this session has already asked for, so a
-  // bulk move of a busy day asks once rather than once per message: archiving
+  // bulk move of a busy day asks once rather than once per message: deleting
   // a folder was one mkdir for every move, twice the requests it needed.
   const remembered = Boolean(dirs?.has(dir));
   const ensure = () => {

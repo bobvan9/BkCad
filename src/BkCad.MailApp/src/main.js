@@ -202,7 +202,6 @@ function startEmpty() {
     drafts,
     settings,
     onCompose: () => { openAccountSettings(); },
-    onAccountSettings: openAccountSettings,
   });
 }
 
@@ -341,7 +340,7 @@ async function start() {
       // to be worth anything.
       draft: hooks?.draft ?? (prefill ? null : resumable()),
     }),
-    // Archiving and deleting move files inside .mail. Like sending, the app
+    // Filing and deleting move files inside .mail. Like sending, the app
     // tries first and only asks when the write is refused -- the permission
     // dialog prompts every time it is called, so asking on launch would mean
     // a dialog on every launch.
@@ -353,9 +352,6 @@ async function start() {
       : null,
     onSignOut: canSignOut() ? signOut : null,
     onSessionChanged: sessionChanged,
-    onAccountSettings: puter.auth.openAccountSettings
-      ? () => puter.auth.openAccountSettings()
-      : null,
   });
 
   demoSession = { fs: puter.fs, mailPath, app };

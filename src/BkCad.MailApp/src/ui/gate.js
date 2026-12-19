@@ -37,7 +37,7 @@ export function renderIntro(root, { onSignIn }) {
     el('ul.gate-features', {},
       feature('shield', 'Your account, your server', 'Mail signs in to your own mailbox over IMAP and SMTP. Messages stay on your mail server.'),
       feature('send', 'Send and receive', 'Compose from your own address, to any recipient.'),
-      feature('mailOpen', 'Text-first reading', 'Messages render as plain text, so tracking pixels and scripts never load.'),
+      feature('mailOpen', 'Original formatting', 'Messages open the way the sender laid them out, in a sandbox where scripts cannot run.'),
     ),
     signInBtn,
   );

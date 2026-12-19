@@ -37,12 +37,19 @@ internal sealed class MailBoxDelta
     public bool Missing;
     public string Folder = "";
     public uint UidValidity;
-    /// <summary>The folder or its UIDVALIDITY changed: <see cref="Added"/> is the whole folder.</summary>
+    /// <summary>
+    /// The folder was never synced, or its path/UIDVALIDITY changed:
+    /// <see cref="Added"/> holds the newest messages of the whole folder.
+    /// </summary>
     public bool Reset;
     public List<MailFetched> Added = new();
     public List<uint> Removed = new();
-    /// <summary>Messages left for the next call because of the caller's batch limit.</summary>
-    public int Remaining;
+    /// <summary>
+    /// Highest UID the server reported for the folder (0 when the folder was
+    /// empty or missing). Later syncs only fetch UIDs above this watermark, so
+    /// messages deleted locally by the size limit are not downloaded again.
+    /// </summary>
+    public uint HighWaterUid;
 }
 
 /// <summary>The newest messages of a folder by arrival order (IMAP UIDs grow with arrival).</summary>
@@ -63,18 +70,26 @@ internal static class MailRecentWindow
 internal interface IMailBackend : IAsyncDisposable
 {
     /// <summary>
-    /// Lists what changed in a folder since the index's <paramref name="knownUids"/>.
-    /// <paramref name="folder"/> and <paramref name="uidValidity"/> are what the index
-    /// recorded (null/0 for a folder it has never synced). When <paramref name="maxCount"/>
-    /// is above zero at most that many messages are summarised per call, newest
-    /// arrivals first, and <see cref="MailBoxDelta.Remaining"/> counts what is left
-    /// for the next call; zero summarises everything at once.
+    /// Lists what changed in a folder since the index last synced it.
+    /// <paramref name="folder"/>, <paramref name="uidValidity"/> and
+    /// <paramref name="initialized"/> are what the index recorded (null/0/false
+    /// for a folder it has never synced). On a reset the newest configured
+    /// messages of the folder are returned; otherwise only UIDs above
+    /// <paramref name="highWaterUid"/> that are not in <paramref name="knownUids"/>
+    /// are returned, and UIDs in <paramref name="knownUids"/> that vanished
+    /// from the server are listed in <see cref="MailBoxDelta.Removed"/>.
+    /// <paramref name="knownUids"/> only holds messages currently kept on this
+    /// computer, so the backend does not use it to decide what is "new" above
+    /// the watermark except to avoid duplicates.
     /// </summary>
-    Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
-        IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct);
+    Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity, bool initialized,
+        uint highWaterUid, IReadOnlyCollection<uint> knownUids, CancellationToken ct);
 
-    /// <summary>Bytes at <paramref name="offset"/> (up to <paramref name="count"/>) of a message.</summary>
-    Task<byte[]> ReadAsync(string box, uint uid, long offset, int count, CancellationToken ct);
+    /// <summary>
+    /// Streams the whole raw message into <paramref name="destination"/>. The
+    /// destination must be seekable so a transient retry can restart it.
+    /// </summary>
+    Task DownloadAsync(string box, uint uid, Stream destination, CancellationToken ct);
 
     /// <summary>Adds a raw RFC 822 message to the folder; returns its UID, or 0 when the server does not say.</summary>
     Task<uint> AppendAsync(string box, byte[] raw, DateTimeOffset date, string key, CancellationToken ct);

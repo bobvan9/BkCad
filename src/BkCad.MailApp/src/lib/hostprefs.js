@@ -43,9 +43,9 @@ export function createHostSettings(initial = {}) {
 }
 
 /**
- * Preferences saved in this browser profile by the mail app's old gear menu:
- * the per-account settings JSON and the separate conversation-view flag.
- * Returns null when there is nothing to import.
+ * Preferences saved in this browser profile by the mail app's old gear menu
+ * (the per-account settings JSON). Returns null when there is nothing to
+ * import.
  */
 export function readLegacySettings(scope, storage = window.localStorage) {
   const legacy = {};
@@ -53,15 +53,9 @@ export function readLegacySettings(scope, storage = window.localStorage) {
     const raw = JSON.parse(storage.getItem(`puter-mail:settings:${scope}`) || 'null');
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       if (raw.density === 'compact' || raw.density === 'default') legacy.density = raw.density;
-      if (typeof raw.autoAdvance === 'boolean') legacy.autoAdvance = raw.autoAdvance;
       if ([0, 5, 10, 20, 30].includes(raw.undoSend)) legacy.undoSend = raw.undoSend;
       if (typeof raw.signature === 'string') legacy.signature = raw.signature;
     }
-  } catch {}
-  try {
-    const conversations = storage.getItem('puter-mail:conversations');
-    if (conversations === 'on') legacy.conversationView = true;
-    else if (conversations === 'off') legacy.conversationView = false;
   } catch {}
   return Object.keys(legacy).length ? legacy : null;
 }

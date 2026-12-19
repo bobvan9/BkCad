@@ -75,6 +75,37 @@ public sealed class TitleMenuCoverageTests
     }
 
     [Fact]
+    public void PicRibbonAndMenusShowNoKeyboardShortcuts()
+    {
+        RunWithForm(form =>
+        {
+            form.SetPaintMode(true);
+            Pump();
+            var menus = Menus(form, "PicTitleMenus").ToList();
+            foreach (var (name, items) in menus)
+                AssertNoShortcuts(name, items);
+            Assert.DoesNotContain("Keyboard shortcuts", AllLabels(menus));
+            var quick = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!
+                .Invoke(form, new object[] { 1280f })!;
+            foreach (var q in quick)
+            {
+                var t = q!.GetType();
+                if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+                Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
+                    $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
+            }
+            var ws = (PaintWorkspace)typeof(MainForm).GetField("_paint", AnyInstance)!.GetValue(form)!;
+            foreach (var tab in PaintRibbon.Build(ws))
+                foreach (var panel in tab.Panels)
+                    foreach (var item in panel.Items)
+                    {
+                        Assert.True(string.IsNullOrEmpty(item.Keys), $"{item.Id} ribbon button still shows {item.Keys}");
+                        Assert.Null(item.KeysOf);
+                    }
+        });
+    }
+
+    [Fact]
     public void PicTitleMenusCoverColorsWidthsAndFillShapes()
     {
         RunWithForm(form =>
@@ -169,6 +200,60 @@ public sealed class TitleMenuCoverageTests
             Assert.Equal("\u6279\u6ce8", TranslationsZh.Map["Comment"]);
             Assert.Equal("\u9875\u9762\u9762\u677f", TranslationsZh.Map["Pages panel"]);
         });
+    }
+
+    [Fact]
+    public void PdfTitleMenusAndQuickBarShowNoKeyboardShortcuts()
+    {
+        RunWithForm(form =>
+        {
+            form.SetPdfMode(true);
+            Pump();
+            foreach (var (name, items) in Menus(form, "PdfTitleMenus"))
+                AssertNoShortcuts(name, items);
+            var quick = (IEnumerable)typeof(MainForm).GetMethod("PdfTitleQuick", AnyInstance)!
+                .Invoke(form, new object[] { 1280f })!;
+            foreach (var q in quick)
+            {
+                var t = q!.GetType();
+                if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+                Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
+                    $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
+            }
+
+            var pdf = typeof(MainForm).GetProperty("_pdf", AnyInstance)!.GetValue(form)!;
+            var viewing = pdf.GetType().GetField("<Viewing>k__BackingField", AnyInstance)!;
+            viewing.SetValue(pdf, true);
+            try
+            {
+                foreach (var (name, items) in Menus(form, "PdfTitleMenus"))
+                    AssertNoShortcuts(name, items);
+                quick = (IEnumerable)typeof(MainForm).GetMethod("PdfTitleQuick", AnyInstance)!
+                    .Invoke(form, new object[] { 1280f })!;
+                foreach (var q in quick)
+                {
+                    var t = q!.GetType();
+                    if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+                    Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
+                        $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
+                }
+            }
+            finally
+            {
+                viewing.SetValue(pdf, false);
+            }
+        });
+    }
+
+    private static void AssertNoShortcuts(string menu, IEnumerable<MenuItem> items)
+    {
+        foreach (var item in items)
+        {
+            if (item.Separator) continue;
+            Assert.True(string.IsNullOrEmpty(item.Shortcut),
+                $"{menu} > {item.Label} still shows shortcut {item.Shortcut}");
+            if (item.Submenu != null) AssertNoShortcuts(menu, item.Submenu);
+        }
     }
 
     private static void CollectLabels(IEnumerable<MenuItem> items, HashSet<string> labels)
@@ -305,8 +390,7 @@ public sealed class TitleMenuCoverageTests
             "Dark page colors", "Pages panel",
             "Outline panel", "Comments panel",
             "Read out loud", "Appearance and account\u2026",
-            "Keyboard shortcuts\u2026", "Fill in form fields\u2026",
-            "Check mark or cross", "Text field",
+            "Fill in form fields\u2026", "Check mark or cross", "Text field",
             "Check box", "Radio button",
             "Dropdown", "List box",
             "Date field", "Button",

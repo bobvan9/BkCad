@@ -46,7 +46,7 @@ export function locate(mailPath, path) {
  *   arrived    per folder, the paths of messages written into it -- for the
  *              inbox, mail delivered
  *   filed      per folder, the paths of messages moved into it from
- *              somewhere else -- archived, deleted, restored
+ *              somewhere else -- deleted, restored
  *   left       per folder, the paths of messages that went from it
  *   disturbed  folders changed in a way that names no message -- a day
  *              folder removed or moved in -- so the listing is re-read rather

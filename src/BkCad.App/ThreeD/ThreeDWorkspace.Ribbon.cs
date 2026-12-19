@@ -1,6 +1,7 @@
-// The parametric workspace's ribbon: a shared RibbonBar with the Edit, Measure,
-// View and Assembly pages. Every button is bound to a command in the registry, so its
-// label, icon, enabled and checked states, description and shortcut follow the command table.
+// The parametric workspace's ribbon: a shared RibbonBar with one Home page holding the
+// position, scale, appearance, measure, view and assembly commands. Every button is bound
+// to a command in the registry, so its label, icon, enabled and checked states, description
+// and shortcut follow the command table.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -26,32 +27,18 @@ internal sealed partial class ThreeDWorkspace
         {
             new()
             {
-                Id = "edit", Label = "Edit",
+                Id = "home", Label = "Home",
                 Panels =
                 {
                     Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),
                     Panel("Scale", ("scaleUp", true), ("scaleDown", true), ("scaleRatio", true)),
                     Panel("Appearance", ("material", true), ("appearance", true)),
-                },
-            },
-            new()
-            {
-                Id = "measure", Label = "Measure",
-                Panels =
-                {
                     Panel("Measure",
                         ("measure", true), ("quickMeasure", true),
                         ("measurePointToPoint", false), ("measurePointToLine", false), ("measurePointToFace", false),
                         ("measureLineToLine", false), ("measureLineToFace", false), ("measureFaceToFace", false),
                         ("measureRadius", false), ("measureDiameter", false), ("measureAngle", false)),
                     Panel("Analysis", ("massProperties", true), ("sectionView", true)),
-                },
-            },
-            new()
-            {
-                Id = "view", Label = "View",
-                Panels =
-                {
                     Panel("Navigate", ("zoomFit", true), ("zoomIn", false), ("zoomOut", false), ("previousView", false)),
                     Panel("Orientation", ("normalTo", true),
                         ("viewFront", false), ("viewTop", false), ("viewRight", false),
@@ -60,20 +47,12 @@ internal sealed partial class ThreeDWorkspace
                     Panel("Display",
                         ("style:shadedEdges", true), ("style:shaded", true), ("style:wireframe", true),
                         ("style:hiddenRemoved", false), ("style:hiddenVisible", false), ("perspective", false)),
-                },
-            },
-            new()
-            {
-                Id = "assembly", Label = "Assembly",
-                Panels =
-                {
                     Panel("Components", ("assemblyOpenPart", true), ("assemblyToggleVisible", true), ("assemblyShowAll", true)),
                     Panel("Structure", ("assemblyExpandAll", true), ("assemblyCollapseAll", true)),
-                    Panel("Navigate", ("assemblyBack", true)),
+                    Panel("Assembly", ("assemblyBack", true)),
                 },
             },
         });
-        ribbon.TabSelected += OnRibbonTabSelected;
         ribbon.HeightChanged += () =>
         {
             ArrangeChildren();
@@ -106,21 +85,5 @@ internal sealed partial class ThreeDWorkspace
             });
         }
         return panel;
-    }
-
-    private void OnRibbonTabSelected(string id)
-    {
-        _ribbonTab = id;
-        ArrangeChildren();
-        Invalidate();
-    }
-
-    private void SetRibbonTab(string id)
-    {
-        if (_ribbonTab == id) return;
-        _ribbonTab = id;
-        _ribbon?.SelectTab(id);
-        ArrangeChildren();
-        Invalidate();
     }
 }

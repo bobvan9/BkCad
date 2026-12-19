@@ -1,11 +1,7 @@
 import { el, raw } from './dom.js';
 import { icon } from './icons.js';
 import { attachMenu } from './menu.js';
-import { t, tf } from '../lib/i18n.js';
-// Only for the labels: bold and italic are the browser's own shortcuts in a
-// contenteditable, not bindings this module makes, so the tooltip just has to
-// name the right key.
-import { MOD } from './shortcuts.js';
+import { t } from '../lib/i18n.js';
 import {
   FONTS, SIZES, COLORS, cleanHtml, textToHtml, normalizeLink,
 } from '../lib/richtext.js';
@@ -19,7 +15,7 @@ import {
  * hard parts: splitting the nodes a selection runs across, merging the marks
  * back together when it is undone, remembering a mark for the *next* thing
  * typed at a collapsed caret, and putting all of it on the browser's own undo
- * stack so ⌘Z still works. A hand-rolled range walker gets the easy case and
+ * stack so the browser's own undo still works. A hand-rolled range walker gets the easy case and
  * then quietly loses the caret, the undo history, or both. Every command here
  * is guarded, so where it is missing the editor degrades to a plain typing
  * surface rather than throwing.
@@ -346,10 +342,10 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
 
   const toggles = [];
 
-  const toggle = (name, iconName, title, key) => {
+  const toggle = (name, iconName, title) => {
     const button = el('button.rte-btn', {
       type: 'button',
-      title: key ? tf('{x} ({x})', t(title), key) : t(title),
+      title: t(title),
       'aria-label': t(title),
       'aria-pressed': 'false',
       html: icon(iconName, 17),
@@ -484,15 +480,15 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     fontMenu,
     sizeMenu,
     el('span.rte-sep', { 'aria-hidden': 'true' }),
-    toggle('bold', 'bold', 'Bold', `${MOD}B`),
-    toggle('italic', 'italic', 'Italic', `${MOD}I`),
-    toggle('underline', 'underline', 'Underline', `${MOD}U`),
+    toggle('bold', 'bold', 'Bold'),
+    toggle('italic', 'italic', 'Italic'),
+    toggle('underline', 'underline', 'Underline'),
     toggle('strikeThrough', 'strikethrough', 'Strikethrough'),
     colorMenu,
     highlightMenu,
     alignmentMenu,
     el('button.rte-btn', {
-      type: 'button', title: tf('Insert or edit link ({x})', `${MOD}K`), 'aria-label': 'Insert or edit link',
+      type: 'button', title: t('Insert or edit link'), 'aria-label': 'Insert or edit link',
       html: icon('link', 17), onmousedown: (event) => event.preventDefault(), onclick: openLink,
     }),
     el('span.rte-sep', { 'aria-hidden': 'true' }),
@@ -523,7 +519,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
    * Eleven buttons, each its own tab stop, sat between the subject line and
    * the message. Getting from one to the other with the keyboard meant eleven
    * presses past controls nobody was reaching for, and eleven more coming
-   * back -- for a strip whose every control is also a menu item or a ⌘ key.
+   * back -- for a strip whose every control is also a menu item.
    *
    * This is what `role="toolbar"` has always promised: Tab reaches the
    * toolbar, the arrows move within it, and Tab again leaves for the message.
@@ -580,14 +576,6 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   });
   body.addEventListener('compositionend', () => {
     if (body.querySelector('font')) normalizeFonts();
-  });
-  body.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      event.stopPropagation();
-      openLink();
-    }
   });
   // Where the caret is decides what the toolbar shows and what a menu command
   // will apply to, so both are taken again whenever it may have moved.

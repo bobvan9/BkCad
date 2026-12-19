@@ -3,8 +3,8 @@ import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
- * Reading on from an open conversation to the next or the previous one, by
- * the arrows in the reader's toolbar and by `j` and `k`.
+ * Reading on from an open message to the next or the previous one, by the
+ * arrows in the reader's toolbar.
  */
 
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -27,8 +27,8 @@ const press = (key, target = document.body) => {
 const rows = () => [...root.querySelectorAll('.row')].filter((row) => !row.hidden);
 const subjectOf = (row) => row?.querySelector('.row-subject')?.textContent;
 const openSubject = () => root.querySelector('.msg-subject')?.firstChild?.textContent;
-const newer = () => root.querySelector('[aria-label="Newer conversation"]');
-const older = () => root.querySelector('[aria-label="Older conversation"]');
+const newer = () => root.querySelector('[aria-label="Newer message"]');
+const older = () => root.querySelector('[aria-label="Older message"]');
 const position = () => root.querySelector('.msg-position').textContent;
 
 beforeEach(() => {
@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('moving through the list from the reader', () => {
-  it('opens the older and the newer conversation from the toolbar', async () => {
+  it('opens the older and the newer message from the toolbar', async () => {
     mount();
     await settle(400);
     const all = rows();
@@ -80,23 +80,19 @@ describe('moving through the list from the reader', () => {
     expect(newer().disabled).toBe(false);
   });
 
-  it('answers j and k the same way while a message is open', async () => {
+  it('leaves j and k to the page while a message is open', async () => {
     mount();
     await settle(400);
     const all = rows();
     all[0].click();
     await settle();
 
-    expect(press('j').defaultPrevented).toBe(true);
-    await settle();
-    expect(openSubject()).toBe(subjectOf(all[1]));
-
-    press('k');
+    expect(press('j').defaultPrevented).toBe(false);
     await settle();
     expect(openSubject()).toBe(subjectOf(all[0]));
 
-    // At the top, k has nowhere to go and says so by leaving the key alone.
     expect(press('k').defaultPrevented).toBe(false);
+    await settle();
     expect(openSubject()).toBe(subjectOf(all[0]));
   });
 

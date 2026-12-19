@@ -27,7 +27,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         public string Title = "";
         public int NextNumber = 1;
         public PaintTool Tool = PaintTool.Pen;
-        public SKColor Color = Palette[0];
+        public SKColor Color = DefaultColor;
         public float StrokeWidth = 3f;
         public bool FillShapes;
         public bool Viewing;

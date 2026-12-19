@@ -90,17 +90,24 @@ internal sealed partial class ThreeDWorkspace
                 M("assemblyExpandAll"), M("assemblyCollapseAll"), Sep(),
                 M("assemblyBack"),
             }),
-            ("Tools", () => new List<MenuItem>
+            ("Tools", () =>
             {
-                Sub("Evaluate", "measure", () => new List<MenuItem>
+                var items = new List<MenuItem>
                 {
-                    M("measure"), M("quickMeasure"), Sep(),
-                    M("measurePointToPoint"), M("measurePointToLine"), M("measurePointToFace"),
-                    M("measureLineToLine"), M("measureLineToFace"), M("measureFaceToFace"),
-                    M("measureRadius"), M("measureDiameter"), M("measureAngle"), Sep(),
-                    M("massProperties"),
-                }),
-                Sep(), M("options"),
+                    Sub("Evaluate", "measure", () => new List<MenuItem>
+                    {
+                        M("measure"), M("quickMeasure"), Sep(),
+                        M("measurePointToPoint"), M("measurePointToLine"), M("measurePointToFace"),
+                        M("measureLineToLine"), M("measureLineToFace"), M("measureFaceToFace"),
+                        M("measureRadius"), M("measureDiameter"), M("measureAngle"), Sep(),
+                        M("massProperties"),
+                    }),
+                    Sep(),
+                };
+                items.AddRange(_host.RoamConfigItems());
+                items.Add(Sep());
+                items.Add(M("options"));
+                return items;
             }),
             ("Help", () => new List<MenuItem>
             {

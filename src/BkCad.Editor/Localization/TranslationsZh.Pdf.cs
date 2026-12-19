@@ -77,7 +77,6 @@ public static partial class TranslationsZh
         m["Show cover page"] = "显示封面页";
         m["Read out loud"] = "朗读";
         m["Appearance and account…"] = "外观与账户…";
-        m["Keyboard shortcuts…"] = "键盘快捷键…";
         m["Fill in form fields…"] = "填写表单字段…";
         m["Check mark or cross"] = "对勾或叉号";
         m["Text field"] = "文本字段";

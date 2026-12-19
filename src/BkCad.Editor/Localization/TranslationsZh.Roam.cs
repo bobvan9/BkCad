@@ -14,6 +14,13 @@ public static partial class TranslationsZh
         m["Upload local config to cloud"] = "上传本机配置到云端";
         m["Download cloud config"] = "下载云端配置";
 
+        // Options > General.
+        m["Cloud sync"] = "云端同步";
+        m["Sync cloud settings"] = "同步云端设置";
+        m["Upload local settings to cloud"] = "上传本地设置到云端";
+        m["Sync replaces this computer's settings with the cloud copy; upload overwrites the cloud copy."] =
+            "同步会用云端配置替换本机设置；上传会用本机设置覆盖云端配置。";
+
         // Roaming notices.
         m["Configuration uploaded to the cloud."] = "配置已上传到云端。";
         m["Configuration restored from the cloud."] = "已从云端同步配置。";

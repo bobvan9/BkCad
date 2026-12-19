@@ -48,7 +48,7 @@ describe('a folder that could not be listed', () => {
     await settle(400);
     expect(listText()).toContain('Could not load this folder.');
     broken = false;
-    [...root.querySelectorAll('.nav-item')].find((item) => item.textContent.includes('Archive')).click();
+    [...root.querySelectorAll('.nav-item')].find((item) => item.textContent.includes('Trash')).click();
     await settle();
     [...root.querySelectorAll('.nav-item')].find((item) => item.textContent.includes('Inbox')).click();
     await settle(600);

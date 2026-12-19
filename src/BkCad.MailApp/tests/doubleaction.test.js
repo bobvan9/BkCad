@@ -3,11 +3,10 @@ import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
- * A second press of Archive or Delete lands while the first move is still in
- * flight. It must not move the same file again: that failed, said "Could not
- * archive" under "Archived", and asked for write permission nobody needed.
+ * A second press of Delete lands while the first move is still in flight. It
+ * must not move the same file again: that failed, said "Could not delete"
+ * under "Moved", and asked for write permission nobody needed.
  */
-
 const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
@@ -37,7 +36,6 @@ const mount = () => {
 
 const rows = () => [...root.querySelectorAll('.row')].filter((row) => !row.hidden);
 const toasts = () => [...document.querySelectorAll('.toast')].map((t) => t.textContent);
-const press = (key) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
 beforeEach(() => {
   root = document.createElement('div');
@@ -50,29 +48,31 @@ afterEach(() => {
   document.querySelectorAll('.toast, .modal-root').forEach((node) => node.remove());
 });
 
-describe('pressing Archive twice', () => {
-  it('archives a row once when its button is clicked twice', async () => {
+describe('pressing Delete twice', () => {
+  it('deletes a row once when its button is clicked twice', async () => {
     mount();
     await settle(400);
     const row = rows()[1];
-    const button = [...row.querySelectorAll('.row-action')].find((b) => b.title === 'Archive');
+    const button = [...row.querySelectorAll('.row-action')].find((b) => b.title === 'Delete');
     button.click();
     button.click();
     await settle(800);
     expect(toasts().some((text) => text.startsWith('Could not'))).toBe(false);
-    expect(toasts().some((text) => text.startsWith('Archived'))).toBe(true);
+    expect(toasts().some((text) => text.startsWith('Moved'))).toBe(true);
     expect(asked).toBe(0);
     expect(row.isConnected).toBe(false);
   });
 
-  it('archives the open message once on e e', async () => {
+  it('deletes the open message once when its Delete button is clicked twice', async () => {
     mount();
     await settle(400);
     rows()[1].click();
     await settle(400);
+    const button = root.querySelector('.msg-actions-bar [title="Delete"]');
+    expect(button).not.toBeNull();
     const before = moves;
-    press('e');
-    press('e');
+    button.click();
+    button.click();
     await settle(800);
     expect(toasts().some((text) => text.startsWith('Could not'))).toBe(false);
     expect(asked).toBe(0);

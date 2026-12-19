@@ -114,6 +114,5 @@ describe('previewing an image attachment', () => {
     mount();
     await open('Issue 214: Interfaces that disappear');
     expect(root.querySelector('.msg-attachments')).toBe(null);
-    expect(root.querySelector('.msg-format')).not.toBe(null);
   });
 });

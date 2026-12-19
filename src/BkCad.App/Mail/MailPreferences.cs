@@ -15,16 +15,12 @@ public sealed class MailPreferences
     public const int DefaultUndoSendSeconds = 5;
 
     public string Density { get; set; } = "default";
-    public bool ConversationView { get; set; } = true;
-    public bool AutoAdvance { get; set; }
     public int UndoSendSeconds { get; set; } = DefaultUndoSendSeconds;
     public string Signature { get; set; } = "";
 
     public MailPreferences Clone() => new()
     {
         Density = Density,
-        ConversationView = ConversationView,
-        AutoAdvance = AutoAdvance,
         UndoSendSeconds = UndoSendSeconds,
         Signature = Signature,
     };
@@ -32,8 +28,6 @@ public sealed class MailPreferences
     public MailPreferences Normalized() => new()
     {
         Density = Densities.Contains(Density) ? Density : "default",
-        ConversationView = ConversationView,
-        AutoAdvance = AutoAdvance,
         UndoSendSeconds = UndoSendChoices.Contains(UndoSendSeconds) ? UndoSendSeconds : DefaultUndoSendSeconds,
         Signature = NormalizeSignature(Signature),
     };
@@ -43,8 +37,6 @@ public sealed class MailPreferences
         var a = Normalized();
         var b = other.Normalized();
         return a.Density == b.Density &&
-               a.ConversationView == b.ConversationView &&
-               a.AutoAdvance == b.AutoAdvance &&
                a.UndoSendSeconds == b.UndoSendSeconds &&
                a.Signature == b.Signature;
     }

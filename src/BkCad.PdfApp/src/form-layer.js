@@ -68,7 +68,7 @@ export function createFormLayer({ onChange, onCommit, onTabOut, onAction }) {
   /**
    * While the page is busy (a value being saved, the page redrawn), boxes to type in stay as
    * they are: what is typed then, and a Tab, still go to the fields, where a disabled box
-   * dropped them and the keys went on to the page's shortcuts. Typing goes on as a draft
+   * dropped them and the keys went on to the page's own key handling. Typing goes on as a draft
    * across the redraw (`lateEdits`). `locked` (no permission to fill) disables every field.
    */
   function setBusy(busy, { locked = false } = {}) {

@@ -32,7 +32,12 @@ export function openSignatureDialog({ value = '', onSave }) {
   input.spellcheck = false;
 
   const preview = el('pre.signature-preview', { 'aria-hidden': 'true' });
+  const fit = () => {
+    input.style.height = 'auto';
+    if (input.scrollHeight > 0) input.style.height = `${input.scrollHeight + 2}px`;
+  };
   const paint = () => {
+    fit();
     const block = signatureBlock(input.value);
     preview.textContent = block ? block.replace(/^\n+/, '') : '';
     preview.hidden = !block;
@@ -51,13 +56,6 @@ export function openSignatureDialog({ value = '', onSave }) {
       event.preventDefault();
       save();
     },
-    // Enter in a textarea is a new line; the chord sends the form, the way it
-    // sends a message from the compose dialog.
-    onkeydown: (event) => {
-      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
-      event.preventDefault();
-      save();
-    },
   },
     el('label.signature-label', { htmlFor: 'signature-text' }, 'Signature'),
     input,
@@ -73,6 +71,7 @@ export function openSignatureDialog({ value = '', onSave }) {
 
   modal = openModal({ title: 'Signature', content: form });
   modal.panel.classList.add('signature-panel');
+  fit();
   input.focus();
   // The caret goes to the end of what is there: the common edit is to add a
   // line, not to rewrite the first one.

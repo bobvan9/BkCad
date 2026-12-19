@@ -151,7 +151,6 @@ describe('composer lifecycle', () => {
     input.value = 'unfinished';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
     expect(input.value).toBe('unfinished');
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true }));
     expect(fetch).not.toHaveBeenCalled();
   });
 

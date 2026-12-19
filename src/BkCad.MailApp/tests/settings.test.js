@@ -90,12 +90,11 @@ describe('createSettings', () => {
     expect(settings.get('signature', '')).toBe('Ana');
     createSettings('me', storage).set('density', 'compact');
     blocked = false;
-    expect(settings.set('autoAdvance', true)).toBe(true);
+    expect(settings.set('signature', 'Ada')).toBe(true);
     const reopened = createSettings('me', storage);
-    expect(reopened.get('signature', '')).toBe('Ana');
+    expect(reopened.get('signature', '')).toBe('Ada');
     expect(reopened.get('undoSend', 0)).toBe(10);
     expect(reopened.get('density', '')).toBe('compact');
-    expect(reopened.get('autoAdvance', false)).toBe(true);
   });
 
   it('retries an unsaved deletion while preserving unrelated edits', () => {

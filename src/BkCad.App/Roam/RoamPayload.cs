@@ -152,8 +152,6 @@ internal static class RoamPayload
             var p = new MailPreferences
             {
                 Density = ReadString(prefs, "density") ?? "default",
-                ConversationView = ReadBool(prefs, "conversationView", true),
-                AutoAdvance = ReadBool(prefs, "autoAdvance", false),
                 UndoSendSeconds = ReadInt(prefs, "undoSend", MailPreferences.DefaultUndoSendSeconds),
                 Signature = ReadString(prefs, "signature") ?? "",
             }.Normalized();
@@ -182,6 +180,7 @@ internal static class RoamPayload
                 var next = local.Clone();
                 next.LimitMb = Math.Max(0, ReadInt(storage, "limitMb", local.LimitMb));
                 next.RecentCount = ReadInt(storage, "recentCount", local.RecentCount);
+                next.SyncMinutes = ReadInt(storage, "syncMinutes", local.SyncMinutes);
                 next = next.Normalized();
                 if (!local.Normalized().SameAs(next)) MailStorageSettingsStore.Save(next);
                 result.Mail = true;
@@ -290,6 +289,7 @@ internal static class RoamPayload
         if (!storageSettings.KeepLocalFolder) storage["folder"] = storageSettings.Folder;
         storage["limitMb"] = storageSettings.LimitMb;
         storage["recentCount"] = storageSettings.RecentCount;
+        storage["syncMinutes"] = storageSettings.SyncMinutes;
         return new JsonObject
         {
             ["active"] = book.ActiveEmail,
@@ -297,8 +297,6 @@ internal static class RoamPayload
             ["preferences"] = new JsonObject
             {
                 ["density"] = prefs.Density,
-                ["conversationView"] = prefs.ConversationView,
-                ["autoAdvance"] = prefs.AutoAdvance,
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
             },
@@ -308,9 +306,6 @@ internal static class RoamPayload
 
     private static string? ReadString(JsonObject o, string name) =>
         o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
-    private static bool ReadBool(JsonObject o, string name, bool fallback) =>
-        o[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
 
     private static int ReadInt(JsonObject o, string name, int fallback)
     {

@@ -53,33 +53,25 @@ for (const n of sizes) for (const scenario of scenarios) {
     await page.locator('.search-input').dispatchEvent('search');
   };
   const done = () => page.waitForFunction(() => /results? in \d+ messages/.test(document.querySelector('.list-meta').textContent));
-  // A settling measurement includes this explicit 150ms observation window;
-  // unlike active==0 alone, it cannot mistake an inter-page yield for completion.
-  const idle = () => page.waitForFunction(() => window.metrics.active === 0 && performance.now() - window.metrics.lastComplete > 150);
-  const historyDone = async () => {
-    await page.waitForFunction(() => !document.querySelector('.history-status, .msg-thread[aria-busy="true"]'));
-    await idle();
-  };
   try {
     const fixture = scenario === 'ignored-ranges' ? 'large&ignoreRanges'
       : scenario === 'abandon-folder' ? 'emptyDays=1000'
       : scenario === 'catalog-page' ? 'sparse'
-      : scenario === 'thread' ? 'large&thread=20'
       : ['sparse', 'large'].includes(scenario) ? scenario : '';
     await page.goto(`${base}/benchmarks/mailbox.html?n=${n}&latency=${scenario === 'latency' ? 40 : 5}&${fixture}`);
     await page.waitForFunction(() => window.started);
     if (scenario === 'abandon-folder') {
       await page.waitForFunction(() => window.metrics.listings >= 3);
-      await measure('switch-away', () => page.locator('.nav-item').filter({ hasText: 'Archive' }).click(),
-        () => page.waitForFunction(() => document.querySelector('.center-note')?.textContent.includes('Archived messages')));
+      await measure('switch-away', () => page.locator('.nav-item').filter({ hasText: 'Trash' }).click(),
+        () => page.waitForFunction(() => document.querySelector('.center-note')?.textContent.includes('Trash is empty.')));
       await measure('abandoned-folder-work', async () => {}, () => page.waitForTimeout(300));
       await page.close();
       await save();
       continue;
     }
     await measure('inbox-cold', async () => {}, () => page.locator('.row').first().waitFor());
-    await page.locator('.nav-item').filter({ hasText: 'Archive' }).click();
-    await page.waitForFunction(() => document.querySelector('.center-note')?.textContent.includes('Archived messages'));
+    await page.locator('.nav-item').filter({ hasText: 'Trash' }).click();
+    await page.waitForFunction(() => document.querySelector('.center-note')?.textContent.includes('Trash is empty.'));
     await measure('inbox-warm', () => page.locator('.nav-item').filter({ hasText: 'Inbox' }).click(), () => page.locator('.row').first().waitFor());
     if (scenario === 'coldsearch') {
       await measure('targeted-cold-before-history', () => search('subject:Needle from:alice'), done);
@@ -93,10 +85,8 @@ for (const n of sizes) for (const scenario of scenarios) {
       await search('');
     } else {
       await measure('open-cold', () => page.locator('.row').first().click(), () => page.locator('.msg-body').first().waitFor());
-      await measure('history-cold-settle', async () => {}, historyDone);
       await page.getByRole('button', { name: 'Back to list', exact: true }).click();
       await measure('open-warm', () => page.locator('.row').first().click(), () => page.locator('.msg-body').first().waitFor());
-      await measure('history-warm-settle', async () => {}, historyDone);
       await page.getByRole('button', { name: 'Back to list', exact: true }).click();
       if (scenario === 'catalog-page') {
         await measure('next-page-after-history', () => page.getByRole('button', { name: 'Load older messages', exact: true }).click(),
@@ -109,9 +99,9 @@ for (const n of sizes) for (const scenario of scenarios) {
         await search('');
       }
       // Broad search also benchmarks warm catalog CPU/DOM independently of headers.
-      await page.evaluate(({ n, scenario }) => {
-        window.expectedBroad = n - Math.ceil(n / 1000) - (scenario === 'thread' ? 19 : 0);
-      }, { n, scenario });
+      await page.evaluate(({ n }) => {
+        window.expectedBroad = n - Math.ceil(n / 1000);
+      }, { n });
       await measure('broad-subject', () => search('subject:Message'), () => page.waitForFunction(() =>
         new RegExp(`^${window.expectedBroad} results in`).test(document.querySelector('.list-meta').textContent)));
     }

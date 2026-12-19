@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BkCad.App.Paint;
 using BkCad.App.ThreeD;
@@ -106,6 +107,46 @@ public sealed class PaintNewDialogTests
                 Assert.Equal(800, dialog.Result!.Value.Width);
                 Assert.Equal(600, dialog.Result!.Value.Height);
                 Assert.Equal(SKColors.White, dialog.Result!.Value.Background);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        }, UiTimeout);
+    }
+
+    [Fact]
+    public void NewPictureDialogInputsShowTheirTopAndBottomBorders()
+    {
+        UiHost.Run(() =>
+        {
+            using var dialog = new PaintNewDialog();
+            ShowAtDefaultPosition(dialog);
+            try
+            {
+                var surface = (FrameworkElement)dialog.Content;
+                var w = (int)Math.Ceiling(surface.ActualWidth);
+                var h = (int)Math.Ceiling(surface.ActualHeight);
+                var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(surface);
+                var px = new byte[w * h * 4];
+                bmp.CopyPixels(px, w * 4, 0);
+                (byte R, byte G, byte B) At(int x, int y)
+                {
+                    var i = (y * w + x) * 4;
+                    return (px[i + 2], px[i + 1], px[i]);
+                }
+                var headH = (float)typeof(ThreeDFormDialog)
+                    .GetField("_headH", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
+                foreach (var name in new[] { "_wRect", "_hRect" })
+                {
+                    var rect = Field<System.Drawing.RectangleF>(dialog, name);
+                    var x = 16 + (int)(rect.Right - 12);
+                    var top = (int)(headH + 14 + rect.Y);
+                    var fill = At(x, top + 14);
+                    Assert.NotEqual(fill, At(x, top));
+                    Assert.NotEqual(fill, At(x, top + 27));
+                }
             }
             finally
             {

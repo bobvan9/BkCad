@@ -36,7 +36,6 @@ import {
   Check,
   MoreHorizontal,
   FilePlus2,
-  Keyboard,
   RefreshCw,
   ArrowUpRight,
   BookOpen,
@@ -97,7 +96,7 @@ import { glassIcon } from './glass-icons.js';
 import { hostAvailable, hostSaveFile } from './host.js';
 import { t } from './i18n.js';
 const TR_TEXT_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'aria-placeholder']);
-const RAW_TEXT_TAGS = new Set(['kbd', 'code', 'pre', 'script', 'style']);
+const RAW_TEXT_TAGS = new Set(['code', 'pre', 'script', 'style']);
 const icons = {
   FileText,
   Plus,
@@ -135,7 +134,6 @@ const icons = {
   Check,
   MoreHorizontal,
   FilePlus2,
-  Keyboard,
   RefreshCw,
   ArrowUpRight,
   BookOpen,
@@ -210,56 +208,6 @@ export function icon(name, size = 18, { plain = false } = {}) {
     focusable: 'false',
   });
 }
-const APPLE = /Mac|iPhone|iPad|iPod/.test(
-  globalThis.navigator?.platform || globalThis.navigator?.userAgent || '',
-);
-/**
- * Whether a key press belongs to the text field it was typed in on an Apple device, where Control
- * with a letter is the field's own editing key in every app: ⌃D deletes forward, ⌃F and ⌃B move
- * by a character, ⌃P and ⌃N by a line, ⌃O opens a line, ⌃L centers it. The app's shortcuts there
- * are the ⌘ ones; Control elsewhere (Windows and Linux) is left to them.
- */
-export function fieldEditingKey(e) {
-  if (!APPLE || !e.ctrlKey || e.metaKey || e.altKey) return false;
-  if (!/^Key[BDFLOP]$/.test(e.code)) return false;
-  const field = e.target;
-  return (
-    !!field?.isContentEditable ||
-    field instanceof HTMLTextAreaElement ||
-    (field instanceof HTMLInputElement &&
-      !['checkbox', 'radio', 'range', 'color', 'button', 'submit', 'reset', 'file'].includes(
-        field.type,
-      ))
-  );
-}
-const MAC_KEYS = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Mod: '⌘', Plus: '+', Minus: '−' };
-const PC_KEYS = { Mod: 'Ctrl', Plus: 'Plus', Minus: 'Minus' };
-const ARIA_KEYS = {
-  Mod: APPLE ? 'Meta' : 'Control',
-  Ctrl: 'Control',
-  '←': 'ArrowLeft',
-  '→': 'ArrowRight',
-};
-/**
- * A shortcut written as "Mod+Shift+S" ("Mod" is ⌘ on Apple devices, Ctrl elsewhere), as each
- * platform writes it: ⇧⌘S with the modifiers in Apple's order, or Ctrl+Shift+S.
- */
-export function formatShortcut(spec) {
-  const keys = spec.split('+');
-  if (!APPLE) return keys.map((key) => PC_KEYS[key] || key).join('+');
-  const order = ['Ctrl', 'Alt', 'Shift', 'Mod'];
-  const rank = (key) => (order.includes(key) ? order.indexOf(key) : order.length);
-  return [...keys]
-    .sort((a, b) => rank(a) - rank(b))
-    .map((key) => MAC_KEYS[key] || key)
-    .join('');
-}
-/** The same shortcut for aria-keyshortcuts, so assistive technology can announce it. */
-export const ariaShortcut = (spec) =>
-  spec
-    .split('+')
-    .map((key) => ARIA_KEYS[key] || key)
-    .join('+');
 export function appIcon(size = 36, alt = '') {
   return el('img', {
     class: 'app-icon',
@@ -422,8 +370,8 @@ export async function waitForAppDialogsToClose({ signal } = {}) {
       for (const dialog of dialogs) dialog.addEventListener('close', close, { once: true });
       signal?.addEventListener('abort', finish, { once: true });
     });
-    // Settings can close and synchronously open About or keyboard shortcuts. Follow the
-    // entire workflow, and release every listener if a newer file or navigation cancels it.
+    // Settings can close and synchronously open About. Follow the entire workflow, and
+    // release every listener if a newer file or navigation cancels it.
   }
   return false;
 }

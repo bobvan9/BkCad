@@ -125,7 +125,6 @@ import {
   appIcon,
   button,
   iconButton,
-  formatShortcut,
   modal as showModal,
   dialogVersion,
   beginDialogRequest,
@@ -136,7 +135,6 @@ import {
   copyText,
   formatBytes,
   contrastInk,
-  fieldEditingKey,
 } from './lib/ui.js';
 import {
   hostTitle,
@@ -241,7 +239,6 @@ export function createEditor({
   onOpen,
   onNew,
   onOpenBytes = null,
-  shortcuts,
   protection: initialProtection = null,
 }) {
   // Dialogs belong to this document, including ones opened after an asynchronous file read.
@@ -480,8 +477,6 @@ export function createEditor({
     'protection-badge',
     { title: 'Protected. Change or remove the password and restrictions.', hidden: true },
   );
-  /** A tooltip naming a command and its shortcut, as this platform writes it. */
-  const withShortcut = (label, spec) => `${t(label)} (${formatShortcut(spec)})`;
   function holdNudges() {
     textEdit?.positionControl?.keys?.hold();
     textEdit?.widthControl?.keys?.hold();
@@ -559,7 +554,7 @@ export function createEditor({
   }
   const prevButton = stepButton('Previous page', 'ChevronLeft', () => navigateBy(-1));
   const nextButton = stepButton('Next page', 'ChevronRight', () => navigateBy(1));
-  /** The steps the zoom buttons, shortcuts, and wheel move through. */
+  /** The steps the zoom buttons and wheel move through. */
   const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
   const zoomSelect = el(
     'select',
@@ -588,13 +583,11 @@ export function createEditor({
     'Zoom out',
     icon('ZoomOut', 18, { plain: true }),
     safe(() => setZoom(zoomStep(-1))),
-    { title: withShortcut('Zoom out', 'Mod+Minus') },
   );
   const zoomInButton = stepButton(
     'Zoom in',
     icon('ZoomIn', 18, { plain: true }),
     safe(() => setZoom(zoomStep(1))),
-    { title: withShortcut('Zoom in', 'Mod+Plus') },
   );
   /** The zoom for the current scale mode, from the page's natural size and the workspace. */
   function computeZoom(natural, mode = scaleMode) {
@@ -1882,7 +1875,7 @@ export function createEditor({
     el('option', { value: 'cloud' }, 'Cloud'),
   );
   // Measuring: a distance, a perimeter, or an area, in the units of a drawing scale.
-  const measureScale = { unit: 'in', ratio: 1 };
+  const measureScale = { unit: 'mm', ratio: 1 };
   let measurePath = []; // points clicked so far for a perimeter or an area, in PDF space
   const measureMode = el(
     'select',
@@ -2309,7 +2302,6 @@ export function createEditor({
   );
   const ribbonFindButton = iconButton('Find text or tools', 'Search', () => openSearch(), {
     class: 'rb-tool',
-    title: withShortcut('Find text or tools', 'Mod+F'),
   });
   const ribbonSettingsButton = iconButton('Settings', 'Settings2', settings, { class: 'rb-tool' });
   /**
@@ -2340,7 +2332,6 @@ export function createEditor({
                 id: 'save',
                 label: 'Save',
                 icon: 'Save',
-                shortcut: 'Mod+S',
                 disabled: () => saving || busy,
                 run: () => safe(() => save())(),
               },
@@ -2350,7 +2341,6 @@ export function createEditor({
                     id: 'open',
                     label: 'Open…',
                     icon: 'FolderOpen',
-                    shortcut: 'Mod+O',
                     run: () => onOpen?.(),
                   },
                   {
@@ -2363,7 +2353,6 @@ export function createEditor({
                     id: 'save-as',
                     label: 'Save as…',
                     icon: 'SaveAll',
-                    shortcut: 'Mod+Shift+S',
                     disabled: () => saving || busy,
                     run: () => safe(saveAs)(),
                   },
@@ -2382,7 +2371,6 @@ export function createEditor({
                     id: 'print',
                     label: 'Print…',
                     icon: 'print',
-                    shortcut: 'Mod+P',
                     disabled: () => busy || !access().print,
                     run: () => pageDialog(printDialog)(),
                   },
@@ -2527,7 +2515,6 @@ export function createEditor({
                 id: 'undo',
                 label: 'Undo',
                 icon: 'Undo2',
-                shortcut: 'Mod+Z',
                 run: (_event, button) => {
                   if (!stepOff(button)) safe(() => history('undo'))();
                 },
@@ -2536,7 +2523,6 @@ export function createEditor({
                 id: 'redo',
                 label: 'Redo',
                 icon: 'Redo2',
-                shortcut: 'Mod+Shift+Z',
                 run: (_event, button) => {
                   if (!stepOff(button)) safe(() => history('redo'))();
                 },
@@ -2547,7 +2533,6 @@ export function createEditor({
                     id: 'select-all',
                     label: 'Select all text',
                     icon: 'Type',
-                    shortcut: 'Mod+A',
                     disabled: () => !pageReady || !textContainer.firstChild,
                     run: () => {
                       selectPageText();
@@ -2558,7 +2543,6 @@ export function createEditor({
                     id: 'goto',
                     label: 'Go to page…',
                     icon: 'Hash',
-                    shortcut: 'Mod+Alt+G',
                     disabled: () => !pdf || pdf.numPages < 2 || busy,
                     run: () => safe(goToPage)(),
                   },
@@ -3230,7 +3214,6 @@ export function createEditor({
                 id: 'zoom-in',
                 label: 'Zoom in',
                 icon: 'ZoomIn',
-                shortcut: 'Mod+Plus',
                 run: (_event, button) => {
                   if (!stepOff(button)) safe(() => setZoom(zoomStep(1)))();
                 },
@@ -3239,7 +3222,6 @@ export function createEditor({
                 id: 'zoom-out',
                 label: 'Zoom out',
                 icon: 'ZoomOut',
-                shortcut: 'Mod+Minus',
                 run: (_event, button) => {
                   if (!stepOff(button)) safe(() => setZoom(zoomStep(-1)))();
                 },
@@ -3250,7 +3232,6 @@ export function createEditor({
                     id: 'fit-width',
                     label: 'Fit width',
                     icon: 'MoveHorizontal',
-                    shortcut: 'Mod+2',
                     pressed: () => scaleMode === 'fit',
                     run: () => safe(() => setZoom('fit'))(),
                   },
@@ -3258,7 +3239,6 @@ export function createEditor({
                     id: 'fit-page',
                     label: 'Fit page',
                     icon: 'Maximize',
-                    shortcut: 'Mod+0',
                     pressed: () => scaleMode === 'page',
                     run: () => safe(() => setZoom('page'))(),
                   },
@@ -3266,7 +3246,6 @@ export function createEditor({
                     id: 'actual-size',
                     label: 'Actual size',
                     icon: 'Expand',
-                    shortcut: 'Mod+1',
                     pressed: () => scaleMode === '1',
                     run: () => safe(() => setZoom('1'))(),
                   },
@@ -3337,7 +3316,6 @@ export function createEditor({
                 id: 'fullscreen',
                 label: 'Full screen mode',
                 icon: 'Maximize',
-                shortcut: 'Mod+L',
                 disabled: () => !document.fullscreenEnabled,
                 run: () => toggleFullScreen(),
               },
@@ -3408,17 +3386,6 @@ export function createEditor({
                     label: 'Appearance and account…',
                     icon: 'Settings2',
                     run: () => settings(),
-                  },
-                ],
-              },
-              {
-                col: [
-                  {
-                    id: 'shortcuts',
-                    label: 'Keyboard shortcuts…',
-                    icon: 'Keyboard',
-                    hidden: () => !shortcuts,
-                    run: () => shortcuts?.(),
                   },
                 ],
               },
@@ -5037,39 +5004,12 @@ export function createEditor({
     setTimeout(refitPage, 50);
   };
   document.addEventListener('fullscreenchange', onFullscreen);
-  // The Hand tool, or Space held with any tool, drags the pages around.
-  let panning = null,
-    spaceHeld = false;
-  const canPanWithSpace = (e) =>
-    !e.repeat &&
-    !textEdit &&
-    !noteEdit &&
-    !e.target.isContentEditable &&
-    !/input|textarea|select|button/i.test(e.target.tagName) &&
-    !document.querySelector('dialog[open]');
-  const onSpace = (e) => {
-    if (e.code !== 'Space') return;
-    if (e.type === 'keydown' && !spaceHeld && canPanWithSpace(e)) {
-      spaceHeld = true;
-      editorRoot.classList.add('space-pan');
-      e.preventDefault();
-    } else if (e.type === 'keyup' && spaceHeld) {
-      spaceHeld = false;
-      editorRoot.classList.remove('space-pan');
-    }
-  };
-  // A Space released while another window has the focus never comes back as a keyup here.
-  const releaseSpace = () => {
-    spaceHeld = false;
-    editorRoot.classList.remove('space-pan');
-  };
-  window.addEventListener('keydown', onSpace);
-  window.addEventListener('keyup', onSpace);
-  window.addEventListener('blur', releaseSpace);
+  // The Hand tool drags the pages around.
+  let panning = null;
   workspace.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || !(tool === 'hand' || spaceHeld)) return;
+      if (e.button !== 0 || tool !== 'hand') return;
       e.preventDefault();
       e.stopPropagation();
       panning = {
@@ -5272,7 +5212,7 @@ export function createEditor({
       focusPage();
       return;
     }
-    // The Redo button is disabled while a draft is pending; the shortcut must match it
+    // The Redo button is disabled while a draft is pending; Redo must match it
     // instead of committing the draft as a side effect.
     if (action === 'redo' && (pendingTextEdit() || pendingNoteEdit() || pageImages.dirty)) return;
     if (pageForms[action]()) return;
@@ -5365,7 +5305,7 @@ export function createEditor({
       note: 'Click where the note should go, or click a note to read or edit it.',
       crop: 'Drag over the part of the page to keep, then choose which pages to crop.',
       link: 'Drag over the text or area that should open a web address or another page.',
-      hand: 'Drag to move through the pages. Hold Space with any tool to do the same.',
+      hand: 'Drag to move through the pages.',
       textbox: 'Drag a box for the text comment, or click to place one.',
       callout: 'Drag from the spot the comment points at to where its box goes.',
       cshape: 'Drag to draw a shape. Hold Shift to keep it regular.',
@@ -6893,20 +6833,6 @@ export function createEditor({
     };
   }
   /**
-   * Save the text from the keyboard (Ctrl/⌘ Enter). The keyboard carries on from the saved
-   * text's own target, as it does when the edit is cancelled, rather than from the page's start.
-   */
-  async function finishTextFromKeyboard() {
-    const edit = textEdit;
-    if (!edit) return;
-    const saved = savedTextRun(edit);
-    await finishTextEdit();
-    if (destroyed || textEdit || ![document.body, overlay].includes(document.activeElement)) return;
-    const run = saved();
-    const target = run && textTargetOf.get(run);
-    if (target?.isConnected) target.focus({ preventScroll: true });
-  }
-  /**
    * Show `size` (points) in the Text size list. The list offers the usual sizes and this one: the
    * odd sizes of text selected before (9.26 pt, 13.55 pt…) leave it rather than pile up.
    */
@@ -7473,15 +7399,12 @@ export function createEditor({
       updateStatus();
     });
     input.addEventListener('keydown', (e) => {
-      // Escape and Enter belong to the input method while it is composing a character.
+      // Escape belongs to the input method while it is composing a character.
       if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         leaveTextEdit(overlay);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        safe(finishTextFromKeyboard)();
       }
     });
     const error = el('p', { class: 'text-edit-error', role: 'alert', hidden: true });
@@ -7588,9 +7511,6 @@ export function createEditor({
         // A move still being saved (arrow keys just pressed) must not select the text again.
         cancelTextSelection();
         leaveTextEdit(overlay);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        safe(finishTextFromKeyboard)();
       } else if (
         e.target === edit.positionControl.handle &&
         (e.key === 'Enter' || e.key === 'F2')
@@ -8367,9 +8287,6 @@ export function createEditor({
         e.stopPropagation();
         closeNoteEditor();
         overlay.focus();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        safe(() => finishNoteEdit())();
       }
     });
     textarea.addEventListener('input', updateStatus);
@@ -8855,12 +8772,12 @@ export function createEditor({
     const { signal } = controller;
     const priorFocus = document.activeElement;
     // Claimed before the first await: settling drafts takes a turn of the event loop, and a
-    // second press in that turn (a double click, or the shortcut twice) would otherwise write
+    // second press in that turn (a double click, or the command twice) would otherwise write
     // the file a second time.
     saving = true;
     updateStatus();
     try {
-      // A save asked for during a page operation (the shortcut, or leaving) goes after it.
+      // A save asked for during a page operation (from the menu, or leaving) goes after it.
       await waitFor(idle, signal);
       if (destroyed || token !== saveGeneration) return 'stale';
       await waitFor(finishDrafts, signal);
@@ -9047,7 +8964,6 @@ export function createEditor({
                 onSelect: item.onSelect,
                 disabled: item.disabled,
                 danger: item.danger,
-                shortcut: item.shortcut,
               },
             ],
     );
@@ -9950,19 +9866,17 @@ export function createEditor({
     const cloud = saving || busy;
     return [
       { label: 'New blank PDF', icon: 'FilePlus2', onSelect: onNew },
-      { label: 'Open…', icon: 'FolderOpen', shortcut: 'Mod+O', onSelect: onOpen },
+      { label: 'Open…', icon: 'FolderOpen', onSelect: onOpen },
       { separator: true },
       {
         label: 'Save',
         icon: 'Save',
-        shortcut: 'Mod+S',
         disabled: cloud,
         onSelect: safe(() => save()),
       },
       {
         label: 'Save as…',
         icon: 'SaveAll',
-        shortcut: 'Mod+Shift+S',
         disabled: cloud,
         onSelect: safe(saveAs),
       },
@@ -9976,7 +9890,6 @@ export function createEditor({
         permission: 'print',
         label: 'Print…',
         icon: 'Printer',
-        shortcut: 'Mod+P',
         disabled: busy,
         onSelect: pageDialog(printDialog),
       },
@@ -10048,22 +9961,19 @@ export function createEditor({
     ];
   }
   function editItems() {
-    // Undo waits its turn behind an edit being saved, as its shortcut does: a menu opened
-    // meanwhile (a move just made with the arrow keys saves as the menu takes the focus)
-    // still offers it.
+    // Undo waits its turn behind an edit being saved: a menu opened meanwhile (a move just made
+    // with the arrow keys saves as the menu takes the focus) still offers it.
     const undoQueues = busy && !!(session.past.length || finishingText);
     return [
       {
         label: 'Undo',
         icon: 'Undo2',
-        shortcut: 'Mod+Z',
         disabled: stepOff(undoButton) && !undoQueues,
         onSelect: safe(() => history('undo')),
       },
       {
         label: 'Redo',
         icon: 'Redo2',
-        shortcut: 'Mod+Shift+Z',
         disabled: stepOff(redoButton),
         onSelect: safe(() => history('redo')),
       },
@@ -10071,18 +9981,16 @@ export function createEditor({
       {
         label: 'Select all text',
         icon: 'Type',
-        shortcut: 'Mod+A',
         disabled: !pageReady || !textContainer.firstChild,
         onSelect: () => {
           selectPageText();
           workspace.focus({ preventScroll: true });
         },
       },
-      { label: 'Find in PDF', icon: 'Search', shortcut: 'Mod+F', onSelect: openSearch },
+      { label: 'Find in PDF', icon: 'Search', onSelect: openSearch },
       {
         label: 'Go to page…',
         icon: 'Hash',
-        shortcut: 'Mod+Alt+G',
         disabled: !pdf || pdf.numPages < 2 || busy,
         onSelect: safe(goToPage),
       },
@@ -10100,19 +10008,16 @@ export function createEditor({
     return [
       {
         label: 'Fit width',
-        shortcut: 'Mod+2',
         checked: scaleMode === 'fit',
         onSelect: safe(() => setZoom('fit')),
       },
       {
         label: 'Fit page',
-        shortcut: 'Mod+0',
         checked: scaleMode === 'page',
         onSelect: safe(() => setZoom('page')),
       },
       {
         label: 'Actual size',
-        shortcut: 'Mod+1',
         checked: scaleMode === '1',
         onSelect: safe(() => setZoom('1')),
       },
@@ -10120,14 +10025,12 @@ export function createEditor({
       {
         label: 'Zoom in',
         icon: 'ZoomIn',
-        shortcut: 'Mod+Plus',
         disabled: stepOff(zoomInButton),
         onSelect: safe(() => setZoom(zoomStep(1))),
       },
       {
         label: 'Zoom out',
         icon: 'ZoomOut',
-        shortcut: 'Mod+Minus',
         disabled: stepOff(zoomOutButton),
         onSelect: safe(() => setZoom(zoomStep(-1))),
       },
@@ -10168,7 +10071,6 @@ export function createEditor({
       {
         label: 'Full screen mode',
         icon: 'Maximize',
-        shortcut: 'Mod+L',
         disabled: !document.fullscreenEnabled,
         onSelect: () => toggleFullScreen(),
       },
@@ -10214,20 +10116,17 @@ export function createEditor({
       {
         label: 'Previous page',
         icon: 'ChevronLeft',
-        shortcut: 'Alt+←',
         disabled: stepOff(prevButton),
         onSelect: () => navigateBy(-1),
       },
       {
         label: 'Next page',
         icon: 'ChevronRight',
-        shortcut: 'Alt+→',
         disabled: stepOff(nextButton),
         onSelect: () => navigateBy(1),
       },
       { separator: true },
       { label: 'Appearance and account…', icon: 'Settings2', onSelect: settings },
-      shortcuts && { label: 'Keyboard shortcuts…', icon: 'Keyboard', onSelect: shortcuts },
     ];
   }
   /** The Page menu for the current page, or a thumbnail's menu for the page at `index`. */
@@ -12230,12 +12129,6 @@ export function createEditor({
           if (d.open && !destroyed) area.focus();
         }
       });
-      area.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          done();
-        }
-      });
       const d = modal(
         title,
         el('div', { class: 'stack' }, labeled('comment-text', 'Text', area)),
@@ -12502,13 +12395,6 @@ export function createEditor({
       } finally {
         delete replyText.dataset.sent;
       }
-    });
-    // In a note's panel Ctrl+Enter saves the note; in the reply box it sends the reply.
-    replyText.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      reply();
     });
     const when = (date) =>
       date ? date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -15105,57 +14991,11 @@ export function createEditor({
       delete node.dataset.searchHits;
     }
   }
-  /**
-   * The letter of a Ctrl or Command shortcut. On a Cyrillic, Greek, Hebrew, or Arabic layout the
-   * key reports its own letter (Ctrl+Z arrives as "я"), so no shortcut worked; the key's place on
-   * the keyboard names it instead, as the browser's own shortcuts do. AltGr typing is left alone.
-   */
-  const shortcutKey = (e) =>
-    (e.ctrlKey || e.metaKey) &&
-    !e.altKey &&
-    /^Key[A-Z]$/.test(e.code) &&
-    e.key.length === 1 &&
-    !/[\x00-\x7f]/.test(e.key)
-      ? e.code.slice(3).toLowerCase()
-      : e.key.toLowerCase();
-  /**
-   * The digit a key stands for. A French (AZERTY) keyboard types à, &, é on the digit keys
-   * without Shift, so the key's place names the digit then, as browsers' own zoom keys do.
-   */
-  const zoomDigit = (e) =>
-    /^Digit[0-9]$/.test(e.code) && !/^[0-9]$/.test(e.key) ? e.code.slice(5) : e.key;
-  /**
-   * Whether Alt with Ctrl or ⌘ goes with G. Option changes the letter a Mac reports (⌥G is "©"),
-   * so the key's place names it then; AltGr, which Windows reports as Ctrl and Alt, types instead.
-   */
-  const goToPageKey = (e) =>
-    !e.getModifierState?.('AltGraph') &&
-    (e.key.toLowerCase() === 'g' || (e.code === 'KeyG' && !/^[a-z]$/i.test(e.key)));
   function onKey(e) {
     // Native dialogs own the keyboard while open, including Escape.
     if (e.isComposing || document.querySelector('dialog[open]')) return;
-    // On a Mac ⌃D, ⌃F, ⌃P and the like edit the text in a field (ui.js); they used to open
-    // Document details, the Find bar, and Print over it.
-    if (fieldEditingKey(e)) return;
     if (e.key === 'Escape' && closeOverlaidPanel(e.target)) {
       e.preventDefault();
-      return;
-    }
-    const formatKey = { b: 'bold', i: 'italic', u: 'underline' }[shortcutKey(e)];
-    if (
-      textEdit &&
-      !busy &&
-      formatKey &&
-      (e.ctrlKey || e.metaKey) &&
-      !e.altKey &&
-      !e.shiftKey &&
-      (e.target === textEdit.input ||
-        textEdit.input.contains(e.target) ||
-        textEdit.handles.contains(e.target) ||
-        toolOptions.contains(e.target))
-    ) {
-      e.preventDefault();
-      toggleTextStyle(formatKey);
       return;
     }
     if (e.key === 'Escape' && (textEdit || textPointer)) {
@@ -15205,135 +15045,9 @@ export function createEditor({
       } else safe(() => setTool('select'))();
       return;
     }
-    const modifier = e.ctrlKey || e.metaKey;
-    const key = shortcutKey(e);
-    // A widget that answers a key itself cancels it: the comparison's list of changes takes
-    // Home and End, its view F3. The page behind must not turn, or its Find bar open, as well.
-    const claimed = e.defaultPrevented;
-    const typing = e.target.isContentEditable || /input|textarea|select/i.test(e.target.tagName);
-    // Only a field that takes typed text has a native undo of its own; a focused select,
-    // checkbox, or color picker (a zoom or size choice, for instance) leaves Undo to the app.
-    const textEntry =
-      e.target.isContentEditable ||
-      /textarea/i.test(e.target.tagName) ||
-      (/input/i.test(e.target.tagName) &&
-        !['checkbox', 'radio', 'range', 'color', 'button', 'submit', 'reset', 'file'].includes(
-          e.target.type,
-        ));
-    if (modifier && key === 's') {
-      e.preventDefault();
-      if (viewing()) return;
-      if (e.shiftKey) safe(saveAs)();
-      else safe(() => save())();
-    } else if (modifier && key === 'f') {
-      // While comparing, the browser's own Find searches the comparison and its list of
-      // changes; the comparison stays open.
-      if (comparison) return;
-      e.preventDefault();
-      openSearch();
-    } else if (!claimed && ((modifier && !e.altKey && key === 'g') || e.key === 'F3')) {
-      // Find next and previous, as browsers and editors bind them.
-      e.preventDefault();
-      if (searchBar.hidden) openSearch();
-      else jumpMatch(e.shiftKey ? -1 : 1);
-    } else if (modifier && !e.shiftKey && !e.altKey && key === 'p') {
-      e.preventDefault();
-      if (!busy) pageDialog(printDialog)();
-    } else if (modifier && !e.altKey && ['=', '+', '-', '_'].includes(e.key)) {
-      // The application zooms the page where a browser would zoom the whole interface.
-      e.preventDefault();
-      safe(() => setZoom(zoomStep(e.key === '-' || e.key === '_' ? -1 : 1)))();
-    } else if (modifier && !e.altKey && !e.shiftKey && ['0', '1', '2'].includes(zoomDigit(e))) {
-      // Fit page, actual size, and fit width, as desktop PDF editors bind them.
-      e.preventDefault();
-      safe(() => setZoom({ 0: 'page', 1: '1', 2: 'fit' }[zoomDigit(e)]))();
-    } else if (
-      (modifier && e.shiftKey && !e.altKey && key === 'n') ||
-      (modifier && e.altKey && !e.shiftKey && goToPageKey(e))
-    ) {
-      // Ctrl/⌘ Shift N is Acrobat's binding, but Chrome, Edge, and Safari keep it for a new
-      // private window and the page never hears it; Ctrl/⌘ Alt G (Preview's) always arrives.
-      e.preventDefault();
-      if (pdf && pdf.numPages > 1 && !busy) safe(goToPage)();
-    } else if (modifier && !e.shiftKey && !e.altKey && key === 'd') {
-      e.preventDefault();
-      if (!busy) pageDialog(detailsDialog)();
-    } else if (modifier && e.shiftKey && !e.altKey && key === 'r' && !typing) {
-      e.preventDefault();
-      if (!viewing() && !busy && access().assemble)
-        pageAction(() => mutate((doc) => rotatePage(doc, pageIndex), null, 'assemble'))();
-    } else if (modifier && e.shiftKey && !e.altKey && key === 'd' && !typing) {
-      e.preventDefault();
-      if (!viewing() && !busy && access().assemble && pdf?.numPages > 1)
-        pageDialog(() => deletePageAt(pageIndex))();
-    } else if (modifier && !e.shiftKey && !e.altKey && key === 'l') {
-      e.preventDefault();
-      toggleFullScreen();
-    } else if (e.key === 'F4' && !modifier && !e.shiftKey && !e.altKey) {
-      e.preventDefault();
-      if (!viewing()) safe(() => toggleSidebar())();
-    } else if (
-      !modifier &&
-      !e.altKey &&
-      !typing &&
-      !claimed &&
-      pdf &&
-      !stack.continuous &&
-      (e.key === 'PageDown' || e.key === 'PageUp') &&
-      !e.target.closest?.('.page-sidebar, .menu, .compare-view')
-    ) {
-      // Shown a page (or a pair) at a time, Page Down and Page Up scroll the page on view as
-      // far as it goes and then turn to the next or previous one, as PDF readers do.
-      const down = e.key === 'PageDown';
-      const { scrollTop, scrollHeight, clientHeight } = workspace;
-      if (down ? scrollTop + clientHeight < scrollHeight - 1 : scrollTop > 0) return;
-      e.preventDefault();
-      // Paging back shows the end of the page before, as paging on showed its start, so no
-      // part of a page taller than the view is passed over either way.
-      Promise.resolve(navigateBy(down ? 1 : -1)).then((moved) => {
-        if (!moved || down || destroyed || stack.continuous) return;
-        workspace.scrollTop = workspace.scrollHeight;
-        stack.quiet();
-      });
-    } else if (!modifier && !e.altKey && !typing && (e.key === 'Home' || e.key === 'End')) {
-      // In Compare files they scroll the comparison to its first or last pages instead.
-      if (!pdf || claimed || e.target.closest?.('.page-sidebar, .menu, .compare-view'))
-        return;
-      e.preventDefault();
-      navigate(e.key === 'Home' ? 0 : pageCount - 1);
-    } else if (
-      !modifier &&
-      !e.altKey &&
-      !e.shiftKey &&
-      !typing &&
-      !claimed &&
-      !textEdit &&
-      ['v', 'h'].includes(key) &&
-      !e.target.closest?.('.page-sidebar, .menu, .form-layer')
-    ) {
-      // Single-key tool shortcuts: V for Select, H for Hand.
-      e.preventDefault();
-      if (!viewing()) safe(() => setTool(key === 'v' ? 'select' : 'hand'))();
-    } else if (e.key === 'Escape' && viewing()) {
+    if (e.key === 'Escape' && viewing()) {
       e.preventDefault();
       safe(() => setReadMode(false))();
-    } else if (modifier && !e.altKey && !e.shiftKey && key === 'a' && !typing) {
-      // Select All belongs to the page's words; a field with the focus keeps its own.
-      if (selectPageText()) e.preventDefault();
-    } else if (modifier && key === 'z' && !textEntry) {
-      e.preventDefault();
-      if (!viewing()) safe(() => history(e.shiftKey ? 'redo' : 'undo'))();
-    } else if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === 'y' && !textEntry) {
-      // Ctrl Y is the Windows and Linux redo convention alongside Ctrl Shift Z.
-      e.preventDefault();
-      if (!viewing()) safe(() => history('redo'))();
-    } else if (e.altKey && !typing && !claimed && e.key === 'ArrowRight') {
-      // Alt/Option + Arrow moves the caret by word inside fields; only navigate outside them.
-      e.preventDefault();
-      navigateBy(1);
-    } else if (e.altKey && !typing && !claimed && e.key === 'ArrowLeft') {
-      e.preventDefault();
-      navigateBy(-1);
     }
   }
   window.addEventListener('keydown', onKey);
@@ -15494,9 +15208,6 @@ export function createEditor({
     stack.destroy();
     document.removeEventListener('fullscreenchange', onFullscreen);
     overlaidPages.removeEventListener('change', onOverlaidPages);
-    window.removeEventListener('keydown', onSpace);
-    window.removeEventListener('keyup', onSpace);
-    window.removeEventListener('blur', releaseSpace);
     saveController?.abort();
     cancelTextSelection();
     dialogController.abort();
@@ -15600,7 +15311,7 @@ export function createEditor({
     get name() {
       return name;
     },
-    // A ribbon command by id, for the host's title bar menus and shortcut search.
+    // A ribbon command by id, for the host's title bar menus and command search.
     runCommand: (id) => {
       if (id === 'find') {
         openSearch();

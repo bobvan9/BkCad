@@ -69,9 +69,9 @@ const mount = async ({ sample = false } = {}) => {
   await settle();
 };
 
-// Subjects of single-message conversations in the sample inbox: the sample
-// also carries a three-message thread, and a test that picked a row by
-// position could land on it, where losing one message does not lose the row.
+// Subjects of ordinary rows in the sample inbox: the sample also carries a
+// reply chain with repeated subjects, and a test that picked a row by subject
+// could land on the wrong message.
 const RECEIPT = 'Your receipt from Nimbus Coffee';
 const REPORT = 'Q3 usage report attached';
 const NOTES = 'Notes from the roadmap session';
@@ -136,7 +136,7 @@ afterEach(() => {
 
 
 describe('acting from a reader that outlived a re-listing', () => {
-  it('archives the open message and takes its row away', async () => {
+  it('deletes the open message and takes its row away', async () => {
     await mount();
     rowFor(RECEIPT).click();
     await settle(500);
@@ -144,17 +144,17 @@ describe('acting from a reader that outlived a re-listing', () => {
     events.emit({ op: 'gap', reason: 'coalesce_limit' });
     await acted();
     expect(frame.classList.contains('reading')).toBe(true);
-    root.querySelector('.msg-actions-bar [aria-label="Archive"]').click();
+    root.querySelector('.msg-actions-bar [aria-label="Delete"]').click();
     await settle(500);
     expect(frame.classList.contains('reading')).toBe(false);
     expect(subjects()).not.toContain(RECEIPT);
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([RECEIPT]);
   });
 });
 
 describe('acting from a search result that outlived a re-listing', () => {
-  it('archives the open result and takes it out of the results', async () => {
+  it('deletes the open result and takes it out of the results', async () => {
     await mount();
     const input = root.querySelector('.search-input');
     input.value = 'Nimbus';
@@ -166,7 +166,7 @@ describe('acting from a search result that outlived a re-listing', () => {
     events.emit({ op: 'gap', reason: 'coalesce_limit' });
     await acted();
     expect(frame.classList.contains('reading')).toBe(true);
-    root.querySelector('.msg-actions-bar [aria-label="Archive"]').click();
+    root.querySelector('.msg-actions-bar [aria-label="Delete"]').click();
     await settle(500);
     expect(frame.classList.contains('reading')).toBe(false);
     expect(subjects()).not.toContain(RECEIPT);
@@ -176,10 +176,10 @@ describe('acting from a search result that outlived a re-listing', () => {
 describe('a re-listing under an open search result', () => {
   it('keeps the message open when another device restores mail into the inbox', async () => {
     await mount();
-    // Another device archives the report.
+    // Another device deletes the report.
     const file = await fileFor(REPORT);
-    const { path: archived } = await mailbox.fs.move(file.path, `${MAIL}/archive/${file.day}`);
-    events.emit({ op: 'move', from: file.path, path: archived });
+    const { path: deleted } = await mailbox.fs.move(file.path, `${MAIL}/trash/${file.day}`);
+    events.emit({ op: 'move', from: file.path, path: deleted });
     await acted();
     expect(subjects()).not.toContain(REPORT);
 
@@ -195,8 +195,8 @@ describe('a re-listing under an open search result', () => {
     expect(frame.classList.contains('reading')).toBe(true);
 
     // The other device puts the report back.
-    const { path } = await mailbox.fs.move(archived, `${mailbox.objectsPath}/${file.day}`);
-    events.emit({ op: 'move', from: archived, path });
+    const { path } = await mailbox.fs.move(deleted, `${mailbox.objectsPath}/${file.day}`);
+    events.emit({ op: 'move', from: deleted, path });
     await acted();
     expect(frame.classList.contains('reading')).toBe(true);
   });
@@ -228,10 +228,10 @@ describe('a re-listing under an open search result', () => {
     expect(rowFor(RECEIPT).querySelector('.row-check').checked).toBe(true);
     expect(root.querySelector('.list-actions').hidden).toBe(false);
     [...root.querySelectorAll('.list-actions button')]
-      .find((button) => (button.getAttribute('aria-label') || button.textContent).startsWith('Archive')).click();
+      .find((button) => (button.getAttribute('aria-label') || button.textContent).startsWith('Delete')).click();
     await settle(500);
     expect(subjects()).not.toContain(RECEIPT);
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([RECEIPT]);
   });
 });

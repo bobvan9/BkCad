@@ -17,8 +17,6 @@ for (const n of sizes) {
     heap: performance.memory.usedJSHeapSize, timeOrigin: performance.timeOrigin,
     nodes: document.getElementsByTagName('*').length,
     cards: document.querySelectorAll('.msg-item').length,
-    count: document.querySelector('.msg-count')?.textContent,
-    page: document.querySelector('.thread-page-status')?.textContent,
   }));
   const measure = async (operation, action, ready) => {
     const before = await snapshot();
@@ -29,28 +27,21 @@ for (const n of sizes) {
     const ms = Math.round(performance.now() - start);
     const after = await snapshot();
     if (before.timeOrigin !== after.timeOrigin) throw new Error('Page reloaded; discard run');
-    const result = { n, threadSize: 1000, operation, ms,
+    const result = { n, operation, ms,
       requests: after.requests - before.requests, bytes: after.bytes - before.bytes,
       bodies: after.bodies - before.bodies, heap: after.heap, nodes: after.nodes,
-      cards: after.cards, count: after.count, page: after.page,
+      cards: after.cards,
       longTasks: after.longTasks.slice(before.longTasks.length), errors: [...errors] };
     results.push(result);
     console.log(JSON.stringify(result));
   };
   try {
-    await page.goto(`${base}/benchmarks/mailbox.html?n=${n}&latency=5&thread=1000`);
+    await page.goto(`${base}/benchmarks/mailbox.html?n=${n}&latency=5`);
     await page.locator('.row').first().waitFor();
-    const ready = () => page.waitForFunction(() =>
-      document.querySelector('.msg-thread')?.getAttribute('aria-busy') === 'false'
-      && document.querySelector('.msg-body'));
+    const ready = () => page.waitForFunction(() => document.querySelector('.msg-body'));
     await measure('complete-reader-cold', () => page.locator('.row').first().click(), ready);
     await page.getByRole('button', { name: 'Back to list', exact: true }).click();
     await measure('complete-reader-warm', () => page.locator('.row').first().click(), ready);
-    const older = page.getByRole('button', { name: 'Older messages in conversation', exact: true });
-    if (await older.count()) {
-      await measure('older-page', () => older.click(), () => page.locator('.msg-item').first().waitFor());
-      await measure('latest-page', () => page.getByRole('button', { name: 'Latest messages in conversation', exact: true }).click(), ready);
-    }
   } catch (error) {
     results.push({ n, error: String(error), completed: false });
   } finally {

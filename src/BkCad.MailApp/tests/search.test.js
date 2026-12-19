@@ -303,57 +303,17 @@ describe('createSearchIndex', () => {
     expect(index.size).toBe(1);
   });
 
-  it('keeps what the conversation view groups on', () => {
+  it('still reads an older cache entry whose grouping slots were filled in', () => {
     const storage = memoryStorage();
-    const index = createSearchIndex('me', storage);
-    index.add(entry({
-      messageId: '<c@x.co>',
-      references: ['<a@x.co>', '<b@x.co>', '<c-parent@x.co>'],
+    storage.setItem('puter-mail:index:me', JSON.stringify({
+      'a--x': ['Ana Petrova', 'ana@x.co', 'snippet', 1, 0, null, '<id@x>', ['<root@x>'], 0, 'Subject'],
     }));
-    index.flush();
-
-    const listed = { name: 'a--x' };
-    expect(createSearchIndex('me', storage).hydrate(listed, { needsThread: true })).toBe(true);
-    expect(listed.messageId).toBe('<c@x.co>');
-    // The root and the parent, which are what do the linking; the middle of a
-    // long chain is not worth the room it takes in one key-value entry.
-    expect(listed.references).toEqual(['<a@x.co>', '<c-parent@x.co>']);
-  });
-
-  it('is no answer for the conversation view when it was written without one', () => {
-    // An entry from before threading existed. Grouping from those would put
-    // every message in a conversation of its own, so the header is read again.
-    const { index } = indexed();
-    const listed = { name: 'a--x' };
-    expect(index.hydrate(listed, { needsThread: true })).toBe(false);
-    // And it is still a perfectly good answer for a row.
-    expect(index.hydrate(listed)).toBe(true);
-    expect(listed.from.name).toBe('Ana Petrova');
-  });
-
-  it('records a message that has no id as having none', () => {
-    // Otherwise it is read again on every regrouping, for ever.
-    const storage = memoryStorage();
-    const index = createSearchIndex('me', storage);
-    index.add(entry({ messageId: '', references: [] }));
-    const listed = { name: 'a--x' };
-    expect(index.hydrate(listed, { needsThread: true })).toBe(true);
-    expect(listed.messageId).toBe('');
-    expect(listed.references).toEqual([]);
-  });
-
-  it('keeps the recipients and the threading slots apart', () => {
-    // The slots are positional: an entry with threading but no recipients
-    // would otherwise hand its message id back as the recipient list.
-    const storage = memoryStorage();
-    const index = createSearchIndex('me', storage);
-    index.add(entry({ to: undefined, messageId: '<c@x.co>', references: [] }));
-    const listed = { name: 'a--x' };
-    expect(index.hydrate(listed, { needsThread: true })).toBe(true);
-    expect(listed.to).toBeUndefined();
-    expect(listed.messageId).toBe('<c@x.co>');
-    // And such an entry is still no answer for a Sent row.
-    expect(index.hydrate({ name: 'a--x' }, { needsRecipients: true })).toBe(false);
+    const listed = { name: 'a--x', subject: '' };
+    expect(createSearchIndex('me', storage).hydrate(listed)).toBe(true);
+    expect(listed.from).toEqual({ name: 'Ana Petrova', email: 'ana@x.co' });
+    expect(listed.subject).toBe('Subject');
+    expect(listed).not.toHaveProperty('messageId');
+    expect(listed).not.toHaveProperty('references');
   });
 
   it('answers a Sent row only from an entry that marks the recipients as the account\'s own', () => {
@@ -361,10 +321,9 @@ describe('createSearchIndex', () => {
     const index = createSearchIndex('me', storage);
     // Recipients recorded as received mail's -- which is also the shape of
     // every entry from before the mark existed. Read again, once.
-    index.add(entry({ to: [{ name: 'Sam', email: 'sam@x.co' }], messageId: '<c@x.co>', references: [] }));
+    index.add(entry({ to: [{ name: 'Sam', email: 'sam@x.co' }] }));
     expect(index.hydrate({ name: 'a--x' }, { needsRecipients: true })).toBe(false);
-    index.add(entry({ to: [{ name: 'Sam', email: 'sam@x.co' }], messageId: '<c@x.co>', references: [] }),
-      { outgoing: true });
+    index.add(entry({ to: [{ name: 'Sam', email: 'sam@x.co' }] }), { outgoing: true });
     const listed = { name: 'a--x' };
     expect(index.hydrate(listed, { needsRecipients: true })).toBe(true);
     expect(listed.to).toEqual([{ name: 'Sam', email: 'sam@x.co' }]);

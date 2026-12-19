@@ -56,9 +56,9 @@ describe('arrowing through the list', () => {
     press(rows()[0], 'ArrowDown');
     press(document.activeElement, 'ArrowDown');
     expect(focusedIndex()).toBe(2);
-    // Marking it read repaints the list; the keyboard is still on the third
-    // row, and so is the one place Tab can reach the list from.
-    press(document.activeElement, 'u');
+    // Toggling read repaints the list; the keyboard is still on the third row,
+    // and so is the one place Tab can reach the list from.
+    rows()[2].querySelector('.read-toggle').click();
     await settle();
     expect(focusedIndex()).toBe(2);
     expect(rows().map((row) => row.tabIndex)).toEqual(rows().map((row, i) => (i === 2 ? 0 : -1)));

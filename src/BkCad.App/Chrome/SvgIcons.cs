@@ -24,7 +24,7 @@ internal static partial class SvgIcons
 {
     private static readonly Dictionary<string, (List<SvgShape> Shapes, float Width, float ViewBox)> Cache = new();
     private static readonly Regex Tag = new(@"<(\w+)([^>]*)/?>", RegexOptions.Compiled);
-    private static readonly Regex Attr = new(@"([a-zA-Z-]+)=""([^""]*)""", RegexOptions.Compiled);
+    private static readonly Regex Attr = new(@"([a-zA-Z][a-zA-Z0-9-]*)=""([^""]*)""", RegexOptions.Compiled);
     private static readonly Regex Tokens = new(@"[AaCcHhLlMmQqSsTtVvZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?", RegexOptions.Compiled);
 
     private const string ThreeDPrefix = "3d:";

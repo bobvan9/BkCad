@@ -1,4 +1,3 @@
-import { keyReferences } from './thread.js';
 import { t } from './i18n.js';
 
 /**
@@ -199,7 +198,7 @@ export const needsIndexFor = (query, entries) =>
 // Stored as a tuple per message rather than an object, because the key names
 // would otherwise be most of the payload:
 //   [sender name, sender address, snippet, has attachment, date in seconds,
-//    recipients as [name, address] pairs, own message id, references,
+//    recipients as [name, address] pairs, (unused), (unused),
 //    1 where the message is one this account sent, subject]
 const SNIPPET_CAP = 160;
 // The subject is normally in the filename; it is kept here for the messages
@@ -209,9 +208,6 @@ const SUBJECT_CAP = 300;
 // matches any of them. A mailing list can carry hundreds, which have no
 // business in a cache that has to fit in a single key-value entry.
 const RECIPIENT_CAP = 20;
-// A message id long enough to be one is well under this; anything longer is a
-// header that got away from its sender.
-const ID_CAP = 200;
 
 /**
  * Sender, preview and attachment flag per filename, cached so the mailbox is
@@ -261,25 +257,16 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
      * that has none showed '…' where the address belongs -- and nothing ever
      * read the header again to correct it. Such an entry is no answer for
      * those folders, so the header is read instead.
-     *
-     * `needsThread` is the same question for the conversation view: an entry
-     * written before threading existed carries no message id, and grouping a
-     * folder from those would put every message in a conversation of its own.
-     * An id that is recorded as empty is an answer -- the message has none --
-     * which is what stops such a message being read again for ever.
      */
-    hydrate(message, { needsRecipients = false, needsThread = false } = {}) {
+    hydrate(message, { needsRecipients = false } = {}) {
       const entry = entries[message.name];
       if (!Array.isArray(entry)) return false;
-      const [name, email, snippet, attachment, seconds, recipients, id, references, outgoing, subject] = entry;
+      const [name, email, snippet, attachment, seconds, recipients, , , outgoing, subject] = entry;
       // A Sent row also needs its recipients marked as the account's own.
       // An entry written before that mark existed holds recipients nobody
       // can tell from the To line of received mail, so it is read again,
       // once, and written back with the mark.
       if (needsRecipients && (!recipients || !outgoing)) return false;
-      if (needsThread && id === undefined) return false;
-      if (needsThread && (id?.length >= ID_CAP || references?.some(ref => ref.length >= ID_CAP)
-        || (recipients?.length ?? 0) >= RECIPIENT_CAP)) return false;
       // An entry from before the subject was kept still paints a row whose
       // filename carries one; a message whose filename has none can only be
       // searched by subject once its head is read, so it is read again -- and
@@ -297,10 +284,6 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       if (subject && !message.subject) message.subject = subject;
       if (recipients) {
         message.to = recipients.map(([who, address]) => ({ name: who, email: address }));
-      }
-      if (id !== undefined) {
-        message.messageId = id;
-        message.references = references ?? [];
       }
       return true;
     },
@@ -357,26 +340,12 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       // apart from "never recorded" is what keeps the row from being read
       // again for ever.
       // The slots below are positional, so an absent one still has to occupy
-      // its place: an entry with threading but no recipients would otherwise
-      // hand its message id back as the recipient list.
+      // its place: two unused slots sit between the recipients and the
+      // outgoing flag, keeping older cached entries readable.
       const recipients = Array.isArray(message.to)
         ? message.to.slice(0, RECIPIENT_CAP).map((address) => [address.name ?? '', address.email ?? ''])
         : null;
-      if (message.messageId !== undefined) {
-        entry.push(
-          recipients,
-          String(message.messageId).slice(0, ID_CAP),
-          keyReferences(message.references ?? []).map((id) => String(id).slice(0, ID_CAP)),
-        );
-        // 1 when this account sent the message, 0 otherwise: the flag holds
-        // its slot even when it is not set, so the subject after it does too.
-        // An entry from before the mark existed reads as received mail.
-        entry.push(outgoing ? 1 : 0);
-      } else if (recipients) {
-        entry.push(recipients, undefined, undefined, undefined);
-      } else {
-        entry.push(null, undefined, undefined, undefined);
-      }
+      entry.push(recipients ?? null, undefined, undefined, outgoing ? 1 : 0);
       entry.push((message.subject ?? '').slice(0, SUBJECT_CAP));
       if (!(message.name in entries)) count++;
       entries[message.name] = entry;

@@ -121,7 +121,7 @@ it('reads heads for a subject query when the filenames carry no subject', async 
   document.body.append(root);
   renderApp(root, { fs, objectsPath: path, mailPath: '/scale/.mail', sample: true, account: { username: 'scale' } });
   await vi.waitFor(() => expect(root.querySelectorAll('.row')).toHaveLength(60));
-  // The first page was read to group it into conversations; the rest is the search's work.
+  // The first page was read for its headers; the rest is the search's work.
   fs.read.mockClear();
   search(root, 'subject:"Report 000042"');
   await vi.waitFor(() => expect(root.querySelector('.list-meta').textContent).toBe('1 result in 200 messages'));

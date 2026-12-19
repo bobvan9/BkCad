@@ -10,7 +10,6 @@ const count = Number(params.get('n') || 1000);
 const latency = Number(params.get('latency') || 5);
 const sparse = params.has('sparse');
 const large = params.has('large');
-const threadSize = Number(params.get('thread') || 0);
 const emptyDays = Number(params.get('emptyDays') || 0);
 const mailPath = '/benchmark/.mail';
 const objectsPath = `${mailPath}/objects`;
@@ -19,7 +18,7 @@ const all = [];
 const files = new Map();
 for (let i = 0; i < count; i++) {
   const day = new Date(Date.UTC(2026, 8, 17) - (sparse ? Math.floor(i / 2) : Math.floor(i / 10000)) * 86400000).toISOString().slice(0, 10);
-  const subject = i % 1000 === 0 || i < threadSize ? 'Needle discussion' : `Message ${i}`;
+  const subject = i % 1000 === 0 ? 'Needle discussion' : `Message ${i}`;
   const name = `${String(count - i).padStart(8, '0')}--${btoa(subject)}`;
   const path = `${objectsPath}/${day}/${name}`;
   const item = { name, path, is_dir: false, size: large ? 8 * 1024 * 1024 : 512 };
@@ -70,8 +69,7 @@ const fs = {
     await wait();
     const byteCount = params.has('ignoreRanges') ? undefined : options.byte_count;
     const { i, subject } = files.get(path);
-    const references = i > 0 && i < threadSize ? 'References: <0@benchmark>\r\n' : '';
-    const head = `From: Alice <alice@example.com>\r\nTo: Benchmark <benchmark@puter.com>\r\nSubject: ${subject}\r\nMessage-ID: <${i}@benchmark>\r\n${references}Date: Thu, 17 Sep 2026 12:00:00 +0000\r\nContent-Type: ${large ? 'multipart/mixed; boundary=bench' : 'text/plain'}\r\n\r\n`;
+    const head = `From: Alice <alice@example.com>\r\nTo: Benchmark <benchmark@puter.com>\r\nSubject: ${subject}\r\nMessage-ID: <${i}@benchmark>\r\nDate: Thu, 17 Sep 2026 12:00:00 +0000\r\nContent-Type: ${large ? 'multipart/mixed; boundary=bench' : 'text/plain'}\r\n\r\n`;
     const body = large ? '--bench\r\nContent-Type: text/plain\r\n\r\nHello benchmark\r\n--bench\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=large.bin\r\nContent-Transfer-Encoding: base64\r\n\r\n' : 'Hello benchmark';
     const length = large ? 8 * 1024 * 1024 : 512;
     const raw = (head + body).padEnd(Math.min(length, byteCount || length), 'A');

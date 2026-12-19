@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const showUndo = () => {
-  toast('Archived.', { action: { label: 'Undo', onSelect: () => {} } });
+  toast('Moved to Trash.', { action: { label: 'Undo', onSelect: () => {} } });
   return document.querySelector('.toast');
 };
 

@@ -11,9 +11,7 @@ import {
   toast,
   dismissToast,
   dismissErrorToast,
-  fieldEditingKey,
   syncThemeColor,
-  formatShortcut,
 } from './lib/ui.js';
 import {
   hostAvailable,
@@ -60,10 +58,6 @@ function settings() {
       { class: 'muted' },
       'PDF files are opened and saved on this device through BkCad’s own file dialogs.',
     ),
-    button('Keyboard shortcuts', 'Keyboard', () => {
-      dialog.close();
-      shortcuts();
-    }),
     button('About PDF Editor', 'Info', () => {
       dialog.close();
       about();
@@ -71,58 +65,6 @@ function settings() {
   );
   const dialog = modal('Settings', body);
   dialog.classList.add('app-dialog');
-}
-function shortcuts() {
-  // Written as each platform writes them, as the menus show them: ⌘S on a Mac, Ctrl+S elsewhere.
-  const keys = (...specs) => specs.map(formatShortcut).join(' / ');
-  const apple = formatShortcut('Mod') === '⌘';
-  const dialog = modal(
-    'Keyboard shortcuts',
-    el(
-      'div',
-      { class: 'shortcut-list' },
-      ...[
-        ['Open a PDF', keys('Mod+O')],
-        ['Save', keys('Mod+S')],
-        ['Save as', keys('Mod+Shift+S')],
-        ['Undo', keys('Mod+Z')],
-        // Ctrl Y is the Windows and Linux redo; a Mac has ⇧⌘Z alone.
-        ['Redo', apple ? keys('Mod+Shift+Z') : `${keys('Mod+Shift+Z')} 或 ${keys('Ctrl+Y')}`],
-        ['Select all the text on the page', keys('Mod+A')],
-        ['Bold, italic, underline while editing text', `${keys('Mod+B')}、I、U`],
-        ['Edit the selected text', 'Enter / F2'],
-        ['Delete the selected text, comment or object', 'Delete'],
-        ['Save the text, note or reply being written', keys('Mod+Enter')],
-        ['Cancel the text being edited', 'Esc'],
-        ['Find in PDF', keys('Mod+F')],
-        ['Find next / previous', `${keys('Mod+G')}（按住 Shift）；F3`],
-        ['Print', keys('Mod+P')],
-        ['Zoom in / out', keys('Mod+Plus', 'Mod+Minus')],
-        ['Fit page', keys('Mod+0')],
-        ['Actual size', keys('Mod+1')],
-        ['Fit width', keys('Mod+2')],
-        ['Previous / next page', 'Alt+←', 'Alt+→'],
-        ['First / last page', 'Home / End'],
-        ['Go to page', keys('Mod+Alt+G')],
-        ['Rotate the page clockwise', keys('Mod+Shift+R')],
-        ['Delete the page', keys('Mod+Shift+D')],
-        ['Document properties', keys('Mod+D')],
-        ['Full screen', keys('Mod+L')],
-        ['Show or hide the side panel', 'F4'],
-        ['Select tool / Hand tool', 'V / H'],
-        ['Move the pages while held', 'Space'],
-      ].map(([label, key]) => el('div', {}, el('span', {}, label), el('kbd', {}, key))),
-    ),
-  );
-  dialog.classList.add('app-dialog');
-  // The list is taller than most windows and holds nothing to focus, which left the keyboard
-  // on the Close button with no way to scroll it. The list itself takes the focus instead, so
-  // the arrow keys, Page Down, and End move through it.
-  const body = dialog.querySelector('.dialog-body');
-  body.tabIndex = 0;
-  body.setAttribute('role', 'region');
-  body.setAttribute('aria-labelledby', dialog.getAttribute('aria-labelledby'));
-  body.focus();
 }
 function about() {
   modal(
@@ -426,7 +368,6 @@ async function openDocument(readBytes, name, path = null, { signal: sourceSignal
       viewOnly: readBytes !== newBlankPdf && !unsaved,
       protection,
       settings,
-      shortcuts,
       onOpen: pickDevice,
       onNew: run(() => openDocument(newBlankPdf, '未命名.pdf')),
       onOpenBytes: run((bytes, name) =>
@@ -468,21 +409,11 @@ window.addEventListener('beforeunload', (e) => {
     e.returnValue = '';
   }
 });
-window.addEventListener('keydown', (e) => {
-  if (document.querySelector('dialog[open]') || fieldEditingKey(e)) return;
-  // Also by the key's place, for layouts whose letters are not Latin (Ctrl+O arrives as "щ").
-  const o =
-    e.key.toLowerCase() === 'o' || (e.code === 'KeyO' && !e.altKey && !/[\x00-\x7f]/.test(e.key));
-  if ((e.ctrlKey || e.metaKey) && o) {
-    e.preventDefault();
-    pickDevice();
-  }
-});
 let dragDepth = 0;
 /**
- * A modal dialog owns the screen and the keyboard, as the Open shortcut above already respects.
- * A file dropped while one is open used to replace the document behind it, leaving the dialog
- * over a document it no longer belonged to, where its own button quietly did nothing.
+ * A modal dialog owns the screen and the keyboard: a file dropped while one is open must not
+ * replace the document behind it, leaving the dialog over a document it no longer belonged to,
+ * where its own button quietly did nothing.
  */
 const dialogOpen = () => !!document.querySelector('dialog[open]');
 window.addEventListener('dragenter', (e) => {
@@ -570,7 +501,7 @@ onCloseRequested(() => {
     await openDocument(newBlankPdf, '未命名.pdf');
   })();
 });
-// The host's title bar menus and shortcut search run ribbon commands by id.
+// The host's title bar menus and command search run ribbon commands by id.
 onCommandRequested((command) => {
   void run(async () => {
     editor?.runCommand?.(command);

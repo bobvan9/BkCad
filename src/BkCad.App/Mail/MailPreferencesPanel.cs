@@ -1,4 +1,4 @@
-// Mail display, reading and writing options, shown on the Options dialog's
+// Mail display and writing options, shown on the Options dialog's
 // Email page. They are stored on this PC by MailPreferencesStore and handed
 // to the bundled mail app in its boot script, replacing its gear menu.
 
@@ -10,7 +10,6 @@ namespace BkCad.App.Mail;
 internal sealed class MailPreferencesPanel : TableLayoutPanel
 {
     private readonly ComboBox _density, _undoSend;
-    private readonly CheckBox _conversation, _autoAdvance;
     private readonly TextBox _signature;
     private readonly MailPreferences _initial;
 
@@ -33,10 +32,6 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         AddRow(Dlg.Section("Display",
             Dlg.Field("Density", _density, "Compact rows fit more messages on screen.", out var densityHint)));
         densityHint!.MaximumSize = new Size(hintWidth, 0);
-
-        _conversation = Dlg.Check("Conversation view", _initial.ConversationView);
-        _autoAdvance = Dlg.Check("Open the next conversation after archiving or deleting", _initial.AutoAdvance);
-        AddRow(Dlg.Section("Reading", _conversation, _autoAdvance));
 
         var undoOptions = new List<ComboOption> { new(0, "No undo send") };
         foreach (var seconds in MailPreferences.UndoSendChoices.Where(s => s > 0))
@@ -68,8 +63,6 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     public MailPreferences Read() => new MailPreferences
     {
         Density = Dlg.SelectedValue<string>(_density) ?? "default",
-        ConversationView = _conversation.Checked,
-        AutoAdvance = _autoAdvance.Checked,
         UndoSendSeconds = _undoSend.SelectedItem is ComboOption o && o.Value is int seconds
             ? seconds
             : MailPreferences.DefaultUndoSendSeconds,

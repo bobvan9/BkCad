@@ -25,9 +25,10 @@ using ContentAlignment = System.Drawing.ContentAlignment;
 /// <summary>A dock-layout container with WinForms DefaultLayout semantics.</summary>
 public class Panel : Control
 {
+    private const double ScrollbarGutter = 12;
+
     private bool _autoScroll;
     private double _scrollX, _scrollY;
-    private double _contentH;
     private double _maxScroll;
     private AutoScrollBar? _vbar;
 
@@ -56,6 +57,7 @@ public class Panel : Control
         {
             if (_autoScroll == value) return;
             _autoScroll = value;
+            if (value) ClipToBounds = true;
             if (!value) { _scrollY = 0; _scrollX = 0; }
             InvalidateMeasure();
         }
@@ -152,22 +154,41 @@ public class Panel : Control
         var pad = Padding;
         var innerW = Math.Max(0, finalSize.Width - pad.Horizontal);
         var innerH = Math.Max(0, finalSize.Height - pad.Vertical);
-        double rx = pad.Left, ry = pad.Top, rw = innerW, rh = innerH;
-        double contentH = 0, contentW = 0;
+        double contentH = 0;
         if (_autoScroll)
         {
-            var minH = AutoScrollMinSize.Height;
+            double dockedH = 0, sideH = 0, fillH = 0;
             foreach (var c in LayoutChildren())
             {
-                if (!c.IsLayoutVisible || c.Dock != DockStyle.None) continue;
-                double ch = c._hSet ? c._h : c.DesiredSize.Height;
-                double cw = c._wSet ? c._w : c.DesiredSize.Width;
-                contentH = Math.Max(contentH, c._top + ch + c._margin.Bottom);
-                contentW = Math.Max(contentW, c._left + cw + c._margin.Right);
+                if (!c.IsLayoutVisible) continue;
+                switch (c.Dock)
+                {
+                    case DockStyle.Top:
+                    case DockStyle.Bottom:
+                        dockedH += c.ExplicitOrDesiredHeight;
+                        break;
+                    case DockStyle.Left:
+                    case DockStyle.Right:
+                        sideH = Math.Max(sideH, c.ExplicitOrDesiredHeight);
+                        break;
+                    case DockStyle.Fill:
+                        fillH = Math.Max(fillH, c.ExplicitOrDesiredHeight);
+                        break;
+                    default:
+                    {
+                        double ch = c._hSet ? c._h : c.DesiredSize.Height;
+                        contentH = Math.Max(contentH, c._top + ch + c._margin.Bottom);
+                        break;
+                    }
+                }
             }
-            contentH = Math.Max(contentH, minH);
+            contentH = Math.Max(contentH, Math.Max(dockedH + fillH, sideH));
+            contentH = Math.Max(contentH, AutoScrollMinSize.Height);
         }
         ApplyAutoScroll(contentH, finalSize);
+        var gutter = _autoScroll && _maxScroll > 0.5 ? ScrollbarGutter : 0;
+        double rx = pad.Left, ry = pad.Top;
+        double rw = Math.Max(0, innerW - gutter), rh = innerH;
         foreach (var c in LayoutChildren())
         {
             if (!c.IsLayoutVisible) continue;
@@ -176,7 +197,7 @@ public class Panel : Control
                 case DockStyle.Top:
                 {
                     var h = c.ExplicitOrDesiredHeight;
-                    c.Arrange(new WpfRect(rx, ry, rw, h));
+                    c.Arrange(new WpfRect(rx, ry - _scrollY, rw, h));
                     ry += h;
                     rh = Math.Max(0, rh - h);
                     break;
@@ -251,9 +272,9 @@ public class Panel : Control
         }
         _vbar.Visibility = Visibility.Visible;
         _vbar.SetState(finalSize.Height, contentH + Padding.Vertical, _scrollY, _maxScroll);
-        var barSize = new WpfSize(12, finalSize.Height);
+        var barSize = new WpfSize(ScrollbarGutter, finalSize.Height);
         _vbar.Measure(barSize);
-        _vbar.Arrange(new WpfRect(Math.Max(0, finalSize.Width - 12), 0, 12, finalSize.Height));
+        _vbar.Arrange(new WpfRect(Math.Max(0, finalSize.Width - ScrollbarGutter), 0, ScrollbarGutter, finalSize.Height));
     }
 
     internal void ScrollFromBar(double value)
@@ -274,6 +295,7 @@ public class Panel : Control
         if (_autoScroll && _maxScroll > 0)
         {
             ScrollTo((int)Math.Round(_scrollY - Math.Sign(e.Delta) * 56));
+            e.Handled = true;
             return;
         }
         base.OnMouseWheel(e);

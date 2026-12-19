@@ -3,12 +3,18 @@ import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
- * Archive, delete and restore over the sample mailbox: the moves are real
- * (the in-memory fs implements move and delete), so where a message lands is
- * checked by opening the folder it should be in.
+ * Delete and restore over the sample mailbox, and over a custom server folder:
+ * the moves are real (the in-memory fs implements move and delete), so where a
+ * message lands is checked by opening the folder it should be in.
  */
 
 const settle = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const b64url = (text) => btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const WORK = 'f-V29yaw';
+const WORK_NAME = '01900000-0000-7000-8000-000000000001--' + b64url('Work note');
+const WORK_DAY = '2026-12-18';
 
 let root;
 
@@ -19,6 +25,32 @@ const mount = () => {
   });
 };
 
+const mountWithWork = async () => {
+  const sample = createSampleMailbox();
+  const raw = [
+    'From: Ana Petrova <ana@example.com>',
+    'To: sample@example.com',
+    'Subject: Work note',
+    'Date: Thu, 18 Dec 2026 09:30:00 +0000',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'Body of Work note.',
+  ].join('\r\n');
+  await sample.fs.write(
+    `${sample.mailPath}/${WORK}/${WORK_DAY}/${WORK_NAME}`,
+    new Blob([raw]),
+  );
+  renderApp(root, {
+    fs: sample.fs,
+    mailPath: sample.mailPath,
+    objectsPath: sample.objectsPath,
+    sample: true,
+    account: { username: 'sample' },
+    customFolders: [{ box: WORK, name: 'Work', path: 'Work', depth: 0 }],
+  });
+  return sample;
+};
+
 const openFolder = async (label) => {
   [...root.querySelectorAll('.nav-item')]
     .find((item) => item.textContent.includes(label))
@@ -27,9 +59,11 @@ const openFolder = async (label) => {
 };
 
 const subjects = () => [...root.querySelectorAll('.row')]
+  .filter((row) => !row.hidden)
   .map((row) => row.querySelector('.row-subject').textContent);
 
 const rowFor = (subject) => [...root.querySelectorAll('.row')]
+  .filter((row) => !row.hidden)
   .find((row) => row.querySelector('.row-subject').textContent === subject);
 
 const actOn = async (subject, label) => {
@@ -57,23 +91,23 @@ describe('where the keyboard goes after an action', () => {
 
   const nth = (n) => [...root.querySelectorAll('.row')][n];
 
-  it('carries on from the row that took the archived one\'s place', async () => {
+  it('carries on from the row that took the deleted one\'s place', async () => {
     mount();
     await settle(250);
     const after = nth(1).querySelector('.row-subject').textContent;
     const button = [...nth(0).querySelectorAll('.row-action')]
-      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Archive'));
+      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Delete'));
     button.focus();
     button.click();
     await settle(250);
 
-    // The button archived itself off the page; the keyboard has to land
+    // The button deleted its row off the page; the keyboard has to land
     // somewhere better than the top of the document.
     expect(document.activeElement.classList.contains('row')).toBe(true);
     expect(document.activeElement.querySelector('.row-subject').textContent).toBe(after);
   });
 
-  it('carries on from the list after archiving from the open message', async () => {
+  it('opens the next message after deleting from the open message', async () => {
     mount();
     await settle(250);
     const after = nth(1).querySelector('.row-subject').textContent;
@@ -81,13 +115,14 @@ describe('where the keyboard goes after an action', () => {
     await settle(250);
 
     const button = [...root.querySelectorAll('.msg-actions-bar .icon-btn')]
-      .find((b) => b.getAttribute('aria-label') === 'Archive');
+      .find((b) => b.getAttribute('aria-label') === 'Delete');
     button.focus();
     button.click();
     await settle(250);
 
-    expect(document.activeElement.classList.contains('row')).toBe(true);
-    expect(document.activeElement.querySelector('.row-subject').textContent).toBe(after);
+    expect(root.querySelector('.app-frame').classList.contains('reading')).toBe(true);
+    expect(root.querySelector('.msg-subject').firstChild.textContent).toBe(after);
+    expect(document.activeElement.classList.contains('msg-subject')).toBe(true);
   });
 
   it('carries on from the row after marking the open message unread', async () => {
@@ -129,15 +164,10 @@ describe('where the keyboard goes after an action', () => {
   it('falls back to the folder toolbar when the folder is empty', async () => {
     mount();
     await settle(250);
-    await actOn(SUBJECT, 'Archive');
-    await openFolder('Archive');
+    await actOn(SUBJECT, 'Delete');
+    await openFolder('Trash');
 
-    const button = [...rowFor(SUBJECT).querySelectorAll('.row-action')]
-      .find((b) => (b.getAttribute('aria-label') || '').startsWith('Delete'));
-    button.focus();
-    button.click();
-    await settle(250);
-
+    await actOn(SUBJECT, 'Restore');
     expect(document.activeElement.getAttribute('aria-label')).toBe('Refresh this folder');
   });
 });
@@ -145,12 +175,12 @@ describe('where the keyboard goes after an action', () => {
 describe('restore', () => {
   const SUBJECT = 'Welcome to your Puter mailbox';
 
-  it('sends an archived message back to the inbox', async () => {
+  it('sends a deleted message back to the inbox', async () => {
     mount();
     await settle(250);
-    await actOn(SUBJECT, 'Archive');
+    await actOn(SUBJECT, 'Delete');
 
-    await openFolder('Archive');
+    await openFolder('Trash');
     expect(subjects()).toEqual([SUBJECT]);
     await actOn(SUBJECT, 'Restore');
     expect(lastToast()).toContain('Restored to Inbox');
@@ -160,60 +190,67 @@ describe('restore', () => {
   });
 
   it('sends a deleted message back to the folder it was deleted from', async () => {
-    mount();
+    await mountWithWork();
     await settle(250);
-    await actOn(SUBJECT, 'Archive');
-
-    await openFolder('Archive');
-    await actOn(SUBJECT, 'Delete');
+    await openFolder('Work');
+    await actOn('Work note', 'Delete');
 
     await openFolder('Trash');
-    expect(subjects()).toEqual([SUBJECT]);
-    await actOn(SUBJECT, 'Restore');
-    expect(lastToast()).toContain('Restored to Archive');
+    expect(subjects()).toEqual(['Work note']);
+    await actOn('Work note', 'Restore');
+    expect(lastToast()).toContain('Restored to Work.');
 
-    await openFolder('Archive');
-    expect(subjects()).toEqual([SUBJECT]);
+    await openFolder('Work');
+    expect(subjects()).toEqual(['Work note']);
   });
 
   it('still knows where a message came from after a restore is undone', async () => {
-    mount();
+    await mountWithWork();
     await settle(250);
-    await actOn(SUBJECT, 'Archive');
-    await openFolder('Archive');
-    await actOn(SUBJECT, 'Delete');
+    await openFolder('Work');
+    await actOn('Work note', 'Delete');
     await openFolder('Trash');
-    await actOn(SUBJECT, 'Restore');
-    expect(lastToast()).toContain('Restored to Archive');
+    await actOn('Work note', 'Restore');
+    expect(lastToast()).toContain('Restored to Work.');
 
-    // Undo puts it back in Trash. It came from Archive, and it still does.
+    // Undo puts it back in Trash. It came from Work, and it still does.
     [...document.querySelectorAll('.toast-action')].pop().click();
     await settle(250);
-    expect(subjects()).toEqual([SUBJECT]);
-    await actOn(SUBJECT, 'Restore');
-    expect(lastToast()).toContain('Restored to Archive');
-    await openFolder('Archive');
-    expect(subjects()).toEqual([SUBJECT]);
+    expect(subjects()).toEqual(['Work note']);
+    await actOn('Work note', 'Restore');
+    expect(lastToast()).toContain('Restored to Work.');
+    await openFolder('Work');
+    expect(subjects()).toEqual(['Work note']);
   });
 
   it('does not treat the restore itself as where the message came from', async () => {
-    mount();
+    const sample = await mountWithWork();
     await settle(250);
-    await actOn(SUBJECT, 'Archive');
-    await openFolder('Archive');
-    await actOn(SUBJECT, 'Delete');
+    await openFolder('Work');
+    await actOn('Work note', 'Delete');
     await openFolder('Trash');
-    await actOn(SUBJECT, 'Restore');
+    await actOn('Work note', 'Restore');
 
-    // Restored into Archive, and restoring again must go to the inbox rather
-    // than back to the Trash it just came out of.
-    await openFolder('Archive');
-    await actOn(SUBJECT, 'Restore');
-    expect(lastToast()).toContain('Restored to Inbox');
+    // Restored into Work, and that cleared the remembered origin.
+    await openFolder('Work');
+    expect(subjects()).toEqual(['Work note']);
 
+    // Another device moves it to Trash without this shell recording an origin.
+    await sample.fs.move(
+      `${sample.mailPath}/${WORK}/${WORK_DAY}/${WORK_NAME}`,
+      `${sample.mailPath}/trash/${WORK_DAY}`,
+    );
     await openFolder('Trash');
-    expect(subjects()).toEqual([]);
+    root.querySelector('.list-toolbar .icon-btn[aria-label="Refresh this folder"]').click();
+    await settle(250);
+    expect(subjects()).toEqual(['Work note']);
+
+    // Restoring goes to the inbox rather than back to the Work it came out of.
+    await actOn('Work note', 'Restore');
+    expect(lastToast()).toContain('Restored to Inbox.');
+
+    await expect(sample.fs.stat(`${sample.mailPath}/${WORK}/${WORK_DAY}/${WORK_NAME}`)).rejects.toThrow();
     await openFolder('Inbox');
-    expect(subjects()).toContain(SUBJECT);
+    expect(subjects()).toContain('Work note');
   });
 });

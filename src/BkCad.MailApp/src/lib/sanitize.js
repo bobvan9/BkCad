@@ -1,13 +1,13 @@
 /**
  * Sanitizer for the HTML view.
  *
- * The frame this feeds is already the real defence: `sandbox` with neither
- * `allow-scripts` nor `allow-same-origin` means no mail script can run and
- * the frame is a unique opaque origin that cannot reach this app's storage or
- * its Puter token, and a `Content-Security-Policy` inside the frame stops
- * remote content loading. This runs anyway, because a typo in a sandbox
- * attribute should not be the difference between a rendered newsletter and a
- * disclosed auth token.
+ * The frame this feeds is the real defence: `sandbox` without `allow-scripts`
+ * means no mail script can run. `allow-same-origin` is kept only so the app can
+ * measure the sanitized document and size the frame to its content; scripts
+ * remain blocked, so the message cannot reach this app's storage or its Puter
+ * token. Remote images load directly, as they do in a desktop mail client.
+ * This runs anyway, because a typo in a sandbox attribute should not be the
+ * difference between a rendered newsletter and a disclosed auth token.
  *
  * It is an allowlist, not a blocklist: an element or attribute that is not
  * named here does not survive, so a tag nobody thought of is dropped by
@@ -70,41 +70,8 @@ const scheme = (value = '') => String(value)
 // CSS that is executable somewhere, or that pulls in another stylesheet.
 const EXECUTABLE_CSS = /expression\(|javascript:|behaviou?r\s*:|-moz-binding|@import/i;
 
-/**
- * A `url()` that would leave the message: an absolute http(s) one, or the
- * protocol-relative form. Only http(s) counts as *detectable* remote content
- * below -- a protocol-relative URL cannot resolve from a srcdoc frame -- but
- * both are stripped when remote content is refused.
- *
- * The quote and the space around it are written `(?:['"]\s*)?` rather than
- * `['"]?\s*` after a `\s*` of their own. Two runs of optional whitespace with
- * only an optional quote between them can be divided in as many ways as there
- * are spaces, and all of them are tried before `url(` followed by a hundred
- * thousand spaces is given up on -- twenty seconds of frozen tab, from a
- * style attribute in a message, on showing its original formatting. With the
- * space that follows a quote tied to the quote there is one way to read it,
- * and the same stylesheets match.
- *
- * What is inside the brackets is a URL, and 4 KB is more than any of them:
- * the limit is there because an unterminated `url(` reads to the end of the
- * stylesheet before it gives up, and ten thousand of them read to the end ten
- * thousand times. A `url()` longer than that keeps its address in the markup
- * and still cannot fetch it -- the frame's CSP is what stops the request, and
- * this pass is the second lock on the same door.
- */
-const REMOTE_CSS_URL = /url\(\s*(?:['"]\s*)?(?:https?:)?\/\/[^)]{0,4096}\)/gi;
-const REMOTE_CSS_FETCH = /url\(\s*(?:['"]\s*)?https?:/i;
-
-/**
- * The frame's CSP is what actually stops a remote fetch, but a stylesheet
- * that would make one has no business surviving a sanitizer that has just
- * stripped the same URL off an `img`. Executable CSS empties the whole
- * declaration; a remote `url()` is replaced with one that goes nowhere.
- */
-const safeStyle = (value = '', allowRemote = true) => {
-  if (EXECUTABLE_CSS.test(value)) return '';
-  return allowRemote ? value : String(value).replace(REMOTE_CSS_URL, 'url(about:invalid)');
-};
+/** Executable CSS empties the whole declaration. */
+const safeStyle = (value = '') => (EXECUTABLE_CSS.test(value) ? '' : value);
 
 const collectComments = (root) => {
   const found = [];
@@ -142,7 +109,7 @@ const sanitizeLink = (element) => {
   }
 };
 
-const sanitizeImage = (element, { resolveCid, allowRemoteImages }) => {
+const sanitizeImage = (element, { resolveCid }) => {
   const src = element.getAttribute('src') ?? '';
   const cleaned = scheme(src);
 
@@ -159,21 +126,17 @@ const sanitizeImage = (element, { resolveCid, allowRemoteImages }) => {
     return;
   }
 
-  if (!IMAGE_SCHEMES.test(cleaned) || (!allowRemoteImages && /^https?:/i.test(cleaned))) {
-    element.removeAttribute('src');
-  }
+  if (!IMAGE_SCHEMES.test(cleaned)) element.removeAttribute('src');
 };
 
 /**
- * sanitizeHtml(html, { resolveCid, allowRemoteImages })
+ * sanitizeHtml(html, { resolveCid })
  *
  * `resolveCid(cid)` turns a `cid:` reference into a data: URL from the
- * matching MIME part -- without it, inline images show as broken even when
- * images are allowed. `allowRemoteImages` only decides whether an http(s)
- * image URL is kept in the markup; whether it *loads* is the frame's CSP,
- * which is what actually stops a tracking pixel.
+ * matching MIME part -- without it, inline images show as broken. Remote
+ * http(s) images are kept and load directly.
  */
-export function sanitizeHtml(html, { resolveCid = null, allowRemoteImages = true } = {}) {
+export function sanitizeHtml(html, { resolveCid = null } = {}) {
   // A missing body is nothing to render, not the string "null".
   const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
   if (!doc.body) return '';
@@ -211,41 +174,18 @@ export function sanitizeHtml(html, { resolveCid = null, allowRemoteImages = true
         continue;
       }
       if (name === 'style') {
-        const safe = safeStyle(attr.value, allowRemoteImages);
+        const safe = safeStyle(attr.value);
         if (safe) element.setAttribute('style', safe);
         else element.removeAttribute('style');
       }
     }
 
     if (tag === 'a') sanitizeLink(element);
-    if (tag === 'img') sanitizeImage(element, { resolveCid, allowRemoteImages });
+    if (tag === 'img') sanitizeImage(element, { resolveCid });
     if (tag === 'style') {
-      element.textContent = safeStyle(element.textContent || '', allowRemoteImages);
+      element.textContent = safeStyle(element.textContent || '');
     }
   }
 
   return doc.body.innerHTML;
 }
-
-/**
- * Whether a body would try to fetch anything from the network.
- *
- * The whole document is judged, not just the body: most newsletters put their
- * CSS in `<head><style>`, and sanitizeHtml moves that into the body to render
- * it. Looking only at the body as it arrived missed every tracker that lived
- * in a head stylesheet.
- */
-export const hasRemoteContent = (html) => {
-  const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
-  const root = doc.documentElement ?? doc;
-
-  for (const img of root.querySelectorAll('img')) {
-    if (/^\s*https?:/i.test(img.getAttribute('src') ?? '')) return true;
-  }
-
-  const css = [
-    ...[...root.querySelectorAll('style')].map((node) => node.textContent ?? ''),
-    ...[...root.querySelectorAll('[style]')].map((node) => node.getAttribute('style') ?? ''),
-  ].join('\n');
-  return REMOTE_CSS_FETCH.test(css);
-};

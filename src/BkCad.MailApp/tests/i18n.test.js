@@ -14,7 +14,7 @@ describe('without a host language', () => {
     expect(locale()).toBeUndefined();
     expect(t('Inbox')).toBe('Inbox');
     expect(t('3 messages')).toBe('3 messages');
-    expect(tf('Moved {x} to {x}.', '3 messages', 'Archive')).toBe('Moved 3 messages to Archive.');
+    expect(tf('Moved {x} to {x}.', '3 messages', 'Trash')).toBe('Moved 3 messages to Trash.');
     const node = el('button', { title: 'Compose' }, 'Send');
     expect(node.textContent).toBe('Send');
     expect(node.title).toBe('Compose');
@@ -44,7 +44,7 @@ describe('with Chinese asked for', () => {
   it('fills templates without touching what the caller passed in', () => {
     zh();
     expect(tf('{x} of {x}', 1, 3)).toBe('1 / 3');
-    expect(tf('Moved {x} to {x}.', '2 封邮件', t('Archive'))).toBe('已将 2 封邮件 移至归档。');
+    expect(tf('Moved {x} to {x}.', '2 封邮件', t('Trash'))).toBe('已将 2 封邮件 移至垃圾箱。');
     // A subject or sender is user data, never a dictionary key.
     expect(tf('{x} could not be moved.', 'Inbox')).toBe('Inbox无法移动。');
     expect(tf(
@@ -74,7 +74,7 @@ describe('with Chinese asked for', () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 250));
       const labels = [...root.querySelectorAll('.nav-label')].map((node) => node.textContent);
-      expect(labels).toEqual(expect.arrayContaining(['收件箱', '星标', '已延后', '归档', '垃圾箱']));
+      expect(labels).toEqual(expect.arrayContaining(['收件箱', '星标', '已延后', '垃圾箱']));
       expect(root.querySelector('[aria-label="设置"]')).not.toBeNull();
       expect(root.querySelector('[aria-label="Settings"]')).toBeNull();
     } finally {

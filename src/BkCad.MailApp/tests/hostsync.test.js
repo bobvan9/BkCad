@@ -6,9 +6,9 @@ import { memoryStorage } from '../src/lib/readstate.js';
 import { dayFolder, mailFilename } from '../src/lib/mailbox.js';
 
 /**
- * The desktop host reads a folder from the server in paced batches and
- * announces each one as a `mail-sync` notice; the shell lists the folder on
- * screen again quietly for every batch.
+ * The desktop host syncs with the server in the background and lists its
+ * local store quietly; `mail-sync` reloads the folder on screen and
+ * `storage-trimmed` lists it again after old local copies were removed.
  */
 
 const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -48,6 +48,7 @@ const deliver = async (folder, subject, id) => {
   ].join('\r\n');
   const base = folder === 'inbox' ? mailbox.objectsPath : `${mailbox.mailPath}/${folder}`;
   await mailbox.fs.write(`${base}/${dayFolder(at)}/${name}`, new Blob([raw], { type: 'message/rfc822' }));
+  return { name, at };
 };
 
 const syncNotice = (box, more = true) =>
@@ -89,21 +90,21 @@ describe('a paced sync batch from the desktop host', () => {
 
   it('leaves another folder alone until it is opened', async () => {
     await mount();
-    nav('Archive').click();
+    nav('Trash').click();
     await settle(250);
     nav('Inbox').click();
     await settle(250);
     const before = rows().length;
 
-    await deliver('archive', 'Archived on the server', 'fresh-2');
-    syncNotice('archive', false);
+    await deliver('trash', 'Deleted on the server', 'fresh-2');
+    syncNotice('trash', false);
     await settle(400);
     expect(rows().length).toBe(before);
-    expect(subjects()).not.toContain('Archived on the server');
+    expect(subjects()).not.toContain('Deleted on the server');
 
-    nav('Archive').click();
+    nav('Trash').click();
     await settle(400);
-    expect(subjects()).toContain('Archived on the server');
+    expect(subjects()).toContain('Deleted on the server');
   });
 
   it('waits until a search is cleared before listing again', async () => {
@@ -122,5 +123,23 @@ describe('a paced sync batch from the desktop host', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await settle(450);
     expect(subjects()).toContain('Fresh while searching');
+  });
+
+  it('lists the folder again from local storage after the host trims old copies', async () => {
+    await mount();
+    const before = rows().length;
+    const { name, at } = await deliver('inbox', 'Trimmed away', 'trim-1');
+    syncNotice('inbox', false);
+    await settle(450);
+    expect(subjects()).toContain('Trimmed away');
+    expect(rows().length).toBe(before + 1);
+
+    await mailbox.fs.delete(`${mailbox.objectsPath}/${dayFolder(at)}/${name}`);
+    globalThis.dispatchEvent(new CustomEvent('bkcad-host-notice', {
+      detail: { type: 'notice', kind: 'storage-trimmed', count: 1 },
+    }));
+    await settle(450);
+    expect(subjects()).not.toContain('Trimmed away');
+    expect(rows().length).toBe(before);
   });
 });

@@ -421,14 +421,18 @@ public sealed class UiGraphics : IDisposable
             while (i < pts.Length)
             {
                 if ((types[i] & 7) != 0) { i++; continue; }
-                // Find the end of this figure to know whether it is closed (last point flag 0x80).
+                // Find the end of this figure to know whether it is closed. GDI+ marks the
+                // last point of the figure (the end point of the last curve) with 0x80, so a
+                // Bezier step must look at all three of its points.
                 var end = i + 1;
                 var closed = (types[i] & 0x80) != 0;
                 while (end < pts.Length && (types[end] & 7) != 0)
                 {
-                    if ((types[end] & 0x80) != 0) closed = true;
                     var t = types[end] & 7;
-                    end += t == 3 ? 3 : 1;
+                    var step = t == 3 ? 3 : 1;
+                    for (var j = 0; j < step && end + j < pts.Length; j++)
+                        if ((types[end + j] & 0x80) != 0) closed = true;
+                    end += step;
                 }
                 ctx.BeginFigure(new WPoint(pts[i].X, pts[i].Y), true, closed);
                 var k = i + 1;
@@ -440,7 +444,7 @@ public sealed class UiGraphics : IDisposable
                         ctx.LineTo(new WPoint(pts[k].X, pts[k].Y), true, false);
                         k++;
                     }
-                    else if (t == 3 && k + 2 < pts.Length)
+                    else if (t == 3 && k + 2 < end)
                     {
                         ctx.BezierTo(new WPoint(pts[k].X, pts[k].Y), new WPoint(pts[k + 1].X, pts[k + 1].Y),
                             new WPoint(pts[k + 2].X, pts[k + 2].Y), true, false);
