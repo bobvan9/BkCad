@@ -173,7 +173,7 @@ internal sealed class RibbonControl : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var s = ChromeStyle.BeginScale(e.Graphics, this);
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.TwoD);
         var w = Width / s;
         e.Graphics.Clear(theme.BgApp);
         _regions.Clear();
@@ -1574,7 +1574,7 @@ internal sealed class RibbonControl : Control
         var w = width / s;
         var saved = _regions.ToList();
         _regions.Clear();
-        DrawBody(g, ThemeManager.Active, w, 0);
+        DrawBody(g, ModuleTheme.Ui(ModuleKind.TwoD), w, 0);
         _regions.Clear();
         _regions.AddRange(saved);
     }
@@ -1612,7 +1612,7 @@ internal sealed class RibbonFlyout : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
-        BackColor = ThemeManager.Active.BgChrome;
+        BackColor = ModuleTheme.Ui(ModuleKind.TwoD).BgChrome;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
 

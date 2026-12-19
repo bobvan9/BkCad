@@ -112,6 +112,7 @@ public sealed class RoamTests
             Email = "a@x.com", Name = "Ada", Username = "login", Password = "pw1",
             ImapHost = "imap.x.com", ImapPort = 143, ImapSecurity = "starttls",
             SmtpHost = "smtp.x.com", SmtpPort = 587, SmtpSecurity = "starttls",
+            Icon = "briefcase",
         });
         MailAccountStore.Save(book);
         MailPreferencesStore.Save(new MailPreferences
@@ -121,6 +122,12 @@ public sealed class RoamTests
             AutoAdvance = true,
             UndoSendSeconds = 20,
             Signature = "  Ada\r\nSoftware  \r\n",
+        });
+        MailStorageSettingsStore.Save(new MailStorageSettings
+        {
+            Folder = "",
+            LimitMb = 2048,
+            RecentCount = 300,
         });
     }
 
@@ -161,12 +168,17 @@ public sealed class RoamTests
         Assert.Null(accounts[0]!["password"]);
         Assert.Equal(143, (int)accounts[0]!["imapPort"]!);
         Assert.Equal("starttls", (string?)accounts[0]!["smtpSecurity"]);
+        Assert.Equal("briefcase", (string?)accounts[0]!["icon"]);
         var prefs = payload["mail"]!["preferences"]!;
         Assert.Equal("compact", (string?)prefs["density"]);
         Assert.False((bool)prefs["conversationView"]!);
         Assert.True((bool)prefs["autoAdvance"]!);
         Assert.Equal(20, (int)prefs["undoSend"]!);
         Assert.Equal("Ada\nSoftware", (string?)prefs["signature"]);
+        var storage = payload["mail"]!["storage"]!;
+        Assert.Equal("", (string?)storage["folder"]);
+        Assert.Equal(2048, (int)storage["limitMb"]!);
+        Assert.Equal(300, (int)storage["recentCount"]!);
 
         var hash1 = RoamPayload.Hash(payload);
         Assert.Matches("^[0-9A-F]{64}$", hash1);
@@ -231,6 +243,7 @@ public sealed class RoamTests
             Assert.Equal("smtp.x.com", account.SmtpHost);
             Assert.Equal(587, account.SmtpPort);
             Assert.Equal("starttls", account.SmtpSecurity);
+            Assert.Equal("briefcase", account.Icon);
 
             var prefs = MailPreferencesStore.Load();
             Assert.Equal("compact", prefs.Density);
@@ -238,6 +251,13 @@ public sealed class RoamTests
             Assert.True(prefs.AutoAdvance);
             Assert.Equal(20, prefs.UndoSendSeconds);
             Assert.Equal("Ada\nSoftware", prefs.Signature);
+
+            var storage = MailStorageSettingsStore.Load();
+            Assert.Equal("", storage.Folder);
+            Assert.Equal(2048, storage.LimitMb);
+            Assert.Equal(300, storage.RecentCount);
+            Assert.False(storage.KeepLocalFolder);
+            Assert.Null(MailRoamFolderStore.Load());
 
             // The restored profile rebuilds the exact same payload, so it is not pushed back.
             Assert.Equal(RoamPayload.Hash(payload), RoamPayload.Hash(RoamPayload.Build()));
@@ -295,6 +315,163 @@ public sealed class RoamTests
         Assert.Equal("Ada", account.Name);
         Assert.Equal("local-secret", account.Password);
         Assert.Null(payload["mail"]!["accounts"]![0]!["password"]);
+    }
+
+    [Fact]
+    public void StorageFolderRoamsAsPendingRequest()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailStorageSettingsStore.Save(new MailStorageSettings
+            {
+                Folder = @"E:\MailStore",
+                LimitMb = 512,
+                RecentCount = 50,
+            });
+        });
+        using var scope = new DataDirScope();
+        MailStorageSettingsStore.Save(new MailStorageSettings { Folder = "", LimitMb = 10240, RecentCount = 100 });
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var stored = MailStorageSettingsStore.Load();
+        Assert.Equal("", stored.Folder);
+        Assert.Equal(512, stored.LimitMb);
+        Assert.Equal(50, stored.RecentCount);
+        Assert.False(stored.KeepLocalFolder);
+        var pending = MailRoamFolderStore.Load();
+        Assert.NotNull(pending);
+        Assert.Equal(@"E:\MailStore", pending!.Folder);
+        Assert.Equal(@"E:\MailStore", MailRoamFolderStore.Take()!.Folder);
+        Assert.Null(MailRoamFolderStore.Load());
+    }
+
+    [Fact]
+    public void ApplyWithKeepLocalFolderIgnoresTheCloudFolder()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailStorageSettingsStore.Save(new MailStorageSettings
+            {
+                Folder = @"E:\MailStore",
+                LimitMb = 512,
+                RecentCount = 50,
+            });
+        });
+        using var scope = new DataDirScope();
+        MailStorageSettingsStore.Save(new MailStorageSettings
+        {
+            Folder = @"D:\LocalMail",
+            LimitMb = 100,
+            RecentCount = 20,
+            KeepLocalFolder = true,
+        });
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var stored = MailStorageSettingsStore.Load();
+        Assert.Equal(@"D:\LocalMail", stored.Folder);
+        Assert.True(stored.KeepLocalFolder);
+        Assert.Equal(512, stored.LimitMb);
+        Assert.Equal(50, stored.RecentCount);
+        Assert.Null(MailRoamFolderStore.Load());
+    }
+
+    [Fact]
+    public void KeepLocalFolderLeavesTheFolderOutOfThePayload()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailStorageSettingsStore.Save(new MailStorageSettings
+            {
+                Folder = @"E:\MailStore",
+                LimitMb = 256,
+                RecentCount = 20,
+                KeepLocalFolder = true,
+            });
+        });
+        var storage = payload["mail"]!["storage"]!.AsObject();
+        Assert.False(storage.ContainsKey("folder"));
+        Assert.Equal(256, (int)storage["limitMb"]!);
+        Assert.Equal(20, (int)storage["recentCount"]!);
+
+        using var scope = new DataDirScope();
+        MailStorageSettingsStore.Save(new MailStorageSettings { Folder = @"D:\Here" });
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var stored = MailStorageSettingsStore.Load();
+        Assert.Equal(@"D:\Here", stored.Folder);
+        Assert.False(stored.KeepLocalFolder);
+        Assert.Equal(256, stored.LimitMb);
+        Assert.Equal(20, stored.RecentCount);
+        Assert.Null(MailRoamFolderStore.Load());
+    }
+
+    [Fact]
+    public void SameStorageFolderDoesNotQueueAPendingRequest()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailStorageSettingsStore.Save(new MailStorageSettings { Folder = @"d:\MailData", LimitMb = 1024 });
+        });
+        using var scope = new DataDirScope();
+        MailStorageSettingsStore.Save(new MailStorageSettings { Folder = @"D:\MailData\", LimitMb = 10240 });
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        Assert.Null(MailRoamFolderStore.Load());
+        var stored = MailStorageSettingsStore.Load();
+        Assert.Equal(@"D:\MailData\", stored.Folder);
+        Assert.Equal(1024, stored.LimitMb);
+    }
+
+    [Fact]
+    public async Task PullWithNewStorageFolderQueuesPendingAndStaysQuiet()
+    {
+        using var scope = new DataDirScope();
+        AppStore.SaveTheme(ThemeMode.Light);
+        var cloud = BuildPayloadInFreshProfile(() =>
+        {
+            AppStore.SaveTheme(ThemeMode.Dark);
+            MailStorageSettingsStore.Save(new MailStorageSettings
+            {
+                Folder = @"E:\MailStore",
+                LimitMb = 512,
+                RecentCount = 50,
+            });
+        });
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Method == "GET" ? Remote("t1", cloud) : Saved("nope"),
+        };
+        var service = NewService(handler);
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+
+        await service.HandleErpSessionAsync("alice", Tok1);
+
+        Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
+        Assert.True(Assert.Single(appliedResults).Mail);
+        var stored = MailStorageSettingsStore.Load();
+        Assert.Equal("", stored.Folder);
+        Assert.Equal(512, stored.LimitMb);
+        Assert.Equal(@"E:\MailStore", MailRoamFolderStore.Load()!.Folder);
+        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
+        Assert.Equal("t1", RoamStateStore.Load().ServerUpdatedAt);
+        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), RoamStateStore.Load().LastHash);
+
+        // The pending folder does not make every sync push: both sides stay quiet until the user decides.
+        Assert.False(await service.SyncNowAsync());
+        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
     }
 
     [Fact]

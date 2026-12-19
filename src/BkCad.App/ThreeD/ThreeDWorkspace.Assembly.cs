@@ -239,12 +239,20 @@ internal sealed partial class ThreeDWorkspace
         var source = sourceDoc.Features.OfType<ImportFeature>().FirstOrDefault();
         var rotation = source?.Rotation;
         var offset = source?.Offset;
+        var scale = PartTransform.ScaleOf(source);
         var done = AddToast("info", null, Loc.F("Opening part {0}...", name), null, 0);
         string step;
         try
         {
             var bytes = await Task.Run(() => Occ.WriteStepShape(shape, name));
             step = Encoding.UTF8.GetString(bytes);
+        }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error($"3D: not enough memory to open assembly part {name}.", e);
+            RemoveToast(done);
+            if (_windows.Contains(parent)) ShowOutOfMemory(name);
+            return;
         }
         catch (Exception e)
         {
@@ -281,8 +289,9 @@ internal sealed partial class ThreeDWorkspace
             FileName = name + ".step",
             Rotation = rotation,
             Offset = offset,
+            Scale = source?.Scale,
         });
-        var seed = new ComponentSource(sourceAssembly, leafIds, rotation ?? Quat.Identity, offset ?? Vec3.Zero, parent.Session.Builder);
+        var seed = new ComponentSource(sourceAssembly, leafIds, rotation ?? Quat.Identity, offset ?? Vec3.Zero, scale, parent.Session.Builder);
         LoadPartDocument(win, doc, null, component: seed);
         SetRibbonTab("assembly");
         win.Session.Store.Dirty = true;

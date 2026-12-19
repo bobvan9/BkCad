@@ -23,6 +23,7 @@ internal sealed class MailAccount
     public string SmtpHost { get; set; } = "";
     public int SmtpPort { get; set; } = 465;
     public string SmtpSecurity { get; set; } = "ssl";
+    public string Icon { get; set; } = MailAccountIcons.DefaultId;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string EffectiveUsername => string.IsNullOrWhiteSpace(Username) ? Email : Username;
@@ -45,6 +46,7 @@ internal sealed class MailAccountFile
     public string SmtpHost { get; set; } = "";
     public int SmtpPort { get; set; } = 465;
     public string SmtpSecurity { get; set; } = "ssl";
+    public string Icon { get; set; } = MailAccountIcons.DefaultId;
 }
 
 internal sealed class MailAccountBook
@@ -83,6 +85,7 @@ internal sealed class MailAccountBook
             a.SmtpHost = (a.SmtpHost ?? "").Trim();
             a.SmtpPort = a.SmtpPort is >= 1 and <= 65535 ? a.SmtpPort : 465;
             a.SmtpSecurity = MailAccountStore.NormalizeSecurity(a.SmtpSecurity);
+            a.Icon = MailAccountIcons.NormalizeId(a.Icon);
             if (a.Email.Length == 0 || !seen.Add(a.Email)) continue;
             kept.Add(a);
         }
@@ -213,6 +216,7 @@ internal static class MailAccountStore
             SmtpHost = file.SmtpHost ?? "",
             SmtpPort = file.SmtpPort,
             SmtpSecurity = NormalizeSecurity(file.SmtpSecurity),
+            Icon = MailAccountIcons.NormalizeId(file.Icon),
         };
     }
 
@@ -235,6 +239,7 @@ internal static class MailAccountStore
                 SmtpHost = a.SmtpHost,
                 SmtpPort = a.SmtpPort,
                 SmtpSecurity = NormalizeSecurity(a.SmtpSecurity),
+                Icon = MailAccountIcons.NormalizeId(a.Icon),
             }).ToList(),
         };
         Directory.CreateDirectory(Dir);

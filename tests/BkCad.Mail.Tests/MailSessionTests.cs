@@ -301,10 +301,11 @@ public sealed class MailSessionTests : IDisposable
         var dir = await s.ReadDirAsync(Root + "/sent/2026-12-18", null, null, false, null, default);
         Assert.Equal(new[] { name }, Names(dir));
 
-        // The entry adopted the server UID, so deleting it reaches the server.
-        Assert.True(await s.DeleteAsync(path, default));
-        Assert.Single(_backend.DeleteCalls);
-        Assert.Equal(("sent", 1u), _backend.DeleteCalls[0]);
+        // The entry adopted the server UID, so it is a server message: it can be
+        // moved, but never deleted.
+        var refused = await Assert.ThrowsAsync<MailBackendException>(() => s.DeleteAsync(path, default));
+        Assert.Equal("server_delete_forbidden", refused.Code);
+        Assert.Single(_backend.Boxes["sent"].Messages);
     }
 
     [Fact]
@@ -359,12 +360,15 @@ public sealed class MailSessionTests : IDisposable
         Assert.Equal(raw, _backend.AppendedRaw[1]);
         Assert.Empty(_backend.MoveCalls);
 
-        Assert.True(await s.DeleteAsync(Root + "/archive/2026-12-18/" + name, default));
-        Assert.Equal(("archive", 1u), _backend.DeleteCalls[0]);
+        // The appended copy now carries a server UID, so deleting it is refused.
+        var refused = await Assert.ThrowsAsync<MailBackendException>(
+            () => s.DeleteAsync(Root + "/archive/2026-12-18/" + name, default));
+        Assert.Equal("server_delete_forbidden", refused.Code);
+        Assert.Single(_backend.Boxes["archive"].Messages);
     }
 
     [Fact]
-    public async Task DeleteRemovesAMessageAlreadyGoneFromTheServer()
+    public async Task DeleteRefusesServerMessagesAndKeepsThemListed()
     {
         var s = NewSession();
         var at = At("2026-12-17");
@@ -373,11 +377,97 @@ public sealed class MailSessionTests : IDisposable
         var name = SynthName(at, "<b@x>", uid, "bye");
         var path = Root + "/objects/2026-12-17/" + name;
 
-        _backend.Boxes["inbox"].Messages.Clear();
-        Assert.True(await s.DeleteAsync(path, default));
-        Assert.Equal(("inbox", uid), _backend.DeleteCalls[0]);
+        var ex = await Assert.ThrowsAsync<MailBackendException>(() => s.DeleteAsync(path, default));
+        Assert.Equal("server_delete_forbidden", ex.Code);
+        Assert.Equal("BkCad never deletes messages from the mail server. Move the message to Trash instead.", ex.Message);
         var day = await s.ReadDirAsync(Root + "/objects/2026-12-17", null, null, false, null, default);
-        Assert.Empty(Items(day));
+        Assert.Equal(new[] { name }, Names(day));
+        Assert.Equal(uid, _backend.Boxes["inbox"].Messages[0].Uid);
+
+        // A message already gone from the server is refused the same way.
+        _backend.Boxes["inbox"].Messages.Clear();
+        var again = await Assert.ThrowsAsync<MailBackendException>(() => s.DeleteAsync(path, default));
+        Assert.Equal("server_delete_forbidden", again.Code);
+    }
+
+    [Fact]
+    public async Task DeleteStillRemovesAPendingLocalCopy()
+    {
+        var s = NewSession();
+        _backend.ReturnUidOnAppend = false;
+        var ms = At("2026-12-18", 11).ToUnixTimeMilliseconds();
+        var id = MailUuid.Format(ms, Encoding.UTF8.GetBytes("uvwxyzabcd"));
+        var name = MailUuid.MailFilename(id, "pending");
+        var path = Root + "/sent/2026-12-18/" + name;
+        await s.WriteFileAsync(path, FakeMailBackend.BuildRaw("pending", "<p@x>"), true, default);
+        Assert.Single(Items(await s.ReadDirAsync(Root + "/sent/2026-12-18", null, null, false, null, default)));
+
+        Assert.True(await s.DeleteAsync(path, default));
+        Assert.Empty(Items(await s.ReadDirAsync(Root + "/sent/2026-12-18", null, null, false, null, default)));
+    }
+
+    [Fact]
+    public void CustomFolderIdsRoundTripAndRejectBogus()
+    {
+        var path = "工作/客户 A/2026+Q4/项目_x";
+        var id = MailFolderIds.ForPath(path);
+        Assert.StartsWith("f-", id);
+        Assert.DoesNotContain("=", id);
+        Assert.DoesNotContain("/", id);
+        Assert.DoesNotContain("+", id);
+        Assert.Equal(path, MailFolderIds.PathOf(id));
+        Assert.True(MailFolderIds.IsCustom(id));
+        Assert.Null(MailFolderIds.PathOf(null));
+        Assert.Null(MailFolderIds.PathOf(""));
+        Assert.Null(MailFolderIds.PathOf("f-"));
+        Assert.Null(MailFolderIds.PathOf("f-***"));
+        Assert.Null(MailFolderIds.PathOf("objects"));
+        Assert.False(MailFolderIds.IsCustom("sent"));
+    }
+
+    [Fact]
+    public async Task CustomFoldersAreListedAndAcceptMoves()
+    {
+        var s = NewSession();
+        var folder = _backend.AddFolder("Work/2026", "2026", 1);
+        var at = At("2026-12-17");
+        var uid = _backend.Seed("inbox", at, "report", "<r1@x>");
+        await s.ReadDirAsync(Root + "/objects", null, null, false, null, default);
+        var name = SynthName(at, "<r1@x>", uid, "report");
+
+        var listed = await s.ListFoldersAsync(default);
+        Assert.Equal(new[] { folder }, listed);
+
+        // The app makes the day folder before moving; the server folder it
+        // already owns is resolved by its path rather than created anew.
+        var made = await s.MkdirAsync(Root + "/" + folder.Box + "/2026-12-17", default);
+        Assert.Equal(Root + "/" + folder.Box + "/2026-12-17", made["path"]);
+        Assert.Equal("Work/2026", await _backend.EnsureFolderAsync(folder.Box, default));
+
+        // The opaque box id resolves to the server folder for listing and moving.
+        var moved = await s.MoveAsync(Root + "/objects/2026-12-17/" + name, Root + "/" + folder.Box, null, default);
+        Assert.Equal(Root + "/" + folder.Box + "/2026-12-17/" + name, moved["path"]);
+        Assert.Equal(("inbox", uid, folder.Box), _backend.MoveCalls[0]);
+        var days = await s.ReadDirAsync(Root + "/" + folder.Box, null, null, false, null, default);
+        Assert.Equal(new[] { "2026-12-17" }, Names(days));
+        var day = await s.ReadDirAsync(Root + "/" + folder.Box + "/2026-12-17", null, null, false, null, default);
+        Assert.Equal(new[] { name }, Names(day));
+
+        // And back out to a built-in box.
+        var back = await s.MoveAsync(Root + "/" + folder.Box + "/2026-12-17/" + name, Root + "/archive", null, default);
+        Assert.Equal(Root + "/archive/2026-12-17/" + name, back["path"]);
+        Assert.Equal(folder.Box, _backend.MoveCalls[1].From);
+        Assert.Equal("archive", _backend.MoveCalls[1].To);
+
+        // A custom id that names no server folder is empty, and cannot be created.
+        var unknown = MailFolderIds.ForPath("Ghost");
+        var missing = await s.ReadDirAsync(Root + "/" + unknown, null, null, false, null, default);
+        Assert.Empty(Items(missing));
+        var noCreate = await Assert.ThrowsAsync<MailBackendException>(() => s.MkdirAsync(Root + "/" + unknown, default));
+        Assert.Equal("The folder cannot be created.", noCreate.Message);
+
+        // Raw server paths are not virtual folders.
+        await Assert.ThrowsAsync<MailBackendException>(() => s.ReadDirAsync(Root + "/Work", null, null, false, null, default));
     }
 
     [Fact]

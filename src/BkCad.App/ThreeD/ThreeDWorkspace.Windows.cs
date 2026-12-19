@@ -44,7 +44,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public bool CoarseFirst;
         public double MeshQuality = double.NaN;
         public PropertyPanel? Panel;
-        public string RibbonTab = "evaluate";
+        public string RibbonTab = "edit";
         public CameraState Camera;
         public bool HasCamera;
         public List<CameraState> History = new();
@@ -99,7 +99,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             if (reason == "load")
             {
                 win.DocumentVersion++;
-                _openRequest?.Cancel();
+                CancelReadRequests();
+                CancelBuildRequest();
                 win.ShownColor = ColorKeyOf(win.Session.Store.Doc);
             }
             if (reason != "saved") win.Revision++;
@@ -152,9 +153,11 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         return true;
     }
 
-    private void SwitchTo(PartWindow target)
+    private void SwitchTo(PartWindow target, bool cancelPending = true)
     {
         if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
+        if (cancelPending) CancelReadRequests();
+        CancelBuildRequest();
         SaveWindowView(_active);
         _active = target;
         RestoreWindow(target);
@@ -272,7 +275,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         }
         var win = CreateWindow();
         _windows.Add(win);
-        SwitchTo(win);
+        SwitchTo(win, cancelPending: false);
         return win;
     }
 
@@ -296,6 +299,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         if (!_windows.Contains(w)) return;
         if (ReferenceEquals(w, _active))
         {
+            CancelReadRequests();
+            CancelBuildRequest();
             ExitModes();
             if (_windows.Count == 1)
             {
@@ -314,7 +319,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             _windows.Remove(w);
             DetachChildren(w);
         }
-        if (_active.Assembly == null && ParentWindow == null && _active.RibbonTab == "assembly") SetRibbonTab("evaluate");
+        if (_active.Assembly == null && ParentWindow == null && _active.RibbonTab == "assembly") SetRibbonTab("edit");
         RefreshWindowBar();
         LayoutTree();
         _commands?.NotifyChanged();

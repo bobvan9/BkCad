@@ -100,24 +100,59 @@ public sealed class AssemblyModel
     }
 
     /// <summary>A cheap test before parsing: only STEP files with product occurrences can hold an assembly.</summary>
-    public static bool MayContainAssembly(string stepText) =>
-        stepText.Contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE", StringComparison.OrdinalIgnoreCase);
+    public static bool MayContainAssembly(string? stepText) =>
+        stepText != null && stepText.Contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The same marker test over a file on disk, without loading the whole file.</summary>
+    public static bool MayContainAssemblyFile(string path, CancellationToken cancel = default)
+    {
+        const string marker = "NEXT_ASSEMBLY_USAGE_OCCURRENCE";
+        const int chunk = 64 * 1024;
+        var buf = new byte[chunk + marker.Length - 1];
+        var carry = 0;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, chunk, FileOptions.SequentialScan);
+        while (true)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var read = stream.Read(buf, carry, chunk);
+            if (read <= 0) return false;
+            var total = carry + read;
+            for (var i = 0; i + marker.Length <= total; i++)
+            {
+                if (buf[i] != marker[0]) continue;
+                var match = true;
+                for (var k = 1; k < marker.Length; k++)
+                {
+                    var c = buf[i + k];
+                    if (c >= (byte)'a' && c <= (byte)'z') c -= 32;
+                    if (c != marker[k]) { match = false; break; }
+                }
+                if (match) return true;
+            }
+            carry = Math.Min(marker.Length - 1, total);
+            Buffer.BlockCopy(buf, total - carry, buf, 0, carry);
+        }
+    }
 
     /// <summary>
     /// Null for a single-part STEP file or when the product structure cannot be read.
+    /// <paramref name="stepText"/> may be null when <paramref name="sourcePath"/> names the file.
     /// <paramref name="sourcePath"/> is the file <paramref name="stepText"/> was decoded
     /// from; passing it avoids copying the whole file to a temporary one.
     /// <paramref name="progress"/> receives OCCT's overall transfer position (0..1).
     /// </summary>
-    public static AssemblyModel? Read(string stepText, string? sourcePath = null, Action<double>? progress = null)
+    public static AssemblyModel? Read(string? stepText, string? sourcePath = null, Action<double>? progress = null,
+        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null)
     {
-        if (string.IsNullOrWhiteSpace(stepText)) return null;
+        if (stepText != null && string.IsNullOrWhiteSpace(stepText)) return null;
+        if (string.IsNullOrWhiteSpace(sourcePath) && string.IsNullOrWhiteSpace(stepText)) return null;
+        cancel.ThrowIfCancellationRequested();
         string? temp = null;
         var path = sourcePath;
-        if (path == null)
+        if (string.IsNullOrWhiteSpace(path))
         {
             temp = Path.Combine(Path.GetTempPath(), $"bkcad-xcaf-{Guid.NewGuid():N}.stp");
-            File.WriteAllText(temp, stepText, new UTF8Encoding(false));
+            File.WriteAllText(temp, stepText!, new UTF8Encoding(false));
             path = temp;
         }
         try
@@ -128,17 +163,55 @@ public sealed class AssemblyModel
             var reader = new STEPCAFControl_Reader();
             reader.SetNameMode(true);
             reader.SetColorMode(true);
-            if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
-            if (progress == null)
+            stagedProgress?.Invoke(ReadStage.Parsing, 0);
+            IFSelect_ReturnStatus status;
+            if (cancel.CanBeCanceled || stagedProgress != null)
             {
-                if (!reader.Transfer(doc)) return null;
+                using var file = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var stream = new ProgressStream(file, file.Length, cancel,
+                    stagedProgress == null ? null : f => stagedProgress(ReadStage.Parsing, f));
+                try
+                {
+                    status = reader.ReadStream(path!, stream);
+                }
+                catch (Exception) when (cancel.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancel);
+                }
             }
             else
             {
-                var relay = new ProgressRelay(progress);
-                var done = reader.Transfer(doc, relay.Start());
-                GC.KeepAlive(relay);
-                if (!done) return null;
+                status = reader.ReadFile(path!);
+            }
+            cancel.ThrowIfCancellationRequested();
+            if (status != IFSelect_ReturnStatus.IFSelect_RetDone) return null;
+            if (stagedProgress != null)
+            {
+                stagedProgress(ReadStage.Parsing, 1);
+                stagedProgress(ReadStage.Transferring, 0);
+            }
+            try
+            {
+                if (progress == null && stagedProgress == null)
+                {
+                    if (!reader.Transfer(doc)) return null;
+                }
+                else
+                {
+                    var relay = new ProgressRelay(f =>
+                    {
+                        progress?.Invoke(f);
+                        stagedProgress?.Invoke(ReadStage.Transferring, f);
+                    }, cancel);
+                    var done = reader.Transfer(doc, relay.Start());
+                    GC.KeepAlive(relay);
+                    cancel.ThrowIfCancellationRequested();
+                    if (!done) return null;
+                }
+            }
+            catch (Exception) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
             }
             var shapeTool = XCAFDoc_DocumentTool.ShapeTool(doc.Main());
             var colorTool = XCAFDoc_DocumentTool.ColorTool(doc.Main());
@@ -168,7 +241,7 @@ public sealed class AssemblyModel
             if (temp != null)
             {
                 try { File.Delete(temp); }
-                catch (Exception err) { Diagnostics.Report($"3D: could not delete temporary file {temp}", err); }
+                catch (Exception err) when (err is not OutOfMemoryException) { Diagnostics.Report($"3D: could not delete temporary file {temp}", err); }
             }
         }
     }
@@ -299,7 +372,7 @@ public sealed class AssemblyModel
             if (!label.FindAttribute(TDataStd_Name.GetID(), ref attr) || attr == null) return "";
             return TDataStd_GenericExtString.DownCast(attr)?.Get() ?? "";
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("3D: assembly component name could not be read", err);
             return "";

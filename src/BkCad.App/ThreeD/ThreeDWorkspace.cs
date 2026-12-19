@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,6 +20,7 @@ using BkCad.ThreeD.Model;
 using BkCad.ThreeD.Platform;
 using BkCad.ThreeD.Render;
 using MenuItem = BkCad.App.Chrome.MenuItem;
+using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace BkCad.App.ThreeD;
 
@@ -42,6 +44,11 @@ internal sealed partial class ThreeDWorkspace : Control
     private bool _activated;
     private bool _loading;
     private CancellationTokenSource? _openRequest;
+    private CancellationTokenSource? _importRequest;
+    private CancellationTokenSource? _buildRequest;
+    private Stopwatch? _rebuildWatch;
+    private string _rebuildBase = "";
+    private readonly System.Windows.Forms.Timer _rebuildClock = new() { Interval = 250 };
     private float _leftW = 280f;
     private string _hoverTag = "";
     private bool _splitDrag;
@@ -76,7 +83,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
         _start = new StartCardControl(this) { Visible = false };
         _ribbon = CreateRibbon();
-        _winBar = new WindowTabBar(this) { Visible = false };
+        _winBar = new WindowTabBar(this) { Visible = false, Module = ModuleKind.ThreeD };
         Controls.Add(_viewport);
         Controls.Add(_start);
         Controls.Add(_ribbon);
@@ -100,6 +107,7 @@ internal sealed partial class ThreeDWorkspace : Control
             if (target != null && ReferenceEquals(target, _active)) RebuildNow();
         };
         _toastTimer.Tick += (_, _) => TickToasts();
+        _rebuildClock.Tick += (_, _) => TickRebuildClock();
         Resize += (_, _) => ArrangeChildren();
     }
 
@@ -318,12 +326,14 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void NewDocument(string? name = null)
     {
+        CancelReadRequests();
+        CancelBuildRequest();
         ExitModes();
         var doc = Document.NewDocument(name ?? "Part1", ParseUnits(_settings.DefaultUnits));
         ResetAssemblyState(_active, null);
         _active.Parent = null;
         _active.ParentLeafId = null;
-        if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
+        if (_ribbonTab == "assembly") SetRibbonTab("edit");
         _location = null;
         _active.SourcePath = null;
         ResetMeshDetail(_active);
@@ -353,9 +363,14 @@ internal sealed partial class ThreeDWorkspace : Control
         LoadPartDocument(_active, doc, loc, assembly, component);
 
     private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null,
-        ComponentSource? component = null, string? sourcePath = null)
+        ComponentSource? component = null, string? sourcePath = null, string? preparedBlob = null, Sh? preparedShape = null)
     {
         var active = ReferenceEquals(win, _active);
+        if (active)
+        {
+            CancelReadRequests();
+            CancelBuildRequest();
+        }
         if (active) ExitModes(); else DisposePanel(win);
         ResetAssemblyState(win, assembly);
         win.Location = loc;
@@ -379,6 +394,7 @@ internal sealed partial class ThreeDWorkspace : Control
         win.Session.Assembly = assembly;
         win.Session.AssemblyVisible = assembly == null ? null : leaf => !win.HiddenLeaves.Contains(leaf.Id);
         win.Session.Component = component;
+        if (preparedBlob != null && preparedShape != null) win.Session.PrepareImport(preparedBlob, preparedShape);
         win.Session.Selection.Clear();
         win.Session.FitPending = true;
         win.ShowStart = false;
@@ -388,7 +404,7 @@ internal sealed partial class ThreeDWorkspace : Control
             win.HasCamera = false;
             win.History = new List<CameraState>();
             if (assembly != null) win.RibbonTab = "assembly";
-            else if (win.RibbonTab == "assembly") win.RibbonTab = "evaluate";
+            else if (win.RibbonTab == "assembly") win.RibbonTab = "edit";
             win.RebuildRequest++;
             win.Stale = true;
             return;
@@ -399,7 +415,7 @@ internal sealed partial class ThreeDWorkspace : Control
         RebuildNow();
         HideStartCard();
         if (assembly != null) SetRibbonTab("assembly");
-        else if (_ribbonTab == "assembly") SetRibbonTab("evaluate");
+        else if (_ribbonTab == "assembly") SetRibbonTab("edit");
         LayoutTree();
         SyncChrome();
         Invalidate();
@@ -411,6 +427,8 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             _documentVersion++;
             _openRequest?.Cancel();
+            _importRequest?.Cancel();
+            _buildRequest?.Cancel();
             ApplyModelColor();
             RefreshAll();
         }
@@ -458,6 +476,8 @@ internal sealed partial class ThreeDWorkspace : Control
         win.Stale = true;
         if (_rebuildBusy)
         {
+            _buildRequest?.Cancel();
+            _rebuildBase = Loc.T("Rebuilding...");
             ShowRebuilding(win);
             return;
         }
@@ -469,6 +489,15 @@ internal sealed partial class ThreeDWorkspace : Control
             {
                 res = win.Session.RunBuild(input);
                 win.Session.ApplyBuild(res);
+            }
+            catch (OutOfMemoryException e)
+            {
+                AppLog.Error("3D rebuild ran out of memory.", e);
+                ShowOutOfMemory(win.Session.DocName);
+                BlockFineMesh(win);
+                win.Stale = false;
+                _viewport.SetLoading(false);
+                return;
             }
             catch (Exception e)
             {
@@ -486,6 +515,9 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         _rebuildBusy = true;
+        _rebuildBase = Loc.T("Rebuilding...");
+        _rebuildWatch = Stopwatch.StartNew();
+        _rebuildClock.Start();
         ShowRebuilding(win);
         // Starting on the next message lets several requests made in one UI
         // action (close a panel, then change the document) share one build.
@@ -497,14 +529,15 @@ internal sealed partial class ThreeDWorkspace : Control
         if (IsDisposed)
         {
             _rebuildBusy = false;
+            _rebuildClock.Stop();
             return;
         }
         _ = RebuildLoopAsync();
     }
 
     // One build runs at a time on the worker builder; a request that arrives while
-    // it is running only bumps the sequence, so its result is discarded and the
-    // newest document state is built next.
+    // it is running cancels that build and bumps the sequence, so its result is
+    // discarded and the newest document state is built next.
     private async Task RebuildLoopAsync()
     {
         try
@@ -518,24 +551,55 @@ internal sealed partial class ThreeDWorkspace : Control
                 var session = win.Session;
                 var input = session.CaptureBuild(AdaptiveQuality(win));
                 var shown = session.CaptureShown();
+                var cts = new CancellationTokenSource();
+                _buildRequest = cts;
+                var token = cts.Token;
+                _rebuildBase = Loc.T("Rebuilding...");
+                _rebuildWatch = Stopwatch.StartNew();
+                _rebuildClock.Start();
                 ShowRebuilding(win);
                 BuildResult? res = null;
                 Exception? error = null;
+                var canceled = false;
                 try
                 {
                     res = await Task.Run(() => session.RunBuild(input,
                         (done, total, name) => PostBuildProgress(win, seq, done, total, name),
-                        partial => PostBuildPartial(win, seq, partial)));
+                        partial => PostBuildPartial(win, seq, partial), token), token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    canceled = true;
                 }
                 catch (Exception e)
                 {
                     error = e;
                 }
+                finally
+                {
+                    if (ReferenceEquals(_buildRequest, cts)) _buildRequest = null;
+                    cts.Dispose();
+                }
                 if (IsDisposed) return;
                 if (!ReferenceEquals(win, _active) || seq != win.RebuildRequest) continue;
+                if (canceled)
+                {
+                    win.Stale = false;
+                    session.RestoreShown(shown);
+                    _viewport.SyncModel(settleFit: false);
+                    _rebuildText = _rebuildLast;
+                    _viewport.SetLoading(false);
+                    Invalidate();
+                    break;
+                }
                 if (res == null)
                 {
-                    if (error != null)
+                    if (error is OutOfMemoryException oom)
+                    {
+                        AppLog.Error("3D rebuild ran out of memory.", oom);
+                        if (ReferenceEquals(win, _active)) ShowOutOfMemory(win.Session.DocName);
+                    }
+                    else if (error != null)
                     {
                         AppLog.Error("3D rebuild failed.", error);
                         if (ReferenceEquals(win, _active)) AddToast("error", "Rebuild failed", error.Message);
@@ -555,16 +619,45 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (seq == win.RebuildRequest) break;
             }
         }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error("3D rebuild ran out of memory.", e);
+            if (!IsDisposed)
+            {
+                ShowOutOfMemory(_active.Session.DocName);
+                BlockFineMesh(_active);
+                _active.Stale = false;
+                _rebuildText = _rebuildLast;
+                Invalidate();
+            }
+        }
         finally
         {
             _rebuildBusy = false;
-            _viewport.SetLoading(_active.Stale);
+            _buildRequest = null;
+            _rebuildClock.Stop();
+            if (!IsDisposed) _viewport.SetLoading(_active.Stale);
         }
+    }
+
+    private string FormatRebuildText(string baseText)
+    {
+        var secs = _rebuildWatch != null ? (int)_rebuildWatch.Elapsed.TotalSeconds : 0;
+        return secs >= 1 ? baseText + " · " + Loc.F("Elapsed {0} s", secs) : baseText;
+    }
+
+    private void TickRebuildClock()
+    {
+        if (IsDisposed || !_rebuildBusy) return;
+        var text = FormatRebuildText(_rebuildBase);
+        if (_rebuildText == text) return;
+        _rebuildText = text;
+        Invalidate();
     }
 
     private void ShowRebuilding(PartWindow win)
     {
-        win.RebuildText = Loc.T("Rebuilding...");
+        win.RebuildText = FormatRebuildText(_rebuildBase);
         if (ReferenceEquals(win, _active)) _viewport.SetLoading(true);
         Invalidate();
     }
@@ -577,7 +670,8 @@ internal sealed partial class ThreeDWorkspace : Control
         Post(() =>
         {
             if (IsDisposed || !ReferenceEquals(win, _active) || seq != win.RebuildRequest) return;
-            _rebuildText = name.Length > 0 ? Loc.F("Rebuilding {0}/{1} · {2}", done, total, name) : Loc.F("Rebuilding {0}/{1}", done, total);
+            _rebuildBase = name.Length > 0 ? Loc.F("Rebuilding {0}/{1} · {2}", done, total, name) : Loc.F("Rebuilding {0}/{1}", done, total);
+            _rebuildText = FormatRebuildText(_rebuildBase);
             Invalidate();
         });
     }
@@ -800,7 +894,9 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private void PaintStatus(UiGraphics g, float w, float h, float bodyH)
     {
-        using (var bg = new SolidBrush(ThreeDTheme.Color("--chrome"))) g.FillRectangle(bg, 0, bodyH, w, StatusH);
+        var dark = ThemeManager.Active.IsDark;
+        var chrome = ModuleTheme.Surface(ThreeDTheme.Color("--chrome"), ModuleKind.ThreeD, dark, chrome: true);
+        using (var bg = new SolidBrush(chrome)) g.FillRectangle(bg, 0, bodyH, w, StatusH);
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, 0, bodyH + 0.5f, w, bodyH + 0.5f);
         var font = ChromeStyle.Ui(12);
@@ -1200,6 +1296,10 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             return Document.ParsePart(data);
         }
+        catch (OutOfMemoryException)
+        {
+            throw;
+        }
         catch (Exception e)
         {
             AppLog.Error("Could not open 3D part.", e);
@@ -1214,6 +1314,21 @@ internal sealed partial class ThreeDWorkspace : Control
         _openRequest = new CancellationTokenSource();
         return _openRequest.Token;
     }
+
+    private CancellationToken BeginImport()
+    {
+        _importRequest?.Cancel();
+        _importRequest = new CancellationTokenSource();
+        return _importRequest.Token;
+    }
+
+    private void CancelReadRequests(bool open = true, bool import = true)
+    {
+        if (open) _openRequest?.Cancel();
+        if (import) _importRequest?.Cancel();
+    }
+
+    private void CancelBuildRequest() => _buildRequest?.Cancel();
 
     /// <summary>
     /// The file a STEP import may be read in place from, or null when it may not.
@@ -1265,6 +1380,11 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         if (openSignal.IsCancellationRequested) return;
+        if (FindFileWindow(path) is { } open)
+        {
+            SwitchTo(open);
+            return;
+        }
         double size;
         try
         {
@@ -1275,12 +1395,9 @@ internal sealed partial class ThreeDWorkspace : Control
             AppLog.Warn($"3D: file size could not be read for {path}.", ex);
             size = 0;
         }
-        if (TooLarge(size, name)) return;
-        if (FindFileWindow(path) is { } open)
-        {
-            SwitchTo(open);
-            return;
-        }
+        if (TooLarge(size)) return;
+        if (MemoryTooSmall(size, name)) return;
+        if (!ConfirmLargeFile(size, name) || openSignal.IsCancellationRequested) return;
         HideStartCard();
         AppLog.Info($"Opening 3D file: {path}");
         try
@@ -1288,25 +1405,30 @@ internal sealed partial class ThreeDWorkspace : Control
             var sourcePath = Path.GetFullPath(path);
             if (Files.IsSolidWorksFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
+                var data = await File.ReadAllBytesAsync(path, openSignal);
                 if (!openSignal.IsCancellationRequested) await OpenSolidWorksAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsParasolidFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
+                var data = await File.ReadAllBytesAsync(path, openSignal);
                 if (!openSignal.IsCancellationRequested) await OpenParasolidAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsStlFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
+                var data = await File.ReadAllBytesAsync(path, openSignal);
                 if (!openSignal.IsCancellationRequested) await OpenStlAsync(data, name, openSignal, sourcePath);
                 return;
             }
             if (Files.IsStepFile(name))
             {
-                var bytes = await File.ReadAllBytesAsync(path);
+                if (size > LargeFileConfirmBytes)
+                {
+                    await OpenConvertedAsync(null, "step", name, openSignal, sourcePath: sourcePath, originPath: sourcePath, sourceBytes: (long)size);
+                    return;
+                }
+                var bytes = await File.ReadAllBytesAsync(path, openSignal);
                 if (openSignal.IsCancellationRequested) return;
                 var stepText = Encoding.UTF8.GetString(bytes);
                 await OpenConvertedAsync(stepText, "step", name, openSignal, DirectSource(path, bytes, stepText), sourcePath);
@@ -1314,15 +1436,15 @@ internal sealed partial class ThreeDWorkspace : Control
             }
             if (Files.IsIgesFile(name))
             {
-                var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
+                var text = await File.ReadAllTextAsync(path, Encoding.UTF8, openSignal);
                 if (openSignal.IsCancellationRequested) return;
-                var step = await ConvertIgesAsync(text, name);
+                var step = await ConvertIgesAsync(text, name, openSignal);
                 if (step != null && !openSignal.IsCancellationRequested) await OpenConvertedAsync(step, "step", name, openSignal, originPath: sourcePath);
                 return;
             }
             var partFile = Files.IsPartFile(name);
             var loc = partFile ? PartLocation.File(sourcePath) : null;
-            var raw = await File.ReadAllBytesAsync(path);
+            var raw = await File.ReadAllBytesAsync(path, openSignal);
             if (openSignal.IsCancellationRequested) return;
             if (await OpenPartBytesAsync(raw, loc, Path.GetFileNameWithoutExtension(name), openSignal, sourcePath))
             {
@@ -1333,6 +1455,14 @@ internal sealed partial class ThreeDWorkspace : Control
                 }
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error($"3D: not enough memory to open {path}.", e);
+            if (!openSignal.IsCancellationRequested) ShowOutOfMemory(name);
+        }
         catch (Exception e)
         {
             AppLog.Error($"Could not open 3D file: {path}", e);
@@ -1342,12 +1472,19 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private async Task OpenLocationAsync(PartLocation loc, string? name, double? size = null, CancellationToken signal = default)
     {
-        if (size is double sz && TooLarge(sz, "x" + Files.EXT)) return;
+        if (signal == default) signal = BeginOpen();
+        if (signal.IsCancellationRequested) return;
         if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } already)
         {
             SwitchTo(already);
             return;
         }
+        if (size is null && loc is { IsFile: true, Path: { } filePath })
+        {
+            try { size = new FileInfo(filePath).Length; }
+            catch (Exception ex) { AppLog.Warn($"3D: file size could not be read for {filePath}.", ex); }
+        }
+        if (size is double sz && (TooLarge(sz) || MemoryTooSmall(sz, name ?? (loc.Path != null ? Path.GetFileName(loc.Path) : Loc.T("the part"))))) return;
         var loadTask = Files.LoadPart(loc);
         ThreeDToast? reading = null;
         if (await Task.WhenAny(loadTask, Task.Delay(600)) != loadTask)
@@ -1358,6 +1495,16 @@ internal sealed partial class ThreeDWorkspace : Control
         try
         {
             read = await loadTask;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error($"3D: not enough memory to open {name ?? loc.Path ?? loc.Id}.", e);
+            ShowOutOfMemory(name ?? (loc.Path != null ? Path.GetFileName(loc.Path) : Loc.T("the part")));
+            return;
         }
         catch (Exception e)
         {
@@ -1385,8 +1532,20 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             if (reading != null) RemoveToast(reading);
         }
-        if (!signal.IsCancellationRequested && await OpenPartBytesAsync(read.Data, loc, name, signal))
-            AppLog.Info($"Opened 3D part: {name ?? loc.Path ?? loc.Id}");
+        if (signal.IsCancellationRequested) return;
+        try
+        {
+            if (await OpenPartBytesAsync(read.Data, loc, name, signal))
+                AppLog.Info($"Opened 3D part: {name ?? loc.Path ?? loc.Id}");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error($"3D: not enough memory to open {name ?? loc.Path ?? loc.Id}.", e);
+            if (!signal.IsCancellationRequested) ShowOutOfMemory(name ?? (loc.Path != null ? Path.GetFileName(loc.Path) : Loc.T("the part")));
+        }
     }
 
     private void ClosePart()
@@ -1413,7 +1572,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         var doc = ParsePart(data);
         if (doc == null || signal.IsCancellationRequested) return false;
-        var assembly = await Task.Run(() => SavedAssembly(doc));
+        var assembly = await Task.Run(() => SavedAssembly(doc, signal), signal);
         if (signal.IsCancellationRequested) return false;
         if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } already)
         {
@@ -1434,13 +1593,21 @@ internal sealed partial class ThreeDWorkspace : Control
         if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
-    private static AssemblyModel? SavedAssembly(PartDocument doc)
+    private static AssemblyModel? SavedAssembly(PartDocument doc, CancellationToken cancel = default)
     {
         var imp = doc.Features.OfType<ImportFeature>().FirstOrDefault(f => f.Format == "step");
         if (imp?.Blob == null || !doc.Blobs.TryGetValue(imp.Blob, out var step) || !AssemblyModel.MayContainAssembly(step)) return null;
         try
         {
-            return AssemblyModel.Read(step);
+            return AssemblyModel.Read(step, null, null, cancel);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -1451,58 +1618,102 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private async Task OpenSolidWorksAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
-        var step = await ConvertSolidWorksAsync(data, fileName);
+        var step = await ConvertSolidWorksAsync(data, fileName, signal);
         if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal, originPath: originPath);
     }
 
     private async Task OpenParasolidAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
-        var step = await ConvertParasolidAsync(data, fileName);
+        var step = await ConvertParasolidAsync(data, fileName, signal);
         if (step != null && !signal.IsCancellationRequested) await OpenConvertedAsync(step, "step", fileName, signal, originPath: originPath);
     }
 
     private async Task OpenStlAsync(byte[] data, string fileName, CancellationToken signal, string? originPath)
     {
-        var mesh = await ConvertStlAsync(data, fileName);
+        var mesh = await ConvertStlAsync(data, fileName, signal);
         if (mesh != null && !signal.IsCancellationRequested) await OpenConvertedAsync(mesh, "stl", fileName, signal, originPath: originPath);
     }
 
-    private async Task OpenConvertedAsync(string data, string format, string fileName, CancellationToken signal,
-        string? sourcePath = null, string? originPath = null)
+    private async Task OpenConvertedAsync(string? data, string format, string fileName, CancellationToken signal,
+        string? sourcePath = null, string? originPath = null, long sourceBytes = 0)
     {
+        var sourceBacked = data == null;
         var isBrep = format == "brep";
         var isMesh = format == "stl";
         var solidWorks = Files.IsSolidWorksFile(fileName);
         var parasolid = Files.IsParasolidFile(fileName);
         var iges = Files.IsIgesFile(fileName);
         var stl = Files.IsStlFile(fileName);
-        if (string.IsNullOrWhiteSpace(data))
+        if (sourceBacked)
+        {
+            if (format != "step" || string.IsNullOrWhiteSpace(sourcePath) || sourceBytes > MaxFileBytes)
+            {
+                AddToast("error", "Could not open the file", Loc.F("{0} is empty.", fileName));
+                return;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(data))
         {
             AddToast("error", "Could not open the file", Loc.F("{0} is empty.", fileName));
             return;
         }
-        string? err;
+        string? err = null;
         Exception? error = null;
         AssemblyModel? assembly = null;
-        var reportRead = BeginReadNotice(fileName, out var endRead);
+        Sh? checkedShape = null;
+        var canceled = false;
+        var outOfMemory = false;
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var readToken = readCts.Token;
+        var reportRead = BeginReadNotice(fileName, readCts, out var endRead);
         try
         {
-            err = await Task.Run(() =>
+            err = await Task.Run((Func<string?>)(() =>
             {
+                var token = readToken;
+                token.ThrowIfCancellationRequested();
                 // An assembly is an XCAF read on its own; a plain STEP read first would
                 // parse the whole file a second time before the build discards it.
-                if (!isBrep && !isMesh && AssemblyModel.MayContainAssembly(data))
+                if (!isBrep && !isMesh)
                 {
-                    try { assembly = AssemblyModel.Read(data, sourcePath, reportRead); }
-                    catch (Exception ex)
+                    var mayAssembly = sourceBacked ? AssemblyModel.MayContainAssemblyFile(sourcePath!, token) : AssemblyModel.MayContainAssembly(data);
+                    if (mayAssembly)
                     {
-                        AppLog.Warn($"3D: assembly probe failed for {fileName}; reading as a single part.", ex);
-                        assembly = null;
+                        try
+                        {
+                            assembly = AssemblyModel.Read(sourceBacked ? null : data, sourcePath, null, token, reportRead);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                        {
+                            AppLog.Warn($"3D: assembly probe failed for {fileName}; reading as a single part.", ex);
+                            assembly = null;
+                        }
+                        if (assembly != null) return null;
                     }
-                    if (assembly != null) return (string?)null;
                 }
-                return isBrep ? ModelBuilder.CheckBrep(data) : isMesh ? Stl.CheckMesh(data) : ModelBuilder.CheckStep(data, sourcePath, reportRead);
-            });
+                token.ThrowIfCancellationRequested();
+                if (isBrep) return ModelBuilder.CheckBrep(data!, token);
+                if (isMesh) return Stl.CheckMesh(data!);
+                try
+                {
+                    checkedShape = ModelBuilder.CheckStepShape(sourceBacked ? null : data, sourcePath, null, token, reportRead);
+                    return null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                {
+                    return ModelBuilder.ErrorText(ex);
+                }
+            }));
+        }
+        catch (OperationCanceledException)
+        {
+            canceled = true;
+        }
+        catch (OutOfMemoryException e)
+        {
+            outOfMemory = true;
+            error = e;
+            AppLog.Error($"3D: not enough memory to open {fileName}.", e);
         }
         catch (Exception e)
         {
@@ -1514,6 +1725,16 @@ internal sealed partial class ThreeDWorkspace : Control
             endRead();
         }
         if (signal.IsCancellationRequested) return;
+        if (outOfMemory)
+        {
+            ShowOutOfMemory(fileName);
+            return;
+        }
+        if (canceled)
+        {
+            AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return;
+        }
         if (err != null)
         {
             if (error != null) AppLog.Error($"Could not open 3D file: {fileName}", error);
@@ -1531,7 +1752,7 @@ internal sealed partial class ThreeDWorkspace : Control
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
         doc.Material = Materials.DefaultImportMaterial();
         var blobId = NewBlobId(doc);
-        doc.Blobs[blobId] = data;
+        if (!sourceBacked) doc.Blobs[blobId] = data!;
         doc.Features.Add(new ImportFeature
         {
             Id = Document.AllocateId(doc),
@@ -1539,10 +1760,13 @@ internal sealed partial class ThreeDWorkspace : Control
             Format = format,
             Blob = blobId,
             FileName = fileName,
+            SourcePath = sourceBacked ? sourcePath : null,
         });
         win.Parent = null;
         win.ParentLeafId = null;
-        LoadPartDocument(win, doc, null, assembly, sourcePath: originPath);
+        var prepared = assembly == null && format == "step";
+        LoadPartDocument(win, doc, null, assembly, sourcePath: originPath,
+            preparedBlob: prepared ? blobId : null, preparedShape: prepared ? checkedShape : null);
         _session.Store.Dirty = true;
         SyncChrome();
         AppLog.Info($"Opened 3D file: {fileName} ({(assembly != null ? "assembly" : "part")})");
@@ -1559,57 +1783,99 @@ internal sealed partial class ThreeDWorkspace : Control
             null, solidWorks || parasolid || stl ? 7000 : null);
     }
 
-    // A reading notice for a kernel read: OCCT reports its progress (0..1) from the
-    // worker thread, the toast appears only once the read has run long enough to be
-    // worth noticing, and the caller's end takes it down when the read finishes.
-    private Action<double> BeginReadNotice(string fileName, out Action end)
+    // A reading notice for a kernel read: OCCT reports parse and transfer
+    // progress from the worker thread; the toast appears once the read has run
+    // long enough to notice and carries a Cancel action with the elapsed time.
+    private Action<ReadStage, double> BeginReadNotice(string fileName, CancellationTokenSource request, out Action end)
     {
         ThreeDToast? toast = null;
         var finished = false;
         var watch = Stopwatch.StartNew();
+        var stage = ReadStage.Parsing;
         var pct = -1;
-        void Report(double fraction)
+        var clock = new System.Windows.Forms.Timer { Interval = 250 };
+        string Text()
         {
-            if (IsDisposed) return;
+            var text = Loc.F("Reading {0}...", fileName) + " · " + Loc.T(stage == ReadStage.Parsing ? "Parsing" : "Transferring");
+            if (pct > 0) text += $" {pct}%";
+            var secs = (int)watch.Elapsed.TotalSeconds;
+            if (secs >= 1) text += " · " + Loc.F("Elapsed {0} s", secs);
+            return text;
+        }
+        void Update()
+        {
+            if (finished || IsDisposed) return;
+            if (toast == null && watch.ElapsedMilliseconds < 250) return;
+            var text = Text();
+            if (toast == null)
+            {
+                toast = AddToast("info", null, text, new List<(string Label, Action Run, bool Primary)>
+                {
+                    (Loc.T("Cancel"), () => request.Cancel(), false),
+                }, 0);
+            }
+            else if (toast.Message != text)
+            {
+                toast.Message = text;
+                _viewport?.Invalidate();
+            }
+        }
+        clock.Tick += (_, _) => Update();
+        clock.Start();
+        void Report(ReadStage nextStage, double fraction)
+        {
+            if (finished || IsDisposed) return;
             Post(() =>
             {
                 if (finished || IsDisposed) return;
-                // A second read (the plain check after an XCAF read found no assembly)
-                // starts over at 0%; the notice only moves forward.
-                var next = Math.Max(pct, (int)Math.Round(fraction * 100));
-                if (toast == null && watch.ElapsedMilliseconds < 250) return;
-                if (toast != null && next == pct) return;
-                var text = Loc.F("Reading {0}...", fileName);
-                if (next > 0) text += $" {next}%";
-                if (toast == null) toast = AddToast("info", null, text, null, 0);
-                else
+                if (nextStage != stage)
                 {
-                    toast.Message = text;
-                    _viewport?.Invalidate();
+                    stage = nextStage;
+                    pct = -1;
                 }
+                var next = fraction >= 1 ? 100 : (int)Math.Floor(Math.Clamp(fraction, 0, 1) * 100);
+                if (next <= pct) return;
                 pct = next;
+                Update();
             });
         }
         end = () =>
         {
             finished = true;
+            clock.Stop();
+            clock.Dispose();
             RemoveToast(toast);
         };
         return Report;
     }
 
-    private async Task<string?> ConvertSolidWorksAsync(byte[] data, string fileName)
+    private async Task<string?> ConvertSolidWorksAsync(byte[] data, string fileName, CancellationToken signal = default)
     {
-        if (TooLarge(data.Length, fileName)) return null;
-        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        if (TooLarge(data.Length)) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName),
+            new List<(string Label, Action Run, bool Primary)> { (Loc.T("Cancel"), () => cts.Cancel(), false) }, 0);
+        Task<SolidWorksImport>? task = null;
         try
         {
-            var r = await Task.Run(() => Sldprt.SolidWorksToStep(data, fileName));
+            task = Task.Run(() => Sldprt.SolidWorksToStep(data, fileName));
+            var r = await task.WaitAsync(cts.Token);
+            if (signal.IsCancellationRequested) return null;
             if (r.Skipped > 0)
                 AddToast("warning", null, r.Skipped == 1
                     ? Loc.F("{0} face of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName)
                     : Loc.F("{0} faces of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName), null, 9000);
             return r.Step;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ObserveFault(task);
+            if (!signal.IsCancellationRequested) AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {
@@ -1623,18 +1889,40 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private async Task<string?> ConvertParasolidAsync(byte[] data, string fileName)
+    private static void ObserveFault(Task? task)
     {
-        if (TooLarge(data.Length, fileName)) return null;
-        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        if (task == null) return;
+        _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task<string?> ConvertParasolidAsync(byte[] data, string fileName, CancellationToken signal = default)
+    {
+        if (TooLarge(data.Length)) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName),
+            new List<(string Label, Action Run, bool Primary)> { (Loc.T("Cancel"), () => cts.Cancel(), false) }, 0);
+        Task<ParasolidImport>? task = null;
         try
         {
-            var r = await Task.Run(() => Parasolid.XtToStep(data, fileName));
+            task = Task.Run(() => Parasolid.XtToStep(data, fileName));
+            var r = await task.WaitAsync(cts.Token);
+            if (signal.IsCancellationRequested) return null;
             if (r.Skipped > 0)
                 AddToast("warning", null, r.Skipped == 1
                     ? Loc.F("{0} face of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName)
                     : Loc.F("{0} faces of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName), null, 9000);
             return r.Step;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ObserveFault(task);
+            if (!signal.IsCancellationRequested) AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {
@@ -1648,20 +1936,35 @@ internal sealed partial class ThreeDWorkspace : Control
         }
     }
 
-    private async Task<string?> ConvertIgesAsync(string text, string fileName)
+    private async Task<string?> ConvertIgesAsync(string text, string fileName, CancellationToken signal = default)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             AddToast("error", "Could not read the IGES file", Loc.F("{0} is empty.", fileName));
             return null;
         }
-        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName),
+            new List<(string Label, Action Run, bool Primary)> { (Loc.T("Cancel"), () => cts.Cancel(), false) }, 0);
+        Task<IgesImport>? task = null;
         try
         {
-            var r = await Task.Run(() => Iges.Import(text, Path.GetFileNameWithoutExtension(fileName)));
+            task = Task.Run(() => Iges.Import(text, Path.GetFileNameWithoutExtension(fileName)));
+            var r = await task.WaitAsync(cts.Token);
+            if (signal.IsCancellationRequested) return null;
             var warning = IgesWarning(r, fileName);
             if (warning != null) AddToast("warning", null, warning, null, 9000);
             return r.Step;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ObserveFault(task);
+            if (!signal.IsCancellationRequested) AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {
@@ -1689,16 +1992,31 @@ internal sealed partial class ThreeDWorkspace : Control
         return notes.Count > 0 ? string.Join(" ", notes) : null;
     }
 
-    private async Task<string?> ConvertStlAsync(byte[] data, string fileName)
+    private async Task<string?> ConvertStlAsync(byte[] data, string fileName, CancellationToken signal = default)
     {
-        if (TooLarge(data.Length, fileName)) return null;
-        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName), null, 0);
+        if (TooLarge(data.Length)) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var done = AddToast("info", null, Loc.F("Reading {0}...", fileName),
+            new List<(string Label, Action Run, bool Primary)> { (Loc.T("Cancel"), () => cts.Cancel(), false) }, 0);
+        Task<StlImport>? task = null;
         try
         {
-            var r = await Task.Run(() => Stl.Import(data));
+            task = Task.Run(() => Stl.Import(data));
+            var r = await task.WaitAsync(cts.Token);
+            if (signal.IsCancellationRequested) return null;
             var warning = StlWarning(r, fileName);
             if (warning != null) AddToast("warning", null, warning, null, 9000);
             return r.Mesh;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ObserveFault(task);
+            if (!signal.IsCancellationRequested) AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return null;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {
@@ -1726,23 +2044,89 @@ internal sealed partial class ThreeDWorkspace : Control
         return notes.Count > 0 ? string.Join(" ", notes) : null;
     }
 
-    private bool TooLarge(double size, string fileName)
+    // STEP and IGES files over 60 MB ask first; every format stops at 200 MB.
+    private const double LargeFileConfirmBytes = 60_000_000;
+    private const double MaxFileBytes = 200_000_000;
+    private const double MemoryBytesPerFileByte = 8;
+    private const double MemoryBaseBytes = 64_000_000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatusEx
     {
-        var step = Files.IsStepFile(fileName);
-        var iges = Files.IsIgesFile(fileName);
-        var sw = Files.IsSolidWorksFile(fileName);
-        var xt = Files.IsParasolidFile(fileName);
-        var stl = Files.IsStlFile(fileName);
-        var limit = step || iges ? 60_000_000 : 200_000_000;
-        if (size <= limit) return false;
-        AddToast("error", null,
-            Loc.T(step ? "This STEP file is too large to import (60 MB limit)."
-            : iges ? "This IGES file is too large to import (60 MB limit)."
-            : sw ? "This SolidWorks file is too large to open (200 MB limit)."
-            : xt ? "This Parasolid file is too large to open (200 MB limit)."
-            : stl ? "This STL file is too large to open (200 MB limit)."
-            : "This file is too large to open as a part (200 MB limit)."));
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+
+    internal static long AvailableMemoryBytes()
+    {
+        try
+        {
+            var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+            if (!GlobalMemoryStatusEx(ref status)) return long.MaxValue;
+            return (long)Math.Min(status.AvailPhys, status.AvailPageFile);
+        }
+        catch (Exception e)
+        {
+            AppLog.Warn("3D: could not read available memory.", e);
+            return long.MaxValue;
+        }
+    }
+
+    internal static bool NeedsMoreMemory(double fileBytes, long availableBytes)
+    {
+        if (fileBytes <= 0) return false;
+        var needed = fileBytes * MemoryBytesPerFileByte + MemoryBaseBytes;
+        return availableBytes < needed;
+    }
+
+    private bool MemoryTooSmall(double size, string fileName)
+    {
+        var available = AvailableMemoryBytes();
+        if (!NeedsMoreMemory(size, available)) return false;
+        var neededMb = (long)Math.Ceiling((size * MemoryBytesPerFileByte + MemoryBaseBytes) / 1_000_000);
+        var availableMb = (long)Math.Floor(Math.Max(0, available) / 1_000_000.0);
+        MessageBox.Show(_host,
+            Loc.F("This file needs about {0} MB of memory, but only {1} MB is available. Close some programs to free memory, or use more professional 3D software for a file this large.", neededMb, availableMb),
+            Loc.T("Not enough memory"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return true;
+    }
+
+    private void ShowOutOfMemory(string fileName)
+    {
+        MessageBox.Show(_host,
+            Loc.F("There is not enough memory to open {0}. Close some programs to free memory, or use more professional 3D software for a file this large.", fileName),
+            Loc.T("Not enough memory"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private bool TooLarge(double size)
+    {
+        if (size <= MaxFileBytes) return false;
+        var mb = (long)Math.Ceiling(size / 1_000_000);
+        MessageBox.Show(_host,
+            Loc.F("This file is {0} MB, over the 200 MB limit, so it cannot be opened. Consider using more professional 3D software for a file this large.", mb),
+            Loc.T("File too large"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return true;
+    }
+
+    private bool ConfirmLargeFile(double size, string fileName)
+    {
+        if (size <= LargeFileConfirmBytes || (!Files.IsStepFile(fileName) && !Files.IsIgesFile(fileName))) return true;
+        var mb = (long)Math.Ceiling(size / 1_000_000);
+        var answer = MessageBox.Show(_host,
+            Loc.F("This file is {0} MB. Opening a file over 60 MB may take a long time and use a lot of memory. Continue?", mb),
+            Loc.T("Large file"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        return answer == DialogResult.Yes;
     }
 
     private static string NewBlobId(PartDocument doc)
@@ -1820,15 +2204,68 @@ internal sealed partial class ThreeDWorkspace : Control
         return await WritePartAsync(win, loc!, docVersion, renameToFile: needsPath);
     }
 
+    private static async Task MaterializeSourcesAsync(PartDocument doc, List<string> added)
+    {
+        var pending = new List<(string Blob, string Text)>();
+        foreach (var f in doc.Features.OfType<ImportFeature>())
+        {
+            if (string.IsNullOrEmpty(f.SourcePath) || string.IsNullOrEmpty(f.Blob)) continue;
+            if (doc.Blobs.TryGetValue(f.Blob, out var existing) && !string.IsNullOrEmpty(existing)) continue;
+            if (added.Contains(f.Blob)) continue;
+            try
+            {
+                if (!File.Exists(f.SourcePath))
+                    throw new FileNotFoundException("missing", f.SourcePath);
+                var text = await File.ReadAllTextAsync(f.SourcePath, Encoding.UTF8);
+                pending.Add((f.Blob, text));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                throw new FeatureError(Loc.F("The source STEP file {0} is no longer available, so the part cannot be saved.", f.SourcePath));
+            }
+        }
+        foreach (var (blob, text) in pending)
+        {
+            doc.Blobs[blob] = text;
+            added.Add(blob);
+        }
+    }
+
+    private static void MaterializeSources(PartDocument doc, List<string> added)
+    {
+        foreach (var f in doc.Features.OfType<ImportFeature>())
+        {
+            if (string.IsNullOrEmpty(f.SourcePath) || string.IsNullOrEmpty(f.Blob)) continue;
+            if (doc.Blobs.TryGetValue(f.Blob, out var existing) && !string.IsNullOrEmpty(existing)) continue;
+            if (added.Contains(f.Blob)) continue;
+            try
+            {
+                if (!File.Exists(f.SourcePath))
+                    throw new FileNotFoundException("missing", f.SourcePath);
+                var text = File.ReadAllText(f.SourcePath, Encoding.UTF8);
+                doc.Blobs[f.Blob] = text;
+                added.Add(f.Blob);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                throw new FeatureError(Loc.F("The source STEP file {0} is no longer available, so the part cannot be saved.", f.SourcePath));
+            }
+        }
+    }
+
     private async Task<bool> WritePartAsync(PartWindow win, PartLocation loc, int docVersion, bool renameToFile)
     {
         var doc = win.Session.Store.Doc;
         var revision = win.Revision;
         var stem = Files.SafeName(Path.GetFileNameWithoutExtension(loc.Path!));
         var rename = renameToFile && stem.Length > 0 && doc.Name != stem;
-        var data = Document.SerializePart(doc, rename ? stem : null);
+        var materialized = new List<string>();
         try
         {
+            await MaterializeSourcesAsync(doc, materialized);
+            var data = Document.SerializePart(doc, rename ? stem : null);
+            foreach (var key in materialized) doc.Blobs.Remove(key);
+            materialized.Clear();
             var saved = await Files.SavePart(loc, rename ? stem : doc.Name, data);
             if (!_windows.Contains(win)) return true;
             if (docVersion != win.DocumentVersion) return true;
@@ -1850,6 +2287,10 @@ internal sealed partial class ThreeDWorkspace : Control
                 actions.Insert(0, (Loc.T("Save As..."), () => { _ = SaveAsAsync(); }, false));
             AddToast("error", "Could not save", e.Message, actions, 15000);
             return false;
+        }
+        finally
+        {
+            foreach (var key in materialized) doc.Blobs.Remove(key);
         }
     }
 
@@ -1889,14 +2330,21 @@ internal sealed partial class ThreeDWorkspace : Control
                 Filter = Loc.T("3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"),
             };
             if (partDlg.ShowDialog(_host) != DialogResult.OK) return Task.CompletedTask;
+            var doc = win.Session.Store.Doc;
+            var materialized = new List<string>();
             try
             {
-                File.WriteAllBytes(partDlg.FileName, Document.SerializePart(win.Session.Store.Doc));
+                MaterializeSources(doc, materialized);
+                File.WriteAllBytes(partDlg.FileName, Document.SerializePart(doc));
             }
             catch (Exception e)
             {
                 AppLog.Error("Could not export 3D part.", e);
                 AddToast("error", "Export failed", e.Message);
+            }
+            finally
+            {
+                foreach (var key in materialized) doc.Blobs.Remove(key);
             }
             return Task.CompletedTask;
         }
@@ -1969,65 +2417,123 @@ internal sealed partial class ThreeDWorkspace : Control
             AppLog.Warn($"3D: file size could not be read for {path}.", ex);
             size = 0;
         }
-        if (TooLarge(size, name)) return;
+        if (TooLarge(size) || MemoryTooSmall(size, name) || !ConfirmLargeFile(size, name)) return;
+        var signal = BeginImport();
         try
         {
+            if (signal.IsCancellationRequested) return;
             if (Files.IsSolidWorksFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
-                if (Changed(win, docVersion)) return;
-                var step = await ConvertSolidWorksAsync(data, name);
-                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
+                var data = await File.ReadAllBytesAsync(path, signal);
+                if (Changed(win, docVersion) || signal.IsCancellationRequested) return;
+                var step = await ConvertSolidWorksAsync(data, name, signal);
+                if (step != null && !Changed(win, docVersion) && !signal.IsCancellationRequested) await ImportConvertedAsync(win, step, name, "step", signal);
                 return;
             }
             if (Files.IsParasolidFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
-                if (Changed(win, docVersion)) return;
-                var step = await ConvertParasolidAsync(data, name);
-                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
+                var data = await File.ReadAllBytesAsync(path, signal);
+                if (Changed(win, docVersion) || signal.IsCancellationRequested) return;
+                var step = await ConvertParasolidAsync(data, name, signal);
+                if (step != null && !Changed(win, docVersion) && !signal.IsCancellationRequested) await ImportConvertedAsync(win, step, name, "step", signal);
                 return;
             }
             if (Files.IsStlFile(name))
             {
-                var data = await File.ReadAllBytesAsync(path);
-                if (Changed(win, docVersion)) return;
-                var mesh = await ConvertStlAsync(data, name);
-                if (mesh != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, mesh, name, "stl");
+                var data = await File.ReadAllBytesAsync(path, signal);
+                if (Changed(win, docVersion) || signal.IsCancellationRequested) return;
+                var mesh = await ConvertStlAsync(data, name, signal);
+                if (mesh != null && !Changed(win, docVersion) && !signal.IsCancellationRequested) await ImportConvertedAsync(win, mesh, name, "stl", signal);
                 return;
             }
-            var text = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            if (Changed(win, docVersion)) return;
+            if (Files.IsStepFile(name) && size > LargeFileConfirmBytes)
+            {
+                await ImportConvertedAsync(win, null, name, "step", signal, sourcePath: Path.GetFullPath(path), sourceBytes: (long)size);
+                return;
+            }
+            var text = await File.ReadAllTextAsync(path, Encoding.UTF8, signal);
+            if (Changed(win, docVersion) || signal.IsCancellationRequested) return;
             if (Files.IsIgesFile(name))
             {
-                var step = await ConvertIgesAsync(text, name);
-                if (step != null && !Changed(win, docVersion)) await ImportConvertedAsync(win, step, name, "step");
+                var step = await ConvertIgesAsync(text, name, signal);
+                if (step != null && !Changed(win, docVersion) && !signal.IsCancellationRequested) await ImportConvertedAsync(win, step, name, "step", signal);
                 return;
             }
-            await ImportConvertedAsync(win, text, name, "step");
+            await ImportConvertedAsync(win, text, name, "step", signal);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (OutOfMemoryException e)
+        {
+            AppLog.Error($"3D: not enough memory to import {name}.", e);
+            if (!Changed(win, docVersion) && !signal.IsCancellationRequested) ShowOutOfMemory(name);
         }
         catch (Exception e)
         {
             AppLog.Error("3D: import failed.", e);
-            if (!Changed(win, docVersion)) AddToast("error", "Import failed", e.Message);
+            if (!Changed(win, docVersion) && !signal.IsCancellationRequested) AddToast("error", "Import failed", e.Message);
         }
     }
 
-    private async Task ImportConvertedAsync(PartWindow win, string text, string fileName, string format)
+    private async Task ImportConvertedAsync(PartWindow win, string? text, string fileName, string format, CancellationToken signal = default,
+        string? sourcePath = null, long sourceBytes = 0)
     {
         var docVersion = win.DocumentVersion;
-        if (format != "brep" && format != "stl" && TooLarge(text.Length, "x.step")) return;
-        if (string.IsNullOrWhiteSpace(text))
+        var sourceBacked = text == null;
+        if (sourceBacked)
         {
-            AddToast("error", "Import failed", Loc.F("{0} is empty.", fileName));
-            return;
+            if (format != "step" || string.IsNullOrWhiteSpace(sourcePath) || sourceBytes > MaxFileBytes)
+            {
+                AddToast("error", "Import failed", Loc.F("{0} is empty.", fileName));
+                return;
+            }
         }
-        string? err;
+        else
+        {
+            if (format != "brep" && format != "stl" && TooLarge(text!.Length)) return;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                AddToast("error", "Import failed", Loc.F("{0} is empty.", fileName));
+                return;
+            }
+        }
+        string? err = null;
         Exception? error = null;
-        var reportRead = BeginReadNotice(fileName, out var endRead);
+        Sh? checkedShape = null;
+        var canceled = false;
+        var outOfMemory = false;
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(signal);
+        var readToken = readCts.Token;
+        var reportRead = BeginReadNotice(fileName, readCts, out var endRead);
         try
         {
-            err = await Task.Run(() => format == "brep" ? ModelBuilder.CheckBrep(text) : format == "stl" ? Stl.CheckMesh(text) : ModelBuilder.CheckStep(text, null, reportRead));
+            err = await Task.Run((Func<string?>)(() =>
+            {
+                var token = readToken;
+                token.ThrowIfCancellationRequested();
+                if (format == "brep") return ModelBuilder.CheckBrep(text!, token);
+                if (format == "stl") return Stl.CheckMesh(text!);
+                try
+                {
+                    checkedShape = ModelBuilder.CheckStepShape(sourceBacked ? null : text, sourcePath, null, token, reportRead);
+                    return null;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                {
+                    return ModelBuilder.ErrorText(ex);
+                }
+            }));
+        }
+        catch (OperationCanceledException)
+        {
+            canceled = true;
+        }
+        catch (OutOfMemoryException e)
+        {
+            outOfMemory = true;
+            error = e;
+            AppLog.Error($"3D: not enough memory to import {fileName}.", e);
         }
         catch (Exception e)
         {
@@ -2038,7 +2544,17 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             endRead();
         }
-        if (Changed(win, docVersion)) return;
+        if (signal.IsCancellationRequested || Changed(win, docVersion)) return;
+        if (outOfMemory)
+        {
+            ShowOutOfMemory(fileName);
+            return;
+        }
+        if (canceled)
+        {
+            AddToast("info", null, Loc.F("Reading {0} was cancelled.", fileName), null, 3000);
+            return;
+        }
         if (err != null)
         {
             if (error != null) AppLog.Error($"3D: imported {format} data for {fileName} could not be read.", error);
@@ -2048,7 +2564,7 @@ internal sealed partial class ThreeDWorkspace : Control
         var doc = win.Session.Store.Doc;
         var blobId = NewBlobId(doc);
         var id = win.Session.Store.NextId("f");
-        doc.Blobs[blobId] = text;
+        if (!sourceBacked) doc.Blobs[blobId] = text!;
         var f = new ImportFeature
         {
             Id = id,
@@ -2056,7 +2572,9 @@ internal sealed partial class ThreeDWorkspace : Control
             Format = format,
             Blob = blobId,
             FileName = fileName,
+            SourcePath = sourceBacked ? sourcePath : null,
         };
+        if (format == "step" && checkedShape != null) win.Session.PrepareImport(blobId, checkedShape);
         InsertFeature(win, f);
         if (ReferenceEquals(win, _active) && docVersion == win.DocumentVersion) _viewport.ZoomToFit();
         AddToast("success", null, Loc.F("Imported {0}", fileName));

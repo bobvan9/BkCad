@@ -459,6 +459,57 @@ internal sealed class RotateZPanel : PropertyPanel
     }
 }
 
+internal sealed class ScalePanel : PropertyPanel
+{
+    private readonly ThreeDWorkspace app;
+    private double _ratio = 2;
+
+    public ScalePanel(ThreeDWorkspace app)
+    {
+        this.app = app;
+        Icon = "scale";
+    }
+
+    public override string Title => "Scale by Ratio";
+
+    public override List<PmNode> Render()
+    {
+        var ctx = app.UnitCtx();
+        return new List<PmNode>
+        {
+            PanelKit.Sec("Scale", new PmNode?[]
+            {
+                new PmNumberNode("Scale Ratio", null, _ratio, "number", ctx, 1e-6, null, v => { _ratio = v; }),
+                new PmParaNode("Enter a scale ratio. A ratio greater than 1 enlarges the part; between 0 and 1 shrinks it. The part scales uniformly about the world origin."),
+            }),
+        };
+    }
+
+    public override bool Ok()
+    {
+        if (!double.IsFinite(_ratio) || _ratio <= 0)
+        {
+            SetMessage("error", Loc.T("The ratio must be greater than 0."));
+            return false;
+        }
+        if (PartTransform.IsUnitScale(_ratio))
+        {
+            SetMessage("warn", Loc.T("The ratio leaves the part unchanged."));
+            return false;
+        }
+        if (app.BBox == null) return true;
+        if (!PartTransform.CanScale(app.Store.Doc, _ratio))
+        {
+            SetMessage("error", Loc.T("The part cannot be scaled by that ratio."));
+            return false;
+        }
+        app.FitOnNextBuild();
+        app.Store.Change(Loc.T("Scale by Ratio"), doc => PartTransform.ScalePart(doc, _ratio));
+        app.ShowInfoToast(Loc.F("Scaled the part by {0} times.", Js.Num(_ratio)));
+        return true;
+    }
+}
+
 internal sealed class SectionPanel : PropertyPanel
 {
     private sealed record CustomPlane(Vec3 Normal, double Offset, string Label);

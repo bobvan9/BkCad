@@ -36,7 +36,9 @@ export const BOX_DIRS = {
   trash: 'trash',
 };
 
-export const boxPath = (mailPath, box) => `${mailPath}/${BOX_DIRS[box]}`;
+// A custom server folder's box id is its folder name under `.mail`; the host
+// lists those folders and migrates messages into them.
+export const boxPath = (mailPath, box) => `${mailPath}/${BOX_DIRS[box] ?? box}`;
 export const PAGE_SIZE = 60;      // messages to pull per "load older" batch
 export const HEADER_BYTES = 8192; // enough for the header block of a normal message
 /**

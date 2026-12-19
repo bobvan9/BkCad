@@ -417,50 +417,66 @@ public sealed class ModuleTests
     {
         using var scope = new ModuleScope();
         var oldLang = Loc.Current;
+        const string enModels = "3D models: STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON.";
+        const string zhModels = "3D 模型：STEP/STP、IGES/IGS、STL、SLDPRT、X_T、BK3D、JSON。";
         try
         {
             Loc.Set(Lang.En);
             Assert.Equal("Create PDF, a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: PDF, DWG/DXF/CAD, 3D formats, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal("Supported: PDF, DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
 
             // Save() takes the modules that are turned off.
             AppModules.Save(new[] { AppModule.ThreeD });
             Assert.Equal("Create PDF, a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: PDF, DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal("", ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pic });
             Assert.Equal("Create PDF or a drawing, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: PDF, DWG/DXF/CAD, 3D formats.", ChooserText("SupportedLine"));
+            Assert.Equal("Supported: PDF, DWG/DXF/CAD.", ChooserText("SupportedLine"));
+            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf });
             Assert.Equal("Create a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: DWG/DXF/CAD, 3D formats, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal("Supported: DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf, AppModule.ThreeD });
             Assert.Equal("Create a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
+            Assert.Equal("", ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic });
             Assert.Equal("Create a drawing, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: DWG/DXF/CAD, 3D formats.", ChooserText("SupportedLine"));
+            Assert.Equal("Supported: DWG/DXF/CAD.", ChooserText("SupportedLine"));
+            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic, AppModule.ThreeD });
             Assert.Equal("Create a drawing, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: DWG/DXF/CAD.", ChooserText("SupportedLine"));
+            Assert.Equal("", ChooserText("ModelFormatsLine"));
 
             Loc.Set(Lang.Zh);
             AppModules.Save(Array.Empty<AppModule>());
             Assert.Equal("新建 PDF、图形或图片，或打开已有文件。", ChooserText("SubtitleLine"));
-            Assert.Equal("支持：PDF、DWG/DXF/CAD、3D 模型、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
+            Assert.Equal("支持：PDF、DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
+            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
             AppModules.Save(new[] { AppModule.Pic });
             Assert.Equal("新建 PDF 或图形，或打开已有文件。", ChooserText("SubtitleLine"));
-            Assert.Equal("支持：PDF、DWG/DXF/CAD、3D 模型。", ChooserText("SupportedLine"));
+            Assert.Equal("支持：PDF、DWG/DXF/CAD。", ChooserText("SupportedLine"));
+            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
             AppModules.Save(new[] { AppModule.Pdf });
             Assert.Equal("新建图形或图片，或打开已有文件。", ChooserText("SubtitleLine"));
-            Assert.Equal("支持：DWG/DXF/CAD、3D 模型、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
+            Assert.Equal("支持：DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
+            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
+            AppModules.Save(new[] { AppModule.Pdf, AppModule.ThreeD });
+            Assert.Equal("支持：DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
+            Assert.Equal("", ChooserText("ModelFormatsLine"));
             AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic, AppModule.ThreeD });
             Assert.Equal("新建图形，或打开已有文件。", ChooserText("SubtitleLine"));
             Assert.Equal("支持：DWG/DXF/CAD。", ChooserText("SupportedLine"));
+            Assert.Equal("", ChooserText("ModelFormatsLine"));
         }
         finally
         {

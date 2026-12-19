@@ -63,7 +63,7 @@ export function openOnboarding({ onNotify = null, notificationsOn = false } = {}
   body.append(
     el('p.onboard-lead', {}, 'Mail reads and sends through your own mailbox account.'),
     row('shield', 'Your mail stays yours',
-      'Messages stay on your mail server. BkCad stores only the account settings and a local copy of the mail it has read. Nothing is deleted on the server unless you empty it from Trash.'),
+      'Messages stay on your mail server. BkCad stores only the account settings and a local copy of the mail it has read. BkCad never deletes messages on the mail server.'),
     row('mailOpen', 'Safe rendering',
       'Messages open as plain text. You can show the original formatting per message; it renders in a sandbox where scripts cannot run and remote images stay blocked until you allow them.'),
     row('star', 'Follows your account',

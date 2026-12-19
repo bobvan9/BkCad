@@ -76,10 +76,15 @@ public sealed class ImportFeature : Feature
     /// <summary>Key into PartDocument.blobs holding the file text.</summary>
     public string Blob { get; set; } = "";
     public string FileName { get; set; } = "";
+    /// <summary>File the import was read from when its text was not kept in memory; the blob is filled in when saved.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourcePath { get; set; }
     /// <summary>Translation applied to the imported body, in millimetres.</summary>
     public Vec3? Offset { get; set; }
     /// <summary>Rotation about the world origin applied before <see cref="Offset"/>.</summary>
     public Quat? Rotation { get; set; }
+    /// <summary>Uniform scale about the world origin applied before <see cref="Rotation"/> and <see cref="Offset"/>; null means 1.</summary>
+    public double? Scale { get; set; }
     public override FeatureType Type => FeatureType.import;
 }
 

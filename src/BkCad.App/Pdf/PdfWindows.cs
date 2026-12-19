@@ -21,8 +21,8 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
 
     public PdfWindows()
     {
-        BackColor = ThemeManager.Active.BgApp;
-        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("PDF windows") };
+        BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
+        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("PDF windows"), Module = ModuleKind.Pdf };
         _active = CreateWindow();
         _windows.Add(_active);
         _active.Visible = true;
@@ -241,7 +241,7 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     public void ApplyTheme(ThemeMode mode)
     {
         _theme = mode;
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
         foreach (var w in _windows) w.ApplyTheme(mode);
         _tabs.Invalidate();
     }

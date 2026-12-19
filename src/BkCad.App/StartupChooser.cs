@@ -193,7 +193,8 @@ internal sealed class StartupChooserForm : Form
         var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
         var x = (w - contentW) / 2f;
         const float colGap = 22f;
-        const float top = 186f;
+        // The 3D formats line under the supported line takes one more row.
+        var top = AppModules.IsEnabled(AppModule.ThreeD) ? 208f : 186f;
 
         // Far right: the accessory tools, stacked vertically.
         const float toolW = 136f, toolH = 32f, toolGap = 8f;
@@ -427,6 +428,10 @@ internal sealed class StartupChooserForm : Form
             new RectangleF(contentX, 126, contentW, 20));
         ChromeStyle.Text(g, SupportedLine(), ChromeStyle.Ui(12.5f), theme.FgMuted,
             new RectangleF(contentX, 148, contentW, 20));
+        var models = ModelFormatsLine();
+        if (models.Length > 0)
+            ChromeStyle.Text(g, models, ChromeStyle.Ui(12.5f), theme.FgMuted,
+                new RectangleF(contentX, 170, contentW, 20));
 
         foreach (var slot in slots)
         {
@@ -472,10 +477,16 @@ internal sealed class StartupChooserForm : Form
         var items = new List<string>();
         if (AppModules.IsEnabled(AppModule.Pdf)) items.Add("PDF");
         items.Add("DWG/DXF/CAD");
-        if (AppModules.IsEnabled(AppModule.ThreeD)) items.Add(Loc.T("3D formats"));
         if (AppModules.IsEnabled(AppModule.Pic)) items.Add("PNG/JPG/BMP/GIF/WebP");
         return Loc.F("Supported: {0}.", string.Join(Loc.IsZh ? "、" : ", ", items));
     }
+
+    // The 3D formats named instead of a generic "3D models" entry, shown while
+    // the 3D module is on.
+    private static string ModelFormatsLine() =>
+        AppModules.IsEnabled(AppModule.ThreeD)
+            ? Loc.T("3D models: STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON.")
+            : "";
 
     private static void PaintBackdrop(UiGraphics g, UiTheme theme, float w, float h)
     {

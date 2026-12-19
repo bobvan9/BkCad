@@ -159,6 +159,12 @@ public static class Document
                     else fo["rotation"] = new JsonArray(q.X, q.Y, q.Z, q.W);
                 }
             }
+            if (fo.ContainsKey("scale"))
+            {
+                var s = JsonUtil.Number(fo["scale"]);
+                if (s is not { } sv || !double.IsFinite(sv) || sv <= 0 || PartTransform.IsUnitScale(sv)) fo.Remove("scale");
+                else fo["scale"] = sv;
+            }
         }
         var rawNextId = JsonUtil.Number(obj["nextId"]);
         obj.Remove("nextId");

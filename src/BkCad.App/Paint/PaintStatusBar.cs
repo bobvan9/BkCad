@@ -25,7 +25,7 @@ internal sealed class PaintStatusBar : Control
     {
         var g = e.Graphics;
         var s = ChromeStyle.BeginScale(g, this);
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Pic);
         var w = Width / s;
         using (var bg = new SolidBrush(theme.BgChrome)) g.FillRectangle(bg, 0, 0, w, HeightCss);
         using (var pen = new Pen(theme.Border)) g.DrawLine(pen, 0, 0.5f, w, 0.5f);

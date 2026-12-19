@@ -48,6 +48,15 @@ public static partial class TranslationsZh
         m["Account"] = "账号";
         m["Email address"] = "邮箱地址";
         m["Display name"] = "显示名称";
+        m["Icon"] = "图标";
+        m["Shown at the top left of the mail window for this account."] = "显示在邮件窗口左上方，用于区分各个邮箱账号。";
+        m["Work"] = "工作";
+        m["Personal"] = "个人";
+        m["Team"] = "团队";
+        m["Company"] = "公司";
+        m["VIP"] = "重要";
+        m["Finance"] = "财务";
+        m["Project"] = "项目";
         m["Username"] = "用户名";
         m["Leave empty to use the email address."] = "留空则使用邮箱地址。";
         m["Password"] = "密码";
@@ -73,6 +82,22 @@ public static partial class TranslationsZh
         // Local storage settings.
         m["Local storage"] = "本地存储";
         m["Storage folder"] = "存放文件夹";
+        m["Always keep the local folder path"] = "始终保留本地的文件夹路径";
+        m["Stays on this PC and is not synced with the cloud."] = "仅在本机使用，不与云端同步。";
+        m["Mail storage folder"] = "邮件存放文件夹";
+        m["The cloud configuration uses a different folder for local mail storage on this PC. Choose which folder to use."] =
+            "云端配置在这台电脑上使用了另一个本地邮件存放文件夹。请选择要使用的文件夹。";
+        m["This PC: {0}"] = "本机：{0}";
+        m["Cloud: {0}"] = "云端：{0}";
+        m["Default folder ({0})"] = "默认文件夹（{0}）";
+        m["Keep local folder"] = "保留本地文件夹";
+        m["Use cloud folder"] = "使用云端文件夹";
+        m["The mail storage folder from the cloud cannot be used on this PC: {0}"] =
+            "云端配置的邮件存放文件夹在这台电脑上无法使用：{0}";
+        m["Choose another folder for local mail storage."] = "请选择另一个本地邮件存放文件夹。";
+        m["The folder path is not valid."] = "文件夹路径无效。";
+        m["The drive is not available on this PC."] = "这台电脑上没有该驱动器。";
+        m["Access to the folder was denied."] = "无法访问该文件夹（没有权限）。";
         m["Browse..."] = "浏览...";
         m["Choose the folder for local mail storage"] = "选择本地邮件存放文件夹";
         m["Leave empty for the default folder ({0})."] = "留空则使用默认文件夹（{0}）。";
@@ -84,6 +109,14 @@ public static partial class TranslationsZh
             "大小上限必须为 0（不限制）或整数 MB。";
         m["The mail storage folder cannot be inside the folder already in use."] =
             "新的邮件存放文件夹不能位于当前正在使用的文件夹内。";
+
+        // Server mail is never deleted; the settings page says so prominently.
+        m["Server mail is never deleted"] = "不会删除服务器上的邮件";
+        m["BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."] =
+            "BkCad 绝不删除邮件服务器上的邮件。把邮件移到“垃圾箱”只是将它移入服务器上的垃圾箱文件夹；如确实需要彻底清除邮件，请在邮箱服务商自带的客户端或网页中清空垃圾箱。";
+        m["BkCad never deletes messages from the mail server. Move the message to Trash instead."] =
+            "BkCad 不会删除邮件服务器上的邮件，请将邮件移到垃圾箱。";
+        m["The folder cannot be created."] = "无法创建该文件夹。";
 
         // Mail preferences.
         m["Density"] = "密度";

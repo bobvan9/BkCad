@@ -143,15 +143,18 @@ internal sealed partial class TitleBarControl
     private void PaintBar(UiGraphics g, float w)
     {
         _regions.Clear();
+        var kind = ActiveModule();
+        var uiTheme = ThemeManager.Active;
+        var dark = uiTheme.IsDark;
         var fg = ThreeDTheme.Color("--text");
         var fg2 = ThreeDTheme.Color("--text-2");
         var fg3 = ThreeDTheme.Color("--text-3");
-        var hover = ThreeDTheme.Color("--hover");
+        var hover = ModuleTheme.Mix(ThreeDTheme.Color("--hover"), ModuleTheme.Soft(kind, dark), 0.28f);
         var accent = ThreeDTheme.Color("--accent");
         var accentWeak = ThreeDTheme.Color("--accent-weak");
         var accentBorder = ThreeDTheme.Color("--accent-border");
-        var border = ThreeDTheme.Color("--border");
-        var chrome = ThreeDTheme.Color("--chrome");
+        var border = ModuleTheme.Mix(ThreeDTheme.Color("--border"), ModuleTheme.Soft(kind, dark), 0.30f);
+        var chrome = ModuleTheme.Surface(ThreeDTheme.Color("--chrome"), kind, dark, chrome: true);
         var showingThreeD = ShowingThreeD;
 
         using (var bg = new SolidBrush(chrome)) g.FillRectangle(bg, 0, 0, w, H);
@@ -183,7 +186,7 @@ internal sealed partial class TitleBarControl
             var nameFont = ChromeStyle.Ui(14, bold: true);
             var mode = ModeName();
             var nameW = ChromeStyle.Measure(g, mode, nameFont).Width;
-            ChromeStyle.Text(g, mode, nameFont, fg, new RectangleF(x, 0, nameW + 2, H));
+            ChromeStyle.Text(g, mode, nameFont, ModuleTheme.Ink(kind, dark), new RectangleF(x, 0, nameW + 2, H));
             x += nameW;
         }
         x += 4f;
@@ -265,7 +268,9 @@ internal sealed partial class TitleBarControl
             var state = _host.DocState;
             var titleFont = ChromeStyle.Ui(13);
             var nameW = ChromeStyle.Measure(g, docName, titleFont).Width;
-            var titleW = nameW + 18f;
+            var colored = _host.ShowWindowColor;
+            var pad = colored ? 10f : 8f;
+            var titleW = nameW + pad * 2;
             var stateFont = ChromeStyle.Ui(11);
             var showState = w > 980 && state.Length > 0;
             var stateW = showState ? ChromeStyle.Measure(g, state, stateFont).Width : 0f;
@@ -278,9 +283,19 @@ internal sealed partial class TitleBarControl
             }
             var cx = centerLeft + Math.Max(0f, (maxW - total) / 2f);
             var titleRect = new RectangleF(cx, 8, titleW, 24);
-            if (_hot == "doctitle") ChromeStyle.Stroke(g, titleRect, 3, border);
-            ChromeStyle.Text(g, docName, titleFont, fg,
-                new RectangleF(titleRect.X + 8, titleRect.Y, titleRect.Width - 16, titleRect.Height), StringAlignment.Center);
+            var titleText = new RectangleF(titleRect.X + pad, titleRect.Y, Math.Max(1f, titleRect.Width - pad * 2), titleRect.Height);
+            if (colored)
+            {
+                ChromeStyle.Fill(g, titleRect, 4, WindowColors.At(_host.WindowColorIndex));
+                if (_hot == "doctitle")
+                    ChromeStyle.Stroke(g, titleRect, 4, System.Drawing.Color.FromArgb(200, 255, 255, 255));
+                ChromeStyle.Text(g, docName, titleFont, WindowColors.LabelText, titleText, StringAlignment.Center);
+            }
+            else
+            {
+                if (_hot == "doctitle") ChromeStyle.Stroke(g, titleRect, 3, border);
+                ChromeStyle.Text(g, docName, titleFont, fg, titleText, StringAlignment.Center);
+            }
             _regions.Add(new Region
             {
                 Rect = titleRect, Tag = "doctitle",
@@ -293,7 +308,7 @@ internal sealed partial class TitleBarControl
 
         // .tb-right: command search, theme and the mode switch at the far right.
         var switchW = ModeSwitchWidth(g);
-        if (switchW > 0) ModeSwitch(g, ThemeManager.Active, w - 8f - switchW);
+        if (switchW > 0) ModeSwitch(g, uiTheme, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
         var themeIcon = _host.ThemePreference switch
         {

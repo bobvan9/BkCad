@@ -40,6 +40,7 @@ internal sealed class ImapMailBackend : IMailBackend
     private readonly ConcurrentBag<Conn> _idle = new();
     private readonly object _mapLock = new();
     private Dictionary<string, string>? _folderMap;
+    private IReadOnlyList<MailFolderInfo> _customFolders = Array.Empty<MailFolderInfo>();
     private bool _disposed;
 
     private sealed class Conn
@@ -295,36 +296,12 @@ internal sealed class ImapMailBackend : IMailBackend
         }, ct);
     }
 
-    public Task DeleteAsync(string box, uint uid, CancellationToken ct)
+    public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct)
     {
-        return RunAsync(async conn =>
+        return RunAsync<IReadOnlyList<MailFolderInfo>>(async conn =>
         {
-            try
-            {
-                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false)
-                    ?? throw MailBackendException.NotFound("The message's folder does not exist.");
-                var f = await OpenFolderAsync(conn, path, FolderAccess.ReadWrite, ct).ConfigureAwait(false);
-                var id = new UniqueId(uid);
-                await f.AddFlagsAsync(id, MessageFlags.Deleted, true, ct).ConfigureAwait(false);
-                try
-                {
-                    await f.ExpungeAsync(new[] { id }, ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is ImapCommandException or NotSupportedException)
-                {
-                    await f.ExpungeAsync(ct).ConfigureAwait(false);
-                }
-                return true;
-            }
-            catch (FolderNotFoundException)
-            {
-                InvalidateFolderMap();
-                throw MailBackendException.NotFound("The message's folder does not exist.");
-            }
-            catch (MessageNotFoundException ex)
-            {
-                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
-            }
+            await RebuildFolderMapAsync(conn.Client, ct).ConfigureAwait(false);
+            lock (_mapLock) return _customFolders;
         }, ct);
     }
 
@@ -479,7 +456,11 @@ internal sealed class ImapMailBackend : IMailBackend
 
     private void InvalidateFolderMap()
     {
-        lock (_mapLock) _folderMap = null;
+        lock (_mapLock)
+        {
+            _folderMap = null;
+            _customFolders = Array.Empty<MailFolderInfo>();
+        }
     }
 
     private async Task<string?> FolderPathAsync(ImapClient client, string box, bool create, CancellationToken ct)
@@ -566,9 +547,30 @@ internal sealed class ImapMailBackend : IMailBackend
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var kv in picked)
             if (kv.Value != null) map[kv.Key] = kv.Value;
+        // Every other real folder is a custom folder the user made; virtual
+        // cross-folder views (All, Flagged, Important) are not listed.
+        var claimed = new HashSet<string>(map.Values, StringComparer.Ordinal);
+        const FolderAttributes virtualViews =
+            FolderAttributes.All | FolderAttributes.Flagged | FolderAttributes.Important;
+        var custom = new List<MailFolderInfo>();
+        foreach (var f in folders)
+        {
+            if (claimed.Contains(f.Path)) continue;
+            if ((f.Attrs & virtualViews) != 0) continue;
+            custom.Add(new MailFolderInfo(MailFolderIds.ForPath(f.Path), f.Name, f.Path, f.Depth));
+        }
+        custom.Sort((a, b) =>
+        {
+            var byPath = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path);
+            return byPath != 0 ? byPath : StringComparer.Ordinal.Compare(a.Path, b.Path);
+        });
+        // Custom folder ids resolve to their server paths for listing, moving
+        // and appending, the same way the built-in ids do.
+        foreach (var c in custom) map[c.Box] = c.Path;
         lock (_mapLock)
         {
             _folderMap = map;
+            _customFolders = custom;
         }
     }
 

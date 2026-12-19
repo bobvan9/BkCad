@@ -24,6 +24,9 @@ internal sealed class MailBackendException : Exception
     public static MailBackendException NotFound(string message, Exception? inner = null) => new(message, "not_found", inner);
 }
 
+/// <summary>One custom folder on the mail server (a folder that is not one of the built-in boxes).</summary>
+internal sealed record MailFolderInfo(string Box, string Name, string Path, int Depth);
+
 /// <summary>One message summarised from the server.</summary>
 internal sealed record MailFetched(uint Uid, string Key, long Size, long DateMs, string Subject);
 
@@ -79,8 +82,12 @@ internal interface IMailBackend : IAsyncDisposable
     /// <summary>Moves a message to another folder; returns its new UID, or 0 when the server does not say.</summary>
     Task<uint> MoveAsync(string fromBox, uint uid, string toBox, CancellationToken ct);
 
-    /// <summary>Permanently removes a message from the folder.</summary>
-    Task DeleteAsync(string box, uint uid, CancellationToken ct);
+    /// <summary>
+    /// Lists the custom folders on the server. There is deliberately no way to
+    /// delete a message through this interface: BkCad never removes mail from
+    /// the server.
+    /// </summary>
+    Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct);
 
     /// <summary>Makes sure the folder for a box exists (creating it when needed); returns its full name.</summary>
     Task<string> EnsureFolderAsync(string box, CancellationToken ct);

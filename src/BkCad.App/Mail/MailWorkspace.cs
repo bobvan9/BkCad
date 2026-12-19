@@ -97,14 +97,19 @@ internal sealed class MailWorkspace : Panel
         }
         LoadPreferences();
         Title = TitleFor(_accounts.Active);
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Mail).BgApp;
         _fallback = new Label
         {
             TextAlign = ContentAlignment.MiddleCenter,
             Visible = false,
             Padding = new Padding(32),
         };
-        _ribbon = new RibbonBar { AccessibleName = Loc.T("Mail tools"), Visible = true };
+        _ribbon = new RibbonBar
+        {
+            AccessibleName = Loc.T("Mail tools"),
+            Visible = true,
+            Theme = static () => ModuleTheme.Ui(ModuleKind.Mail),
+        };
         _ribbon.SetTabs(MailRibbon.Build(this));
         _ribbon.HeightChanged += LayoutChrome;
         Controls.Add(_fallback);
@@ -155,7 +160,7 @@ internal sealed class MailWorkspace : Panel
     {
         _webView = new PdfWebView
         {
-            DefaultBackgroundColor = ThemeManager.Active.BgApp,
+            DefaultBackgroundColor = ModuleTheme.Ui(ModuleKind.Mail).BgApp,
         };
         Controls.Add(_webView);
         _fallback.BringToFront();
@@ -230,10 +235,28 @@ internal sealed class MailWorkspace : Panel
     {
         LoadAccounts();
         LoadPreferences();
+        ReloadStorageFromStore();
         DropSession();
         UpdateTitle();
         if (_webView.CoreWebView2 is { } core) _ = ReloadWithBootScriptAsync(core);
         else if (_started) Reload();
+    }
+
+    private void ReloadStorageFromStore()
+    {
+        try
+        {
+            var stored = MailStorageSettingsStore.Load();
+            // A folder change is carried out only by the layout switch (which moves
+            // the data and recreates the web view); here only the limits, the flag
+            // and the folder can be taken over while the layout stays the same.
+            if (MailStorageLayout.For(stored).SameAs(MailStorageLayout.For(_storageSettings)))
+                _storageSettings = stored;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: stored storage settings could not be reloaded after roaming.", ex);
+        }
     }
 
     private async Task ReloadWithBootScriptAsync(CoreWebView2 core)
@@ -256,7 +279,7 @@ internal sealed class MailWorkspace : Panel
     public void ApplyTheme(ThemeMode mode)
     {
         _theme = mode;
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Mail);
         BackColor = theme.BgApp;
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
@@ -291,7 +314,12 @@ internal sealed class MailWorkspace : Panel
         var account = _accounts.Active;
         var boot = new Dictionary<string, object?>
         {
-            ["account"] = account == null ? null : new { email = account.Email, name = account.DisplayName },
+            ["account"] = account == null ? null : new
+            {
+                email = account.Email,
+                name = account.DisplayName,
+                icon = MailAccountIcons.NormalizeId(account.Icon),
+            },
             ["lang"] = Loc.IsZh ? "zh" : "en",
             ["prefs"] = PreferencesPayload(_preferences),
             ["prefsStored"] = _preferencesStored,
@@ -397,7 +425,7 @@ internal sealed class MailWorkspace : Panel
 
     private void ShowFallback(string message)
     {
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Mail);
         _webView.Visible = false;
         _ribbon.Visible = false;
         _fallback.Text = message;
@@ -471,6 +499,7 @@ internal sealed class MailWorkspace : Panel
                     {
                         ["email"] = a.Email,
                         ["name"] = a.DisplayName,
+                        ["icon"] = MailAccountIcons.NormalizeId(a.Icon),
                         ["active"] = active != null && string.Equals(a.Email, active.Email, StringComparison.OrdinalIgnoreCase),
                     }).ToList());
                     break;
@@ -536,6 +565,18 @@ internal sealed class MailWorkspace : Panel
                     _preferences = next;
                     _preferencesStored = true;
                     ReplyOk(idRaw, PreferencesPayload(_preferences));
+                    break;
+                }
+                case "folders.list":
+                {
+                    var folders = await RequireSession().ListFoldersAsync(CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, folders.Select(f => new Dictionary<string, object?>
+                    {
+                        ["box"] = f.Box,
+                        ["name"] = f.Name,
+                        ["path"] = f.Path,
+                        ["depth"] = f.Depth,
+                    }).ToList());
                     break;
                 }
                 case "fs.readdir":
@@ -667,6 +708,7 @@ internal sealed class MailWorkspace : Panel
         ["email"] = account.Email,
         ["name"] = account.DisplayName,
         ["username"] = account.Email,
+        ["icon"] = MailAccountIcons.NormalizeId(account.Icon),
     };
 
     private void UpdateTitle()
@@ -797,6 +839,205 @@ internal sealed class MailWorkspace : Panel
         _ribbon.Visible = true;
         LayoutChrome();
         ApplyTheme(_theme);
+    }
+
+    private static readonly SemaphoreSlim RoamStorageGate = new(1, 1);
+
+    /// <summary>Settles a mail storage folder that arrived through configuration roaming.</summary>
+    internal async void ResolveRoamedStorage()
+    {
+        if (IsDisposed) return;
+        // Let the roaming event handler return (and release its guard) before a prompt is shown.
+        await Task.Yield();
+        if (IsDisposed) return;
+        if (!await RoamStorageGate.WaitAsync(0).ConfigureAwait(true)) return;
+        try
+        {
+            while (!IsDisposed && MailRoamFolderStore.Take() is { } request)
+            {
+                try
+                {
+                    await ResolveRoamedFolderAsync(request).ConfigureAwait(true);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Error("Mail: the roamed storage folder could not be applied.", ex);
+                }
+            }
+        }
+        finally
+        {
+            RoamStorageGate.Release();
+        }
+    }
+
+    private async Task ResolveRoamedFolderAsync(MailRoamFolderRequest request)
+    {
+        var local = _storageSettings.Normalized();
+        if (local.KeepLocalFolder) return;
+        var roamedFolder = (request.Folder ?? "").Trim();
+        if (!MailFolderPreparation.TryLayout(local, out var from))
+        {
+            AppLog.Warn("Mail: the folder in use is not a valid path; the roamed folder was left for the settings dialog.");
+            return;
+        }
+        var remote = local.Clone();
+        remote.Folder = roamedFolder;
+        remote.KeepLocalFolder = false;
+        if (!MailFolderPreparation.TryLayout(remote, out var to))
+        {
+            await PromptForUnusableRoamedFolderAsync(roamedFolder, Loc.T("The folder path is not valid.")).ConfigureAwait(true);
+            return;
+        }
+        if (to.SameAs(from)) return;
+        if (roamedFolder.Length > 0)
+        {
+            var prepared = await PrepareFolderAsync(roamedFolder).ConfigureAwait(true);
+            if (!prepared.Ok)
+            {
+                await PromptForUnusableRoamedFolderAsync(roamedFolder, prepared.Error).ConfigureAwait(true);
+                return;
+            }
+            remote.Folder = prepared.Normalized;
+            if (!MailFolderPreparation.TryLayout(remote, out to))
+            {
+                await PromptForUnusableRoamedFolderAsync(roamedFolder, Loc.T("The folder path is not valid.")).ConfigureAwait(true);
+                return;
+            }
+            if (to.SameAs(from)) return;
+        }
+        if (!MailStorageMigration.Validate(from, to, out var relationError))
+        {
+            await PromptForUnusableRoamedFolderAsync(roamedFolder,
+                relationError ?? Loc.T("The mail storage folder cannot be inside the folder already in use.")).ConfigureAwait(true);
+            return;
+        }
+        if (local.Folder.Length == 0)
+        {
+            // This PC still uses the default folder: adopt the roamed folder directly.
+            await SwitchStorageForRoamAsync(remote).ConfigureAwait(true);
+            return;
+        }
+        var useCloud = MailFolderConflictDialog.Show(FindForm(), DisplayStorageFolder(local.Folder),
+            DisplayStorageFolder(roamedFolder), out var alwaysKeepLocal);
+        if (useCloud)
+        {
+            await SwitchStorageForRoamAsync(remote).ConfigureAwait(true);
+            return;
+        }
+        if (!alwaysKeepLocal) return;
+        var next = local.Clone();
+        next.KeepLocalFolder = true;
+        try
+        {
+            MailStorageSettingsStore.Save(next);
+            _storageSettings = next;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("Mail: could not remember to keep the local storage folder.", ex);
+            MessageBox.Show(FindForm(), Loc.F("Could not save the mail storage settings: {0}", ex.Message),
+                Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private static async Task<(bool Ok, string Normalized, string Error)> PrepareFolderAsync(string folder) =>
+        await Task.Run(() =>
+        {
+            var ok = MailFolderPreparation.TryPrepare(folder, out var normalized, out var error);
+            return (ok, normalized, error);
+        }).ConfigureAwait(true);
+
+    private async Task PromptForUnusableRoamedFolderAsync(string roamedFolder, string error)
+    {
+        var owner = FindForm();
+        var message = Loc.F("The mail storage folder from the cloud cannot be used on this PC: {0}", roamedFolder) +
+            Environment.NewLine + error + Environment.NewLine +
+            Loc.T("Choose another folder for local mail storage.");
+        MessageBox.Show(owner, message, Loc.T("Mail storage folder"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+        var initial = FolderStart(_storageSettings.Folder);
+        while (true)
+        {
+            using var folder = new FolderBrowserDialog
+            {
+                Description = Loc.T("Choose the folder for local mail storage"),
+                UseDescriptionForTitle = true,
+                SelectedPath = initial,
+            };
+            if (folder.ShowDialog(owner) != DialogResult.OK || string.IsNullOrWhiteSpace(folder.SelectedPath)) return;
+            var chosen = folder.SelectedPath.Trim();
+            var prepared = await PrepareFolderAsync(chosen).ConfigureAwait(true);
+            if (!prepared.Ok)
+            {
+                MessageBox.Show(owner, Loc.F("The storage folder cannot be used. {0}", prepared.Error),
+                    Loc.T("Mail storage folder"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                initial = FolderStart(chosen);
+                continue;
+            }
+            var current = _storageSettings.Normalized();
+            var target = current.Clone();
+            target.Folder = prepared.Normalized;
+            target.KeepLocalFolder = false;
+            if (!MailFolderPreparation.TryLayout(current, out var from) || !MailFolderPreparation.TryLayout(target, out var to)) return;
+            if (to.SameAs(from)) return;
+            if (!MailStorageMigration.Validate(from, to, out var relationError))
+            {
+                MessageBox.Show(owner, relationError ?? Loc.T("The mail storage folder cannot be inside the folder already in use."),
+                    Loc.T("Mail storage folder"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                initial = FolderStart(chosen);
+                continue;
+            }
+            await SwitchStorageForRoamAsync(target).ConfigureAwait(true);
+            return;
+        }
+    }
+
+    private static string FolderStart(string? folder)
+    {
+        var trimmed = (folder ?? "").Trim();
+        if (trimmed.Length > 0)
+        {
+            try
+            {
+                var normalized = MailStorageLayout.NormalizeFolder(trimmed);
+                if (Directory.Exists(normalized)) return normalized;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException)
+            {
+                AppLog.Warn($"Mail: storage folder path '{trimmed}' is not valid.", ex);
+            }
+        }
+        return Directory.Exists(AppStore.Dir) ? AppStore.Dir : Path.GetTempPath();
+    }
+
+    private static string DisplayStorageFolder(string? folder)
+    {
+        var trimmed = (folder ?? "").Trim();
+        return trimmed.Length > 0 ? trimmed : Loc.F("Default folder ({0})", AppStore.Dir);
+    }
+
+    private async Task SwitchStorageForRoamAsync(MailStorageSettings target)
+    {
+        try
+        {
+            await ApplyStorageLayoutAsync(target).ConfigureAwait(true);
+        }
+        catch (MailBackendException ex)
+        {
+            AppLog.Error("Mail: the roamed storage folder could not be applied.", ex);
+            if (!IsDisposed)
+                MessageBox.Show(FindForm(), ex.Message, Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            AppLog.Error("Mail: the roamed storage folder could not be applied.", ex);
+            if (!IsDisposed)
+                MessageBox.Show(FindForm(), Loc.F("Could not save the mail settings: {0}", ex.Message),
+                    Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task HandleAccountSettingsAsync(string idRaw)

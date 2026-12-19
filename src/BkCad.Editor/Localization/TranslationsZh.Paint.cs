@@ -17,7 +17,7 @@ public static partial class TranslationsZh
         m["Create a drawing or a picture, or open an existing file."] = "新建图形或图片，或打开已有文件。";
         m["Create a drawing, or open an existing file."] = "新建图形，或打开已有文件。";
         m["Supported: {0}."] = "支持：{0}。";
-        m["3D formats"] = "3D 模型";
+        m["3D models: STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON."] = "3D 模型：STEP/STP、IGES/IGS、STL、SLDPRT、X_T、BK3D、JSON。";
         m["Supported files ({0})|{0}"] = "支持的文件 ({0})|{0}";
         m["PDF documents (*.pdf)|*.pdf"] = "PDF 文档 (*.pdf)|*.pdf";
         m["Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad"] = "图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad";

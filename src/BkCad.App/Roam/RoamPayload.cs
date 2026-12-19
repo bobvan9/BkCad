@@ -152,6 +152,7 @@ internal static class RoamPayload
                             SmtpHost = ReadString(a, "smtpHost") ?? "",
                             SmtpPort = ReadInt(a, "smtpPort", 465),
                             SmtpSecurity = ReadString(a, "smtpSecurity") ?? "ssl",
+                            Icon = ReadString(a, "icon") ?? "",
                         });
                     }
                 }
@@ -190,6 +191,37 @@ internal static class RoamPayload
             }
         }
 
+        if (payload["mail"] is JsonObject mailStorageGroup && mailStorageGroup["storage"] is JsonObject storage)
+        {
+            // Size/reading limits are written at once. The folder path cannot be
+            // switched from here: it has to be checked on this PC (it may live on
+            // a drive that does not exist here) and confirmed by the user when it
+            // differs from the folder already in use, so it is handed to the mail
+            // workspace as a pending request.
+            try
+            {
+                var local = MailStorageSettingsStore.Load();
+                var next = local.Clone();
+                next.LimitMb = Math.Max(0, ReadInt(storage, "limitMb", local.LimitMb));
+                next.RecentCount = ReadInt(storage, "recentCount", local.RecentCount);
+                next = next.Normalized();
+                if (!local.Normalized().SameAs(next)) MailStorageSettingsStore.Save(next);
+                result.Mail = true;
+
+                if (ReadString(storage, "folder") is { } roamedFolder &&
+                    !local.KeepLocalFolder && !SameStorageFolder(local.Folder, roamedFolder))
+                {
+                    if (!MailRoamFolderStore.Save(new MailRoamFolderRequest { Folder = roamedFolder }))
+                        failed = true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Error("Roam: could not save the mail storage settings.", ex);
+                failed = true;
+            }
+        }
+
         if (payload["modules"] is JsonArray modules)
         {
             var keys = new List<string>();
@@ -214,6 +246,16 @@ internal static class RoamPayload
 
     private static string? NormalizeHotkey(string? text) =>
         HotkeyGesture.TryParse(text, out var gesture) ? gesture.Format() : null;
+
+    private static bool SameStorageFolder(string? local, string? roamed)
+    {
+        var a = (local ?? "").Trim();
+        var b = (roamed ?? "").Trim();
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!MailFolderPreparation.TryLayout(new MailStorageSettings { Folder = a }, out var la)) return false;
+        if (!MailFolderPreparation.TryLayout(new MailStorageSettings { Folder = b }, out var lb)) return false;
+        return la.SameAs(lb);
+    }
 
     private static JsonNode? ReadPlot()
     {
@@ -261,9 +303,18 @@ internal static class RoamPayload
                 ["smtpHost"] = account.SmtpHost,
                 ["smtpPort"] = account.SmtpPort,
                 ["smtpSecurity"] = account.SmtpSecurity,
+                ["icon"] = account.Icon,
             });
         }
         var prefs = MailPreferencesStore.Load();
+        var storageSettings = MailStorageSettingsStore.Load();
+        var storage = new JsonObject();
+        // A PC that keeps its folder path locally leaves the folder out entirely
+        // (missing means "leave this PC's folder alone"), while an empty folder
+        // means the default location and is synced like any other path.
+        if (!storageSettings.KeepLocalFolder) storage["folder"] = storageSettings.Folder;
+        storage["limitMb"] = storageSettings.LimitMb;
+        storage["recentCount"] = storageSettings.RecentCount;
         return new JsonObject
         {
             ["active"] = book.ActiveEmail,
@@ -276,6 +327,7 @@ internal static class RoamPayload
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
             },
+            ["storage"] = storage,
         };
     }
 

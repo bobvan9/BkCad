@@ -75,12 +75,16 @@ internal sealed partial class PaintWorkspace : Panel
     public PaintWorkspace()
     {
         DoubleBuffered = true;
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Pic).BgApp;
         _active = CreateWindow();
         _windows.Add(_active);
-        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("Picture windows") };
+        _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("Picture windows"), Module = ModuleKind.Pic };
         _canvas = new PaintCanvas(this);
-        _ribbon = new RibbonBar { AccessibleName = Loc.T("Paint tools") };
+        _ribbon = new RibbonBar
+        {
+            AccessibleName = Loc.T("Paint tools"),
+            Theme = static () => ModuleTheme.Ui(ModuleKind.Pic),
+        };
         _ribbon.SetTabs(PaintRibbon.Build(this));
         _ribbon.HeightChanged += LayoutChrome;
         _status = new PaintStatusBar(this);
@@ -125,7 +129,7 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void OnAppThemeChanged()
     {
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Pic).BgApp;
         _ribbon.Invalidate();
         _status.Invalidate();
         _tabs.Invalidate();

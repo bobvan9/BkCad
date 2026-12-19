@@ -1,6 +1,6 @@
-// The parametric workspace's ribbon: a shared RibbonBar with the Evaluate, View and
-// Assembly pages. Every button is bound to a command in the registry, so its label, icon,
-// enabled and checked states, description and shortcut follow the command table.
+// The parametric workspace's ribbon: a shared RibbonBar with the Edit, Measure,
+// View and Assembly pages. Every button is bound to a command in the registry, so its
+// label, icon, enabled and checked states, description and shortcut follow the command table.
 
 using BkCad.App.Chrome;
 using BkCad.Editor;
@@ -19,14 +19,24 @@ internal sealed partial class ThreeDWorkspace
         {
             AccessibleName = Loc.T("3D tools"),
             TakesFocus = true,
-            Theme = ThreeDTheme.Ui,
+            Theme = static () => ModuleTheme.Ui(ModuleKind.ThreeD, ThreeDTheme.Ui()),
             Visible = false,
         };
         ribbon.SetTabs(new List<RibbonBarTab>
         {
             new()
             {
-                Id = "evaluate", Label = "Evaluate",
+                Id = "edit", Label = "Edit",
+                Panels =
+                {
+                    Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),
+                    Panel("Scale", ("scaleUp", true), ("scaleDown", true), ("scaleRatio", true)),
+                    Panel("Appearance", ("material", true), ("appearance", true)),
+                },
+            },
+            new()
+            {
+                Id = "measure", Label = "Measure",
                 Panels =
                 {
                     Panel("Measure",
@@ -35,8 +45,6 @@ internal sealed partial class ThreeDWorkspace
                         ("measureLineToLine", false), ("measureLineToFace", false), ("measureFaceToFace", false),
                         ("measureRadius", false), ("measureDiameter", false), ("measureAngle", false)),
                     Panel("Analysis", ("massProperties", true), ("sectionView", true)),
-                    Panel("Appearance", ("material", true), ("appearance", true)),
-                    Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),
                 },
             },
             new()
@@ -44,7 +52,7 @@ internal sealed partial class ThreeDWorkspace
                 Id = "view", Label = "View",
                 Panels =
                 {
-                    Panel("Zoom", ("zoomFit", true), ("zoomIn", false), ("zoomOut", false), ("previousView", false)),
+                    Panel("Navigate", ("zoomFit", true), ("zoomIn", false), ("zoomOut", false), ("previousView", false)),
                     Panel("Orientation", ("normalTo", true),
                         ("viewFront", false), ("viewTop", false), ("viewRight", false),
                         ("viewBack", false), ("viewBottom", false), ("viewLeft", false),

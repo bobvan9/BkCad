@@ -36,6 +36,20 @@ public static partial class TranslationsZh
         m["Enter the angle in degrees. The part rotates about the Z axis through its center; positive angles are counterclockwise when viewed from +Z."] = "输入角度（度）。零件将绕通过其中心的 Z 轴旋转；从 +Z 方向看，正角度为逆时针方向。";
         m["The angle leaves the part unchanged."] = "该角度不会改变零件方向。";
         m["Rotated the part about the Z axis."] = "已将零件绕 Z 轴旋转。";
+        m["Magnify ×25.4"] = "放大 25.4 倍";
+        m["Enlarge the whole part 25.4 times (inch to millimetre), about the world origin."] = "将整个零件绕世界坐标原点等比放大 25.4 倍（英制尺寸转公制）。";
+        m["Enlarged the part 25.4 times (inch to millimetre)."] = "已将零件放大 25.4 倍（英制转公制）。";
+        m["Shrink ÷25.4"] = "缩小 25.4 倍";
+        m["Shrink the whole part 25.4 times (millimetre to inch), about the world origin."] = "将整个零件绕世界坐标原点等比缩小 25.4 倍（公制尺寸转英制）。";
+        m["Shrunk the part 25.4 times (millimetre to inch)."] = "已将零件缩小 25.4 倍（公制转英制）。";
+        m["Scale by Ratio"] = "按比例缩放";
+        m["Scale the whole part uniformly by a ratio you enter."] = "按输入的比例对零件进行等比缩放。";
+        m["Scale Ratio"] = "缩放比例";
+        m["Enter a scale ratio. A ratio greater than 1 enlarges the part; between 0 and 1 shrinks it. The part scales uniformly about the world origin."] = "输入缩放比例。大于 1 的比例放大零件，0 到 1 之间的比例缩小零件。零件绕世界坐标原点等比缩放。";
+        m["The ratio must be greater than 0."] = "缩放比例必须大于 0。";
+        m["The ratio leaves the part unchanged."] = "该比例不会改变零件大小。";
+        m["The part cannot be scaled by that ratio."] = "无法按该比例缩放零件。";
+        m["Scaled the part by {0} times."] = "已将零件按 {0} 倍缩放。";
         m["Repeat Last Command"] = "重复上一命令";
         m["Edit Material..."] = "编辑材料...";
         m["Appearance..."] = "外观...";
@@ -195,6 +209,18 @@ public static partial class TranslationsZh
         m["Opened {0}. STL carries a mesh only: it is opened as one body to view and measure."] = "已打开 {0}。STL 仅包含网格：已作为单个模型打开，可用于查看和测量。";
         m["Opened {0} as a new part."] = "已将 {0} 作为新零件打开。";
         m["Reading {0}..."] = "正在读取 {0}...";
+        m["Parsing"] = "解析";
+        m["Transferring"] = "生成几何";
+        m["Elapsed {0} s"] = "已用 {0} 秒";
+        m["Reading {0} was cancelled."] = "已取消读取 {0}。";
+        m["Not enough memory"] = "内存不足";
+        m["This file needs about {0} MB of memory, but only {1} MB is available. Close some programs to free memory, or use more professional 3D software for a file this large."] =
+            "打开此文件大约需要 {0} MB 内存，但这台电脑目前只有 {1} MB 可用。请关闭一些程序释放内存，或使用更专业的 3D 软件处理此类大文件。";
+        m["There is not enough memory to open {0}. Close some programs to free memory, or use more professional 3D software for a file this large."] =
+            "内存不足，无法打开 {0}。请关闭一些程序释放内存，或使用更专业的 3D 软件处理此类大文件。";
+        m["The source STEP file is no longer available"] = "原始 STEP 文件已不可用";
+        m["The source STEP file {0} is no longer available, so the part cannot be saved."] =
+            "原始 STEP 文件 {0} 已不可用，无法保存该零件。";
         m["{0} face of {1} could not be converted, so the body may not be a closed solid."] = "{1} 的 {0} 个面无法转换，因此实体可能不是封闭实体。";
         m["{0} faces of {1} could not be converted, so the body may not be a closed solid."] = "{1} 的 {0} 个面无法转换，因此实体可能不是封闭实体。";
         m["{0} surface of {1} could not be read."] = "{1} 的 {0} 个曲面无法读取。";
@@ -205,12 +231,12 @@ public static partial class TranslationsZh
         m["{0} degenerate facets of {1} were ignored."] = "{1} 的 {0} 个退化三角面已忽略。";
         m["Some of the mesh of {0} is not closed, so it is imported as surfaces."] = "{0} 的部分网格未封闭，因此作为曲面输入。";
         m["The mesh of {0} is not closed, so it is imported as a surface."] = "{0} 的网格未封闭，因此作为曲面输入。";
-        m["This STEP file is too large to import (60 MB limit)."] = "此 STEP 文件过大，无法输入（上限 60 MB）。";
-        m["This IGES file is too large to import (60 MB limit)."] = "此 IGES 文件过大，无法输入（上限 60 MB）。";
-        m["This SolidWorks file is too large to open (200 MB limit)."] = "此 SolidWorks 文件过大，无法打开（上限 200 MB）。";
-        m["This Parasolid file is too large to open (200 MB limit)."] = "此 Parasolid 文件过大，无法打开（上限 200 MB）。";
-        m["This STL file is too large to open (200 MB limit)."] = "此 STL 文件过大，无法打开（上限 200 MB）。";
-        m["This file is too large to open as a part (200 MB limit)."] = "此文件过大，无法作为零件打开（上限 200 MB）。";
+        m["Large file"] = "大文件";
+        m["This file is {0} MB. Opening a file over 60 MB may take a long time and use a lot of memory. Continue?"] =
+            "此文件大小为 {0} MB。打开超过 60 MB 的文件可能需要较长时间并占用大量内存，是否继续？";
+        m["File too large"] = "文件过大";
+        m["This file is {0} MB, over the 200 MB limit, so it cannot be opened. Consider using more professional 3D software for a file this large."] =
+            "此文件大小为 {0} MB，已超过 200 MB 上限，无法打开。建议使用更专业的 3D 软件来处理此类大文件。";
         m["Saved to this computer"] = "已保存到此电脑";
         m["Saved to {0}"] = "已保存到 {0}";
         m["Download a copy"] = "下载副本";

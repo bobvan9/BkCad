@@ -1,10 +1,17 @@
-// Rigid alignment helpers for imported bodies.
+// Alignment and scaling helpers for imported bodies.
 
 namespace BkCad.ThreeD.Model;
 
-/// <summary>Rigid motions applied to imported bodies about world-space pivots.</summary>
+/// <summary>Rigid motions and uniform scaling applied to imported bodies about world-space pivots.</summary>
 public static class PartTransform
 {
+    public const double InchToMillimetre = 25.4;
+
+    public static double ScaleOf(ImportFeature? feature) =>
+        feature?.Scale is { } s && double.IsFinite(s) && s > 0 ? s : 1;
+
+    public static bool IsUnitScale(double scale) => Math.Abs(scale - 1) < 1e-12;
+
     public static bool IsIdentity(Quat q)
     {
         var n = Vec.QNormalize(q);
@@ -51,5 +58,36 @@ public static class PartTransform
         var r = Vec.QNormalize(rotation);
         if (IsIdentity(r)) return;
         foreach (var f in doc.Features.OfType<ImportFeature>()) RotateAround(f, r, pivot);
+    }
+
+    /// <summary>True when the whole part can be scaled by the positive, finite factor without overflowing.</summary>
+    public static bool CanScale(PartDocument doc, double factor)
+    {
+        if (!double.IsFinite(factor) || factor <= 0 || IsUnitScale(factor)) return false;
+        var any = false;
+        foreach (var f in doc.Features.OfType<ImportFeature>())
+        {
+            any = true;
+            var next = ScaleOf(f) * factor;
+            if (!double.IsFinite(next) || next <= 0) return false;
+        }
+        return any;
+    }
+
+    /// <summary>Scales an imported body and its offset uniformly about the world origin.</summary>
+    public static void ScaleImport(ImportFeature feature, double factor)
+    {
+        var nextScale = ScaleOf(feature) * factor;
+        feature.Scale = IsUnitScale(nextScale) ? null : nextScale;
+        var nextT = (feature.Offset ?? Vec3.Zero) * factor;
+        feature.Offset = Vec.Len(nextT) < 1e-9 ? null : nextT;
+    }
+
+    /// <summary>Scales the whole part uniformly about the world origin.</summary>
+    public static bool ScalePart(PartDocument doc, double factor)
+    {
+        if (!CanScale(doc, factor)) return false;
+        foreach (var f in doc.Features.OfType<ImportFeature>()) ScaleImport(f, factor);
+        return true;
     }
 }

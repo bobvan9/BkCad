@@ -271,16 +271,9 @@ internal sealed class MailSession : IAsyncDisposable
         if (mp.Kind != Node.Message) throw NotFound();
         var entry = await FindEntryAsync(mp, ct).ConfigureAwait(false);
         if (entry.Uid != 0)
-        {
-            try
-            {
-                await _backend.DeleteAsync(mp.Box, entry.Uid, ct).ConfigureAwait(false);
-            }
-            catch (MailBackendException ex) when (ex.Code == "not_found")
-            {
-                // Already gone on the server: the caller wanted it removed.
-            }
-        }
+            throw new MailBackendException(
+                Loc.T("BkCad never deletes messages from the mail server. Move the message to Trash instead."),
+                "server_delete_forbidden");
         _index.Update(d =>
         {
             if (d.Boxes.TryGetValue(mp.Box, out var b)) b.Entries.RemoveAll(e => e.Name == entry.Name);
@@ -296,6 +289,9 @@ internal sealed class MailSession : IAsyncDisposable
         }
         return true;
     }
+
+    /// <summary>Custom folders on the server that are not one of the built-in boxes.</summary>
+    public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct) => _backend.ListFoldersAsync(ct);
 
     public async Task<Dictionary<string, object?>> ReadAsync(string path, long offset, int count, CancellationToken ct)
     {
@@ -592,7 +588,11 @@ internal sealed class MailSession : IAsyncDisposable
         if (!string.Equals(parts[0], _account.Email, StringComparison.OrdinalIgnoreCase)) return default;
         if (!string.Equals(parts[1], ".mail", StringComparison.OrdinalIgnoreCase)) return default;
         if (parts.Length == 2) return new MailPath(Node.MailRoot, "", "", "");
-        if (!BoxDirs.TryGetValue(parts[2], out var box)) return default;
+        if (!BoxDirs.TryGetValue(parts[2], out var box))
+        {
+            if (!MailFolderIds.IsCustom(parts[2])) return default;
+            box = parts[2];
+        }
         if (parts.Length == 3) return new MailPath(Node.Box, box, "", "");
         if (!IsDay(parts[3])) return default;
         if (parts.Length == 4) return new MailPath(Node.Day, box, parts[3], "");

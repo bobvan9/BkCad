@@ -101,7 +101,7 @@ internal sealed class StatusBarControl : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var s = ChromeStyle.BeginScale(e.Graphics, this);
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.TwoD);
         var w = Width / s;
         using (var bg = new SolidBrush(theme.BgApp)) e.Graphics.FillRectangle(bg, 0, 0, w, H);
         using (var pen = new Pen(theme.Border)) e.Graphics.DrawLine(pen, 0, 0.5f, w, 0.5f);
