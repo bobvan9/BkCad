@@ -133,7 +133,10 @@ const auth = {
   async whoami() {
     const account = await request('account.whoami');
     if (account?.email) state().account = account;
-    return { username: account.email, email: account.email, name: account.name || account.email };
+    return {
+      username: account.email, email: account.email,
+      name: account.name || account.email, icon: account.icon || 'mail',
+    };
   },
   /** No account yet: the host's mailbox settings dialog is the sign-in. */
   async signIn() {

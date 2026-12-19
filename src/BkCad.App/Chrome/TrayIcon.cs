@@ -22,6 +22,7 @@ internal sealed class TrayIcon : IDisposable
     private const int NIF_INFO = 0x10;
     private const int NIIF_INFO = 0x1;
     private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
     private const int WM_HOTKEY = 0x0312;
@@ -166,7 +167,7 @@ internal sealed class TrayIcon : IDisposable
             if (msg == CallbackMessage)
             {
                 var ev = (int)((long)lParam & 0xFFFF);
-                if (ev == WM_LBUTTONUP) LeftClick?.Invoke();
+                if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) LeftClick?.Invoke();
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
                 return IntPtr.Zero;
             }

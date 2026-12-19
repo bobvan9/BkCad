@@ -95,33 +95,41 @@ describe('bulk writes', () => {
     expect(lastToast()).not.toContain('could not be moved');
   });
 
-  it('deletes forever a few at a time too, and a conversation\'s row goes when its last file has', async () => {
+  it('restores a whole Trash a few at a time too, and never deletes a file', async () => {
     const { fs, mailPath, objectsPath } = createSampleMailbox();
     let inFlight = 0;
     let peak = 0;
-    const slow = { ...fs, delete: async (...args) => {
-      inFlight++;
-      peak = Math.max(peak, inFlight);
-      await settle(30);
-      inFlight--;
-      return fs.delete(...args);
-    } };
+    let deletes = 0;
+    const slow = {
+      ...fs,
+      move: async (...args) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await settle(30);
+        inFlight--;
+        return fs.move(...args);
+      },
+      delete: async (...args) => { deletes++; return fs.delete(...args); },
+    };
     renderApp(root, { fs: slow, mailPath, objectsPath, sample: true, account: { username: 'sample' } });
     await settle(400);
     await tickAll();
     root.querySelector('.list-actions [aria-label="Delete"]').click();
-    await settle(600);
+    await settle(900);
     await openFolder('Trash');
     expect(rows().length).toBeGreaterThan(0);
     await tickAll();
-    root.querySelector('.list-actions [aria-label="Delete forever"]').click();
-    await settle(200);
-    document.querySelector('.modal-root .btn-danger').click();
-    await settle(900);
+    // Restoring from Trash is the only bulk action the folder offers.
+    expect(root.querySelector('.list-actions [aria-label="Delete forever"]')).toBeNull();
+    root.querySelector('.list-actions [aria-label="Restore"]').click();
+    await settle(1400);
 
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(4);
     expect(rows()).toHaveLength(0);
-    expect(lastToast()).toContain('deleted permanently');
+    expect(lastToast()).toContain('Restored 14 messages');
+    expect(deletes).toBe(0);
+    await openFolder('Inbox');
+    expect(rows().length).toBeGreaterThan(0);
   });
 });

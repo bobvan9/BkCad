@@ -58,7 +58,8 @@ internal sealed partial class ThreeDWorkspace
                 {
                     M("undo", it => it.Label = store.CanUndo ? Loc.F("Undo {0}", store.UndoLabel) : Loc.T("Undo")),
                     M("redo", it => it.Label = store.CanRedo ? Loc.F("Redo {0}", store.RedoLabel) : Loc.T("Redo")),
-                    Sep(), M("rebuild"), M("forceRebuild"), M("centerOrigin"), M("alignToXy"), M("rotateZ"), Sep(),
+                    Sep(), M("rebuild"), M("forceRebuild"), M("centerOrigin"), M("alignToXy"), M("rotateZ"),
+                    M("scaleUp"), M("scaleDown"), M("scaleRatio"), Sep(),
                     M("appearance"), M("material"),
                 };
             }),
@@ -83,9 +84,22 @@ internal sealed partial class ThreeDWorkspace
                     }.ToList(),
                 },
             }),
+            ("Assembly", () => new List<MenuItem>
+            {
+                M("assemblyOpenPart"), M("assemblyToggleVisible"), M("assemblyShowAll"), Sep(),
+                M("assemblyExpandAll"), M("assemblyCollapseAll"), Sep(),
+                M("assemblyBack"),
+            }),
             ("Tools", () => new List<MenuItem>
             {
-                Sub("Evaluate", "measure", () => new List<MenuItem> { M("quickMeasure"), M("measure"), M("massProperties") }),
+                Sub("Evaluate", "measure", () => new List<MenuItem>
+                {
+                    M("measure"), M("quickMeasure"), Sep(),
+                    M("measurePointToPoint"), M("measurePointToLine"), M("measurePointToFace"),
+                    M("measureLineToLine"), M("measureLineToFace"), M("measureFaceToFace"),
+                    M("measureRadius"), M("measureDiameter"), M("measureAngle"), Sep(),
+                    M("massProperties"),
+                }),
                 Sep(), M("options"),
             }),
             ("Help", () => new List<MenuItem>

@@ -57,11 +57,11 @@ internal sealed class PdfWorkspace : Panel
     public PdfWorkspace()
     {
         Title = Loc.T("Untitled.pdf");
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
         _webView = new PdfWebView
         {
             Dock = DockStyle.Fill,
-            DefaultBackgroundColor = ThemeManager.Active.BgApp,
+            DefaultBackgroundColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp,
         };
         _fallback = new Label
         {
@@ -197,7 +197,7 @@ internal sealed class PdfWorkspace : Panel
     public void ApplyTheme(ThemeMode mode)
     {
         _theme = mode;
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         BackColor = theme.BgApp;
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
@@ -271,7 +271,7 @@ internal sealed class PdfWorkspace : Panel
 
     private void ShowFallback(string message)
     {
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         _webView.Visible = false;
         _fallback.Text = message;
         _fallback.Font = ChromeStyle.Ui(13);

@@ -206,7 +206,7 @@ public static class Iges
                 return new MappedCurve { C = CurveData(bc), Map = Identity, Affine = true };
             }
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report($"IGES: exact conversion of curve type {type} failed; interpolating", err);
         }
@@ -405,7 +405,7 @@ public static class Iges
 
         MappedSurface? m = null;
         try { m = Exact(); }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report($"IGES: exact conversion of surface type {ad.GetType()} failed; interpolating", err);
             m = null;
@@ -455,7 +455,7 @@ public static class Iges
             // Located edges and unexpected curves: the result must run between the edge's ends.
             if (Nurbs.Distance(c.Poles[0], Ev(f)) > tol * 10 || Nurbs.Distance(c.Poles[^1], Ev(l)) > tol * 10) c = null;
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("IGES: exact edge curve conversion failed; interpolating", err);
             c = null;
@@ -494,7 +494,7 @@ public static class Iges
                 var c = Nurbs.MapCurve(CurveData(bc), Map);
                 if (Nurbs.Distance(Nurbs.CurvePoint(c, c.Knots[0]), a) < ptol && Nurbs.Distance(Nurbs.CurvePoint(c, c.Knots[^1]), b) < ptol) return (c, a, b);
             }
-            catch (Exception err)
+            catch (Exception err) when (err is not OutOfMemoryException)
             {
                 Diagnostics.Report("IGES: parameter-space curve conversion failed; interpolating", err);
             }
@@ -695,7 +695,7 @@ public static class Iges
             if (solid == null || solid.IsNull()) return null;
             return Occ.VolumeOf(solid) > 0 ? solid : null;
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("IGES: shell could not be made solid", err);
             return null;
@@ -730,7 +730,7 @@ public static class Iges
                 {
                     double shared = 0;
                     try { shared = Occ.VolumeOf(Occ.Common(items[j].S, items[i].S)); }
-                    catch (Exception err)
+                    catch (Exception err) when (err is not OutOfMemoryException)
                     {
                         Diagnostics.Report("IGES: common volume of nested shells failed", err);
                         shared = 0;
@@ -793,7 +793,7 @@ public static class Iges
             var output = mk.Solid();
             if (output != null && !output.IsNull() && Math.Abs(Occ.VolumeOf(output) - want) <= 1e-6 * volume) return output;
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("IGES: building a hollowed solid failed; cutting holes instead", err);
         }

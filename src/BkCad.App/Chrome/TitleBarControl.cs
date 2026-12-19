@@ -39,6 +39,12 @@ internal interface ITitleHost
 
     /// <summary>"Edited", "Saved" or empty, shown beside the document name.</summary>
     string DocState { get; }
+
+    /// <summary>Which per-window palette colour this window uses.</summary>
+    int WindowColorIndex { get; }
+
+    /// <summary>Whether the document label is coloured (more than one main window is open).</summary>
+    bool ShowWindowColor { get; }
 }
 
 /// <summary>One quick access button on the title bar; a separator when Separator is set.</summary>
@@ -125,6 +131,14 @@ internal sealed partial class TitleBarControl : Control
 
     private static float ModeSwitchWidth() => ModeSwitchWidth(null);
 
+    private ModuleKind ActiveModule() =>
+        _host.PdfMode ? ModuleKind.Pdf
+        : _host.PaintMode ? ModuleKind.Pic
+        : _host.MailMode ? ModuleKind.Mail
+        : _host.ErpMode ? ModuleKind.Erp
+        : _host.ThreeDMode ? ModuleKind.ThreeD
+        : ModuleKind.TwoD;
+
     private float ModeSwitch(UiGraphics g, UiTheme theme, float x)
     {
         var font = ChromeStyle.Ui(11, bold: true);
@@ -134,13 +148,13 @@ internal sealed partial class TitleBarControl : Control
         var pic = _host.PaintMode;
         var mail = _host.MailMode;
         var erp = _host.ErpMode;
-        var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click)>();
+        var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click, ModuleKind Kind)>();
         if (AppModules.IsEnabled(AppModule.Erp))
-            segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true)));
+            segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true), ModuleKind.Erp));
         if (AppModules.IsEnabled(AppModule.Pdf))
-            segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true)));
+            segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true), ModuleKind.Pdf));
         if (AppModules.IsEnabled(AppModule.Pic))
-            segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true)));
+            segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true), ModuleKind.Pic));
         segs.Add(("2D", !pdfMode && !threeD && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
             () =>
             {
@@ -149,28 +163,44 @@ internal sealed partial class TitleBarControl : Control
                 else if (threeD) _host.SetThreeDMode(false);
                 else if (mail) _host.SetMailMode(false);
                 else if (erp) _host.SetErpMode(false);
-            }));
+            }, ModuleKind.TwoD));
         if (AppModules.IsEnabled(AppModule.ThreeD))
-            segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true)));
+            segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true), ModuleKind.ThreeD));
         if (AppModules.IsEnabled(AppModule.Mail))
-            segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true)));
+            segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true), ModuleKind.Mail));
         var widths = segs.Select(s => SegW(s.Label)).ToArray();
         var box = new RectangleF(x, 6, widths.Sum() + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);
 
-        void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click)
+        void Seg(string label, float sx, float sw, bool active, string tag, string tip, Action click, ModuleKind kind)
         {
             var r = new RectangleF(sx, 8, sw, 24);
-            if (active) ChromeStyle.Fill(g, r, 4, theme.AccentSoft);
-            else if (_hot == tag) ChromeStyle.Fill(g, r, 4, theme.BgHover);
-            ChromeStyle.Text(g, label, font, active ? theme.AccentText : theme.FgMuted, r, StringAlignment.Center);
+            var dark = theme.IsDark;
+            var soft = ModuleTheme.Soft(kind, dark);
+            var ink = ModuleTheme.Ink(kind, dark);
+            var hot = _hot == tag;
+            if (active)
+            {
+                ChromeStyle.Fill(g, r, 4, soft);
+                ChromeStyle.Stroke(g, r, 4, ModuleTheme.Mix(soft, ink, 0.36f));
+            }
+            else if (hot)
+            {
+                ChromeStyle.Fill(g, r, 4, ModuleTheme.Mix(theme.BgInput, soft, dark ? 0.80f : 0.74f));
+            }
+            else
+            {
+                ChromeStyle.Fill(g, r, 4, ModuleTheme.Mix(theme.BgInput, soft, dark ? 0.34f : 0.36f));
+            }
+            var text = active || hot ? ink : ModuleTheme.Mix(theme.FgMuted, ink, 0.35f);
+            ChromeStyle.Text(g, label, font, text, r, StringAlignment.Center);
             _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
         }
 
         var sx = x + 2;
         for (var i = 0; i < segs.Count; i++)
         {
-            Seg(segs[i].Label, sx, widths[i], segs[i].Active, segs[i].Tag, segs[i].Tip, segs[i].Click);
+            Seg(segs[i].Label, sx, widths[i], segs[i].Active, segs[i].Tag, segs[i].Tip, segs[i].Click, segs[i].Kind);
             sx += widths[i];
         }
         return box.Right;

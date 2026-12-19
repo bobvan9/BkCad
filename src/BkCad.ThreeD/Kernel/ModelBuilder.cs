@@ -83,6 +83,7 @@ public sealed partial class ModelBuilder
     private sealed class ImportVersionEntry
     {
         public string? Text;
+        public string? SourcePath;
         public int Version;
     }
 
@@ -213,16 +214,20 @@ public sealed partial class ModelBuilder
         }
     }
 
-    public BuildResult Build(BuildRequest req)
+    public BuildResult Build(BuildRequest req, CancellationToken cancel = default)
     {
         var t0 = Stopwatch.GetTimestamp();
+        cancel.ThrowIfCancellationRequested();
         var state = EmptyState();
         var chain = "root";
         var status = new List<FeatureStatus>();
         for (var i = 0; i < req.Features.Count; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             var f = req.Features[i];
-            var imported = f is ImportFeature imp ? ":" + ImportVersion(imp.Blob, req.Blobs.TryGetValue(imp.Blob, out var blobText) ? blobText : null) : "";
+            var imported = f is ImportFeature imp
+                ? ":" + ImportVersion(imp.Blob, req.Blobs.TryGetValue(imp.Blob, out var blobText) ? blobText : null, imp.SourcePath)
+                : "";
             var key = HashString(chain + (char)0 + StepText(f) + imported);
             if (i < steps.Count && steps[i].Key == key)
             {
@@ -237,10 +242,10 @@ public sealed partial class ModelBuilder
             try
             {
                 warning = null;
-                Apply(f, next, req);
+                Apply(f, next, req, cancel);
                 if (warning != null) st.Warning = warning;
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
             {
                 st = new FeatureStatus { Id = f.Id, Ok = false, Error = ErrorText(e) };
                 // Keep previous geometry.
@@ -255,24 +260,29 @@ public sealed partial class ModelBuilder
             status.Add(st);
             chain = key;
         }
+        cancel.ThrowIfCancellationRequested();
         current = state;
         // Imported shapes of parts no longer open (their file data is gone from
         // the request) would otherwise be kept for the life of the builder.
-        foreach (var blob in importCache.Keys.ToList()) if (!req.Blobs.ContainsKey(blob)) importCache.Remove(blob);
-        foreach (var blob in meshImports.Keys.ToList()) if (!req.Blobs.ContainsKey(blob)) meshImports.Remove(blob);
+        var referenced = req.Features.OfType<ImportFeature>().Select(f => f.Blob).ToHashSet();
+        foreach (var blob in importCache.Keys.ToList())
+            if (!req.Blobs.ContainsKey(blob) && !referenced.Contains(blob)) importCache.Remove(blob);
+        foreach (var blob in meshImports.Keys.ToList())
+            if (!req.Blobs.ContainsKey(blob) && !referenced.Contains(blob)) meshImports.Remove(blob);
         if (importVersions.Count > 0)
         {
-            var referenced = new HashSet<string>(req.Features.OfType<ImportFeature>().Select(f => f.Blob));
-            foreach (var blob in importVersions.Keys.ToList()) if (!req.Blobs.ContainsKey(blob) && !referenced.Contains(blob)) importVersions.Remove(blob);
+            foreach (var blob in importVersions.Keys.ToList())
+                if (!req.Blobs.ContainsKey(blob) && !referenced.Contains(blob)) importVersions.Remove(blob);
         }
 
         var k = meshKey;
         if (k is null || !ReferenceEquals(k.Body, state.Body) || !ReferenceEquals(k.MeshBody, state.MeshBody) || !ReferenceEquals(k.Faces, state.Faces)
             || (state.MeshBody == null && k.Quality != req.Quality) || meshCache is null)
         {
-            meshCache = MeshState(state, req.Quality);
+            meshCache = MeshState(state, req.Quality, true, cancel);
             meshKey = new MeshKey { Body = state.Body, MeshBody = state.MeshBody, Faces = state.Faces, Quality = req.Quality };
         }
+        cancel.ThrowIfCancellationRequested();
         return new BuildResult
         {
             Mesh = meshCache.Mesh,
@@ -287,19 +297,20 @@ public sealed partial class ModelBuilder
 
     // ---- feature dispatch ----
 
-    private void Apply(Feature f, BuildState st, BuildRequest req)
+    private void Apply(Feature f, BuildState st, BuildRequest req, CancellationToken cancel = default)
     {
         if (f is ImportFeature im)
         {
-            ApplyImport(im, st, req);
+            ApplyImport(im, st, req, cancel);
             return;
         }
         throw new FeatureError($"Unsupported feature type: {JsonUtil.EnumName(f.Type)}");
     }
 
-    private void ApplyImport(ImportFeature f, BuildState st, BuildRequest req)
+    private void ApplyImport(ImportFeature f, BuildState st, BuildRequest req, CancellationToken cancel = default)
     {
-        ImportVersion(f.Blob, req.Blobs.TryGetValue(f.Blob, out var blobText) ? blobText : null);
+        cancel.ThrowIfCancellationRequested();
+        ImportVersion(f.Blob, req.Blobs.TryGetValue(f.Blob, out var blobText) ? blobText : null, f.SourcePath);
         if (f.Format == "stl")
         {
             if (st.Body != null || st.MeshBody != null) throw new FeatureError("A mesh body cannot be combined with another body.");
@@ -309,12 +320,13 @@ public sealed partial class ModelBuilder
                 mesh = StlMesh.Decode(text);
                 meshImports[f.Blob] = mesh;
             }
-            if (f.Rotation != null || f.Offset != null)
+            var scale = PartTransform.ScaleOf(f);
+            if (f.Rotation != null || f.Offset != null || !PartTransform.IsUnitScale(scale))
             {
                 var rot = f.Rotation ?? Quat.Identity;
                 var off = f.Offset ?? Vec3.Zero;
                 var verts = new Vec3[mesh.Vertices.Length];
-                for (var i = 0; i < verts.Length; i++) verts[i] = Vec.QRotate(rot, mesh.Vertices[i]) + off;
+                for (var i = 0; i < verts.Length; i++) verts[i] = Vec.QRotate(rot, mesh.Vertices[i]) * scale + off;
                 mesh = StlMesh.Prepare(verts, mesh.Triangles);
             }
             st.Body = null;
@@ -326,14 +338,36 @@ public sealed partial class ModelBuilder
         }
         if (!importCache.TryGetValue(f.Blob, out var shape))
         {
-            if (!req.Blobs.TryGetValue(f.Blob, out var text) || string.IsNullOrEmpty(text)) throw new FeatureError("The imported file data is missing");
-            shape = f.Format == "brep" ? ReadBrepCached(text) : ReadStepCached(text);
+            var hasText = req.Blobs.TryGetValue(f.Blob, out var text) && !string.IsNullOrEmpty(text);
+            if (req.Prepared != null && req.Prepared.TryGetValue(f.Blob, out var handed) && handed is { } && !handed.IsNull())
+            {
+                shape = handed;
+            }
+            else if (f.Format == "brep")
+            {
+                if (!hasText) throw new FeatureError("The imported file data is missing");
+                shape = ReadBrepCached(text!, cancel);
+            }
+            else if (hasText)
+            {
+                shape = ReadStepCached(text!, null, null, cancel);
+            }
+            else if (!string.IsNullOrEmpty(f.SourcePath))
+            {
+                if (!File.Exists(f.SourcePath)) throw new FeatureError("The source STEP file is no longer available");
+                shape = ReadStepCached(null, f.SourcePath, null, cancel);
+            }
+            else
+            {
+                throw new FeatureError("The imported file data is missing");
+            }
             importCache[f.Blob] = shape;
         }
-        if (f.Rotation != null || f.Offset != null)
-            shape = Occ.Transform(shape, f.Rotation ?? Quat.Identity, f.Offset ?? Vec3.Zero);
-        var named = NameTool(f.Id, shape, (_d, k, _s) => $"i{k}");
-        ApplyTool(f.Id, st, shape, named);
+        var importScale = PartTransform.ScaleOf(f);
+        if (f.Rotation != null || f.Offset != null || !PartTransform.IsUnitScale(importScale))
+            shape = Occ.Transform(shape, f.Rotation ?? Quat.Identity, f.Offset ?? Vec3.Zero, importScale);
+        var named = NameTool(f.Id, shape, (_d, k, _s) => $"i{k}", cancel);
+        ApplyTool(f.Id, st, shape, named, cancel: cancel);
     }
 
     private double Tol(BuildState st)
@@ -343,8 +377,9 @@ public sealed partial class ModelBuilder
         return b != null ? Math.Max(1e-7, Vec.Dist(b.Min, b.Max) * 1e-7) : 1e-6;
     }
 
-    public List<NamedEdge> EdgesOf(BuildState st)
+    public List<NamedEdge> EdgesOf(BuildState st, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (st.Edges != null) return st.Edges;
         if (st.Body is null) return st.Edges = new List<NamedEdge>();
         var edges = Occ.SubShapes(st.Body, TopoKind.edge);
@@ -353,6 +388,7 @@ public sealed partial class ModelBuilder
         for (var i = 0; i < edges.Count; i++) adj[i] = new List<int>();
         for (var fi = 0; fi < st.Faces.Count; fi++)
         {
+            cancel.ThrowIfCancellationRequested();
             foreach (var e in Occ.SubShapes(st.Faces[fi].Shape, TopoKind.edge))
             {
                 var j = index.Find(e);
@@ -362,6 +398,7 @@ public sealed partial class ModelBuilder
         var named = new List<NamedEdge>();
         for (var i = 0; i < edges.Count; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             var desc = Occ.DescribeEdge(edges[i]);
             var names = adj[i].Select(fi => st.Faces[fi].Name).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
             named.Add(new NamedEdge { Shape = edges[i], Desc = desc, Faces = adj[i], Name = names.Count > 0 ? string.Join("|", names) : "free" });
@@ -385,8 +422,9 @@ public sealed partial class ModelBuilder
     // ---- naming ----
 
     /// <summary>Names the faces of a body after the faces of the previous body or of the tool they lie on.</summary>
-    private List<NamedFace> NameFaces(string featId, Sh body, BuildState st, List<NamedFace> tool, Func<SurfDesc, int, string>? fallback = null)
+    private List<NamedFace> NameFaces(string featId, Sh body, BuildState st, List<NamedFace> tool, Func<SurfDesc, int, string>? fallback = null, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         var tol = Math.Max(Tol(st), 1e-6);
         var prev = st.Faces;
         static double Score(SurfDesc d, NamedFace c) => Vec.Dist(d.Center, c.Desc.Center) / Math.Sqrt(Math.Max(c.Desc.Area, 1e-12));
@@ -399,6 +437,7 @@ public sealed partial class ModelBuilder
         var output = new List<NamedFace>();
         foreach (var shape in Occ.SubShapes(body, TopoKind.face))
         {
+            cancel.ThrowIfCancellationRequested();
             var desc = Occ.DescribeFace(shape);
             NamedFace? best = null;
             var bestS = double.PositiveInfinity;
@@ -428,32 +467,40 @@ public sealed partial class ModelBuilder
         return output;
     }
 
-    private List<NamedFace> NameTool(string featId, Sh tool, Func<SurfDesc, int, Sh, string> classify)
+    private List<NamedFace> NameTool(string featId, Sh tool, Func<SurfDesc, int, Sh, string> classify, CancellationToken cancel = default)
     {
         var shapes = Occ.SubShapes(tool, TopoKind.face);
-        var descs = DescribeFaces(shapes);
+        var descs = DescribeFaces(shapes, cancel);
         var output = new List<NamedFace>(shapes.Count);
         for (var k = 0; k < shapes.Count; k++)
+        {
+            cancel.ThrowIfCancellationRequested();
             output.Add(new NamedFace { Shape = shapes[k], Desc = descs[k], Name = $"{featId}:{classify(descs[k], k, shapes[k])}", Feature = featId });
+        }
         return output;
     }
 
     /// <summary>Describes each face; plenty of faces are described on all cores.</summary>
-    private static SurfDesc[] DescribeFaces(List<Sh> shapes)
+    private static SurfDesc[] DescribeFaces(List<Sh> shapes, CancellationToken cancel = default)
     {
         var descs = new SurfDesc[shapes.Count];
         if (shapes.Count >= 16)
         {
-            Occ.ForAll(shapes.Count, i => descs[i] = Occ.DescribeFace(shapes[i]));
+            Occ.ForAll(shapes.Count, i => descs[i] = Occ.DescribeFace(shapes[i]), cancel);
             return descs;
         }
-        for (var i = 0; i < shapes.Count; i++) descs[i] = Occ.DescribeFace(shapes[i]);
+        for (var i = 0; i < shapes.Count; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            descs[i] = Occ.DescribeFace(shapes[i]);
+        }
         return descs;
     }
 
     /// <summary>Combines an imported body with the part and renames faces.</summary>
-    private void ApplyTool(string featId, BuildState st, Sh tool, List<NamedFace> toolFaces, string noGain = DefaultNoGain)
+    private void ApplyTool(string featId, BuildState st, Sh tool, List<NamedFace> toolFaces, string noGain = DefaultNoGain, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (st.Body == null)
         {
             // The first body is the tool itself: its faces are already named and described.
@@ -466,7 +513,7 @@ public sealed partial class ModelBuilder
         // An imported body wholly inside the part changed nothing, without a word.
         var v0 = VolumeOfBody(st.Body);
         if (v0 > 0 && VolumeOfBody(body) <= v0 * (1 + 1e-9)) warning = noGain;
-        st.Faces = NameFaces(featId, body, st, toolFaces);
+        st.Faces = NameFaces(featId, body, st, toolFaces, cancel: cancel);
         st.Body = body;
         st.Edges = null;
     }
@@ -508,8 +555,9 @@ public sealed partial class ModelBuilder
         return fallback;
     }
 
-    private MeshCache MeshState(BuildState st, double quality, bool ensureMesh = true)
+    private MeshCache MeshState(BuildState st, double quality, bool ensureMesh = true, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (st.MeshBody != null)
         {
             var mesh = st.MeshBody.BuildRenderMesh(st.MeshFeatureId, out var meshFaces, out var meshEdges);
@@ -517,12 +565,13 @@ public sealed partial class ModelBuilder
         }
         if (st.Body is null) return new MeshCache { Mesh = null, Faces = new List<FaceInfo>(), Edges = new List<EdgeInfo>() };
         var (tol, ang) = MeshParams(st.Body, quality);
-        var m = Occ.MeshShape(st.Body, tol, ang, ensureMesh);
+        var m = Occ.MeshShape(st.Body, tol, ang, ensureMesh, cancel);
         var faceIndex = new Occ.ShapeIndex(st.Faces.Select(f => f.Shape).ToList());
         var vertexFace = new float[m.Positions.Length / 3];
         var claimed = new HashSet<int>();
         for (var g = 0; g + 2 < m.FaceGroups.Length; g += 3)
         {
+            cancel.ThrowIfCancellationRequested();
             var start = m.FaceGroups[g];
             var count = m.FaceGroups[g + 1];
             var hash = m.FaceGroups[g + 2];
@@ -531,9 +580,9 @@ public sealed partial class ModelBuilder
             claimed.Add(fi);
             for (var t = start; t < start + count; t++) vertexFace[m.Indices[t]] = fi;
         }
-        var edges = EdgesOf(st);
+        var edges = EdgesOf(st, cancel);
         var edgeIndex = new Occ.ShapeIndex(edges.Select(e => e.Shape).ToList());
-        var em = Occ.MeshEdgesOf(st.Body, tol, ang);
+        var em = Occ.MeshEdgesOf(st.Body, tol, ang, cancel);
         // Seam edges (a periodic face meeting itself) are not drawn.
         var periodic = new HashSet<string> { "cylinder", "cone", "sphere", "torus", "revolution" };
         bool IsSeam(int ei)
@@ -547,6 +596,7 @@ public sealed partial class ModelBuilder
         var claimedE = new HashSet<int>();
         for (var g = 0; g + 2 < em.Groups.Length; g += 3)
         {
+            cancel.ThrowIfCancellationRequested();
             var start = em.Groups[g];
             var count = em.Groups[g + 1];
             var hash = em.Groups[g + 2];
@@ -784,42 +834,82 @@ public sealed partial class ModelBuilder
     // ---- imports ----
 
     /// <summary>A file key is local to its document; another part may reuse it for other data.</summary>
-    private int ImportVersion(string blob, string? text)
+    private int ImportVersion(string blob, string? text, string? sourcePath = null)
     {
-        if (importVersions.TryGetValue(blob, out var previous) && previous.Text == text) return previous.Version;
+        if (importVersions.TryGetValue(blob, out var previous) && previous.Text == text
+            && string.Equals(previous.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase)) return previous.Version;
         var version = ++importSerial;
-        importVersions[blob] = new ImportVersionEntry { Text = text, Version = version };
+        importVersions[blob] = new ImportVersionEntry { Text = text, SourcePath = sourcePath, Version = version };
         importCache.Remove(blob);
         meshImports.Remove(blob);
         return version;
     }
 
+    private const long CacheMaxEntryBytes = 16_000_000;
+    private const long CacheMaxTotalBytes = 48_000_000;
+
+    private static void EvictCache<T>(Dictionary<string, (T Value, long Cost)> cache, LinkedList<string> order, ref long total)
+    {
+        while (order.Count > 3 || (total > CacheMaxTotalBytes && order.Count > 1))
+        {
+            var oldest = order.First!.Value;
+            order.RemoveFirst();
+            if (cache.Remove(oldest, out var removed)) total -= removed.Cost;
+        }
+    }
+
     /// <summary>
     /// Recently read STEP files by content. Checking an import reads the file,
     /// and the build that follows reuses that shape instead of reading it again
-    /// (seconds for a large file).
+    /// (seconds for a large file). Oversized shapes are not retained here.
     /// </summary>
-    private static readonly Dictionary<string, Sh> StepCache = new();
+    private static readonly Dictionary<string, (Sh Shape, long Cost)> StepCache = new();
     private static readonly LinkedList<string> StepOrder = new();
     private static readonly object StepCacheLock = new();
 
-    public static Sh ReadStepCached(string text, string? sourcePath = null, Action<double>? progress = null)
+    private static string StepCacheKey(string? text, string? sourcePath)
     {
+        if (!string.IsNullOrEmpty(text)) return HashString(text) + ":" + text.Length;
+        var info = new FileInfo(sourcePath!);
+        var stamp = info.Exists ? info.LastWriteTimeUtc.Ticks : 0;
+        var len = info.Exists ? info.Length : 0;
+        return "f:" + sourcePath!.ToUpperInvariant() + ":" + len + ":" + stamp;
+    }
+
+    public static Sh ReadStepCached(string? text, string? sourcePath = null, Action<double>? progress = null,
+        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var hasText = !string.IsNullOrEmpty(text);
+        if (!hasText && string.IsNullOrWhiteSpace(sourcePath)) throw new FeatureError("The imported file data is missing");
+        var key = StepCacheKey(text, sourcePath);
+        long cost;
+        if (hasText) cost = (long)text!.Length * 2;
+        else
+        {
+            try { cost = new FileInfo(sourcePath!).Length; }
+            catch (Exception e) when (e is not OutOfMemoryException) { cost = CacheMaxEntryBytes + 1; }
+        }
         lock (StepCacheLock)
         {
-            var key = HashString(text) + ":" + text.Length;
-            if (StepCache.TryGetValue(key, out var shape)) StepOrder.Remove(key);
-            else
+            if (StepCache.TryGetValue(key, out var hit))
             {
-                shape = sourcePath != null ? Occ.ReadStepFile(sourcePath, progress) : Occ.ReadStep(text, progress);
-                StepCache[key] = shape;
+                cancel.ThrowIfCancellationRequested();
+                StepOrder.Remove(key);
+                StepOrder.AddLast(key);
+                return hit.Shape;
             }
-            StepOrder.AddLast(key);
-            while (StepCache.Count > 3)
+            var shape = sourcePath != null
+                ? Occ.ReadStepFile(sourcePath, progress, cancel, stagedProgress)
+                : Occ.ReadStep(text!, progress, cancel, stagedProgress);
+            cancel.ThrowIfCancellationRequested();
+            if (cost <= CacheMaxEntryBytes)
             {
-                var oldest = StepOrder.First!.Value;
-                StepOrder.RemoveFirst();
-                StepCache.Remove(oldest);
+                StepCache[key] = (shape, cost);
+                StepOrder.AddLast(key);
+                var total = 0L;
+                foreach (var entry in StepCache.Values) total += entry.Cost;
+                EvictCache(StepCache, StepOrder, ref total);
             }
             return shape;
         }
@@ -827,16 +917,26 @@ public sealed partial class ModelBuilder
 
     /// <summary>
     /// Null when the STEP text reads into geometry, else a readable error.
-    /// <paramref name="sourcePath"/> may name the file the text was decoded from,
-    /// which the shape is then read out of directly. <paramref name="progress"/>
-    /// receives OCCT's overall transfer position (0..1) while the file is read.
+    /// <paramref name="sourcePath"/> may name the file the text was decoded from
+    /// (or the file to read when the text is not loaded), which the shape is then read
+    /// out of directly. <paramref name="progress"/> receives OCCT's overall transfer
+    /// position (0..1) while the file is read.
     /// </summary>
-    public static string? CheckStep(string text, string? sourcePath = null, Action<double>? progress = null)
+    public static string? CheckStep(string? text, string? sourcePath = null, Action<double>? progress = null,
+        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null)
     {
         try
         {
-            ReadStepCached(text, sourcePath, progress);
+            ReadStepCached(text, sourcePath, progress, cancel, stagedProgress);
             return null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {
@@ -844,39 +944,58 @@ public sealed partial class ModelBuilder
         }
     }
 
-    private static readonly Dictionary<string, Sh> BrepCache = new();
+    /// <summary>Reads a STEP import for a check and returns the shape for a following build; throws on failure.</summary>
+    public static Sh CheckStepShape(string? text, string? sourcePath = null, Action<double>? progress = null,
+        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null) =>
+        ReadStepCached(text, sourcePath, progress, cancel, stagedProgress);
+
+    private static readonly Dictionary<string, (Sh Shape, long Cost)> BrepCache = new();
     private static readonly LinkedList<string> BrepOrder = new();
     private static readonly object BrepCacheLock = new();
 
-    public static Sh ReadBrepCached(string text)
+    public static Sh ReadBrepCached(string text, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
+        var key = HashString(text) + ":" + text.Length;
+        var cost = (long)text.Length * 2;
         lock (BrepCacheLock)
         {
-            var key = HashString(text) + ":" + text.Length;
-            if (BrepCache.TryGetValue(key, out var shape)) BrepOrder.Remove(key);
-            else
+            if (BrepCache.TryGetValue(key, out var hit))
             {
-                shape = Occ.ReadBrep(text);
-                BrepCache[key] = shape;
+                cancel.ThrowIfCancellationRequested();
+                BrepOrder.Remove(key);
+                BrepOrder.AddLast(key);
+                return hit.Shape;
             }
-            BrepOrder.AddLast(key);
-            while (BrepCache.Count > 3)
+            var shape = Occ.ReadBrep(text);
+            cancel.ThrowIfCancellationRequested();
+            if (cost <= CacheMaxEntryBytes)
             {
-                var oldest = BrepOrder.First!.Value;
-                BrepOrder.RemoveFirst();
-                BrepCache.Remove(oldest);
+                BrepCache[key] = (shape, cost);
+                BrepOrder.AddLast(key);
+                var total = 0L;
+                foreach (var entry in BrepCache.Values) total += entry.Cost;
+                EvictCache(BrepCache, BrepOrder, ref total);
             }
             return shape;
         }
     }
 
     /// <summary>Null when the BREP text reads into geometry, else a readable error.</summary>
-    public static string? CheckBrep(string text)
+    public static string? CheckBrep(string text, CancellationToken cancel = default)
     {
         try
         {
-            ReadBrepCached(text);
+            ReadBrepCached(text, cancel);
             return null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OutOfMemoryException)
+        {
+            throw;
         }
         catch (Exception e)
         {

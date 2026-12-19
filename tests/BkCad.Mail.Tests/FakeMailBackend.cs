@@ -27,9 +27,9 @@ internal sealed class FakeMailBackend : IMailBackend
     public readonly List<(string Box, int Size, string Key)> AppendCalls = new();
     public readonly List<byte[]> AppendedRaw = new();
     public readonly List<(string From, uint Uid, string To)> MoveCalls = new();
-    public readonly List<(string Box, uint Uid)> DeleteCalls = new();
     public readonly List<string> SyncCalls = new();
     public readonly List<string> EnsureCalls = new();
+    public readonly List<MailFolderInfo> Folders = new();
     public bool ReturnUidOnAppend = true;
     public Exception? SyncError;
     public bool Disposed;
@@ -66,7 +66,20 @@ internal sealed class FakeMailBackend : IMailBackend
         return Encoding.UTF8.GetBytes(text);
     }
 
-    private static string FolderOf(string box) => box == "inbox" ? "INBOX" : box;
+    private string FolderOf(string box)
+    {
+        if (box == "inbox") return "INBOX";
+        foreach (var f in Folders)
+            if (f.Box == box) return f.Path;
+        return box;
+    }
+
+    public MailFolderInfo AddFolder(string path, string? name = null, int depth = 0)
+    {
+        var info = new MailFolderInfo(MailFolderIds.ForPath(path), name ?? path, path, depth);
+        Folders.Add(info);
+        return info;
+    }
 
     public Task<MailBoxDelta> SyncBoxAsync(string box, string? folder, uint uidValidity,
         IReadOnlyCollection<uint> knownUids, int maxCount, CancellationToken ct)
@@ -179,20 +192,18 @@ internal sealed class FakeMailBackend : IMailBackend
         return Task.FromResult(m.Uid);
     }
 
-    public Task DeleteAsync(string box, uint uid, CancellationToken ct)
+    public Task<IReadOnlyList<MailFolderInfo>> ListFoldersAsync(CancellationToken ct)
     {
-        DeleteCalls.Add((box, uid));
-        if (!Boxes.TryGetValue(box, out var bx))
-            throw MailBackendException.NotFound("The message is no longer on the mail server.");
-        var m = bx.Messages.FirstOrDefault(x => x.Uid == uid)
-                ?? throw MailBackendException.NotFound("The message is no longer on the mail server.");
-        bx.Messages.Remove(m);
-        return Task.FromResult(true);
+        return Task.FromResult<IReadOnlyList<MailFolderInfo>>(Folders.ToArray());
     }
 
     public Task<string> EnsureFolderAsync(string box, CancellationToken ct)
     {
         EnsureCalls.Add(box);
+        // A custom folder is named by the server; the app can file mail into
+        // one that exists but cannot invent one.
+        if (MailFolderIds.IsCustom(box) && !Folders.Any(f => f.Box == box))
+            throw new MailBackendException("The folder cannot be created.");
         EnsureBox(box);
         return Task.FromResult(FolderOf(box));
     }

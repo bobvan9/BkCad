@@ -32,14 +32,23 @@ public sealed class MailStorageTests
             Folder = "  D:\\MailData  ",
             LimitMb = 512,
             RecentCount = 250,
+            KeepLocalFolder = true,
         }, path);
         var loaded = MailStorageSettingsStore.Load(path);
         Assert.Equal("D:\\MailData", loaded.Folder);
         Assert.Equal(512, loaded.LimitMb);
         Assert.Equal(250, loaded.RecentCount);
-        Assert.True(loaded.SameAs(new MailStorageSettings { Folder = "d:\\maildata", LimitMb = 512, RecentCount = 250 }));
-        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 0, RecentCount = 250 }));
-        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 512, RecentCount = 100 }));
+        Assert.True(loaded.KeepLocalFolder);
+        Assert.True(loaded.SameAs(new MailStorageSettings { Folder = "d:\\maildata", LimitMb = 512, RecentCount = 250, KeepLocalFolder = true }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 512, RecentCount = 250 }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 0, RecentCount = 250, KeepLocalFolder = true }));
+        Assert.False(loaded.SameAs(new MailStorageSettings { Folder = "D:\\MailData", LimitMb = 512, RecentCount = 100, KeepLocalFolder = true }));
+
+        var clone = loaded.Clone();
+        clone.Folder = "F:\\Other";
+        Assert.True(clone.KeepLocalFolder);
+        Assert.Equal("D:\\MailData", loaded.Folder);
+        Assert.True(loaded.Normalized().KeepLocalFolder);
 
         var clamped = new MailStorageSettings { Folder = "", LimitMb = -3, RecentCount = 0 }.Normalized();
         Assert.Equal(0, clamped.LimitMb);
@@ -205,6 +214,50 @@ public sealed class MailStorageTests
         var same = MailStorageMigration.Migrate(from, from);
         Assert.Equal(0, same.CopiedFiles);
         Assert.Equal(0, same.FailedFiles);
+    }
+
+    [Fact]
+    public void FolderPreparationCreatesAndChecksTheFolder()
+    {
+        using var tmp = new TempDir();
+        var nested = Path.Combine(tmp.Path, "mail", "store");
+        Assert.True(MailFolderPreparation.TryPrepare("  " + nested + "  ", out var normalized, out var error));
+        Assert.Equal(Path.GetFullPath(nested), normalized);
+        Assert.Equal("", error);
+        Assert.True(Directory.Exists(nested));
+        Assert.Empty(Directory.GetFiles(nested));
+
+        Assert.True(MailFolderPreparation.TryPrepare("", out var empty, out _));
+        Assert.Equal("", empty);
+
+        var invalid = Path.Combine(tmp.Path, "bad|name");
+        Assert.False(MailFolderPreparation.TryPrepare(invalid, out _, out var badError));
+        Assert.NotEqual("", badError);
+
+        // An existing file in the way makes the folder unusable (like a missing drive).
+        var blocker = Path.Combine(tmp.Path, "blocker");
+        File.WriteAllText(blocker, "x");
+        Assert.False(MailFolderPreparation.TryPrepare(blocker, out _, out var blockerError));
+        Assert.Equal(BkCad.Editor.Loc.T("The folder cannot be created."), blockerError);
+        Assert.False(MailFolderPreparation.TryPrepare(Path.Combine(blocker, "sub"), out _, out _));
+
+        Assert.True(MailFolderPreparation.TryLayout(new MailStorageSettings { Folder = nested }, out var layout));
+        Assert.True(layout.IsCustom);
+    }
+
+    [Fact]
+    public void RoamFolderRequestIsTakenOnlyOnce()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "mail", "roam-folder.json");
+        Assert.Null(MailRoamFolderStore.Load(path));
+        Assert.Null(MailRoamFolderStore.Take(path));
+
+        Assert.True(MailRoamFolderStore.Save(new MailRoamFolderRequest { Folder = "E:\\MailStore" }, path));
+        Assert.Equal("E:\\MailStore", MailRoamFolderStore.Load(path)?.Folder);
+        Assert.Equal("E:\\MailStore", MailRoamFolderStore.Take(path)?.Folder);
+        Assert.False(File.Exists(path));
+        Assert.Null(MailRoamFolderStore.Take(path));
     }
 
     [Fact]

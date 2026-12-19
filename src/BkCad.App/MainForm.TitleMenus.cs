@@ -2,11 +2,13 @@
 // that share the parametric title bar layout (2D drafting, PDF, PIC). The 3D
 // workspace supplies its own through ThreeDWorkspace.
 
+using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.App.Paint;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
+using SkiaSharp;
 using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.App;
@@ -129,8 +131,6 @@ public sealed partial class MainForm
             CadItem("REGEN"),
             Sep(),
             CadItem("PROPERTIES"),
-            CadItem("LAYER"),
-            CadItem("BLOCKS"),
             Sep(),
             CadToggle("Grid display", "grid", "grid", "F7"),
             CadToggle("Lineweight display", "lwDisplay", "lineweight", null),
@@ -149,17 +149,133 @@ public sealed partial class MainForm
                 },
             },
         }),
+        ("Draw", () => new List<MenuItem>
+        {
+            CadItem("LINE"),
+            CadItem("PLINE"),
+            CadSub("Circle", "circle", () => new List<MenuItem>
+            {
+                CadItem("CIRCLE", "Center, Radius", "circle", "cr"),
+                CadItem("CIRCLE", "Center, Diameter", "circle", "cd"),
+                CadItem("CIRCLE", "2-Point", "circle-2p", "2p"),
+                CadItem("CIRCLE", "3-Point", "circle-3p", "3p"),
+                CadItem("CIRCLE", "Tan, Tan, Radius", "circle-ttr", "ttr"),
+            }),
+            CadSub("Arc", "arc", () => new List<MenuItem>
+            {
+                CadItem("ARC", "3-Point", "arc", null),
+                CadItem("ARC", "Start, Center, End", "arc-sce", "sce"),
+                CadItem("ARC", "Center, Start, End", "arc-cse", "cse"),
+                CadItem("ARC", "Start, End, Radius", "arc-ser", "ser"),
+            }),
+            CadItem("RECTANG"),
+            CadItem("POLYGON"),
+            CadSub("Ellipse", "ellipse", () => new List<MenuItem>
+            {
+                CadItem("ELLIPSE", "Center", "ellipse", "center"),
+                CadItem("ELLIPSE", "Axis, End", "ellipse", null),
+                CadItem("ELLIPSE", "Elliptical arc", "ellipse-arc", "arc"),
+            }),
+            CadItem("HATCH"),
+            CadItem("SPLINE"),
+            CadItem("XLINE"),
+            CadItem("POINT"),
+            Sep(),
+            CadItem("RAY"),
+            CadItem("DONUT"),
+            CadItem("REVCLOUD"),
+        }),
+        ("Modify", () => new List<MenuItem>
+        {
+            CadItem("MOVE"),
+            CadItem("COPY"),
+            CadItem("STRETCH"),
+            CadItem("ROTATE"),
+            CadItem("MIRROR"),
+            CadItem("SCALE"),
+            CadItem("TRIM"),
+            CadItem("EXTEND"),
+            CadItem("FILLET"),
+            CadItem("CHAMFER"),
+            CadSub("Array", "array-rect", () => new List<MenuItem>
+            {
+                CadItem("ARRAYRECT", "Rectangular array", "array-rect"),
+                CadItem("ARRAYPOLAR", "Polar array", "array-polar"),
+            }),
+            CadItem("EXPLODE"),
+            CadItem("OFFSET"),
+            Sep(),
+            CadItem("JOIN"),
+            CadItem("BREAK"),
+            CadItem("BREAKATPOINT"),
+            CadItem("LENGTHEN"),
+            CadItem("ALIGN"),
+            Sep(),
+            CadItem("MATCHPROP", "Match Properties"),
+            Sep(),
+            CadItem("DRAWORDER", "Bring to front", "draw-order", "front"),
+            CadItem("DRAWORDER", "Send to back", "draw-order", "back"),
+        }),
+        ("Layer", () => new List<MenuItem>
+        {
+            CadItem("LAYER", "Layer Properties", "layer-props"),
+            Sep(),
+            CadItem("LAYOFF"),
+            CadItem("LAYISO"),
+            CadItem("LAYFRZ"),
+            CadItem("LAYLCK"),
+            CadItem("LAYMCUR", "Make Current"),
+            Sep(),
+            CadItem("LAYON"),
+            CadItem("LAYUNISO"),
+            CadItem("LAYTHW"),
+            CadItem("LAYULK"),
+            CadItem("LAYMATCH", "Match Layer"),
+        }),
+        ("Insert", () => new List<MenuItem>
+        {
+            CadItem("INSERT", "Insert"),
+            CadItem("BLOCK", "Create Block"),
+            CadItem("BLOCKS", "Block Library"),
+        }),
+        ("Annotate", () => new List<MenuItem>
+        {
+            CadItem("MTEXT", "Multiline Text"),
+            CadItem("TEXT", "Single Line"),
+            Sep(),
+            CadItem("DIM", "Dimension"),
+            CadItem("DIMLINEAR", "Linear"),
+            CadItem("DIMALIGNED", "Aligned"),
+            CadItem("DIMANGULAR", "Angular"),
+            CadItem("DIMRADIUS", "Radius"),
+            CadItem("DIMDIAMETER", "Diameter"),
+            CadItem("DIMORDINATE", "Ordinate"),
+            CadItem("DIMCONTINUE", "Continue"),
+            CadItem("DIMBASELINE", "Baseline"),
+            Sep(),
+            CadItem("LEADER", "Leader"),
+            Sep(),
+            CadItem("STYLE", "Text Styles"),
+            CadItem("DIMSTYLE", "Dimension Styles"),
+        }),
         ("Tools", () => new List<MenuItem>
         {
             CadItem("UNITS"),
             CadItem("DSETTINGS"),
             Sep(),
-            CadItem("STYLE"),
-            CadItem("DIMSTYLE"),
             CadItem("LINETYPE"),
             CadItem("LTSCALE"),
             Sep(),
+            CadSub("Measure", "measure-dist", () => new List<MenuItem>
+            {
+                CadItem("DIST", "Distance", "measure-dist"),
+                CadItem("AREA", "Area", "measure-area"),
+                CadItem("ID", "Point coordinates", "id-point"),
+                CadItem("LIST", "List", "list"),
+            }),
             CadItem("QSELECT"),
+            CadItem("SELECTSIMILAR", "Select similar"),
+            Sep(),
             CadItem("PURGE"),
             Sep(),
             CadItem("OPTIONS"),
@@ -173,6 +289,13 @@ public sealed partial class MainForm
             new() { Label = "About BkCad", Icon = MenuIcon.FromName("info"), Action = () => RunAppCommand("ABOUT") },
             new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) },
         }),
+    };
+
+    private static MenuItem CadSub(string label, string icon, Func<List<MenuItem>> items) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Submenu = items(),
     };
 
     private MenuItem CadItem(string cmd, string? label = null, string? icon = null, object? args = null,
@@ -278,16 +401,26 @@ public sealed partial class MainForm
         {
             ("File", () =>
             {
-                var items = new List<MenuItem> { PdfItem("open", "Open", "folder-open", "Ctrl+O") };
+                var items = new List<MenuItem>();
                 // A PDF just opened shows its pure viewing page: no save until Edit brings the tools.
-                if (!_pdf.Viewing)
+                if (_pdf.Viewing)
                 {
-                    items.Add(PdfItem("save", "Save", "save", "Ctrl+S"));
-                    items.Add(PdfItem("save-as", "Save as", "save-all", "Ctrl+Shift+S"));
-                    items.Add(PdfItem("save-copy", "Save a copy", "copy-clip"));
+                    items.Add(PdfItem("open", "Open", "folder-open", "Ctrl+O"));
+                    items.Add(Sep());
+                    items.Add(PdfItem("print", "Print", "printer", "Ctrl+P"));
                 }
-                items.Add(Sep());
-                items.Add(PdfItem("print", "Print", "printer", "Ctrl+P"));
+                else
+                {
+                    items.Add(PdfItem("open", "Open…", "folder-open", "Ctrl+O"));
+                    items.Add(PdfItem("new", "New blank PDF", "file-plus"));
+                    items.Add(Sep());
+                    items.Add(PdfItem("save", "Save", "save", "Ctrl+S"));
+                    items.Add(PdfItem("save-as", "Save as…", "save-all", "Ctrl+Shift+S"));
+                    items.Add(PdfItem("save-copy", "Save a copy…", "copy-clip"));
+                    items.Add(Sep());
+                    items.Add(PdfItem("print", "Print…", "printer", "Ctrl+P"));
+                    items.Add(PdfItem("export", "Export a PDF", "download"));
+                }
                 items.Add(Sep());
                 items.Add(new() { Label = "Close PDF", Icon = MenuIcon.FromName("x"), Action = () => RunAppCommand("CLOSE") });
                 return items;
@@ -300,10 +433,123 @@ public sealed partial class MainForm
                 PdfItem("undo", "Undo", "undo", "Ctrl+Z", _pdf.CanUndo),
                 PdfItem("redo", "Redo", "redo", "Ctrl+Y", _pdf.CanRedo),
                 Sep(),
-                PdfItem("select-all", "Select all text", "select-all", "Ctrl+A"),
-                PdfItem("goto", "Go to page", "hash", "Ctrl+Alt+G"),
+                PdfItem("tool-text", "Add text", "type"),
+                PdfItem("edit-content", "Edit text and images", "pencil"),
+                PdfItem("add-image", "Add image", "image"),
+                PdfItem("crop-pages-home", "Crop pages", "crop"),
+                PdfItem("add-link-home", "Add link", "share"),
                 Sep(),
+                PdfItem("tool-highlight", "Highlight", "highlighter"),
+                PdfItem("tool-ink", "Drawing", "pencil"),
+                PdfItem("tool-shape", "Shape", "square"),
+                PdfItem("tool-note", "Note", "file-text"),
+                PdfItem("tool-hand", "Hand", "pan"),
+                PdfItem("tool-select", "Select", "select-all"),
+                PdfItem("tool-textbox-home", "Add text comment", "type"),
+                Sep(),
+                PdfItem("select-all", "Select all text", "select-all", "Ctrl+A"),
+                PdfItem("goto", "Go to page…", "hash", "Ctrl+Alt+G"),
                 PdfItem("find", "Find in PDF", "search", "Ctrl+F"),
+            }));
+            menus.Add(("Comment", () => new List<MenuItem>
+            {
+                PdfSub("Comment", "highlighter", () => new List<MenuItem>
+                {
+                    PdfItem("comment-note", "Sticky note", "file-text"),
+                    PdfItem("comment-highlight", "Highlight text", "highlighter"),
+                    PdfItem("comment-pencil", "Pencil", "pencil"),
+                    PdfItem("comment-underline", "Underline text", "type"),
+                    PdfItem("comment-strike", "Strike through text", "type"),
+                    PdfItem("comment-textbox", "Add text comment", "type"),
+                    PdfItem("comment-callout", "Callout", "file-text"),
+                    PdfItem("comment-shapes", "Shapes", "square"),
+                    PdfItem("comment-stamp", "Add stamp…", "image"),
+                }),
+                PdfSub("Share comments", "share", () => new List<MenuItem>
+                {
+                    PdfItem("comments-export", "Export comments (XFDF)", "download"),
+                    PdfItem("comments-summary", "Comment summary", "file-text"),
+                    PdfItem("comments-import", "Import comments…", "upload"),
+                }),
+                PdfSub("Measure", "measure-dist", () => new List<MenuItem>
+                {
+                    PdfItem("measure-distance", "Distance", "measure-dist"),
+                    PdfItem("measure-perimeter", "Perimeter", "measure-dist"),
+                    PdfItem("measure-area", "Area", "measure-area"),
+                }),
+                PdfSub("Redact", "eye-off", () => new List<MenuItem>
+                {
+                    PdfItem("redact-mark", "Redact text and images", "eye-off"),
+                    PdfItem("redact-apply", "Apply redactions…", "check"),
+                    PdfItem("redact-find", "Find text and redact…", "search"),
+                    PdfItem("redact-pages", "Redact pages…", "file-text"),
+                    PdfItem("redact-props", "Redaction properties…", "settings"),
+                    PdfItem("redact-sanitize", "Remove hidden information…", "trash"),
+                }),
+            }));
+            menus.Add(("Insert", () => new List<MenuItem>
+            {
+                PdfSub("Content", "type", () => new List<MenuItem>
+                {
+                    PdfItem("insert-text", "Add text", "type"),
+                    PdfItem("insert-image", "Add image", "image"),
+                    PdfItem("insert-signature", "Add signature…", "pencil"),
+                    PdfItem("insert-stamp", "Add stamp…", "image"),
+                    PdfItem("insert-link", "Add link", "share"),
+                    PdfItem("insert-note", "Note", "file-text"),
+                }),
+                PdfSub("Page design", "file-text", () => new List<MenuItem>
+                {
+                    PdfItem("page-header-footer", "Header and footer…", "file-text"),
+                    PdfItem("page-watermark", "Watermark…", "droplet"),
+                    PdfItem("page-numbers", "Page numbers…", "hash"),
+                    PdfItem("page-bates", "Bates numbering…", "list"),
+                    PdfItem("page-remove-hf", "Remove headers and footers", "x"),
+                    PdfItem("page-remove-wm", "Remove watermarks", "x"),
+                }),
+                PdfSub("Pages", "file-plus", () => new List<MenuItem>
+                {
+                    PdfItem("page-blank", "Insert blank page after", "file-plus"),
+                    PdfItem("page-insert", "Insert pages from PDF…", "download"),
+                    PdfItem("page-duplicate", "Duplicate page", "copy"),
+                    PdfItem("page-pictures", "Insert pictures as pages…", "images"),
+                    PdfItem("page-extract", "Extract pages…", "download"),
+                    PdfItem("page-combine", "Combine files", "layers"),
+                }),
+            }));
+            menus.Add(("Page", () => new List<MenuItem>
+            {
+                PdfSub("Organize", "layers", () => new List<MenuItem>
+                {
+                    PdfItem("organize-insert", "Insert", "file-plus"),
+                    PdfItem("organize-duplicate", "Duplicate pages", "copy"),
+                    PdfItem("organize-extract", "Extract pages", "download"),
+                    PdfItem("rotate-cw", "Rotate clockwise", "rotate-cw"),
+                    PdfItem("rotate-ccw", "Rotate counterclockwise", "rotate-ccw"),
+                    PdfItem("delete-page", "Delete pages", "trash"),
+                    PdfItem("move-earlier", "Move pages earlier", "chevron-up"),
+                    PdfItem("move-later", "Move pages later", "chevron-down"),
+                }),
+                PdfSub("All pages", "rotate-cw", () => new List<MenuItem>
+                {
+                    PdfItem("rotate-all-cw", "Rotate all pages clockwise", "rotate-cw"),
+                    PdfItem("rotate-all-ccw", "Rotate all pages counterclockwise", "rotate-ccw"),
+                }),
+                PdfSub("Crop & bookmark", "crop", () => new List<MenuItem>
+                {
+                    PdfItem("crop-pages", "Crop pages", "crop"),
+                    PdfItem("remove-crop", "Remove crop", "expand"),
+                    PdfItem("add-bookmark", "Add bookmark for this page…", "star"),
+                    PdfItem("page-download-image", "Download page as image", "image"),
+                }),
+                PdfSub("Process", "settings", () => new List<MenuItem>
+                {
+                    PdfItem("compress-pdf", "Compress a PDF", "minimize"),
+                    PdfItem("compare-files", "Compare files", "copy"),
+                    PdfItem("split-pdf", "Split a PDF", "cut"),
+                    PdfItem("batch-process", "Batch process", "layers"),
+                    PdfItem("doc-details", "Document details…", "info"),
+                }),
             }));
         }
         menus.Add(("View", () =>
@@ -316,35 +562,104 @@ public sealed partial class MainForm
                 PdfItem("fit-width", "Fit width", "zoom-extents", "Ctrl+2"),
                 PdfItem("fit-page", "Fit page", "maximize", "Ctrl+0"),
                 PdfItem("actual-size", "Actual size", "expand", "Ctrl+1"),
-                Sep(),
-                PdfItem("fullscreen", "Full screen mode", "maximize", "Ctrl+L"),
-                PdfReadModeItem(),
-                PdfItem("dark-pages", "Dark page colors", "moon"),
             };
+            if (!_pdf.Viewing)
+            {
+                items.Add(Sep());
+                items.Add(PdfItem("display-continuous", "Scrolling", "panel-left"));
+                items.Add(PdfItem("display-single", "Single page", "file-text"));
+                items.Add(PdfItem("display-two-continuous", "Two-page scrolling", "layers"));
+                items.Add(PdfItem("display-two", "Two-page", "square"));
+                items.Add(PdfItem("show-cover", "Show cover page", "file-text"));
+            }
+            items.Add(Sep());
+            items.Add(PdfItem("fullscreen", "Full screen mode", "maximize", "Ctrl+L"));
+            items.Add(PdfReadModeItem());
+            items.Add(PdfItem("dark-pages", "Dark page colors", "moon"));
             if (!_pdf.Viewing)
             {
                 items.Add(Sep());
                 items.Add(PdfItem("pages-panel", "Pages panel", "panel-left"));
                 items.Add(PdfItem("outline-panel", "Outline panel", "list"));
                 items.Add(PdfItem("comments-panel", "Comments panel", "highlighter"));
+                items.Add(Sep());
+                items.Add(PdfItem("read-aloud", "Read out loud", "send"));
+                items.Add(PdfItem("appearance", "Appearance and account…", "settings"));
             }
             return items;
         }));
+        if (!_pdf.Viewing)
+        {
+            menus.Add(("Forms", () => new List<MenuItem>
+            {
+                PdfSub("Fill & Sign", "pencil", () => new List<MenuItem>
+                {
+                    PdfItem("fill-forms", "Fill in form fields…", "file-text"),
+                    PdfItem("fill-signature", "Add signature…", "pencil"),
+                    PdfItem("fill-text", "Add text", "type"),
+                    PdfItem("fill-check", "Check mark or cross", "check"),
+                }),
+                PdfSub("Prepare a form", "file-text", () => new List<MenuItem>
+                {
+                    PdfItem("field-text", "Text field", "type"),
+                    PdfItem("field-checkbox", "Check box", "check"),
+                    PdfItem("field-radio", "Radio button", "ring"),
+                    PdfItem("field-dropdown", "Dropdown", "chevron-down"),
+                    PdfItem("field-listbox", "List box", "list"),
+                    PdfItem("field-date", "Date field", "clock"),
+                    PdfItem("field-button", "Button", "square"),
+                    PdfItem("field-signature", "Signature field", "pencil"),
+                    PdfItem("detect-fields", "Detect form fields…", "search"),
+                    PdfItem("tab-rows", "Tab order: by rows", "list"),
+                    PdfItem("tab-cols", "Tab order: by columns", "list"),
+                }),
+            }));
+            menus.Add(("Protect", () => new List<MenuItem>
+            {
+                PdfSub("Password", "lock", () => new List<MenuItem>
+                {
+                    PdfItem("protect-password", "Protect with password…", "lock"),
+                    PdfItem("remove-password", "Remove password", "unlock"),
+                    PdfItem("flatten", "Flatten…", "layers"),
+                    PdfItem("protect-details", "Document details…", "info"),
+                }),
+                PdfSub("PDF standards", "shield", () => new List<MenuItem>
+                {
+                    PdfItem("check-pdfa", "Check compliance…", "shield"),
+                    PdfItem("convert-pdfa", "Save as PDF/A…", "save"),
+                }),
+                PdfSub("Accessibility", "help", () => new List<MenuItem>
+                {
+                    PdfItem("a11y-check", "Accessibility check", "check"),
+                    PdfItem("a11y-tags", "Autotag document", "file-text"),
+                    PdfItem("a11y-title", "Set the document title…", "type"),
+                    PdfItem("a11y-language", "Set the document language…", "languages"),
+                    PdfItem("a11y-alt-text", "Add alternate text…", "image"),
+                    PdfItem("a11y-field-desc", "Describe form fields…", "list"),
+                    PdfItem("a11y-tab-order", "Set tab order", "list"),
+                    PdfItem("a11y-bookmarks", "Add bookmarks from headings", "star"),
+                }),
+            }));
+        }
         menus.Add(("Tools", () => new List<MenuItem>
         {
-            PdfItem("doc-details", "Document details", "info"),
-            PdfItem("compare-files", "Compare files", "copy"),
-            Sep(),
             OptionsItem(),
         }));
         menus.Add(("Help", () =>
         {
-            var items = new List<MenuItem> { PdfItem("shortcuts", "Keyboard shortcuts", "keyboard"), Sep() };
+            var items = new List<MenuItem> { PdfItem("shortcuts", "Keyboard shortcuts…", "keyboard"), Sep() };
             items.AddRange(AppHelpItems());
             return items;
         }));
         return menus.ToArray();
     }
+
+    private static MenuItem PdfSub(string label, string icon, Func<List<MenuItem>> items) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Submenu = items(),
+    };
 
     private MenuItem PdfReadModeItem()
     {
@@ -454,6 +769,9 @@ public sealed partial class MainForm
             {
                 items.AddRange(PicToolItems());
                 items.Add(Sep());
+                items.Add(PicSub("Colors", "palette", PicColorItems));
+                items.Add(PicSub("Stroke width", "ruler", PicStrokeWidthItems));
+                items.Add(Sep());
                 var shapes = _paint.Tool is PaintTool.Rect or PaintTool.Ellipse;
                 items.Add(new MenuItem
                 {
@@ -509,6 +827,66 @@ public sealed partial class MainForm
         Tool(PaintTool.Blur, "Blur", "droplet", "U");
         Tool(PaintTool.Crop, "Crop", "crop", "C");
         return list;
+    }
+
+    private static readonly int[] PicWidths = { 1, 2, 3, 4, 6, 8, 12, 16, 24, 32 };
+
+    private static MenuItem PicSub(string label, string icon, Func<List<MenuItem>> items) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Submenu = items(),
+    };
+
+    private List<MenuItem> PicColorItems()
+    {
+        var ws = _paint;
+        var list = new List<MenuItem>
+        {
+            new() { Label = "Current color", Icon = MenuIcon.FromName("palette"), Action = PickPicColor },
+            Sep(),
+        };
+        for (var i = 0; i < PaintWorkspace.Palette.Length; i++)
+        {
+            var c = PaintWorkspace.Palette[i];
+            list.Add(new MenuItem
+            {
+                Label = "Color: " + PaintWorkspace.PaletteNames[i],
+                Radio = true,
+                Checked = ws.Color.Alpha == 255 && ws.Color.Red == c.Red && ws.Color.Green == c.Green && ws.Color.Blue == c.Blue,
+                Action = () => ws.SetColor(c),
+            });
+        }
+        list.Add(Sep());
+        list.Add(new MenuItem { Label = "More colors...", Icon = MenuIcon.FromName("palette"), Action = PickPicColor });
+        return list;
+    }
+
+    private List<MenuItem> PicStrokeWidthItems()
+    {
+        var ws = _paint;
+        var list = new List<MenuItem>();
+        foreach (var width in PicWidths)
+        {
+            var w = width;
+            list.Add(new MenuItem
+            {
+                Label = string.Format(CultureInfo.InvariantCulture, "{0} px", w),
+                Radio = true,
+                Checked = Math.Abs(ws.StrokeWidth - w) < 0.01f,
+                Action = () => ws.SetStrokeWidth(w),
+            });
+        }
+        return list;
+    }
+
+    private void PickPicColor()
+    {
+        Tooltips.Hide();
+        var c = _paint.Color;
+        var picked = ColorPickerDialog.Pick(_paint.FindForm(), Color.FromArgb(255, c.Red, c.Green, c.Blue));
+        if (picked is { } col)
+            _paint.SetColor(new SKColor(col.R, col.G, col.B, 255));
     }
 
     private static MenuItem PicItem(string label, string icon, string? keys, Action action, bool enabled = true) => new()

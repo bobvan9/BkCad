@@ -24,6 +24,9 @@ internal sealed class WindowTabBar : Control
     private const float H = HeightCss;
     private const float TabMax = 220;
     private readonly IWindowTabSource _source;
+
+    /// <summary>Which module's accent tints the strip.</summary>
+    public ModuleKind Module { get; set; } = ModuleKind.TwoD;
     private readonly List<(RectangleF Rect, int Index, string Title)> _tabs = new();
     private int _hot = -1;
     private int _hotClose = -1;
@@ -44,8 +47,13 @@ internal sealed class WindowTabBar : Control
         var s = ChromeStyle.BeginScale(e.Graphics, this);
         var g = e.Graphics;
         var w = Width / s;
-        using (var bg = new SolidBrush(ThreeD.ThreeDTheme.Color("--chrome"))) g.FillRectangle(bg, 0, 0, w, H);
-        using (var pen = new Pen(ThreeD.ThreeDTheme.Color("--border"))) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
+        var dark = ThemeManager.Active.IsDark;
+        var soft = ModuleTheme.Soft(Module, dark);
+        var hoverCol = ModuleTheme.Mix(ThreeD.ThreeDTheme.Color("--hover"), soft, 0.28f);
+        var borderCol = ModuleTheme.Mix(ThreeD.ThreeDTheme.Color("--border"), soft, 0.30f);
+        var chromeCol = ModuleTheme.Surface(ThreeD.ThreeDTheme.Color("--chrome"), Module, dark, chrome: true);
+        using (var bg = new SolidBrush(chromeCol)) g.FillRectangle(bg, 0, 0, w, H);
+        using (var pen = new Pen(borderCol)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
         _tabs.Clear();
         var font = ChromeStyle.Ui(12);
         var x = 6f - _scrollX;
@@ -63,9 +71,9 @@ internal sealed class WindowTabBar : Control
             var tab = new RectangleF(x, 0, tw, H);
             totalW = tab.Right + _scrollX;
             if (i == _hot)
-                using (var hover = new SolidBrush(ThreeD.ThreeDTheme.Color("--hover"))) g.FillRectangle(hover, tab);
+                using (var hover = new SolidBrush(hoverCol)) g.FillRectangle(hover, tab);
             if (isActive)
-                ChromeStyle.Fill(g, new RectangleF(tab.X, H - 2, tab.Width, 2), 0, ThreeD.ThreeDTheme.Color("--accent"));
+                ChromeStyle.Fill(g, new RectangleF(tab.X, H - 2, tab.Width, 2), 0, ModuleTheme.Ink(Module, dark));
             var tx = tab.X + 8;
             ChromeStyle.Icon(g, info.Icon, new RectangleF(tx, (H - 14) / 2f, 14, 14),
                 ThreeD.ThreeDTheme.Color(isActive ? "--text-2" : "--text-3"));
@@ -79,14 +87,14 @@ internal sealed class WindowTabBar : Control
                 g.FillEllipse(dot, tx, (H - 7) / 2f, 7, 7);
             }
             var close = new RectangleF(tab.Right - 26, (H - 22) / 2f, 22, 22);
-            if (i == _hotClose) ChromeStyle.Fill(g, close, 4, ThreeD.ThreeDTheme.Color("--hover"));
+            if (i == _hotClose) ChromeStyle.Fill(g, close, 4, hoverCol);
             ChromeStyle.Icon(g, "x", new RectangleF(close.X + 4, close.Y + 4, 14, 14),
                 ThreeD.ThreeDTheme.Color(i == _hotClose ? "--text" : "--text-2"));
             _tabs.Add((tab, i, name));
             x = tab.Right + 2;
         }
         _newRect = new RectangleF(x, (H - 26) / 2f, 26, 26);
-        if (_hot == -2) ChromeStyle.Fill(g, _newRect, 4, ThreeD.ThreeDTheme.Color("--hover"));
+        if (_hot == -2) ChromeStyle.Fill(g, _newRect, 4, hoverCol);
         ChromeStyle.Icon(g, "plus", new RectangleF(_newRect.X + 5, _newRect.Y + 5, 16, 16),
             ThreeD.ThreeDTheme.Color("--text-2"));
         _contentWidth = totalW + 6;

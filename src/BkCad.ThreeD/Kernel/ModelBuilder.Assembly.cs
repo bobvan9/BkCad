@@ -25,28 +25,32 @@ public sealed partial class ModelBuilder
     private double assemblyQuality = double.NaN;
     private Quat assemblyRotation = Quat.Identity;
     private Vec3 assemblyOffset = Vec3.Zero;
+    private double assemblyScale = 1;
     private readonly Dictionary<string, LeafBuild> assemblyLeaves = new(StringComparer.Ordinal);
 
     private static bool Near(double a, double b) => Math.Abs(a - b) < 1e-12;
 
-    private bool SamePlacement(Quat rotation, Vec3 offset) =>
+    private bool SamePlacement(Quat rotation, Vec3 offset, double scale) =>
         Near(assemblyRotation.X, rotation.X) && Near(assemblyRotation.Y, rotation.Y)
         && Near(assemblyRotation.Z, rotation.Z) && Near(assemblyRotation.W, rotation.W)
-        && Near(assemblyOffset.X, offset.X) && Near(assemblyOffset.Y, offset.Y) && Near(assemblyOffset.Z, offset.Z);
+        && Near(assemblyOffset.X, offset.X) && Near(assemblyOffset.Y, offset.Y) && Near(assemblyOffset.Z, offset.Z)
+        && Near(assemblyScale, scale);
 
     private void ResetAssemblyCache()
     {
         assemblyOwner = null;
+        assemblyScale = 1;
         assemblyLeaves.Clear();
     }
 
-    private void EnsureAssemblyCache(AssemblyModel assembly, double quality, Quat rotation, Vec3 offset)
+    private void EnsureAssemblyCache(AssemblyModel assembly, double quality, Quat rotation, Vec3 offset, double scale)
     {
-        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset))
+        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset, scale))
         {
             assemblyOwner = assembly;
             assemblyRotation = rotation;
             assemblyOffset = offset;
+            assemblyScale = scale;
             assemblyLeaves.Clear();
             assemblyQuality = double.NaN;
         }
@@ -61,13 +65,19 @@ public sealed partial class ModelBuilder
     /// <param name="progress">Called on the building thread before each component: its 1-based position, the component count and its name.</param>
     /// <param name="partial">Called on the building thread with the components finished so far, at most about once a second.</param>
     public BuildResult BuildAssembly(AssemblyModel assembly, Func<AssemblyNode, bool> visible, double quality, Quat rotation, Vec3 offset, string featureId,
-        Action<int, int, string>? progress = null, Action<BuildResult>? partial = null)
+        Action<int, int, string>? progress = null, Action<BuildResult>? partial = null, CancellationToken cancel = default) =>
+        BuildAssembly(assembly, visible, quality, rotation, offset, 1, featureId, progress, partial, cancel);
+
+    public BuildResult BuildAssembly(AssemblyModel assembly, Func<AssemblyNode, bool> visible, double quality, Quat rotation, Vec3 offset, double scale, string featureId,
+        Action<int, int, string>? progress = null, Action<BuildResult>? partial = null, CancellationToken cancel = default)
     {
         var t0 = Stopwatch.GetTimestamp();
-        EnsureAssemblyCache(assembly, quality, rotation, offset);
+        cancel.ThrowIfCancellationRequested();
+        EnsureAssemblyCache(assembly, quality, rotation, offset, scale);
         var leaves = new List<AssemblyNode>();
         foreach (var leaf in assembly.Leaves)
             if (visible(leaf) && leaf.WorldShape is { } world && !world.IsNull()) leaves.Add(leaf);
+        cancel.ThrowIfCancellationRequested();
         var leafBuilds = new LeafBuild?[leaves.Count];
         var pending = new List<int>();
         for (var i = 0; i < leaves.Count; i++)
@@ -75,8 +85,10 @@ public sealed partial class ModelBuilder
             if (assemblyLeaves.TryGetValue(leaves[i].Id, out var cached)) leafBuilds[i] = cached;
             else pending.Add(i);
         }
-        if (pending.Count > 0) PrepareLeaves(leaves, pending, leafBuilds, featureId, rotation, offset);
-        MeshLeaves(leafBuilds, quality);
+        if (pending.Count > 0) PrepareLeaves(leaves, pending, leafBuilds, featureId, rotation, offset, scale, cancel);
+        cancel.ThrowIfCancellationRequested();
+        MeshLeaves(leafBuilds, quality, cancel);
+        cancel.ThrowIfCancellationRequested();
 
         var faces = new List<NamedFace>();
         var edges = new List<NamedEdge>();
@@ -121,6 +133,7 @@ public sealed partial class ModelBuilder
         var lastPartial = 0L;
         for (var li = 0; li < total; li++)
         {
+            cancel.ThrowIfCancellationRequested();
             var leaf = leaves[li];
             progress?.Invoke(done + 1, total, leaf.Name);
             var built = leafBuilds[li]!;
@@ -181,6 +194,7 @@ public sealed partial class ModelBuilder
             }
         }
 
+        cancel.ThrowIfCancellationRequested();
         var body = bodies.Count == 0 ? null : bodies.Count == 1 ? bodies[0] : Occ.Compound(bodies);
         current = new BuildState { Body = body, Faces = faces, Edges = edges };
         meshKey = null;
@@ -248,7 +262,7 @@ public sealed partial class ModelBuilder
             if (rel.IsNegative() || Math.Abs(rel.ScaleFactor() - 1) > 1e-9) return null;
             return rel;
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("3D: relative placement of assembly component failed; component is placed directly", err);
             return null;
@@ -262,8 +276,10 @@ public sealed partial class ModelBuilder
     // axis-aligned boxes (a translation or an axis-aligned quarter-turn): those
     // instances take the head's face boxes moved. The measuring and the per-leaf
     // naming run on all cores.
-    private void PrepareLeaves(List<AssemblyNode> leaves, List<int> pending, LeafBuild?[] leafBuilds, string featureId, Quat rotation, Vec3 offset)
+    private void PrepareLeaves(List<AssemblyNode> leaves, List<int> pending, LeafBuild?[] leafBuilds, string featureId, Quat rotation, Vec3 offset, double scale,
+        CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         var count = pending.Count;
         var shapes = new Sh[count];
         var faceLists = new List<Sh>[count];
@@ -271,7 +287,8 @@ public sealed partial class ModelBuilder
         var faceCount = 0;
         for (var p = 0; p < count; p++)
         {
-            var shape = Occ.Transform(leaves[pending[p]].WorldShape!, rotation, offset);
+            cancel.ThrowIfCancellationRequested();
+            var shape = Occ.Transform(leaves[pending[p]].WorldShape!, rotation, offset, scale);
             shapes[p] = shape;
             faceLists[p] = Occ.SubShapes(shape, TopoKind.face);
             faceOffsets[p] = faceCount;
@@ -279,10 +296,9 @@ public sealed partial class ModelBuilder
         }
         var allFaces = new List<Sh>(faceCount);
         foreach (var list in faceLists) allFaces.AddRange(list);
+        cancel.ThrowIfCancellationRequested();
 
-        var place = new gp_Trsf();
-        if (!PartTransform.IsIdentity(rotation) || offset.X != 0 || offset.Y != 0 || offset.Z != 0)
-            place.SetTransformation(new gp_Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W), new gp_Vec(offset.X, offset.Y, offset.Z));
+        var place = Occ.Placement(rotation, offset, scale);
         var headOf = new int[count];
         var relTo = new gp_Trsf?[count];
         var boxMoves = new (int[] Axis, double[] Sign, Vec3 Shift)?[count];
@@ -291,6 +307,7 @@ public sealed partial class ModelBuilder
         var uniqueOffsets = new int[count];
         for (var p = 0; p < count; p++)
         {
+            cancel.ThrowIfCancellationRequested();
             var head = -1;
             gp_Trsf? rel = null;
             for (var k = 0; k < heads.Count; k++)
@@ -344,12 +361,20 @@ public sealed partial class ModelBuilder
         {
             var f = measured[i];
             if (uniqOfFace[f] >= 0) descs[uniqOfFace[f]] = Occ.DescribeFace(allFaces[f]);
-            faceBoxes[f] = Occ.Bbox(allFaces[f]);
+            faceBoxes[f] = Occ.Bbox(allFaces[f], cancel);
         }
-        if (measured.Count >= 16) Occ.ForAll(measured.Count, DescribeAndBound);
-        else for (var i = 0; i < measured.Count; i++) DescribeAndBound(i);
+        if (measured.Count >= 16) Occ.ForAll(measured.Count, DescribeAndBound, cancel);
+        else
+        {
+            for (var i = 0; i < measured.Count; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                DescribeAndBound(i);
+            }
+        }
         for (var p = 0; p < count; p++)
         {
+            cancel.ThrowIfCancellationRequested();
             if (boxMoves[p] is not { } move) continue;
             var headOffset = faceOffsets[headOf[p]];
             for (var k = 0; k < faceLists[p].Count; k++)
@@ -359,6 +384,7 @@ public sealed partial class ModelBuilder
         var pendingBuilt = new LeafBuild?[count];
         void Finish(int p)
         {
+            cancel.ThrowIfCancellationRequested();
             var leaf = leaves[pending[p]];
             var shape = shapes[p];
             var shapeFaces = faceLists[p];
@@ -380,7 +406,7 @@ public sealed partial class ModelBuilder
                 }
             }
             var st = new BuildState { Body = shape, Faces = named };
-            EdgesOf(st);
+            EdgesOf(st, cancel);
             Vec3? min = null, max = null;
             for (var k = faceOffsets[p]; k < faceOffsets[p] + shapeFaces.Count; k++)
             {
@@ -394,13 +420,14 @@ public sealed partial class ModelBuilder
                 || st.Edges!.Exists(e => e.Faces.Count == 0)
                 || Occ.SubShapes(shape, TopoKind.vertex, TopoKind.edge).Count > 0;
             var box = whole
-                ? Occ.Bbox(shape) is { } vb ? new BBox { Min = vb.Min, Max = vb.Max } : null
+                ? Occ.Bbox(shape, cancel) is { } vb ? new BBox { Min = vb.Min, Max = vb.Max } : null
                 : new BBox { Min = min!.Value, Max = max!.Value };
             lock (boxes) boxes[shape] = box;
             pendingBuilt[p] = new LeafBuild { State = st, Box = box };
         }
-        if (count >= 2) Occ.ForAll(count, Finish);
+        if (count >= 2) Occ.ForAll(count, Finish, cancel);
         else for (var p = 0; p < count; p++) Finish(p);
+        cancel.ThrowIfCancellationRequested();
         for (var p = 0; p < count; p++)
         {
             assemblyLeaves[leaves[pending[p]].Id] = pendingBuilt[p]!;
@@ -411,8 +438,9 @@ public sealed partial class ModelBuilder
     // Instances of one part share their topology, where OpenCascade stores the
     // triangulation: it is meshed once per distinct topology while every leaf's
     // mesh readback runs on its own core (read-only on the triangulations).
-    private void MeshLeaves(LeafBuild?[] leafBuilds, double quality)
+    private void MeshLeaves(LeafBuild?[] leafBuilds, double quality, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         var todo = new List<int>();
         for (var i = 0; i < leafBuilds.Length; i++)
             if (leafBuilds[i]!.Cache == null) todo.Add(i);
@@ -436,7 +464,11 @@ public sealed partial class ModelBuilder
         var threads = Environment.ProcessorCount;
         if (todo.Count == 1 || threads <= 1)
         {
-            foreach (var i in todo) leafBuilds[i]!.Cache = MeshState(leafBuilds[i]!.State, quality);
+            foreach (var i in todo)
+            {
+                cancel.ThrowIfCancellationRequested();
+                leafBuilds[i]!.Cache = MeshState(leafBuilds[i]!.State, quality, true, cancel);
+            }
             return;
         }
         // The first leaf of a topology meshes it for all of its instances, with that
@@ -457,24 +489,33 @@ public sealed partial class ModelBuilder
         // groups' triangulation instead of waiting for all of them.
         try
         {
-            Parallel.ForEach(todo, new ParallelOptions { MaxDegreeOfParallelism = threads }, i =>
+            Parallel.ForEach(todo, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = cancel }, i =>
             {
+                cancel.ThrowIfCancellationRequested();
                 var built = leafBuilds[i]!;
                 var g = gateOf[i];
                 lock (gates[g])
                 {
+                    cancel.ThrowIfCancellationRequested();
                     if (!meshed[g])
                     {
-                        Occ.EnsureMeshed(leafBuilds[headLeaf[g]]!.State.Body!, tolOf[g], angOf[g]);
+                        Occ.EnsureMeshed(leafBuilds[headLeaf[g]]!.State.Body!, tolOf[g], angOf[g], cancel);
                         meshed[g] = true;
                     }
                 }
-                built.Cache = MeshState(built.State, quality, false);
+                cancel.ThrowIfCancellationRequested();
+                built.Cache = MeshState(built.State, quality, false, cancel);
             });
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancel);
         }
         catch (AggregateException e)
         {
-            ExceptionDispatchInfo.Capture(e.InnerException ?? e).Throw();
+            var inner = e.Flatten().InnerExceptions.FirstOrDefault(x => x is OperationCanceledException)
+                ?? e.Flatten().InnerException ?? e;
+            ExceptionDispatchInfo.Capture(inner).Throw();
         }
     }
 
@@ -485,12 +526,18 @@ public sealed partial class ModelBuilder
     /// every listed component at this placement.
     /// </summary>
     public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset) =>
-        AdoptComponent(source, assembly, new[] { leafId }, rotation, offset);
+        AdoptComponent(source, assembly, new[] { leafId }, rotation, offset, 1);
 
-    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset)
+    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, double scale) =>
+        AdoptComponent(source, assembly, new[] { leafId }, rotation, offset, scale);
+
+    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset) =>
+        AdoptComponent(source, assembly, leafIds, rotation, offset, 1);
+
+    public bool AdoptComponent(ModelBuilder source, AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset, double scale)
     {
         if (leafIds.Count == 0) return false;
-        if (!ReferenceEquals(source.assemblyOwner, assembly) || !source.SamePlacement(rotation, offset)) return false;
+        if (!ReferenceEquals(source.assemblyOwner, assembly) || !source.SamePlacement(rotation, offset, scale)) return false;
         var builds = new LeafBuild[leafIds.Count];
         for (var i = 0; i < leafIds.Count; i++)
             if (!source.assemblyLeaves.TryGetValue(leafIds[i], out var built)) return false;
@@ -499,6 +546,7 @@ public sealed partial class ModelBuilder
         assemblyOwner = assembly;
         assemblyRotation = rotation;
         assemblyOffset = offset;
+        assemblyScale = scale;
         assemblyQuality = source.assemblyQuality;
         for (var i = 0; i < leafIds.Count; i++) assemblyLeaves[leafIds[i]] = builds[i];
         return true;
@@ -512,14 +560,26 @@ public sealed partial class ModelBuilder
     /// later builds take the same step from the step cache. Null when the components were not built
     /// by the last assembly build at this rotation and offset.
     /// </summary>
-    public BuildResult? BuildComponent(AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, BuildRequest req) =>
-        BuildComponent(assembly, new[] { leafId }, rotation, offset, req);
+    public BuildResult? BuildComponent(AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, BuildRequest req,
+        CancellationToken cancel = default) =>
+        BuildComponent(assembly, new[] { leafId }, rotation, offset, 1, req, cancel);
 
-    public BuildResult? BuildComponent(AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset, BuildRequest req)
+    public BuildResult? BuildComponent(AssemblyModel assembly, string leafId, Quat rotation, Vec3 offset, double scale, BuildRequest req,
+        CancellationToken cancel = default) =>
+        BuildComponent(assembly, new[] { leafId }, rotation, offset, scale, req, cancel);
+
+    public BuildResult? BuildComponent(AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset, BuildRequest req,
+        CancellationToken cancel = default) =>
+        BuildComponent(assembly, leafIds, rotation, offset, 1, req, cancel);
+
+    public BuildResult? BuildComponent(AssemblyModel assembly, IReadOnlyList<string> leafIds, Quat rotation, Vec3 offset, double scale, BuildRequest req,
+        CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (leafIds.Count == 0) return null;
-        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset)) return null;
+        if (!ReferenceEquals(assemblyOwner, assembly) || !SamePlacement(rotation, offset, scale)) return null;
         if (req.Features.Count != 1 || req.Features[0] is not ImportFeature feature) return null;
+        if (!Near(PartTransform.ScaleOf(feature), scale)) return null;
         var builds = new LeafBuild[leafIds.Count];
         var reuse = assemblyQuality == req.Quality;
         for (var i = 0; i < leafIds.Count; i++)
@@ -550,8 +610,9 @@ public sealed partial class ModelBuilder
 
         foreach (var built in builds)
         {
+            cancel.ThrowIfCancellationRequested();
             var st = built.State;
-            var leafEdges = st.Edges ?? EdgesOf(st);
+            var leafEdges = st.Edges ?? EdgesOf(st, cancel);
             var faceOffset = faces.Count;
             var edgeOffset = edges.Count;
             var vertexOffset = positions.Count / 3;
@@ -644,9 +705,9 @@ public sealed partial class ModelBuilder
                 };
             }
         }
-        else cache = MeshState(state, req.Quality);
+        else cache = MeshState(state, req.Quality, true, cancel);
 
-        var imported = ":" + ImportVersion(feature.Blob, req.Blobs.TryGetValue(feature.Blob, out var text) ? text : null);
+        var imported = ":" + ImportVersion(feature.Blob, req.Blobs.TryGetValue(feature.Blob, out var text) ? text : null, feature.SourcePath);
         var status = new FeatureStatus { Id = feature.Id, Ok = true };
         steps = new List<Step> { new() { Key = HashString("root" + (char)0 + StepText(feature) + imported), State = state, Status = status } };
         current = state;

@@ -289,6 +289,17 @@ internal sealed partial class ThreeDWorkspace
         Cmd("rotateZ", "Rotate About Z Axis", () => OpenPanel(new RotateZPanel(this)), "rotate", null,
             "Rotate the whole part about the Z axis by an angle you enter.",
             "rotate z axis angle turn spin orientation", enabled: () => _session.Bbox != null);
+        Cmd("scaleUp", "Magnify ×25.4", () => ScaleByFactor(PartTransform.InchToMillimetre,
+                "Magnify ×25.4", "Enlarged the part 25.4 times (inch to millimetre)."), "scaleUp", null,
+            "Enlarge the whole part 25.4 times (inch to millimetre), about the world origin.",
+            "scale magnify enlarge 25.4 inch mm imperial metric convert unit", enabled: () => _session.Bbox != null);
+        Cmd("scaleDown", "Shrink ÷25.4", () => ScaleByFactor(1 / PartTransform.InchToMillimetre,
+                "Shrink ÷25.4", "Shrunk the part 25.4 times (millimetre to inch)."), "scaleDown", null,
+            "Shrink the whole part 25.4 times (millimetre to inch), about the world origin.",
+            "scale shrink reduce 25.4 inch mm imperial metric convert unit", enabled: () => _session.Bbox != null);
+        Cmd("scaleRatio", "Scale by Ratio", () => OpenPanel(new ScalePanel(this)), "scale", null,
+            "Scale the whole part uniformly by a ratio you enter.",
+            "scale ratio factor resize enlarge shrink size", enabled: () => _session.Bbox != null);
         Cmd("repeat", "Repeat Last Command", () =>
         {
             if (_commands.LastRun is { } last) _commands.Run(last);
@@ -431,6 +442,19 @@ internal sealed partial class ThreeDWorkspace
         });
         _viewport.ZoomToFit();
         SetStatus(Loc.T("Moved the part center to the origin."), true);
+    }
+
+    private void ScaleByFactor(double factor, string action, string done)
+    {
+        if (_session.Bbox == null) return;
+        if (!PartTransform.CanScale(_session.Store.Doc, factor))
+        {
+            SetStatus(Loc.T("The part cannot be scaled by that ratio."), true);
+            return;
+        }
+        _session.FitPending = true;
+        _session.Store.Change(Loc.T(action), doc => PartTransform.ScalePart(doc, factor));
+        SetStatus(Loc.T(done), true);
     }
 
     /// <summary>Plane reference for the current selection (plane or planar face).</summary>

@@ -13,6 +13,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
     private readonly Button _edit, _remove, _use;
     private readonly Label _emptyHint;
     private readonly TextBox _storageFolder, _storageLimit, _recentLimit;
+    private readonly CheckBox _keepLocalFolder;
     private readonly Label _message;
     private readonly List<MailAccount> _accounts;
     private readonly MailStorageSettings _currentStorage;
@@ -105,9 +106,16 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         folderRow.Controls.Add(_storageFolder, 0, 0);
         folderRow.Controls.Add(browse, 1, 0);
 
+        _keepLocalFolder = Dlg.Check("Always keep the local folder path", _currentStorage.KeepLocalFolder);
+        var keepHint = Dlg.Label("Stays on this PC and is not synced with the cloud.", muted: true);
+        keepHint.MaximumSize = new Size(hintWidth + 168, 0);
+        keepHint.Margin = new Padding(20, 0, 0, 2);
+
         AddRow(Dlg.Section("Local storage",
             Dlg.Field("Storage folder", folderRow,
                 Loc.F("Leave empty for the default folder ({0}).", AppStore.Dir), out var folderHint),
+            _keepLocalFolder,
+            keepHint,
             Dlg.Field("Size limit (MB)", _storageLimit,
                 "0 means no limit. When the folder is full, the oldest local message copies are deleted; messages on the mail server stay.", out var limitHint)));
         folderHint!.MaximumSize = new Size(hintWidth, 0);
@@ -164,7 +172,8 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         string.Equals(a.ImapHost, b.ImapHost, StringComparison.OrdinalIgnoreCase) &&
         a.ImapPort == b.ImapPort && a.ImapSecurity == b.ImapSecurity &&
         string.Equals(a.SmtpHost, b.SmtpHost, StringComparison.OrdinalIgnoreCase) &&
-        a.SmtpPort == b.SmtpPort && a.SmtpSecurity == b.SmtpSecurity;
+        a.SmtpPort == b.SmtpPort && a.SmtpSecurity == b.SmtpSecurity &&
+        a.Icon == b.Icon;
 
     public void ShowError(string text)
     {
@@ -291,21 +300,10 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
     {
         error = "";
         var folder = _storageFolder.Text.Trim();
-        if (folder.Length > 0)
+        if (folder.Length > 0 && !MailFolderPreparation.TryPrepare(folder, out folder, out var folderError))
         {
-            try
-            {
-                folder = MailStorageLayout.NormalizeFolder(folder);
-                Directory.CreateDirectory(folder);
-                var probe = Path.Combine(folder, ".bkcad-write-test-" + Guid.NewGuid().ToString("N"));
-                using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-                or NotSupportedException or System.Security.SecurityException)
-            {
-                error = Loc.F("The storage folder cannot be used. {0}", ex.Message);
-                return null;
-            }
+            error = Loc.F("The storage folder cannot be used. {0}", folderError);
+            return null;
         }
         if (!int.TryParse(_storageLimit.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit) || limit < 0)
         {
@@ -319,7 +317,13 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
                 MailStorageSettings.MinRecentCount, MailStorageSettings.MaxRecentCount);
             return null;
         }
-        var storage = new MailStorageSettings { Folder = folder, LimitMb = limit, RecentCount = recent };
+        var storage = new MailStorageSettings
+        {
+            Folder = folder,
+            LimitMb = limit,
+            RecentCount = recent,
+            KeepLocalFolder = _keepLocalFolder.Checked,
+        };
         if (!MailStorageMigration.Validate(MailStorageLayout.For(_currentStorage), MailStorageLayout.For(storage), out var storageError))
         {
             error = storageError ?? Loc.T("The mail storage folder cannot be inside the folder already in use.");

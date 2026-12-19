@@ -21,6 +21,7 @@ public static partial class TranslationsZh
         AddPaint(m);
         AddMail(m);
         AddRoam(m);
+        AddPdfMenus(m);
         return m;
     }
 

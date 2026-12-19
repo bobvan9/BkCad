@@ -1,12 +1,12 @@
 import {
   createElement,
-  ALargeSmall, Archive, ArchiveRestore, ArrowLeft, Baseline, Bell, Bold, Check, CheckCheck,
-  ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Clock, Copy, CircleUserRound, CloudUpload, Download,
+  ALargeSmall, Archive, ArchiveRestore, ArrowLeft, Baseline, Bell, Bold, Briefcase, Building2, Check, CheckCheck,
+  ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Clock, Copy, CloudUpload, Download,
   EllipsisVertical, Eye, FileCode, FileDown, Folder, Image, Inbox, Info,
   Italic, Keyboard, List, ListOrdered, LogOut, Mail, Forward, MailOpen, Menu, Link, Maximize2, AlignLeft, Highlighter,
   Monitor, Moon, Minus, Paperclip, Pencil, Printer, RefreshCw, RemoveFormatting, Reply,
-  ReplyAll, Rows2, Rows3, Search, Send, Settings, ShieldCheck, Signature, Star,
-  Strikethrough, Sun, TextQuote, Trash2, Type, Underline, Undo2, X,
+  ReplyAll, Rows2, Rows3, Search, Send, Settings, Shield, ShieldCheck, Signature, Star,
+  Strikethrough, Sun, TextQuote, Trash2, Type, Underline, Undo2, User, Users, X,
 } from 'lucide';
 
 const ICONS = {
@@ -19,6 +19,8 @@ const ICONS = {
   clock: Clock,
   bell: Bell,
   bold: Bold,
+  briefcase: Briefcase,
+  building: Building2,
   bulletList: List,
   clearFormat: RemoveFormatting,
   restore: ArchiveRestore,
@@ -35,7 +37,8 @@ const ICONS = {
   cloudUpload: CloudUpload,
   copy: Copy,
   alert: CircleAlert,
-  user: CircleUserRound,
+  user: User,
+  users: Users,
   download: Download,
   eye: Eye,
   fileDown: FileDown,
@@ -69,6 +72,7 @@ const ICONS = {
   send: Send,
   settings: Settings,
   shield: ShieldCheck,
+  shieldPlain: Shield,
   signature: Signature,
   star: Star,
   strikethrough: Strikethrough,

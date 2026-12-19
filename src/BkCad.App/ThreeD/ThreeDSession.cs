@@ -5,13 +5,14 @@ using BkCad.ThreeD;
 using BkCad.ThreeD.App;
 using BkCad.ThreeD.Kernel;
 using BkCad.ThreeD.Model;
+using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace BkCad.App.ThreeD;
 
 /// <summary>A part opened from an assembly component: its first build reuses the component's
 /// geometry already built for the assembly (by the source builder, when given), in the
 /// component's placed coordinates.</summary>
-internal sealed record ComponentSource(AssemblyModel Assembly, IReadOnlyList<string> LeafIds, Quat Rotation, Vec3 Offset, ModelBuilder? Source = null);
+internal sealed record ComponentSource(AssemblyModel Assembly, IReadOnlyList<string> LeafIds, Quat Rotation, Vec3 Offset, double Scale = 1, ModelBuilder? Source = null);
 
 internal sealed class ThreeDSession
 {
@@ -22,9 +23,12 @@ internal sealed class ThreeDSession
         public Func<AssemblyNode, bool>? Visible { get; init; }
         public Quat Rotation { get; init; } = Quat.Identity;
         public Vec3 Offset { get; init; } = Vec3.Zero;
+        public double Scale { get; init; } = 1;
         public string FeatureId { get; init; } = "";
         public List<Feature> Features { get; init; } = new();
         public Dictionary<string, string> Blobs { get; init; } = new();
+        /// <summary>Shapes the file check already read, so the first build need not read the file again.</summary>
+        public Dictionary<string, Sh> Prepared { get; init; } = new();
         public double Quality { get; init; }
         public ComponentSource? Component { get; init; }
     }
@@ -32,6 +36,7 @@ internal sealed class ThreeDSession
     private readonly ModelBuilder builder = new();
     private readonly ModelBuilder evaluation = new();
     private readonly Dictionary<string, FeatureStatus> statuses = new();
+    private readonly Dictionary<string, Sh> preparedImports = new();
 
     public DocStore Store { get; } = new();
     public Selection Selection { get; } = new();
@@ -79,7 +84,15 @@ internal sealed class ThreeDSession
         Assembly = null;
         AssemblyVisible = null;
         Component = null;
+        preparedImports.Clear();
         Store.Load(doc);
+    }
+
+    /// <summary>Hands a shape read while checking an import to the next build of its feature.</summary>
+    public void PrepareImport(string blob, Sh shape)
+    {
+        if (string.IsNullOrEmpty(blob) || shape is null || shape.IsNull()) return;
+        preparedImports[blob] = shape;
     }
 
     /// <summary>Reads everything a rebuild needs from the document, view state and assembly visibility.</summary>
@@ -98,6 +111,7 @@ internal sealed class ThreeDSession
                 Visible = leaf => visible.Contains(leaf.Id),
                 Rotation = import?.Rotation ?? Quat.Identity,
                 Offset = import?.Offset ?? Vec3.Zero,
+                Scale = PartTransform.ScaleOf(import),
                 FeatureId = import?.Id ?? "",
                 Quality = quality,
             };
@@ -112,30 +126,34 @@ internal sealed class ThreeDSession
         {
             Features = copy,
             Blobs = new Dictionary<string, string>(Store.Doc.Blobs),
+            Prepared = new Dictionary<string, Sh>(preparedImports),
             Quality = quality,
             Component = component,
         };
     }
 
     /// <summary>Builds the geometry for the given input; safe to call on a worker thread.</summary>
-    public BuildResult RunBuild(BuildInput input, Action<int, int, string>? progress = null, Action<BuildResult>? partial = null)
+    public BuildResult RunBuild(BuildInput input, Action<int, int, string>? progress = null, Action<BuildResult>? partial = null,
+        CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         if (input.Assembly is { } assembly)
-            return builder.BuildAssembly(assembly, leaf => input.Visible?.Invoke(leaf) ?? true, input.Quality, input.Rotation, input.Offset, input.FeatureId, progress, partial);
+            return builder.BuildAssembly(assembly, leaf => input.Visible?.Invoke(leaf) ?? true, input.Quality, input.Rotation, input.Offset, input.Scale, input.FeatureId, progress, partial, cancel);
         var req = new BuildRequest
         {
             Features = input.Features,
             Blobs = input.Blobs,
+            Prepared = input.Prepared,
             Quality = input.Quality,
         };
         if (input.Component is { } component)
         {
             if (component.Source != null)
-                builder.AdoptComponent(component.Source, component.Assembly, component.LeafIds, component.Rotation, component.Offset);
-            if (builder.BuildComponent(component.Assembly, component.LeafIds, component.Rotation, component.Offset, req) is { } adopted)
+                builder.AdoptComponent(component.Source, component.Assembly, component.LeafIds, component.Rotation, component.Offset, component.Scale);
+            if (builder.BuildComponent(component.Assembly, component.LeafIds, component.Rotation, component.Offset, component.Scale, req, cancel) is { } adopted)
                 return adopted;
         }
-        return builder.Build(req);
+        return builder.Build(req, cancel);
     }
 
     /// <summary>Shows the components finished so far while the rest of the build is still running.</summary>
@@ -176,6 +194,7 @@ internal sealed class ThreeDSession
         BuildMs = res.Ms;
         evaluation.AdoptState(builder.Current);
         Selection.Revalidate(Faces, Edges, MeshOnly ? Mesh?.Vertices : null);
+        preparedImports.Clear();
         Built?.Invoke();
     }
 

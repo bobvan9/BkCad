@@ -175,7 +175,7 @@ internal sealed class AppWindows : IDisposable
     public MainForm OpenWindow(StartupChoice choice)
     {
         AppLog.Info(choice.Path is { Length: > 0 } path ? $"Open window: {choice.Kind} {path}" : $"Open window: {choice.Kind}");
-        var form = new MainForm(choice);
+        var form = new MainForm(choice) { WindowColorIndex = NextWindowColorIndex() };
         if (_lastActive is { Visible: true } anchor)
         {
             var step = anchor.LogicalToDeviceUnits(30);
@@ -190,7 +190,21 @@ internal sealed class AppWindows : IDisposable
         _forms.Add(form);
         _lastActive = form;
         form.Show();
+        RefreshWindowColors();
         return form;
+    }
+
+    private int NextWindowColorIndex()
+    {
+        var used = _forms.Select(f => f.WindowColorIndex).ToHashSet();
+        for (var i = 0; i < WindowColors.Count; i++)
+            if (!used.Contains(i)) return i;
+        return _forms.Count % WindowColors.Count;
+    }
+
+    private void RefreshWindowColors()
+    {
+        foreach (var form in _forms.ToArray()) form.RefreshTitleChrome();
     }
 
     private void Forget(MainForm form)
@@ -198,6 +212,7 @@ internal sealed class AppWindows : IDisposable
         _forms.Remove(form);
         AppLog.Info($"Window closed ({_forms.Count} left).");
         if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
+        RefreshWindowColors();
         if (_forms.Count == 0) ExitThread();
     }
 
@@ -312,6 +327,7 @@ internal sealed class AppWindows : IDisposable
             foreach (var form in _forms.ToArray()) form.ApplyThemePreference(mode);
         }
         foreach (var form in _forms.ToArray()) form.ReloadRoamedConfig(applied);
+        if (applied.Mail) RoamTarget()?.ResolveRoamedMailStorage();
         if (applied.Hotkey || applied.Translate)
         {
             ScreenTranslateHotkey.Reload();

@@ -143,7 +143,9 @@ export function attachMenu(button, buildItems, { align = 'end', beforeOpen = nul
         'aria-describedby': subId,
         onclick: () => { close(); button.focus(); item.onSelect?.(); },
       },
-        item.icon && el('span.menu-item-icon', { html: icon(item.icon, 16) }),
+        item.iconHtml
+          ? el('span.menu-item-icon', { html: item.iconHtml })
+          : item.icon && el('span.menu-item-icon', { html: icon(item.icon, 16) }),
         el('span.menu-item-label', {}, item.label, item.sub && el('span.menu-item-sub', { id: subId }, item.sub)),
         item.checked && el('span.menu-item-check', { html: icon('check', 15) }),
       );

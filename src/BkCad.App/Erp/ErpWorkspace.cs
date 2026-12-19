@@ -39,7 +39,7 @@ internal sealed class ErpWorkspace : Panel
 
     public ErpWorkspace()
     {
-        BackColor = ThemeManager.Active.BgApp;
+        BackColor = ModuleTheme.Ui(ModuleKind.Erp).BgApp;
         _fallback = new Label
         {
             TextAlign = ContentAlignment.MiddleCenter,
@@ -57,7 +57,7 @@ internal sealed class ErpWorkspace : Panel
     {
         _webView = new PdfWebView
         {
-            DefaultBackgroundColor = ThemeManager.Active.BgApp,
+            DefaultBackgroundColor = ModuleTheme.Ui(ModuleKind.Erp).BgApp,
         };
         Controls.Add(_webView);
         _fallback.BringToFront();
@@ -146,7 +146,7 @@ internal sealed class ErpWorkspace : Panel
     public void ApplyTheme(ThemeMode mode)
     {
         _theme = mode;
-        var theme = ThemeManager.Active;
+        var theme = ModuleTheme.Ui(ModuleKind.Erp);
         BackColor = theme.BgApp;
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;

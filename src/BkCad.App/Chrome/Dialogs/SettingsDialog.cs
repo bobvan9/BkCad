@@ -198,7 +198,7 @@ internal sealed class SettingsDialog : ShellDialog
         _mailPrefsPanel.Margin = new Padding(10, 0, 0, 0);
         mailColumns.Controls.Add(_mailPanel, 0, 0);
         mailColumns.Controls.Add(_mailPrefsPanel, 1, 0);
-        var pageEmail = Page(mailColumns);
+        var pageEmail = Page(BuildMailDeletionNotice(), mailColumns);
 
         _tabs = new TabStrip();
         _tabs.AddTab("General", pageGeneral);
@@ -219,6 +219,79 @@ internal sealed class SettingsDialog : ShellDialog
         var section = Dlg.Section(title, children);
         section.Margin = new Padding(0, 0, 0, 8);
         return section;
+    }
+
+    /// <summary>The standing rule for mail: nothing is ever deleted on the server.</summary>
+    private static Control BuildMailDeletionNotice()
+    {
+        var t = ThemeManager.Active;
+        var back = t.IsDark ? Color.FromArgb(0x3b, 0x31, 0x1d) : Color.FromArgb(0xff, 0xf5, 0xd9);
+        var accent = t.IsDark ? Color.FromArgb(0xd9, 0xa4, 0x41) : Color.FromArgb(0xc9, 0x86, 0x12);
+        var titleColor = t.IsDark ? Color.FromArgb(0xff, 0xd9, 0x8e) : Color.FromArgb(0x7a, 0x4a, 0x00);
+        var panel = new MailNoticePanel(back, accent)
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Padding = new Padding(16, 10, 14, 11),
+            Margin = new Padding(0, 0, 0, 10),
+        };
+        var layout = new TableLayoutPanel
+        {
+            ColumnCount = 1,
+            RowCount = 2,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+            BackColor = back,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var title = new Label
+        {
+            Text = Loc.T("Server mail is never deleted"),
+            AutoSize = true,
+            Font = Dlg.Font(bold: true, pt: 10f),
+            ForeColor = titleColor,
+            BackColor = back,
+            Margin = new Padding(0, 0, 0, 3),
+        };
+        var body = new Label
+        {
+            Text = Loc.T("BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
+            AutoSize = true,
+            MaximumSize = new Size(736, 0),
+            Font = Dlg.Font(),
+            ForeColor = t.Fg,
+            BackColor = back,
+            Margin = new Padding(0),
+        };
+        layout.Controls.Add(title, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        panel.Controls.Add(layout);
+        return panel;
+    }
+
+    private sealed class MailNoticePanel : Panel
+    {
+        private readonly Color _accent;
+
+        public MailNoticePanel(Color back, Color accent)
+        {
+            _accent = accent;
+            BackColor = back;
+        }
+
+        protected override void OnAfterPaint(UiGraphics g, PaintEventArgs args)
+        {
+            var w = (float)ActualWidth;
+            var h = (float)ActualHeight;
+            if (w <= 0 || h <= 0) return;
+            ChromeStyle.Fill(g, new RectangleF(0, 0, 4, h), 2, _accent);
+            ChromeStyle.Stroke(g, RectangleF.Inflate(new RectangleF(0, 0, w, h), -0.5f, -0.5f), 8, _accent, 1f);
+        }
     }
 
     private static TableLayoutPanel Page(params Control[] children)

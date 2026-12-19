@@ -10,6 +10,7 @@
 using System.Drawing.Imaging;
 using System.Drawing.Printing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
@@ -181,7 +182,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _ribbon = new RibbonControl(this);
         _docBar = new DocBarControl(this);
         _status = new StatusBarControl(this);
-        _workspace = new Panel { BackColor = ThemeManager.Active.BgApp };
+        _workspace = new Panel { BackColor = ModuleTheme.Ui(ModuleKind.TwoD).BgApp };
         _canvas = new CadCanvas(this);
         _nav = new ViewNavControl(this);
         _dock = new DockHost(this)
@@ -250,7 +251,23 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         AppModules.Changed += OnModulesChanged;
         Resize += (_, _) =>
         {
-            if (WindowState == FormWindowState.Minimized && Visible && !_restoring) HideToTray();
+            if (WindowState == FormWindowState.Minimized && Visible && !_restoring)
+            {
+                if (Environment.TickCount64 < _restoreGraceUntil)
+                {
+                    // The second click of a double-click on the app/taskbar icon
+                    // can land on the just-restored taskbar button and minimize
+                    // it before the user sees the window; keep it on screen.
+                    _restoring = true;
+                    try { WindowState = FormWindowState.Normal; }
+                    finally { _restoring = false; }
+                    Activate();
+                }
+                else
+                {
+                    HideToTray();
+                }
+            }
             ArrangeChrome();
         };
         DpiChanged += (_, _) =>
@@ -281,6 +298,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                     if (!IsDisposed) MissingFontsDialog.Show(this, fonts);
                 });
             }
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed) _mail.ResolveRoamedStorage();
+            });
             _ = UpdateService.OnStartupAsync(this);
         };
 
@@ -698,6 +719,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     // as does minimizing any window; only the tray's Exit ends the app.
 
     private bool _restoring;
+    private long _restoreGraceUntil;
+    private const int RestoreMinimizeGraceMs = 1000;
 
     private void HideToTray()
     {
@@ -718,9 +741,15 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             _restoring = false;
         }
+        _restoreGraceUntil = Environment.TickCount64 + RestoreMinimizeGraceMs;
         Activate();
         BringToFront();
+        var hwnd = Hwnd;
+        if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     // Documents --------------------------------------------------------------
 
@@ -1115,6 +1144,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _title.RefreshThreeD();
     }
 
+    internal void RefreshTitleChrome() => _title.Invalidate();
+
     private void SetPaintTitle(string name, bool modified)
     {
         _paintTitle = name;
@@ -1138,6 +1169,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public bool PaintMode => _paintMode;
     public bool MailMode => _mailMode;
     public bool ErpMode => _erpMode;
+    public int WindowColorIndex { get; internal set; }
+    bool ITitleHost.ShowWindowColor => AppWindows.Current is { WindowCount: > 1 };
+    int ITitleHost.WindowColorIndex => WindowColorIndex;
 
     // The 3D workspace owns a render thread and a GPU device, so a window
     // builds it only when it first shows 3D.
@@ -1961,7 +1995,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         ThreeDTheme.SyncChoice(ThemeManager.Mode);
         var theme = ThemeManager.Active;
         BackColor = theme.BgApp;
-        _workspace.BackColor = theme.BgApp;
+        _workspace.BackColor = ModuleTheme.Ui(ModuleKind.TwoD).BgApp;
         _canvas.BackColor = theme.BgCanvas;
         ApplyRendererTheme(theme.IsDark);
         _overlay.Dark = theme.IsDark;
@@ -2789,6 +2823,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
         if (applied.Mail) _mail.ReloadAccountsFromStore();
     }
+
+    /// <summary>Settles a mail storage folder that arrived through roaming (may prompt on this window).</summary>
+    internal void ResolveRoamedMailStorage() => _mail.ResolveRoamedStorage();
 
     /// <summary>Shows a roaming notice in the active workspace (a page toast while ERP is showing).</summary>
     internal void NotifyRoam(string text)

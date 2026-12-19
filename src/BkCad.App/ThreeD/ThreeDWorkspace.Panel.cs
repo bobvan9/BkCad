@@ -110,6 +110,8 @@ internal sealed partial class ThreeDWorkspace
         RebuildNow();
     }
 
+    internal void FitOnNextBuild() => _session.FitPending = true;
+
     internal void OpenPanel(PropertyPanel p)
     {
         if (_panel != null) ClosePanel(false);

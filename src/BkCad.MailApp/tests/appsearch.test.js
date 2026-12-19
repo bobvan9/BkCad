@@ -71,7 +71,7 @@ afterEach(() => {
   document.querySelectorAll('.toast').forEach((node) => node.remove());
 });
 
-describe('deleting for good', () => {
+describe('trash', () => {
   const trashOne = async () => {
     const row = [...root.querySelectorAll('.row')][0];
     const subject = row.querySelector('.row-subject').textContent;
@@ -84,45 +84,34 @@ describe('deleting for good', () => {
     return subject;
   };
 
-  it('asks with a dialog of its own, and keeps the message on cancel', async () => {
-    mount();
-    await settle(200);
-    const subject = await trashOne();
-    expect(root.querySelectorAll('.row')).toHaveLength(1);
-
-    [...root.querySelectorAll('.row-action')]
-      .find((button) => (button.getAttribute('aria-label') || '').startsWith('Delete forever'))
-      .click();
-    await settle(80);
-
-    // window.confirm answers false in the cross-origin iframe a Puter app runs
-    // in, so the guard has to be a dialog this app draws itself.
-    const panel = document.querySelector('.modal-panel');
-    expect(panel).not.toBeNull();
-    expect(panel.querySelector('.modal-title').textContent).toBe('Delete forever?');
-
-    [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
-    await settle(150);
-    expect(document.querySelector('.modal-panel')).toBeNull();
-    expect([...root.querySelectorAll('.row')].map((r) => r.querySelector('.row-subject').textContent))
-      .toEqual([subject]);
-  });
-
-  it('deletes when the dialog is confirmed', async () => {
+  it('offers Restore and never a permanent delete', async () => {
     mount();
     await settle(200);
     await trashOne();
+    expect(root.querySelectorAll('.row')).toHaveLength(1);
+    const labels = [...root.querySelectorAll('.row-action')]
+      .map((button) => button.getAttribute('aria-label') || '');
+    expect(labels.some((label) => label.startsWith('Restore'))).toBe(true);
+    expect(labels.some((label) => label.startsWith('Delete forever'))).toBe(false);
+    expect(root.querySelector('.folder-note').textContent)
+      .toContain('BkCad never deletes messages on the mail server');
+  });
 
+  it('restores a message from Trash to the inbox, with no dialog in the way', async () => {
+    mount();
+    await settle(200);
+    const subject = await trashOne();
     [...root.querySelectorAll('.row-action')]
-      .find((button) => (button.getAttribute('aria-label') || '').startsWith('Delete forever'))
+      .find((button) => (button.getAttribute('aria-label') || '').startsWith('Restore'))
       .click();
-    await settle(80);
-    [...document.querySelector('.modal-panel').querySelectorAll('button')]
-      .find((b) => b.textContent === 'Delete forever').click();
     await settle(250);
-
+    expect(document.querySelector('.modal-panel')).toBeNull();
     expect(root.querySelectorAll('.row')).toHaveLength(0);
     expect(root.querySelector('.center').textContent).toContain('Trash is empty');
+    click('Inbox');
+    await settle(200);
+    expect([...root.querySelectorAll('.row')].map((r) => r.querySelector('.row-subject').textContent))
+      .toContain(subject);
   });
 });
 

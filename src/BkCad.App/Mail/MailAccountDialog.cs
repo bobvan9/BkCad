@@ -11,6 +11,7 @@ namespace BkCad.App.Mail;
 internal sealed class MailAccountDialog : ShellDialog
 {
     private readonly TextBox _email, _name, _username, _password;
+    private readonly MailAccountIconPicker _iconPicker;
     private readonly TextBox _imapHost, _imapPort, _smtpHost, _smtpPort;
     private readonly ComboBox _imapSec, _smtpSec;
     private readonly HashSet<string> _takenEmails;
@@ -33,6 +34,7 @@ internal sealed class MailAccountDialog : ShellDialog
 
         _email = Dlg.Input(c.Email);
         _name = Dlg.Input(c.Name);
+        _iconPicker = new MailAccountIconPicker(c.Icon);
         _username = Dlg.Input(c.Username);
         _password = Dlg.Input(c.Password);
         _password.UseSystemPasswordChar = true;
@@ -49,6 +51,7 @@ internal sealed class MailAccountDialog : ShellDialog
         Add(Dlg.Section("Account",
             Dlg.Field("Email address", _email),
             Dlg.Field("Display name", _name),
+            Dlg.Field("Icon", _iconPicker, "Shown at the top left of the mail window for this account."),
             Dlg.Field("Username", _username, "Leave empty to use the email address."),
             Dlg.Field("Password", _password)));
         Add(Dlg.Section("Incoming mail (IMAP)",
@@ -241,6 +244,7 @@ internal sealed class MailAccountDialog : ShellDialog
             SmtpHost = smtpHost,
             SmtpPort = smtpPort,
             SmtpSecurity = Dlg.SelectedValue<string>(_smtpSec) ?? "ssl",
+            Icon = _iconPicker.Value,
         };
     }
 

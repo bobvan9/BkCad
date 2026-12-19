@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { loadingPlaceholder } from './loading.js';
 import { calendarCard } from './calendar.js';
 import { attachMenu } from './menu.js';
-import { confirmDialog, openModal } from './modal.js';
+import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { applyTheme, currentTheme, THEMES } from './theme.js';
 import { notify as hostNotify } from '../lib/host.js';
@@ -30,6 +30,7 @@ import {
   memoryStorage, flagId,
 } from '../lib/readstate.js';
 import { draftToMessage } from '../lib/drafts.js';
+import { accountIcon } from '../lib/accountIcons.js';
 import { mergeContacts } from '../lib/contacts.js';
 import { createSettings } from '../lib/settings.js';
 import {
@@ -200,6 +201,32 @@ export function renderApp(root, ctx) {
     perms: ctx.sample ? null : ctx.perms ?? null,
   });
 
+  // Custom folders on the mail server, as listed by the desktop host. Each
+  // carries a `box` id that is safe as a path segment and is read and moved
+  // into like the built-in boxes. Entries without a usable id or name, or
+  // whose id is already taken, are skipped rather than drawn twice.
+  const CUSTOM_FOLDERS = [];
+  {
+    const seen = new Set(Object.keys(BOX_DIRS));
+    for (const entry of Array.isArray(ctx.customFolders) ? ctx.customFolders : []) {
+      if (typeof entry?.box !== 'string' || !/^f-[A-Za-z0-9_-]+$/.test(entry.box)) continue;
+      if (typeof entry.name !== 'string' || !entry.name) continue;
+      if (seen.has(entry.box)) continue;
+      seen.add(entry.box);
+      CUSTOM_FOLDERS.push({
+        box: entry.box,
+        label: entry.name,
+        icon: 'folder',
+        custom: true,
+        depth: Number.isInteger(entry.depth) && entry.depth > 0 ? entry.depth : 0,
+      });
+    }
+  }
+  const CUSTOM_IDS = new Set(CUSTOM_FOLDERS.map((f) => f.box));
+  // A folder name shown in a sentence: the user's own folder names are not UI
+  // text and are never translated.
+  const viewLabel = (v) => (v?.custom ? v.label : t(v?.label ?? ''));
+
   const boxes = {
     ...Object.fromEntries(Object.keys(BOX_DIRS)
       .filter((box) => box !== 'sent' || canSend)
@@ -212,6 +239,13 @@ export function renderApp(root, ctx) {
         // is reached over a sample mailbox of thirteen messages.
         ...(ctx.pageSize ? { pageSize: ctx.pageSize } : {}),
       })])),
+    ...Object.fromEntries(CUSTOM_FOLDERS.map((f) => [f.box, createMailbox({
+      fs: ctx.fs,
+      objectsPath: boxPath(ctx.mailPath, f.box),
+      box: f.box,
+      promotions: snooze.promotions,
+      ...(ctx.pageSize ? { pageSize: ctx.pageSize } : {}),
+    })])),
     ...(draftsBox ? { drafts: draftsBox } : {}),
   };
 
@@ -223,12 +257,13 @@ export function renderApp(root, ctx) {
     { id: 'snoozed', label: 'Snoozed', icon: 'clock', box: 'snoozed' },
     { id: 'archive', label: 'Archive', icon: 'archive', box: 'archive' },
     { id: 'trash', label: 'Trash', icon: 'trash', box: 'trash' },
+    ...CUSTOM_FOLDERS.map((f) => ({ id: f.box, label: f.label, icon: f.icon, box: f.box, custom: true, depth: f.depth })),
   ];
 
   /**
-   * What each folder offers on a row and in the message toolbar. Archive and
-   * Trash are undoable moves and never ask; a permanent delete is the one
-   * thing undo cannot cover, so that one confirms.
+   * What each folder offers on a row and in the message toolbar. Every action
+   * here is an undoable move or a local draft removal: BkCad never deletes a
+   * message on the mail server, so there is no permanent delete to offer.
    */
   const ACTIONS = {
     archive: { label: 'Archive', icon: 'archive', to: 'archive', done: 'Archived', busy: 'Archiving' },
@@ -237,7 +272,6 @@ export function renderApp(root, ctx) {
     unsnooze: { label: 'Unsnooze', icon: 'restore', to: 'inbox', done: 'Unsnoozed', busy: 'Unsnoozing' },
     trash: { label: 'Delete', icon: 'trash', to: 'trash', done: 'Moved', busy: 'Moving' },
     restore: { label: 'Restore', icon: 'restore', to: null, done: 'Restored', busy: 'Restoring' },
-    purge: { label: 'Delete forever', icon: 'trash', danger: true, busy: 'Deleting' },
     discard: { label: 'Discard draft', icon: 'trash', danger: true },
   };
   const ACTIONS_BY_VIEW = {
@@ -247,8 +281,12 @@ export function renderApp(root, ctx) {
     drafts: ['discard'],
     archive: ['restore', 'trash'],
     snoozed: ['unsnooze', 'resnooze', 'archive', 'trash'],
-    trash: ['restore', 'purge'],
+    trash: ['restore'],
   };
+  // A custom folder on the server offers the two ways out: file it in Archive
+  // or move it to Trash -- the same places a row dragged out of one can land.
+  const CUSTOM_ACTIONS = ['archive', 'trash'];
+  const actionsFor = (id) => ACTIONS_BY_VIEW[id] ?? (CUSTOM_IDS.has(id) ? CUSTOM_ACTIONS : []);
   // Which listings have been read at least once, so a folder is listed when
   // it is first opened rather than at launch.
   const listed = new Set();
@@ -685,6 +723,30 @@ export function renderApp(root, ctx) {
   // The account, at the end of the bar: puter.js's <puter-user-menu> where the
   // SDK has it (usermenu.js), with the Apps launcher beside the picture, and
   // otherwise the app's own button. The element's Sign out is the app's.
+  // Under the desktop host (managed preferences) the switcher lives in the
+  // brand at the start of the bar instead, showing the current account's icon
+  // and name.
+  const accounts = Array.isArray(ctx.accounts) ? ctx.accounts : [];
+  const profileAccount = ctx.account?.email || ctx.account?.username
+    ? {
+        email: ctx.account.email || ctx.account.username,
+        username: ctx.account.username || ctx.account.email,
+        name: ctx.account.name || '',
+        icon: ctx.account.icon,
+      }
+    : null;
+  const activeAccount = accounts.find((a) => a.active)
+    ?? accounts.find((a) => profileAccount && a.email === profileAccount.email)
+    ?? profileAccount;
+  const accountLabel = (a) => (a?.name && a.name !== a.email ? a.name : (a?.email || a?.name || ''));
+  const accountIdentity = (a) => {
+    const email = a?.email || a?.username || '';
+    const name = a?.name && a.name !== email ? a.name : '';
+    return name && email ? `${name} <${email}>` : (email || name || '');
+  };
+  const accountBadge = (meta, size = 12, cls = 'account-badge account-badge-sm') =>
+    `<span class="${cls}" style="--account-color:${meta.color}" aria-hidden="true">${icon(meta.icon, size, 2)}</span>`;
+
   const accountMenu = userMenu({
     onSignOut: ctx.onSignOut, onSessionChanged: ctx.onSessionChanged,
   });
@@ -708,16 +770,15 @@ export function renderApp(root, ctx) {
         image.src = picture;
       }).catch(() => {});
     }
-    const accounts = Array.isArray(ctx.accounts) ? ctx.accounts : [];
     const manyAccounts = accounts.length > 1;
     attachMenu(accountBtn, () => [
-      { header: username || t('No mailbox account was set up.') },
+      { header: raw(username || t('No mailbox account was set up.')) },
       manyAccounts && { separator: true },
       manyAccounts && { header: t('Accounts') },
       ...(manyAccounts ? accounts.map((a) => ({
-        label: a.email,
-        sub: a.name && a.name !== a.email ? a.name : null,
-        icon: 'user',
+        label: raw(a.email),
+        sub: a.name && a.name !== a.email ? raw(a.name) : null,
+        icon: accountIcon(a.icon).icon,
         checked: Boolean(a.active),
         onSelect: () => {
           if (!a.active) ctx.onSwitchAccount?.(a.email);
@@ -733,19 +794,65 @@ export function renderApp(root, ctx) {
     return el('div.menu-anchor', {}, accountBtn);
   };
 
+  const brandAccount = () => {
+    const identity = accountIdentity(activeAccount);
+    const label = activeAccount ? (accountLabel(activeAccount) || identity) : 'Mail';
+    const meta = accountIcon(activeAccount?.icon);
+    const button = el('button.brand.brand-account', {
+      type: 'button',
+      'aria-label': activeAccount ? tf('Account: {x}', identity || label) : t('Account'),
+    },
+      el('span.account-badge', {
+        'aria-hidden': 'true',
+        style: { '--account-color': meta.color },
+        html: icon(meta.icon, 17, 2),
+      }),
+      el('span.brand-name', {}, activeAccount ? raw(label) : 'Mail'),
+    );
+    if (identity) button.title = identity;
+    attachMenu(button, () => {
+      const manyAccounts = accounts.length > 1;
+      return [
+        { header: raw(identity || t('No mailbox account was set up.')) },
+        manyAccounts && { separator: true },
+        manyAccounts && { header: t('Accounts') },
+        ...(manyAccounts ? accounts.map((a) => ({
+          label: raw(a.email),
+          sub: a.name && a.name !== a.email ? raw(a.name) : null,
+          iconHtml: accountBadge(accountIcon(a.icon)),
+          checked: Boolean(a.active),
+          onSelect: () => {
+            if (!a.active) ctx.onSwitchAccount?.(a.email);
+          },
+        })) : []),
+        manyAccounts && { separator: true },
+        ctx.onAccountSettings && {
+          label: 'Account settings…', icon: 'settings', onSelect: ctx.onAccountSettings,
+        },
+        ctx.onSignOut && { separator: true },
+        ctx.onSignOut && { label: 'Sign out', icon: 'logout', danger: true, onSelect: ctx.onSignOut },
+      ];
+    }, { align: 'start' });
+    return el('div.menu-anchor', {}, button);
+  };
+
+  const brand = managed
+    ? brandAccount()
+    : el('div.brand', {},
+        el('img.brand-icon', { src: './app-icon.png', width: 24, height: 24, alt: '' }),
+        el('h1.brand-name', {}, 'Mail'),
+      );
+
   const topbar = el('header.topbar', {},
     menuBtn,
-    el('div.brand', {},
-      el('img.brand-icon', { src: './app-icon.png', width: 24, height: 24, alt: '' }),
-      el('h1.brand-name', {}, 'Mail'),
-    ),
+    brand,
     el('div.search', { role: 'search' },
       el('span.search-icon', { html: icon('search', 18) }),
       searchInput,
     ),
     el('div.topbar-actions', {},
       themeBtn && el('div.menu-anchor', {}, themeBtn),
-      accountMenu ?? accountButton(),
+      !managed && (accountMenu ?? accountButton()),
     ),
   );
 
@@ -823,7 +930,22 @@ export function renderApp(root, ctx) {
     trash: ['inbox', 'archive'],
     snoozed: ['inbox', 'archive', 'trash'],
   };
-  const canDropOn = (id) => Boolean(dragging) && (DROP_TARGETS[folder] ?? []).includes(id);
+  // Custom folders on the server are both a place mail can be filed and a
+  // place it can be filed from: rows from any real folder can be dropped on
+  // one, and rows in one can be dropped on Inbox, Archive, Trash or another
+  // custom folder. Starred is a view of the inbox, so its rows can go to a
+  // custom folder the same way they can go to Archive.
+  const canDropOn = (id) => {
+    if (!dragging) return false;
+    const customFrom = CUSTOM_IDS.has(view().box);
+    const customTo = CUSTOM_IDS.has(id);
+    if (customFrom) {
+      if (id === folder) return false;
+      return customTo || ['inbox', 'archive', 'trash'].includes(id);
+    }
+    if (customTo) return ['inbox', 'starred', 'sent', 'archive'].includes(folder);
+    return (DROP_TARGETS[folder] ?? []).includes(id);
+  };
 
   const dropOn = async (id) => {
     const list = dragging;
@@ -848,22 +970,24 @@ export function renderApp(root, ctx) {
     });
     renderAfterChange();
     restoreFocus(at);
-    const label = VIEWS.find((v) => v.box === to)?.label ?? to;
+    const target = VIEWS.find((v) => v.box === to);
+    const label = target ? viewLabel(target) : to;
     if (!moved.length) {
       toast(tf('Could not move {x}.', describe(failed)), { iconName: 'alert' });
       return;
     }
-    const base = tf('Moved {x} to {x}.', describe(moved.length), t(label));
+    const base = tf('Moved {x} to {x}.', describe(moved.length), label);
     toast(
       failed ? base + ' ' + tf('{x} could not be moved.', describe(failed)) : base,
       { iconName: failed ? 'alert' : 'folder', action: { label: 'Undo', onSelect: () => undo(moved) } },
     );
   };
 
-  const navItem = (id, iconName, label) => {
+  const navItem = (id, iconName, label, { custom = false, depth = 0 } = {}) => {
     const count = el('span.nav-count');
-    const item = el('button.nav-item', {
+    const item = el(custom ? 'button.nav-item.is-custom' : 'button.nav-item', {
       type: 'button', 'aria-current': 'false',
+      ...(custom ? { style: { '--depth': String(depth) } } : {}),
       onclick: () => setFolder(id),
       ondragenter: (e) => {
         if (!canDropOn(id)) return;
@@ -885,17 +1009,24 @@ export function renderApp(root, ctx) {
       },
     },
       el('span.nav-icon', { html: icon(iconName, 18) }),
-      el('span.nav-label', {}, label),
+      el('span.nav-label', {}, custom ? raw(label) : label),
       count,
     );
     return { id, item, count };
   };
 
-  const navs = VIEWS.map((v) => navItem(v.id, v.icon, v.label));
+  const builtInNavs = VIEWS.filter((v) => !v.custom).map((v) => navItem(v.id, v.icon, v.label));
+  const customNavs = VIEWS.filter((v) => v.custom).map((v) =>
+    navItem(v.id, v.icon, v.label, { custom: true, depth: v.depth }));
+  const navs = [...builtInNavs, ...customNavs];
+  // A hairline separates the built-in boxes from the user's own server folders.
+  const navSep = customNavs.length ? el('div.nav-sep', { 'aria-hidden': 'true' }) : null;
 
   const sidebar = el('nav.sidebar', { 'aria-label': 'Folders' },
     composeBtn || refreshBtn,
-    navs.map((n) => n.item),
+    builtInNavs.map((n) => n.item),
+    navSep,
+    customNavs.map((n) => n.item),
   );
   const navScrim = el('div.nav-scrim', { onclick: () => setNavOpen(false) });
 
@@ -1099,7 +1230,7 @@ export function renderApp(root, ctx) {
   const renderActionBar = () => {
     clear(actionBar);
     append(actionBar, [
-      ...(ACTIONS_BY_VIEW[folder] ?? []).map((id) => el(`button.icon-btn${ACTIONS[id].danger ? '.danger' : ''}`, {
+      ...actionsFor(folder).map((id) => el(`button.icon-btn${ACTIONS[id].danger ? '.danger' : ''}`, {
         type: 'button', html: icon(ACTIONS[id].icon, 18),
         'aria-label': ACTIONS[id].label, title: ACTIONS[id].label,
         onclick: () => runAction(id, selection()),
@@ -1337,7 +1468,7 @@ export function renderApp(root, ctx) {
         onclick: () => setRead([unit], false),
       }));
     }
-    append(msgActions, (ACTIONS_BY_VIEW[folder] ?? []).map((id) =>
+    append(msgActions, actionsFor(folder).map((id) =>
       el(`button.icon-btn${ACTIONS[id].danger ? '.danger' : ''}`, {
         type: 'button', html: icon(ACTIONS[id].icon, 18),
         'aria-label': ACTIONS[id].label, title: ACTIONS[id].label,
@@ -1619,7 +1750,7 @@ export function renderApp(root, ctx) {
     });
     const actions = el('span.row-actions', {},
       readBtn,
-      (ACTIONS_BY_VIEW[folder] ?? []).map((id) => el(`button.row-action${ACTIONS[id].danger ? '.danger' : ''}`, {
+      actionsFor(folder).map((id) => el(`button.row-action${ACTIONS[id].danger ? '.danger' : ''}`, {
         type: 'button', tabindex: -1, html: icon(ACTIONS[id].icon, 16),
         'aria-label': tf('{x}: {x}', t(ACTIONS[id].label), what()),
         title: t(ACTIONS[id].label),
@@ -1775,15 +1906,15 @@ export function renderApp(root, ctx) {
         // The same key both ways, like the row's own toggle.
         e.preventDefault();
         setRead(targets(unit), unitUnread(unit));
-      } else if (e.key === 'b' && (ACTIONS_BY_VIEW[folder]?.includes('snooze') || folder === 'snoozed')) {
+      } else if (e.key === 'b' && (actionsFor(folder).includes('snooze') || folder === 'snoozed')) {
         e.preventDefault();
         runAction(folder === 'snoozed' ? 'resnooze' : 'snooze', targets(unit));
-      } else if (e.key === 'e' && ACTIONS_BY_VIEW[folder]?.includes('archive')) {
+      } else if (e.key === 'e' && actionsFor(folder).includes('archive')) {
         e.preventDefault();
         moveFocus(rows, current);
         runAction('archive', targets(unit));
       } else if ((e.key === 'Delete' || e.key === 'Backspace' || e.key === '#')
-        && ACTIONS_BY_VIEW[folder]?.includes('trash')) {
+        && actionsFor(folder).includes('trash')) {
         e.preventDefault();
         moveFocus(rows, current);
         runAction('trash', targets(unit));
@@ -1923,16 +2054,16 @@ export function renderApp(root, ctx) {
     const show = selected.size > 0 && selected.size === rows.length && (more || wholeFolder);
     selectNote.hidden = !show;
     if (!show) return;
-    const label = searching() ? 'these search results' : view().label;
+    const label = searching() ? t('these search results') : viewLabel(view());
     if (wholeFolder) {
-      selectNoteText.textContent = tf('All {x} in {x} are selected.', describe(selectionCount()), t(label));
+      selectNoteText.textContent = tf('All {x} in {x} are selected.', describe(selectionCount()), label);
       selectNoteBtn.textContent = t('Clear selection');
     } else {
       const total = searching() ? results.length : mailbox().total;
       selectNoteText.textContent = tf('All {x} on this page are selected.', describeUnits(rows.length));
       selectNoteBtn.textContent = total
-        ? tf('Select all {x} in {x}', describe(total), t(label))
-        : tf('Select everything in {x}', t(label));
+        ? tf('Select all {x} in {x}', describe(total), label)
+        : tf('Select everything in {x}', label);
     }
     if (optionsEl.isConnected && selectNote.parentNode !== listEl) listEl.prepend(selectNote);
   };
@@ -2281,138 +2412,11 @@ export function renderApp(root, ctx) {
     updateNavCounts();
   };
 
-  /**
-   * Delete these conversations' files for good. `onProgress` is told after
-   * every file, because emptying a Trash of hundreds is one request per file
-   * and the list has to say something while that happens.
-   */
-  const deleteForever = async (list, { onProgress } = {}) => {
-    list = idle(list);
-    const fromOf = new Map(list.map((unit) => [unit, unit.messages[0]?.box]));
-    let failed = 0;
-    let done = 0;
-    const gone = new Map(list.map((unit) => [unit, []]));
-    const waiting = new Map(list.map((unit) => [unit, unit.messages.length]));
-    const jobs = list.flatMap((unit) => unit.messages.map((message) => ({ unit, message })));
-    for (const { message } of jobs) writing.add(message);
-    await eachInFlight(jobs, async ({ unit, message }) => {
-      try {
-        own(message.path);
-        await mailWrite(() => ctx.fs.delete(message.path));
-        boxes[message.box].remove(message);
-        originState.clear(message.name);
-        gone.get(unit).push(message);
-      } catch {
-        failed++;
-      }
-      writing.delete(message);
-      onProgress?.(++done);
-      const left = waiting.get(unit) - 1;
-      waiting.set(unit, left);
-      if (left === 0) shrink(unit, gone.get(unit), fromOf.get(unit));
-    });
-    return failed;
-  };
-
-  const purge = async (list) => {
-    const count = countOf(list);
-    // The one action undo cannot cover, so it is the one that asks first --
-    // and it asks with a dialog of this app's own, because `window.confirm` is
-    // suppressed in the cross-origin iframe a Puter app runs in and would have
-    // answered "no" to every permanent delete without showing anything.
-    const confirmed = await confirmDialog({
-      title: t('Delete forever?'),
-      message: tf('{x} will be deleted permanently. This cannot be undone.', describe(count)),
-      confirmLabel: t('Delete forever'),
-      danger: true,
-    });
-    if (!confirmed) return;
-    const failed = await deleteForever(list, { onProgress: progressLine(ACTIONS.purge.busy, count) });
-    renderAfterChange();
-    toast(
-      failed
-        ? tf('Could not delete {x}.', describe(failed))
-        : tf('{x} deleted permanently.', describe(count)),
-      { iconName: failed ? 'alert' : 'trash' },
-    );
-  };
-
-  /**
-   * Empty the Trash: every message in the folder, not only the page of it
-   * that has been listed. Deleting from Trash one row at a time was the only
-   * way to be rid of anything, and a folder that only ever grows is not a
-   * trash can. The whole folder is listed first, so the confirmation names
-   * the real count, and the deletes run behind the button that started them
-   * with the meta line counting them down.
-   */
-  let emptying = false;
-  const emptyTrash = async () => {
-    if (emptying) return;
-    const box = boxes.trash;
-    let all;
-    try {
-      all = await box.listAll();
-    } catch (e) {
-      toast(tf('Could not list Trash: {x}', e?.message ?? e), { iconName: 'alert' });
-      return;
-    }
-    const count = all.length;
-    if (!count) return;
-    const confirmed = await confirmDialog({
-      title: t('Empty Trash?'),
-      message: tf('{x} will be deleted permanently. This cannot be undone.', describe(count)),
-      confirmLabel: t('Empty Trash'),
-      danger: true,
-    });
-    if (!confirmed) return;
-
-    emptying = true;
-    emptyTrashBtn.disabled = true;
-    emptyTrashBtn.classList.add('is-busy');
-    emptyTrashBtn.setAttribute('aria-busy', 'true');
-    // The reader and the selection are about rows that are about to go.
-    if (view().box === 'trash') {
-      closeReader({ focusRow: false });
-      clearSelection();
-    }
-    // What is on screen is deleted through its rows, so each one leaves as
-    // its files do; what was never paged in is deleted as a conversation of
-    // one, which is all that is known about it.
-    const shown = new Set(units.flatMap((unit) => unit.messages));
-    const list = view().box === 'trash'
-      ? [...units, ...all.filter((message) => !shown.has(message)).map((message) => singleThread(message))]
-      : all.map((message) => singleThread(message));
-    const failed = await deleteForever(list, {
-      onProgress: (done) => {
-        if (view().box === 'trash' && !searching()) meta.textContent = tf('Deleting {x} of {x}…', done, count);
-      },
-    });
-    emptying = false;
-    emptyTrashBtn.disabled = false;
-    emptyTrashBtn.classList.remove('is-busy');
-    emptyTrashBtn.setAttribute('aria-busy', 'false');
-    if (view().box === 'trash') {
-      renderAfterChange();
-      restoreFocus(0);
-    }
-    toast(
-      failed
-        ? tf('Could not delete {x}.', describe(failed))
-        : t('Trash emptied.'),
-      { iconName: failed ? 'alert' : 'trash' },
-    );
-  };
-
-  const emptyTrashBtn = el('button.btn.btn-small', {
-    type: 'button',
-    onclick: emptyTrash,
-  }, el('span.btn-icon', { html: icon('trash', 15) }), 'Empty Trash now');
-
-  // Sits above the rows in Trash: the one folder with
-  // an action that applies to all of it and cannot be undone.
+  // Sits above the rows in Trash. BkCad never deletes messages on the mail
+  // server, so Trash is a move, not a shredder: there is no "empty" action,
+  // and the note says where the messages really are.
   const trashNote = el('div.folder-note', {},
-    el('span.folder-note-text', {}, 'Messages in Trash stay here until you delete them for good.'),
-    emptyTrashBtn,
+    el('span.folder-note-text', {}, 'BkCad never deletes messages on the mail server. Mail in Trash stays in the server\'s Trash folder until you empty it in your mail provider\'s own app or web page.'),
   );
 
   // Discarding a draft is not a move -- there is no file -- so it is its own
@@ -2531,11 +2535,6 @@ export function renderApp(root, ctx) {
       restoreFocus(at);
       return;
     }
-    if (id === 'purge') {
-      await purge(list);
-      restoreFocus(at);
-      return;
-    }
 
     // Restore sends each conversation back where it came from, which is not
     // necessarily the same folder for every one in a selection. A conversation
@@ -2579,7 +2578,7 @@ export function renderApp(root, ctx) {
     const dest = id === 'trash'
       ? t('Trash')
       : id === 'restore' && groups.length === 1
-        ? t(VIEWS.find((v) => v.box === groups[0][0])?.label ?? 'Inbox')
+        ? viewLabel(VIEWS.find((v) => v.box === groups[0][0]) ?? { label: 'Inbox' })
         : null;
     // What moved, then where it went: "Moved 3 messages to Trash". The other
     // way round read as a folder called "Trash 3 messages" -- and a
@@ -2762,7 +2761,7 @@ export function renderApp(root, ctx) {
     if (!searching() || selected.size) meta.classList.remove('loading-delayed');
     if (selected.size) {
       meta.textContent = wholeFolder
-        ? tf('All {x} in {x} selected', describe(selectionCount()), t(view().label))
+        ? tf('All {x} in {x} selected', describe(selectionCount()), viewLabel(view()))
         : tf('{x} selected', selected.size);
       return;
     }
@@ -2782,7 +2781,7 @@ export function renderApp(root, ctx) {
         : tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown);
     } else if (folder === 'drafts') {
       meta.textContent = tf(total === 1 ? '{x} draft' : '{x} drafts', total);
-    } else if (folder === 'sent' || folder === 'archive' || folder === 'trash' || folder === 'snoozed') {
+    } else if (folder === 'sent' || folder === 'archive' || folder === 'trash' || folder === 'snoozed' || view().custom) {
       meta.textContent = describeFolder(total);
     } else {
       const unread = readState.unreadCount(mailbox().messages.map((m) => m.name));
@@ -3320,7 +3319,7 @@ export function renderApp(root, ctx) {
         archive: ['archive', 'Nothing archived.',
           'Archived messages are kept out of the inbox but never deleted. They stay in your account.'],
         trash: ['trash', 'Trash is empty.',
-          'Messages you delete are kept here until you delete them for good.'],
+          'Messages you move to Trash stay in the server\'s Trash folder until you empty it in your mail provider\'s app or web page.'],
         drafts: ['pencil', 'No drafts.',
           'A message you close before sending is kept here, on this device, until you send or discard it.'],
       };
@@ -3336,7 +3335,9 @@ export function renderApp(root, ctx) {
         syncSelection();
         return;
       }
-      const [iconName, title, note] = EMPTY[folder] ?? [];
+      const [iconName, title, note] = EMPTY[folder] ?? (view().custom
+        ? ['folder', 'This folder is empty.', 'Messages in this folder on the mail server appear here.']
+        : []);
       listEl.append(iconName
         ? el('div.center', {},
           el('span.center-icon', { html: icon(iconName, 28, 1.4) }),
@@ -4982,19 +4983,19 @@ export function renderApp(root, ctx) {
         setRead(here, unitUnread(unit));
         return;
       case 'b':
-        if (!ACTIONS_BY_VIEW[folder]?.includes('snooze') && folder !== 'snoozed') return;
+        if (!actionsFor(folder).includes('snooze') && folder !== 'snoozed') return;
         e.preventDefault();
         runAction(folder === 'snoozed' ? 'resnooze' : 'snooze', here);
         return;
       case 'e':
-        if (!ACTIONS_BY_VIEW[folder]?.includes('archive')) return;
+        if (!actionsFor(folder).includes('archive')) return;
         e.preventDefault();
         runAction('archive', here);
         return;
       case '#':
       case 'Delete':
       case 'Backspace':
-        if (!ACTIONS_BY_VIEW[folder]?.includes('trash')) return;
+        if (!actionsFor(folder).includes('trash')) return;
         e.preventDefault();
         runAction('trash', here);
         return;
@@ -5858,7 +5859,7 @@ export function renderApp(root, ctx) {
     const box = mailbox();
     // Captured with the mailbox: the folder can change while the listing is
     // read, and the toast is about the folder that was refreshed.
-    const label = view().label;
+    const label = viewLabel(view());
     const ok = await loadFolder();
     for (const btn of [refreshBtn, listRefreshBtn]) {
       btn.disabled = false;
@@ -5870,9 +5871,9 @@ export function renderApp(root, ctx) {
     // objects folder has not been created yet -- a new account -- is not a
     // failure, and lists as empty.
     toast(
-      ok ? tf('{x} refreshed.', t(label))
+      ok ? tf('{x} refreshed.', label)
         : box.messages.length ? t('Could not refresh. Showing the last messages loaded.')
-          : tf('Could not load {x}.', t(label)),
+          : tf('Could not load {x}.', label),
       { iconName: ok ? 'refresh' : 'alert' },
     );
   };

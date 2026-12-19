@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Mail;
@@ -23,11 +24,15 @@ public sealed class MailStorageSettings
     public int LimitMb { get; set; } = DefaultLimitMb;
     public int RecentCount { get; set; } = DefaultRecentCount;
 
+    /// <summary>This PC keeps its folder path to itself; the path is neither uploaded nor taken from the cloud.</summary>
+    public bool KeepLocalFolder { get; set; }
+
     public MailStorageSettings Clone() => new()
     {
         Folder = Folder,
         LimitMb = LimitMb,
         RecentCount = RecentCount,
+        KeepLocalFolder = KeepLocalFolder,
     };
 
     public MailStorageSettings Normalized() => new()
@@ -35,11 +40,13 @@ public sealed class MailStorageSettings
         Folder = (Folder ?? "").Trim(),
         LimitMb = Math.Max(0, LimitMb),
         RecentCount = RecentCount < MinRecentCount ? DefaultRecentCount : Math.Min(RecentCount, MaxRecentCount),
+        KeepLocalFolder = KeepLocalFolder,
     };
 
     public bool SameAs(MailStorageSettings other) =>
         LimitMb == other.LimitMb &&
         RecentCount == other.RecentCount &&
+        KeepLocalFolder == other.KeepLocalFolder &&
         string.Equals((Folder ?? "").Trim(), (other.Folder ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
@@ -67,7 +74,11 @@ internal static class MailStorageSettingsStore
         return new MailStorageSettings();
     }
 
-    public static void Save(MailStorageSettings settings) => Save(settings, FilePath);
+    public static void Save(MailStorageSettings settings)
+    {
+        Save(settings, FilePath);
+        RoamService.Shared.NotifyLocalChanged();
+    }
 
     internal static void Save(MailStorageSettings settings, string path)
     {
@@ -76,6 +87,69 @@ internal static class MailStorageSettingsStore
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(normalized));
         File.Move(temp, path, overwrite: true);
+    }
+}
+
+/// <summary>Creates a custom storage folder if needed and checks that files can be written to it.</summary>
+internal static class MailFolderPreparation
+{
+    /// <summary>Returns the normalized folder; an empty folder (the default location) always succeeds.</summary>
+    public static bool TryPrepare(string folder, out string normalized, out string error)
+    {
+        normalized = "";
+        error = "";
+        var trimmed = (folder ?? "").Trim();
+        if (trimmed.Length == 0) return true;
+        string path;
+        try
+        {
+            path = MailStorageLayout.NormalizeFolder(trimmed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            AppLog.Warn($"Mail: storage folder path '{trimmed}' is not valid.", ex);
+            error = Loc.T("The folder path is not valid.");
+            return false;
+        }
+        var root = Path.GetPathRoot(path);
+        if (root is { Length: >= 2 } && char.IsLetter(root[0]) && root[1] == ':' && !Directory.Exists(root))
+        {
+            error = Loc.T("The drive is not available on this PC.");
+            return false;
+        }
+        try
+        {
+            Directory.CreateDirectory(path);
+            var probe = Path.Combine(path, ".bkcad-write-test-" + Guid.NewGuid().ToString("N"));
+            using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
+            normalized = path;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            AppLog.Warn($"Mail: storage folder '{path}' is not usable.", ex);
+            error = ex is UnauthorizedAccessException or System.Security.SecurityException
+                ? Loc.T("Access to the folder was denied.")
+                : Loc.T("The folder cannot be created.");
+            return false;
+        }
+    }
+
+    public static bool TryLayout(MailStorageSettings settings, out MailStorageLayout layout)
+    {
+        try
+        {
+            layout = MailStorageLayout.For(settings);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            layout = default;
+            return false;
+        }
     }
 }
 

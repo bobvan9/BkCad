@@ -89,7 +89,9 @@ describe('the mail app under host preferences', () => {
   it('hides the settings gear and applies the host density and conversation view at launch', async () => {
     await mount({ density: 'compact', conversationView: false });
     expect(root.querySelector('[aria-label="Settings"]')).toBeNull();
-    expect(root.querySelector('[aria-label="Account"]')).not.toBeNull();
+    expect(root.querySelector('.brand-account')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Account"]')).toBeNull();
+    expect(root.querySelector('.topbar-actions .avatar-btn')).toBeNull();
     expect(frame().classList.contains('density-compact')).toBe(true);
     // Unthreaded: all fourteen sample messages are rows of their own.
     expect(rows()).toHaveLength(14);

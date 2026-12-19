@@ -2,6 +2,7 @@
 // Messages exchanged between the parametric UI and the geometry kernel.
 
 using BkCad.ThreeD.Model;
+using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace BkCad.ThreeD.Kernel;
 
@@ -11,6 +12,8 @@ public sealed class BuildRequest
     public List<Feature> Features { get; set; } = new();
     /// <summary>Large payloads referenced by import features.</summary>
     public Dictionary<string, string> Blobs { get; set; } = new();
+    /// <summary>Shapes already read for import blobs by the file check, reused by the build.</summary>
+    public Dictionary<string, Sh>? Prepared { get; set; }
     /// <summary>Mesh quality: 0 coarse, 1 normal, 2 fine.</summary>
     public double Quality { get; set; }
 }

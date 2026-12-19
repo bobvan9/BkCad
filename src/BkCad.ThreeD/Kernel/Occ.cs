@@ -50,6 +50,9 @@ namespace BkCad.ThreeD.Kernel;
 
 public enum TopoKind { face, edge, vertex, solid, shell, wire }
 
+/// <summary>The two phases of a STEP read: parsing the file and converting it into geometry.</summary>
+public enum ReadStage { Parsing, Transferring }
+
 /// <summary>Surface of a face with everything the builder needs to recognize and describe it.</summary>
 public sealed class SurfDesc
 {
@@ -241,7 +244,7 @@ public static partial class Occ
             gf.Normal(u, v, ref p, ref n);
             return Vec.Normalize(Xyz(n));
         }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("OCCT: face normal at center failed; using +Z", err);
             return new Vec3(0, 0, 1);
@@ -328,7 +331,7 @@ public static partial class Occ
                 var u = u0 + (u1 - u0) * fu;
                 var v = v0 + (v1 - v0) * fv;
                 try { gf.Normal(u, v, ref pt, ref vec); }
-                catch (Exception err)
+                catch (Exception err) when (err is not OutOfMemoryException)
                 {
                     Diagnostics.Report("OCCT: face normal sampling failed; face is treated as non-planar", err);
                     return false;
@@ -398,7 +401,7 @@ public static partial class Occ
                 s = BRep_Tool.Surface(TopoDS.Face(face), loc);
                 if (!loc.IsIdentity()) s = null;
             }
-            catch (Exception err)
+            catch (Exception err) when (err is not OutOfMemoryException)
             {
                 Diagnostics.Report("OCCT: face surface lookup failed", err);
                 s = null;
@@ -563,16 +566,42 @@ public static partial class Occ
     /// <summary>Runs the body for every index on all cores, one index per work item: with
     /// default range chunks the heavy faces pile up behind whichever worker took their
     /// stretch of the list.</summary>
-    public static void ForAll(int count, Action<int> body)
+    public static void ForAll(int count, Action<int> body, CancellationToken cancel = default)
     {
+        if (count == 0) return;
+        if (!cancel.CanBeCanceled)
+        {
+            try
+            {
+                Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), range =>
+                {
+                    for (var i = range.Item1; i < range.Item2; i++) body(i);
+                });
+            }
+            catch (AggregateException e) { ExceptionDispatchInfo.Capture(e.InnerException ?? e).Throw(); }
+            return;
+        }
         try
         {
-            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), range =>
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), new ParallelOptions { CancellationToken = cancel }, range =>
             {
-                for (var i = range.Item1; i < range.Item2; i++) body(i);
+                for (var i = range.Item1; i < range.Item2; i++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(i);
+                }
             });
         }
-        catch (AggregateException e) { ExceptionDispatchInfo.Capture(e.InnerException ?? e).Throw(); }
+        catch (AggregateException e)
+        {
+            var inner = e.InnerException ?? e;
+            if (inner is OperationCanceledException) throw new OperationCanceledException(cancel);
+            ExceptionDispatchInfo.Capture(inner).Throw();
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancel);
+        }
     }
 
     private static (Vec3 Min, Vec3 Max)? OptimalBox(Sh shape)
@@ -583,7 +612,7 @@ public static partial class Occ
         return (Xyz(box.CornerMin()), Xyz(box.CornerMax()));
     }
 
-    public static (Vec3 Min, Vec3 Max)? Bbox(Sh shape)
+    public static (Vec3 Min, Vec3 Max)? Bbox(Sh shape, CancellationToken cancel = default)
     {
         if (shape.IsNull()) return null;
         // A face's own box: skip the sub-shape scans, callers bounding thousands of
@@ -598,7 +627,7 @@ public static partial class Occ
             && SubShapes(shape, TopoKind.vertex, TopoKind.edge).Count == 0)
         {
             var parts = new (Vec3 Min, Vec3 Max)?[faces.Count];
-            ForAll(faces.Count, i => parts[i] = OptimalBox(faces[i]));
+            ForAll(faces.Count, i => parts[i] = OptimalBox(faces[i]), cancel);
             Vec3? min = null, max = null;
             foreach (var part in parts)
             {
@@ -621,37 +650,78 @@ public static partial class Occ
     }
 
     /// <summary>A rotated and translated copy of the shape: R * p + offset.</summary>
-    public static Sh Transform(Sh shape, Quat rotation, Vec3 offset)
+    public static Sh Transform(Sh shape, Quat rotation, Vec3 offset) => Transform(shape, rotation, offset, 1);
+
+    /// <summary>A uniformly scaled, rotated and translated copy of the shape: R * (scale * p) + offset.</summary>
+    public static Sh Transform(Sh shape, Quat rotation, Vec3 offset, double scale)
     {
         if (shape.IsNull()) return shape;
-        if (PartTransform.IsIdentity(rotation) && offset.X == 0 && offset.Y == 0 && offset.Z == 0) return shape;
-        var trsf = new gp_Trsf();
-        trsf.SetTransformation(new gp_Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W), new gp_Vec(offset.X, offset.Y, offset.Z));
+        if (PartTransform.IsIdentity(rotation) && offset.X == 0 && offset.Y == 0 && offset.Z == 0 && PartTransform.IsUnitScale(scale)) return shape;
+        var trsf = Placement(rotation, offset, scale);
         return new BRepBuilderAPI_Transform(shape, trsf, true).Shape();
+    }
+
+    /// <summary>The placement as an OpenCascade transform: p -> R * (scale * p) + offset.</summary>
+    public static gp_Trsf Placement(Quat rotation, Vec3 offset, double scale = 1)
+    {
+        var trsf = new gp_Trsf();
+        if (PartTransform.IsUnitScale(scale))
+        {
+            trsf.SetTransformation(new gp_Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W), new gp_Vec(offset.X, offset.Y, offset.Z));
+            return trsf;
+        }
+        var q = Vec.QNormalize(rotation);
+        var x = Vec.QRotate(q, new Vec3(1, 0, 0)) * scale;
+        var y = Vec.QRotate(q, new Vec3(0, 1, 0)) * scale;
+        var z = Vec.QRotate(q, new Vec3(0, 0, 1)) * scale;
+        trsf.SetValues(
+            x.X, y.X, z.X, offset.X,
+            x.Y, y.Y, z.Y, offset.Y,
+            x.Z, y.Z, z.Z, offset.Z);
+        return trsf;
     }
 
     // ---------- meshing ----------
 
     /// <summary>Triangulates the shape in place; a no-op when the faces already carry a mesh at least as fine.</summary>
-    public static void EnsureMeshed(Sh shape, double tolerance, double angular)
+    public static void EnsureMeshed(Sh shape, double tolerance, double angular, CancellationToken cancel = default)
     {
-        new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true).Perform();
+        cancel.ThrowIfCancellationRequested();
+        if (!cancel.CanBeCanceled)
+        {
+            new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true).Perform();
+            return;
+        }
+        var mesh = new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true);
+        var relay = new ProgressRelay(_ => { }, cancel);
+        try
+        {
+            mesh.Perform(relay.Start());
+            GC.KeepAlive(relay);
+        }
+        catch (Exception) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancel);
+        }
+        cancel.ThrowIfCancellationRequested();
     }
 
-    public static RawMesh MeshShape(Sh shape, double tolerance, double angular, bool ensure = true)
+    public static RawMesh MeshShape(Sh shape, double tolerance, double angular, bool ensure = true, CancellationToken cancel = default)
     {
-        if (ensure) EnsureMeshed(shape, tolerance, angular);
+        cancel.ThrowIfCancellationRequested();
+        if (ensure) EnsureMeshed(shape, tolerance, angular, cancel);
         var positions = new List<float>();
         var normals = new List<float>();
         var indices = new List<uint>();
         var faceGroups = new List<int>();
         foreach (var fsh in SubShapes(shape, TopoKind.face))
         {
+            cancel.ThrowIfCancellationRequested();
             var face = TopoDS.Face(fsh);
             Poly_Triangulation? tri = null;
             var loc = new TopLoc_Location();
             try { tri = BRep_Tool.Triangulation(face, loc); }
-            catch (Exception err)
+            catch (Exception err) when (err is not OutOfMemoryException and not OperationCanceledException)
             {
                 Diagnostics.Report("OCCT: face triangulation lookup failed", err);
                 tri = null;
@@ -721,12 +791,13 @@ public static partial class Occ
         };
     }
 
-    public static EdgeMeshRaw MeshEdgesOf(Sh shape, double tolerance, double angular)
+    public static EdgeMeshRaw MeshEdgesOf(Sh shape, double tolerance, double angular, CancellationToken cancel = default)
     {
         var lines = new List<float>();
         var groups = new List<int>();
         foreach (var esh in SubShapes(shape, TopoKind.edge))
         {
+            cancel.ThrowIfCancellationRequested();
             try
             {
                 var edge = TopoDS.Edge(esh);
@@ -753,7 +824,7 @@ public static partial class Occ
                 groups.Add((n - 1) * 2);
                 groups.Add(HashOf(esh));
             }
-            catch (Exception err)
+            catch (Exception err) when (err is not OutOfMemoryException and not OperationCanceledException)
             {
                 Diagnostics.Report("OCCT: edge sampling failed; edge is left out of the display mesh", err);
             }
@@ -834,13 +905,15 @@ public static partial class Occ
         return Encoding.UTF8.GetBytes(named);
     }
 
-    public static Sh ReadStep(string text, Action<double>? progress = null)
+    public static Sh ReadStep(string text, Action<double>? progress = null, CancellationToken cancel = default,
+        Action<ReadStage, double>? stagedProgress = null)
     {
+        cancel.ThrowIfCancellationRequested();
         var tmp = TempPath("step");
         try
         {
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            return ReadStepFile(tmp, progress);
+            return ReadStepFile(tmp, progress, cancel, stagedProgress);
         }
         finally
         {
@@ -852,23 +925,66 @@ public static partial class Occ
     /// Reads a STEP file in place. For a file the user just chose this avoids the
     /// copy a text read needs, which is a full write and read of a large file.
     /// <paramref name="progress"/> receives OCCT's overall transfer position (0..1).
+    /// <paramref name="stagedProgress"/> receives the parse and transfer phases
+    /// separately, and <paramref name="cancel"/> stops the read between chunks.
     /// </summary>
-    public static Sh ReadStepFile(string path, Action<double>? progress = null)
+    public static Sh ReadStepFile(string path, Action<double>? progress = null, CancellationToken cancel = default,
+        Action<ReadStage, double>? stagedProgress = null)
     {
+        cancel.ThrowIfCancellationRequested();
         var reader = new STEPControl_Reader();
-        if (reader.ReadFile(path) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("The STEP file could not be read");
-        if (progress == null)
+        stagedProgress?.Invoke(ReadStage.Parsing, 0);
+        IFSelect_ReturnStatus status;
+        if (cancel.CanBeCanceled || stagedProgress != null)
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var stream = new ProgressStream(file, file.Length, cancel,
+                stagedProgress == null ? null : f => stagedProgress(ReadStage.Parsing, f));
+            try
+            {
+                status = reader.ReadStream(path, stream);
+            }
+            catch (Exception) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
+            }
+        }
+        else
+        {
+            status = reader.ReadFile(path);
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (status != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("The STEP file could not be read");
+        if (stagedProgress != null)
+        {
+            stagedProgress(ReadStage.Parsing, 1);
+            stagedProgress(ReadStage.Transferring, 0);
+        }
+        if (progress == null && stagedProgress == null)
         {
             reader.TransferRoots(new Message_ProgressRange());
         }
         else
         {
-            var relay = new ProgressRelay(progress);
-            reader.TransferRoots(relay.Start());
+            var relay = new ProgressRelay(f =>
+            {
+                progress?.Invoke(f);
+                stagedProgress?.Invoke(ReadStage.Transferring, f);
+            }, cancel);
+            try
+            {
+                reader.TransferRoots(relay.Start());
+            }
+            catch (Exception) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
+            }
             GC.KeepAlive(relay);
+            cancel.ThrowIfCancellationRequested();
         }
         var shape = reader.OneShape();
         if (IsEmpty(shape)) throw new FeatureError("The STEP file contains no geometry");
+        cancel.ThrowIfCancellationRequested();
         return shape;
     }
 
@@ -923,15 +1039,20 @@ public static partial class Occ
 internal sealed class ProgressRelay : Message_ProgressIndicator
 {
     private readonly Action<double> _report;
+    private readonly CancellationToken _cancel;
     private int _last = -1;
 
-    public ProgressRelay(Action<double> report) => _report = report;
+    public ProgressRelay(Action<double> report, CancellationToken cancel = default)
+    {
+        _report = report;
+        _cancel = cancel;
+    }
 
     protected override void Show(Message_ProgressScope theScope, bool isForce)
     {
         int pct;
         try { pct = (int)(GetPosition() * 100); }
-        catch (Exception err)
+        catch (Exception err) when (err is not OutOfMemoryException)
         {
             Diagnostics.Report("OCCT: progress query failed", err);
             return;
@@ -941,5 +1062,77 @@ internal sealed class ProgressRelay : Message_ProgressIndicator
         _report(pct / 100.0);
     }
 
-    protected override bool UserBreak() => false;
+    protected override bool UserBreak() => _cancel.IsCancellationRequested;
+}
+
+/// <summary>
+/// A read-only, seekable view of a file that reports how much of it the STEP
+/// parser has consumed and turns a cancelled read into an early end of stream.
+/// </summary>
+internal sealed class ProgressStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly long _length;
+    private readonly CancellationToken _cancel;
+    private readonly Action<double>? _progress;
+    private long _read;
+    private int _lastPct = -1;
+
+    public ProgressStream(Stream inner, long length, CancellationToken cancel, Action<double>? progress)
+    {
+        _inner = inner;
+        _length = length;
+        _cancel = cancel;
+        _progress = progress;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => _inner.CanSeek;
+    public override bool CanWrite => false;
+    public override long Length => _length;
+
+    public override long Position
+    {
+        get => _inner.Position;
+        set => _inner.Position = value;
+    }
+
+    public override void Flush() { }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_cancel.IsCancellationRequested) return 0;
+        var n = _inner.Read(buffer, offset, count);
+        if (n > 0) Track(n);
+        return n;
+    }
+
+    public override int Read(Span<byte> buffer)
+    {
+        if (_cancel.IsCancellationRequested) return 0;
+        var n = _inner.Read(buffer);
+        if (n > 0) Track(n);
+        return n;
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        // The caller owns the underlying FileStream.
+    }
+
+    private void Track(int count)
+    {
+        _read += count;
+        if (_progress == null) return;
+        var pct = _length > 0 ? (int)(Math.Min(_read, _length) * 100 / _length) : 0;
+        if (pct <= _lastPct) return;
+        _lastPct = pct;
+        _progress(pct / 100.0);
+    }
 }

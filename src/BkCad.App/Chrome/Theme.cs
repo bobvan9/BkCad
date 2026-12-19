@@ -49,6 +49,8 @@ public sealed class UiTheme
         return Color.FromArgb(alpha, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
     }
 
+    internal UiTheme ShallowCopy() => (UiTheme)MemberwiseClone();
+
     public static readonly UiTheme Light = new()
     {
         IsDark = false,

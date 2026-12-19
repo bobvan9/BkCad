@@ -151,6 +151,46 @@
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
+.brand-account {
+  max-width: 300px;
+  padding: 4px 10px 4px 4px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.brand-account:hover { background: var(--hover); }
+.brand-account:active { background: var(--pressed); }
+.brand-account:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.brand-account .brand-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--account-color, #1d4ed8);
+  color: #fff;
+  line-height: 0;
+}
+.account-badge svg { display: block; }
+.account-badge-sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
 
 .search {
   position: relative;
@@ -332,6 +372,16 @@ puter-user-menu::part(apps-panel) {
   color: var(--ink-2);
 }
 
+/* Custom folders from the mail server sit below a hairline, indented by their
+   depth on the server so the hierarchy made there is visible here too. */
+.nav-sep {
+  flex: none;
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--hairline);
+}
+.nav-item.is-custom { padding-left: calc(14px + var(--depth, 0) * 14px); }
+
 .nav-scrim { display: none; }
 
 /* Collapsed rail (desktop hamburger) */
@@ -342,6 +392,7 @@ puter-user-menu::part(apps-panel) {
 .nav-collapsed .nav-label,
 .nav-collapsed .nav-count { display: none; }
 .nav-collapsed .nav-item { width: 48px; justify-content: center; padding: 0; }
+.nav-collapsed .nav-item.is-custom { padding-left: 0; }
 .nav-collapsed .side-refresh,
 .nav-collapsed .side-compose { width: 48px; padding: 0; justify-content: center; }
 
@@ -1858,6 +1909,7 @@ puter-user-menu::part(apps-panel) {
   .nav-collapsed .nav-label,
   .nav-collapsed .nav-count { display: initial; }
   .nav-collapsed .nav-item { width: 100%; justify-content: flex-start; padding: 0 16px 0 14px; }
+  .nav-collapsed .nav-item.is-custom { padding-left: calc(14px + var(--depth, 0) * 14px); }
   .nav-collapsed .side-refresh,
   .nav-collapsed .side-compose { width: fit-content; padding: 0 20px; justify-content: flex-start; }
 
@@ -2029,8 +2081,8 @@ puter-user-menu::part(apps-panel) {
 
 /* -- a note above a folder's rows ------------------------------------------------------ */
 
-/* Trash carries the one action that applies to the whole folder and cannot be
-   undone, so it is said above the rows rather than hidden in a menu. */
+/* Trash is a move, not a shredder: the note above its rows says that BkCad
+   never deletes mail on the server, so nobody expects it gone for good. */
 .folder-note {
   display: flex;
   align-items: center;
@@ -2042,8 +2094,6 @@ puter-user-menu::part(apps-panel) {
   color: var(--ink-2);
   border-bottom: 1px solid var(--hairline);
 }
-.folder-note .btn { flex: none; }
-.folder-note .btn:hover { color: var(--danger); }
 
 /* New mail cannot reach this device: said once above the rows, with the fix. */
 .push-notice {

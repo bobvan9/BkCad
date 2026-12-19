@@ -242,8 +242,10 @@ async function start() {
   renderLoading(root, 'Checking your mailbox');
 
   let username;
+  let me = {};
   try {
-    ({ username } = await puter.auth.whoami());
+    me = (await puter.auth.whoami()) ?? {};
+    username = me.username;
   } catch (e) {
     renderError(root, tf('Could not look up your account: {x}', e?.message ?? e), start);
     return;
@@ -293,11 +295,22 @@ async function start() {
   const canPush = Boolean(puter.notifications?.enable && puter.notifications?.status && puter.events?.onPersistent);
 
   const accounts = await puter.auth.listAccounts?.() ?? [];
+  // Custom folders live on the mail server; the desktop host knows them. A
+  // host that cannot answer (or an old build) simply shows the built-in boxes.
+  const customFolders = hostAvailable()
+    ? await request('folders.list').catch(() => [])
+    : [];
   const app = renderApp(root, {
     fs: puter.fs,
     mailPath,
     objectsPath,
-    account: { username },
+    customFolders,
+    account: {
+      username,
+      email: me.email || username,
+      name: me.name || '',
+      icon: me.icon || 'mail',
+    },
     accounts,
     onSwitchAccount: puter.auth.switchAccount
       ? (email) => { puter.auth.switchAccount(email).catch(() => {}); }
