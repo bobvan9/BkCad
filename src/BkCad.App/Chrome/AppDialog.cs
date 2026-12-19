@@ -68,6 +68,7 @@ internal abstract class AppDialog : Form
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = ThemeManager.Active.BgPanel;
         Font = ChromeStyle.Ui(13);
+        EnableRoundedCorners();
     }
 
     protected void SetButtons(params DialogButton[] buttons)
@@ -125,8 +126,6 @@ internal abstract class AppDialog : Form
             Place();
             _placed = true;
         }
-        using (var path = ChromeStyle.Round(new RectangleF(0, 0, Width, Height), 8 * s))
-            Region = new Region(path);
         OnLayout();
         Invalidate();
     }
@@ -219,8 +218,7 @@ internal abstract class AppDialog : Form
         var h = Height / s;
         var t = T;
         using (var bg = new SolidBrush(t.BgPanel)) g.FillRectangle(bg, 0, 0, w, h);
-        using (var pen = new Pen(t.BorderStrong))
-            g.DrawRectangle(pen, 0.5f, 0.5f, w - 1, h - 1);
+        ChromeStyle.Stroke(g, new RectangleF(0, 0, w, h), RoundedCornerRadius, t.BorderStrong);
 
         // Head: title, close button and bottom rule.
         ChromeStyle.Text(g, _title, ChromeStyle.Ui(16, bold: true), t.Fg,

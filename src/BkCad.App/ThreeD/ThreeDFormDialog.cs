@@ -92,6 +92,7 @@ internal abstract class ThreeDFormDialog : Form
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         BackColor = ThreeDTheme.Color("--panel");
         Font = ChromeStyle.Ui(13);
+        EnableRoundedCorners();
     }
 
     protected float W => _w;
@@ -190,8 +191,6 @@ internal abstract class ThreeDFormDialog : Form
             Place();
             _placed = true;
         }
-        using (var path = ChromeStyle.Round(new RectangleF(0, 0, Width, Height), 8 * s))
-            Region = new Region(path);
         SyncInputs();
         Invalidate();
     }
@@ -353,6 +352,8 @@ internal abstract class ThreeDFormDialog : Form
             var vy = _headH + BodyPadTop + spec.Rect.Y - _scrollY;
             if (!box.Visible) box.Visible = true;
             var tbH = box.Height;
+            // The WPF shim reports ActualHeight (0) before its first layout pass.
+            if (tbH <= 0) tbH = box.PreferredAutoHeight;
             var boxTop = (float)Math.Round(vy * s);
             var boxH = (float)Math.Round(spec.Rect.Height * s);
             var x = (int)Math.Round((vx + spec.Inset) * s);
@@ -525,8 +526,7 @@ internal abstract class ThreeDFormDialog : Form
         var w = Width / s;
         var h = Height / s;
         using (var bg = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(bg, 0, 0, w, h);
-        using (var pen = new Pen(ThreeDTheme.Color("--border-strong")))
-            g.DrawRectangle(pen, 0.5f, 0.5f, w - 1, h - 1);
+        ChromeStyle.Stroke(g, new RectangleF(0, 0, w, h), RoundedCornerRadius, ThreeDTheme.Color("--border-strong"));
 
         ChromeStyle.Text(g, _title, ChromeStyle.Ui(16, bold: true), ThreeDTheme.Color("--text"),
             new RectangleF(16, 0, w - 16 - 12 - 28 - 8 - 16, _headH));

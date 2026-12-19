@@ -1667,6 +1667,7 @@ internal sealed class LayerMenuPopup : Form
         DoubleBuffered = true;
         BackColor = _theme.BgElev;
         _width = Math.Max(300, 300);
+        EnableRoundedCorners(6f);
     }
 
     public static void Show(IRibbonHost host, Rectangle anchor, Action refresh)

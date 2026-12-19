@@ -289,6 +289,7 @@ internal sealed class TooltipForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = ThemeManager.Active.TooltipBg;
         DoubleBuffered = true;
+        EnableRoundedCorners(6f);
     }
 
     protected override bool ShowWithoutActivation => true;

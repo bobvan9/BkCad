@@ -84,6 +84,7 @@ internal sealed class MenuPopup : Form
         KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         Padding = new Padding(0);
+        EnableRoundedCorners(6f);
     }
 
     public static MenuPopup? ShowMenu(Form? owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
