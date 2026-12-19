@@ -1,6 +1,6 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
   <PropertyGroup>
-    <BkCadVersion>1.0.5.12</BkCadVersion>
+    <BkCadVersion>1.0.5.13</BkCadVersion>
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
     <OutputName>BkCad-$(BkCadVersion)-win-x64-setup</OutputName>
     <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir)</DefineConstants>
