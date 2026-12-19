@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.12":
+                return Loc.IsZh ? Zh_1_0_5_12 : En_1_0_5_12;
             case "1.0.5.11":
                 return Loc.IsZh ? Zh_1_0_5_11 : En_1_0_5_11;
             case "1.0.5.10":
@@ -59,6 +61,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_12 =
+        "• 起始页新增内更新：后台检查到新版本后在右上角显示“更新到 <版本>”按钮，直接从内网共享、公司服务器或 GitHub 依次尝试下载并启动安装；下载时显示进度，校验文件大小与 SHA-256，校验不通过自动换下一个下载点。\n" +
+        "• 桌面双击、再次启动或拖入的 2D 图纸、PDF、图片和 3D 文件都进入现有主窗体的对应工作区以标签打开，同一文件切回已有标签，不再弹出一堆顶层窗口；仅显式“新建窗口”才创建新主窗口。启动窗口默认显示为主屏分辨率的 60%，只有 60% 小于最小窗口尺寸（900×600）时才最大化。\n" +
+        "• 整理菜单与工具栏入口：同一功能最多保留菜单栏和工具栏各一个入口，2D / 邮件 / 图片 / 3D 功能区与菜单中重复的按钮已移除；去掉标题栏问号按钮；命令搜索弹窗和托盘右键菜单点击外部空白处自动关闭；更新“系统”主题与 ERP 首页图标。\n" +
+        "• “选项 → 通用”新增托盘菜单工具开关：可分别隐藏托盘菜单中的截图、启用截屏翻译、在线翻译、记事本和计算器（只影响托盘菜单，启动页按钮仍可使用），并随配置漫游同步。\n" +
+        "• 邮件页的显示密度、会话视图、归档或删除后打开下一会话、撤销发送时限与签名整合到“选项 → 邮箱”页，修改后立即作用于邮件页，邮件页内不再显示齿轮设置菜单；首次启动时自动导入旧版邮件页设置，这些偏好也随配置漫游同步。";
+
+    private const string En_1_0_5_12 =
+        "• The start page can now update in place: after a background check finds a newer release, an Update to <version> button appears at the top right; it downloads the installer from the intranet share, the company server and GitHub in that order and starts setup, showing progress and verifying size and SHA-256, falling back to the next source on failure.\n" +
+        "• Double-clicking files on the desktop, launching BkCad again or dropping files now opens 2D drawings, PDFs, pictures and 3D models as tabs in the matching workspace of the existing main window, and reopening a file activates its tab instead of spawning extra top-level windows; only an explicit New window creates another main window. The initial window takes 60% of the primary screen and maximizes only when 60% is smaller than the minimum window size (900×600).\n" +
+        "• Menu and toolbar entries are de-duplicated: each command keeps at most one menu-bar and one toolbar entry; repeated buttons were removed from the 2D, mail, picture and 3D ribbons and menus; the title-bar help button is gone; the command palette and tray menu close when clicking outside; the System theme and ERP home icons were refreshed.\n" +
+        "• Options > General gains tray-menu tool switches: hide Screenshot, Enable screen translate, Online translation, Notepad and Calculator from the tray menu individually (the start page keeps its buttons and still opens them); the switches sync through cloud settings.\n" +
+        "• Mail display density, conversation view, open next conversation after archiving or deleting, undo-send delay and signature now live on the Options > Email page and apply to the open mail page immediately; the gear settings menu is gone from the mail page, old mail-page settings are imported once, and these preferences sync through cloud settings.";
 
     private const string Zh_1_0_5_11 =
         "• “选项 → 常规”新增“模块”开关：可分别关闭 3D、PDF、PIC、MAIL、ERP 和截屏翻译；关闭后从标题栏模式切换、启动页、托盘菜单和文件打开中隐藏，并随配置漫游同步。选项对话框移除预留的空白 PDF 页。\n" +
