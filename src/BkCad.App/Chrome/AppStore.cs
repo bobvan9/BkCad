@@ -88,26 +88,6 @@ internal static class AppStore
         return saved;
     }
 
-    public static string? LoadHotkey() => TryReadText("hotkey.txt", out var text) ? text.Trim() : null;
-
-    public static bool SaveHotkey(string gesture)
-    {
-        var saved = Write("hotkey.txt", gesture);
-        RoamService.Shared.NotifyLocalChanged();
-        return saved;
-    }
-
-    public static bool LoadTranslateEnabled() =>
-        !TryReadText("translate.txt", out var text) ||
-        !string.Equals(text.Trim(), "off", StringComparison.OrdinalIgnoreCase);
-
-    public static bool SaveTranslateEnabled(bool enabled)
-    {
-        var saved = Write("translate.txt", enabled ? "on" : "off");
-        RoamService.Shared.NotifyLocalChanged();
-        return saved;
-    }
-
     /// <summary>The turned-off feature modules (empty when every module is on).</summary>
     public static List<string> LoadDisabledModules()
     {

@@ -198,36 +198,14 @@ public static partial class TranslationsZh
         m["New window"] = "新建窗口";
         m["New window..."] = "新建窗口...";
         m["Screenshot"] = "截图";
-        m["Screen translate"] = "截屏翻译";
-        m["Enable screen translate"] = "启用截屏翻译";
-        m["Online translation"] = "在线翻译";
-        m["The screen translate shortcut {0} is already in use by another application. Change it in Options."] = "截屏翻译快捷键 {0} 已被其他程序占用，请在「选项」中更换。";
         m["Notepad"] = "记事本";
         m["Calculator"] = "计算器";
         m["Exit"] = "退出";
 
-        // Screenshot translate.
-        m["Drag to select an area to translate. Esc or right-click to cancel."] = "拖动框选要翻译的区域，按 Esc 或右键取消";
-        m["Type Chinese or English..."] = "输入中文或英文…";
-        m["Press Ctrl+Enter to translate."] = "按 Ctrl+Enter 翻译。";
-        m["Translate"] = "翻译";
-        m["Clear"] = "清空";
-        m["Recognizing text..."] = "正在识别文字…";
-        m["Translating..."] = "正在翻译…";
-        m["Original"] = "原文";
-        m["Translation"] = "译文";
-        m["Copy original"] = "复制原文";
-        m["Copy translation"] = "复制译文";
-        m["Copied"] = "已复制";
+        // Message box buttons.
         m["Retry"] = "重试";
         m["Abort"] = "中止";
         m["Ignore"] = "忽略";
-        m["Bing Translate"] = "必应翻译";
-        m["No text was recognized. Try selecting the text again."] = "未识别到文字，请重新框选。";
-        m["Text recognition failed."] = "文字识别失败，请重试。";
-        m["No Windows OCR language pack is installed."] = "未安装 Windows 文字识别语言包，请在系统设置中添加中文或英语语言。";
-        m["Could not reach the translation service. Check the network connection."] = "无法连接翻译服务，请检查网络后重试。";
-        m["Translation failed."] = "翻译失败，请稍后重试。";
         m["BkCad is still running in the notification area. Right-click the tray icon to exit."] =
             "BkCad 仍在后台运行。右键单击托盘图标可退出。";
     }

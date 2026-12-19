@@ -99,8 +99,6 @@ public sealed class RoamTests
         AppStore.SaveSettings(new EditorSettings { Grid = false, Snap = true, Dyn = false, Pickbox = 7, PolarInc = 15 });
         AppStore.SaveTheme(ThemeMode.Dark);
         AppStore.SaveLanguage(Lang.En);
-        AppStore.SaveHotkey("Ctrl+Alt+T");
-        AppStore.SaveTranslateEnabled(false);
         PlotStore.Save(new PlotState
         {
             Paper = "A4", Orientation = "portrait", AreaMode = "window", Fit = false, PaperMm = 2,
@@ -158,8 +156,8 @@ public sealed class RoamTests
         Assert.Equal(1, (int)payload["schema"]!);
         Assert.Equal("dark", (string?)payload["theme"]);
         Assert.Equal("en", (string?)payload["lang"]);
-        Assert.Equal("Ctrl+Alt+T", (string?)payload["hotkey"]);
-        Assert.False((bool)payload["translate"]!);
+        Assert.Null(payload["hotkey"]);
+        Assert.Null(payload["translate"]);
         Assert.Equal("A4", (string?)payload["plot"]!["paper"]);
         Assert.Equal("portrait", (string?)payload["plot"]!["orientation"]);
         Assert.Equal("a@x.com", (string?)payload["mail"]!["active"]);
@@ -201,16 +199,13 @@ public sealed class RoamTests
         {
             Environment.SetEnvironmentVariable("BKCad_DATA", other);
             Assert.NotEqual(ThemeMode.Dark, AppStore.LoadTheme());
-            Assert.True(AppStore.LoadTranslateEnabled());
 
             var result = RoamPayload.Apply(payload);
-            Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
-                        result.Translate && result.Plot && result.Mail);
+            Assert.True(result.Settings && result.Theme && result.Language &&
+                        result.Plot && result.Mail);
 
             Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
             Assert.Equal("en", Loc.Code(AppStore.LoadLanguage()));
-            Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
-            Assert.False(AppStore.LoadTranslateEnabled());
             var settings = AppStore.LoadSettings();
             Assert.False(settings.Grid);
             Assert.True(settings.Snap);
@@ -533,14 +528,21 @@ public sealed class RoamTests
         Assert.False(result.Any);
         Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
 
-        AppStore.SaveHotkey("Ctrl+Alt+T");
+        // Removed groups from older clients (hotkey, translate) are ignored.
+        var legacy = RoamPayload.Apply(new JsonObject
+        {
+            ["schema"] = 1, ["hotkey"] = "Ctrl+Alt+L", ["translate"] = false,
+        });
+        Assert.False(legacy.Any);
+
+        AppStore.SaveSettings(new EditorSettings { Grid = false });
         PlotStore.Save(new PlotState { Paper = "A4" });
-        var minimal = new JsonObject { ["schema"] = 1, ["hotkey"] = null, ["plot"] = null };
+        var minimal = new JsonObject { ["schema"] = 1, ["plot"] = null };
         var applied = RoamPayload.Apply(minimal);
-        Assert.True(applied.Hotkey);
         Assert.True(applied.Plot);
-        Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail);
-        Assert.Null(AppStore.LoadHotkey());
+        Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Mail ||
+                     applied.Modules || applied.TrayTools);
+        Assert.False(AppStore.LoadSettings().Grid);
         Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
     }
 
@@ -653,11 +655,10 @@ public sealed class RoamTests
 
         Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
         Assert.Equal("zh", Loc.Code(AppStore.LoadLanguage()));
-        Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
         Assert.Equal("A4", PlotStore.Load().Paper);
         Assert.Single(MailAccountStore.Load().Accounts);
         var applied = Assert.Single(appliedResults);
-        Assert.True(applied.Theme && applied.Language && applied.Hotkey && applied.Plot && applied.Mail);
+        Assert.True(applied.Theme && applied.Language && applied.Plot && applied.Mail);
         Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
         var saved = RoamStateStore.Load();
         Assert.Equal("t1", saved.ServerUpdatedAt);
@@ -701,15 +702,15 @@ public sealed class RoamTests
         var cloud = BuildPayloadInFreshProfile(() =>
         {
             AppStore.SaveTheme(ThemeMode.System);
-            AppStore.SaveHotkey("Ctrl+Alt+K");
+            AppStore.SaveSettings(new EditorSettings { Grid = false });
         });
         handler.Respond = c => Remote("t3", cloud);
         var appliedResults = new List<RoamApplyResult>();
         service.Applied += r => appliedResults.Add(r);
         Assert.True(await service.SyncNowAsync());
         Assert.Equal(ThemeMode.System, AppStore.LoadTheme());
-        Assert.Equal("Ctrl+Alt+K", AppStore.LoadHotkey());
-        Assert.True(Assert.Single(appliedResults).Hotkey);
+        Assert.False(AppStore.LoadSettings().Grid);
+        Assert.True(Assert.Single(appliedResults).Settings);
         Assert.Equal(4, handler.Calls.Count);
         Assert.Equal("GET", handler.Calls[3].Method);
         Assert.Equal("t3", RoamStateStore.Load().ServerUpdatedAt);
@@ -854,14 +855,14 @@ public sealed class RoamTests
         var cloud = BuildPayloadInFreshProfile(() =>
         {
             AppStore.SaveTheme(ThemeMode.Light);
-            AppStore.SaveHotkey("Ctrl+Alt+M");
+            AppStore.SaveSettings(new EditorSettings { Grid = false });
         });
         handler.Respond = c => Remote("t6", cloud);
         var appliedResults = new List<RoamApplyResult>();
         service.Applied += r => appliedResults.Add(r);
         Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
         Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
-        Assert.Equal("Ctrl+Alt+M", AppStore.LoadHotkey());
+        Assert.False(AppStore.LoadSettings().Grid);
         Assert.Single(appliedResults);
         Assert.Equal("t6", RoamStateStore.Load().ServerUpdatedAt);
     }

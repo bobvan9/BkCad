@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
-using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.Mail.Tests;
@@ -23,7 +22,6 @@ public sealed class ModuleTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
-            ScreenTranslator.SetEnabled(true);
             RoamService.Shared.NotifyLocalChanged();
         }
 
@@ -33,7 +31,6 @@ public sealed class ModuleTests
         {
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
-            ScreenTranslator.SetEnabled(true);
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldEnv);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -52,23 +49,22 @@ public sealed class ModuleTests
         {
             var all = new[]
             {
-                AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Translate,
+                AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp,
             };
             Assert.Equal(all, AppModules.All);
             Assert.All(all, m => Assert.True(AppModules.IsEnabled(m)));
 
-            AppModules.Save(new[] { AppModule.Translate, AppModule.Pdf, AppModule.Pdf });
+            AppModules.Save(new[] { AppModule.Pdf, AppModule.Pdf });
             Assert.Equal(1, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
-            Assert.False(AppModules.IsEnabled(AppModule.Translate));
             Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
             Assert.True(AppModules.IsEnabled(AppModule.Erp));
-            Assert.Equal("[\"pdf\",\"translate\"]", File.ReadAllText(ModulesFile(scope.Dir)));
+            Assert.Equal("[\"pdf\"]", File.ReadAllText(ModulesFile(scope.Dir)));
 
             // Saving the same set again does not notify anyone.
-            AppModules.Save(new[] { AppModule.Pdf, AppModule.Translate });
+            AppModules.Save(new[] { AppModule.Pdf });
             Assert.Equal(1, changed);
 
             // A fresh process reads the same switches back from the profile.
@@ -78,7 +74,6 @@ public sealed class ModuleTests
             AppModules.Load();
             Assert.Equal(3, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
-            Assert.False(AppModules.IsEnabled(AppModule.Translate));
             Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
@@ -94,13 +89,15 @@ public sealed class ModuleTests
     public void DamagedOrUnknownKeysLeaveModulesOn()
     {
         using var scope = new ModuleScope();
-        File.WriteAllText(ModulesFile(scope.Dir), "[\"pdf\",\"nope\",3,\"PIC\",\"pdf\"]");
+        // "translate" is a legacy key from the removed translate module and is ignored.
+        File.WriteAllText(ModulesFile(scope.Dir), "[\"pdf\",\"nope\",3,\"PIC\",\"pdf\",\"translate\"]");
         AppModules.Load();
         Assert.False(AppModules.IsEnabled(AppModule.Pdf));
         Assert.False(AppModules.IsEnabled(AppModule.Pic));
-        Assert.True(AppModules.IsEnabled(AppModule.Translate));
         Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
-        Assert.Equal(new[] { "pdf", "pic" }, AppModules.Normalize(new[] { "pic", "nope", "PDF", "pdf" }));
+        Assert.True(AppModules.IsEnabled(AppModule.Mail));
+        Assert.True(AppModules.IsEnabled(AppModule.Erp));
+        Assert.Equal(new[] { "pdf", "pic" }, AppModules.Normalize(new[] { "pic", "nope", "translate", "PDF", "pdf" }));
 
         // A missing profile file means every module is on.
         AppModules.Save(Array.Empty<AppModule>());
@@ -132,12 +129,11 @@ public sealed class ModuleTests
         Assert.Equal("pic", AppModules.Key(AppModule.Pic));
         Assert.Equal("mail", AppModules.Key(AppModule.Mail));
         Assert.Equal("erp", AppModules.Key(AppModule.Erp));
-        Assert.Equal("translate", AppModules.Key(AppModule.Translate));
-        Assert.Equal("Screen translate", AppModules.Label(AppModule.Translate));
 
         Assert.True(AppModules.TryParse("PDF", out var pdf));
         Assert.Equal(AppModule.Pdf, pdf);
         Assert.False(AppModules.TryParse("2d", out _));
+        Assert.False(AppModules.TryParse("translate", out _));
         Assert.False(AppModules.TryParse("", out _));
     }
 
@@ -198,13 +194,13 @@ public sealed class ModuleTests
     public void TrayToolSwitchesPersistAndIgnoreDamagedFiles()
     {
         using var scope = new ModuleScope();
+        Assert.Equal(new[] { TrayTool.Screenshot, TrayTool.Notepad, TrayTool.Calculator }, TrayTools.All);
         Assert.All(TrayTools.All, t => Assert.True(TrayTools.IsEnabled(t)));
 
         TrayTools.Save(new[] { TrayTool.Calculator, TrayTool.Screenshot, TrayTool.Screenshot });
         Assert.Equal("[\"screenshot\",\"calculator\"]", File.ReadAllText(Path.Combine(scope.Dir, "traytools.json")));
         Assert.False(TrayTools.IsEnabled(TrayTool.Screenshot));
         Assert.False(TrayTools.IsEnabled(TrayTool.Calculator));
-        Assert.True(TrayTools.IsEnabled(TrayTool.OnlineTranslate));
         Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
 
         TrayTools.SetKeys(Array.Empty<string>());
@@ -214,8 +210,10 @@ public sealed class ModuleTests
         Assert.False(TrayTools.IsEnabled(TrayTool.Calculator));
         Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
 
+        // "online-translate" is a legacy key from the removed translate module and is ignored.
+        Assert.False(TrayTools.TryParse("online-translate", out _));
         Assert.Equal(new[] { "notepad", "calculator" },
-            TrayTools.Normalize(new[] { "notepad", "nope", "CalCulator", "notepad" }));
+            TrayTools.Normalize(new[] { "notepad", "nope", "online-translate", "CalCulator", "notepad" }));
 
         var file = Path.Combine(scope.Dir, "traytools.json");
         File.WriteAllText(file, "{broken");
@@ -230,49 +228,33 @@ public sealed class ModuleTests
     public void TrayMenuShowsOnlySwitchedOnTools()
     {
         using var scope = new ModuleScope();
-        static List<string?> Labels() => TrayIcon.AccessoryItems(() => { }, () => { }).Select(i => i.Label).ToList();
+        static List<string?> Labels() => TrayIcon.AccessoryItems().Select(i => i.Label).ToList();
 
-        var all = Labels();
-        Assert.Equal(new[]
-        {
-            Loc.T("Screenshot"), Loc.T("Screen translate"), Loc.T("Online translation"), Loc.T("Notepad"), Loc.T("Calculator"),
-        }, all);
-        Assert.DoesNotContain(Loc.T("Enable screen translate"), all);
+        var all = new[] { Loc.T("Screenshot"), Loc.T("Notepad"), Loc.T("Calculator") };
+        Assert.Equal(all, Labels());
+        Assert.Equal(new[] { 4, 5, 6 }, ChooserColumns()[2]);
 
         TrayTools.Save(new[] { TrayTool.Screenshot, TrayTool.Notepad });
-        Assert.Equal(new[] { Loc.T("Screen translate"), Loc.T("Online translation"), Loc.T("Calculator") }, Labels());
-
-        // Turning the translate module off drops both translate entries; other tools stay.
-        AppModules.Save(new[] { AppModule.Translate });
         Assert.Equal(new[] { Loc.T("Calculator") }, Labels());
-        // The module switch still hides its start-page button; the tray-tool switches do not.
-        Assert.Equal(new[] { 4, 6, 7 }, ChooserColumns()[2]);
 
-        AppModules.Save(Array.Empty<AppModule>());
+        // The tray-tool switches do not touch the start page; it keeps all its buttons.
+        Assert.Equal(new[] { 4, 5, 6 }, ChooserColumns()[2]);
+
         TrayTools.Save(TrayTools.All);
-        Assert.Equal(new[] { Loc.T("Screen translate") }, Labels());
-        ScreenTranslator.SetEnabled(false);
         Assert.Empty(Labels());
-        Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+        Assert.Equal(new[] { 4, 5, 6 }, ChooserColumns()[2]);
 
-        // "Enable screen translate" off hides only the screen translate entry; the start page keeps its button.
         TrayTools.Save(Array.Empty<TrayTool>());
-        Assert.Equal(new[]
-        {
-            Loc.T("Screenshot"), Loc.T("Online translation"), Loc.T("Notepad"), Loc.T("Calculator"),
-        }, Labels());
-        Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
-        ScreenTranslator.SetEnabled(true);
-        Assert.Contains(Loc.T("Screen translate"), Labels());
+        Assert.Equal(all, Labels());
     }
 
     [Fact]
     public void RoamPayloadCarriesTrayToolSwitchesBothWays()
     {
         using var scope = new ModuleScope();
-        TrayTools.Save(new[] { TrayTool.Screenshot, TrayTool.OnlineTranslate });
+        TrayTools.Save(new[] { TrayTool.Screenshot, TrayTool.Notepad });
         var payload = RoamPayload.Build();
-        Assert.Equal(new[] { "screenshot", "online-translate" },
+        Assert.Equal(new[] { "screenshot", "notepad" },
             payload["trayTools"]!.AsArray().Select(n => (string)n!).ToArray());
         var hash = RoamPayload.Hash(payload);
 
@@ -289,14 +271,14 @@ public sealed class ModuleTests
             Assert.True(result.Any);
             TrayTools.Load();
             Assert.False(TrayTools.IsEnabled(TrayTool.Screenshot));
-            Assert.False(TrayTools.IsEnabled(TrayTool.OnlineTranslate));
-            Assert.True(TrayTools.IsEnabled(TrayTool.Notepad));
+            Assert.False(TrayTools.IsEnabled(TrayTool.Notepad));
+            Assert.True(TrayTools.IsEnabled(TrayTool.Calculator));
             Assert.Equal(hash, RoamPayload.Hash(RoamPayload.Build()));
 
             var junk = new JsonObject
             {
                 ["schema"] = 1,
-                ["trayTools"] = new JsonArray("nope", "Calculator", "calculator"),
+                ["trayTools"] = new JsonArray("nope", "online-translate", "Calculator", "calculator"),
             };
             var junkResult = RoamPayload.Apply(junk);
             Assert.True(junkResult.TrayTools);
@@ -342,19 +324,19 @@ public sealed class ModuleTests
         // Left: Open, ERP, EMAIL; middle: New PDF, New DWG, New picture; right: the tools.
         Assert.Equal(new[] { 3, 9, 8 }, ChooserColumns()[0]);
         Assert.Equal(new[] { 0, 1, 2 }, ChooserColumns()[1]);
-        Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+        Assert.Equal(new[] { 4, 5, 6 }, ChooserColumns()[2]);
 
-        AppModules.Save(new[] { AppModule.Erp, AppModule.Mail, AppModule.Pdf, AppModule.Pic, AppModule.Translate });
+        AppModules.Save(new[] { AppModule.Erp, AppModule.Mail, AppModule.Pdf, AppModule.Pic });
         var cols = ChooserColumns();
         Assert.Equal(new[] { 3 }, cols[0]);
         Assert.Equal(new[] { 1 }, cols[1]);
-        Assert.Equal(new[] { 4, 6, 7 }, cols[2]);
+        Assert.Equal(new[] { 4, 5, 6 }, cols[2]);
 
         AppModules.Save(new[] { AppModule.ThreeD });
         cols = ChooserColumns();
         Assert.Equal(new[] { 3, 9, 8 }, cols[0]);
         Assert.Equal(new[] { 0, 1, 2 }, cols[1]);
-        Assert.Equal(new[] { 4, 5, 6, 7 }, cols[2]);
+        Assert.Equal(new[] { 4, 5, 6 }, cols[2]);
     }
 
     [Fact]
