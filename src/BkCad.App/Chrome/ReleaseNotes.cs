@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.16":
+                return Loc.IsZh ? Zh_1_0_5_16 : En_1_0_5_16;
             case "1.0.5.15":
                 return Loc.IsZh ? Zh_1_0_5_15 : En_1_0_5_15;
             case "1.0.5.14":
@@ -67,6 +69,24 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_16 =
+        "• 邮件工作区：改为本地优先显示，后台按设定间隔（默认 15 分钟，可在“选项 → 邮箱”修改）增量同步新邮件；首次同步只下载每个文件夹最近若干封，界面只显示保存在本机的邮件；超出本地存储上限时只删除最早的本地副本并记下同步位置，不会重新下载。宽窗口下列表与右侧预览并排显示（列表只显示主题，可拖动调整列表宽度并记住），未选择邮件时预览区显示占位提示；邮件改为单封显示，移除会话聚合与“归档或删除后打开下一会话”设置；HTML 邮件在禁止脚本的沙盒中按发件人原始排版显示，支持内嵌 cid 图片和远程图片。\n" +
+        "• 3D 功能区将原“编辑 / 测量 / 视图 / 装配”四个选项卡合并为单个“主页”（11 个面板），不再显示标签栏，工具栏上保留收起 / 展开箭头，收起后仍显示可点击的细条；PIC 功能区将“视图”页的 4 个缩放命令并入“主页”的“缩放”面板，同样改为单页并保留工具栏上的收起 / 展开箭头。\n" +
+        "• PIC：修复“编号”图标空白（SVG 解析未支持 x1、x2、y1、y2 这类带数字的属性名，同时也修复了分享、计算器、显示器等线条图标）；默认颜色改为红色，色板颜色改为不透明；画布周围改用与白色画布明显区分的灰色背景（适配深色主题）。\n" +
+        "• 快捷键整理：PIC、PDF、邮件工作区移除标题栏菜单、功能区和帮助中不生效或冗余的快捷键标注及键盘绑定，只保留实际可用的快捷键（如 PIC / PDF 的 Ctrl+Tab 切换窗口、PIC 中键平移）；2D 改为仅中键双击缩放范围，其他键双击不再触发打开对象；3D 中键拖动旋转视图，快捷键对话框只列实际支持的操作并完整中文化。\n" +
+        "• “选项 → 通用”新增“云同步”区，提供“同步云端设置”和“上传本地设置到云端”按钮；2D、3D、PIC、PDF 的工具菜单统一加入“上传本地配置到云端”“下载云端配置”；邮箱同步间隔与首次下载封数等设置一并随配置漫游。\n" +
+        "• PDF：测量默认单位改为毫米（mm）；修复点击多级子菜单项后焦点跳到其他窗口再跳回的问题，命令执行前把前台交还给 BkCad 窗口。\n" +
+        "• 修复自绘滚动面板（如快捷键窗口）的内容高度与滚动条布局，长内容可正常滚动且底部按钮不再被遮挡。";
+
+    private const string En_1_0_5_16 =
+        "• Mail workspace: the message list now reads from the local store while a background loop downloads new mail at the configured interval (default 15 minutes, under Options > Email); the first sync downloads only the newest configured messages of each folder and the window shows only messages saved on this computer; when the local size limit is reached the oldest local copies are deleted while a per-folder watermark keeps them from being downloaded again. On wide windows the list and a right-hand preview sit side by side (rows show only subjects, the divider drags and the list width is remembered) with an empty-preview hint; messages open one at a time, so conversation grouping and the Open the next conversation after archiving or deleting option are removed; HTML mail renders with the sender's original layout and images in a script-blocked sandbox, including inline cid images and remote images.\n" +
+        "• The 3D ribbon merges the Edit / Measure / View / Assembly tabs into one Home page with 11 panels; the single-tab ribbon hides the tab strip and keeps the collapse / expand arrow on the toolbar, collapsing to a slim clickable bar. PIC merges the four View tab zoom commands into the Home page's Zoom panel, also as a single page with the toolbar collapse / expand arrow.\n" +
+        "• PIC: fixed the blank Number tool icon (SVG parsing ignored numeric attribute names such as x1, x2, y1 and y2, which also fixes the Share, Calculator and Monitor line icons); the default colour is now red and palette colours are opaque; the canvas is framed by a grey backdrop that clearly separates it from a white picture (dark theme included).\n" +
+        "• Shortcut cleanup: the PIC, PDF and Mail title menus, ribbons and help no longer show or bind shortcuts that do nothing, keeping only working keys (such as Ctrl+Tab to cycle windows in PIC and PDF, and middle-drag to pan in PIC); 2D now zooms to extents only on a middle-button double-click and other double-clicks no longer open objects; in 3D a middle-button drag orbits the view, and the keyboard-shortcuts dialog lists only supported inputs with a full Chinese translation.\n" +
+        "• Options > General gains a Cloud sync section with Sync cloud settings and Upload local settings to cloud buttons; the Tools menus of 2D, 3D, PIC and PDF all offer Upload local config to cloud and Download cloud config; the mail sync interval and initial download count roam with the rest of the settings.\n" +
+        "• PDF: measurement now defaults to millimetres (mm); fixed focus jumping to another window and back after choosing a nested menu item — the foreground returns to the BkCad window before the command runs.\n" +
+        "• Fixed the layout of custom scrolling panels (such as Keyboard shortcuts): tall content scrolls properly and the footer buttons are no longer covered.";
 
     private const string Zh_1_0_5_15 =
         "• 安装包内置的 .NET 运行时升级到最新的 .NET 10.0.16（修复 1.0.5.14 误带旧版 10.0.8 的问题），并统一使用 .NET 10 SDK 10.0.405 构建；安装包继续自带完整运行时，安装 BkCad 无需另外安装 .NET。\n" +
