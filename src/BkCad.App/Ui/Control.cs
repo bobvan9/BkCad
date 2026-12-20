@@ -94,6 +94,7 @@ public class Control : System.Windows.Controls.Canvas, IWin32Window, IDisposable
         Focusable = true;
         Loaded += (_, _) => { _loaded = true; OnLoadInternal(); OnHandleCreated(EventArgs.Empty); HandleCreated?.Invoke(this, EventArgs.Empty); };
         Unloaded += (_, _) => _loaded = false;
+        IsEnabledChanged += (_, _) => InvalidateVisual();
     }
 
     protected virtual ControlCollection CreateControlCollection() => new(this);

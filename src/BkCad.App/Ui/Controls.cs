@@ -1018,6 +1018,19 @@ public class ListBox : Control
 
     public bool IntegralHeight { get => _integralHeight; set => _integralHeight = value; }
 
+    public int TopIndex
+    {
+        get => (int)Math.Round(_scroll / _itemHeight);
+        set
+        {
+            var viewH = ActualHeight > 0 ? ActualHeight : DesiredSize.Height;
+            var visible = Math.Max(1, (int)Math.Floor(viewH / _itemHeight));
+            var maxTop = Math.Max(0, _items.Count - visible);
+            _scroll = Math.Clamp(value, 0, maxTop) * _itemHeight;
+            InvalidateVisual();
+        }
+    }
+
     public BorderStyle BorderStyle { get; set; } = BorderStyle.Fixed3D;
 
     public bool MultiColumn { get; set; }
@@ -1455,6 +1468,15 @@ public class TextBox : TextBoxBase
     public new bool Focus() => _masking ? _secret.Focus() : _edit.Focus();
 
     public void Select() => Focus();
+
+    public void Select(int start, int length)
+    {
+        if (_masking) return;
+        var textLength = _edit.Text.Length;
+        var s = Math.Clamp(start, 0, textLength);
+        _edit.SelectionStart = s;
+        _edit.SelectionLength = Math.Clamp(length, 0, textLength - s);
+    }
 
     private bool Masking => _useSystemPasswordChar || _passwordChar != '\0';
 

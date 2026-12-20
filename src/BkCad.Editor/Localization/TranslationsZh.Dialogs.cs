@@ -72,6 +72,30 @@ public static partial class TranslationsZh
         m["System follows the device setting."] = "系统跟随设备设置。";
         m["Theme"] = "主题";
         m["Two-finger scroll pans (pinch or Ctrl+scroll zooms)"] = "双指滚动平移(捏合或 Ctrl+滚动缩放)";
+        m["Shortcut"] = "快捷键";
+        m["Click the box and press a new key combination."] = "点击输入框后按下新的快捷键组合。";
+        m["Press a shortcut..."] = "请按下快捷键…";
+        m["Reset"] = "恢复默认";
+        m["Include Ctrl, Alt or Win."] = "需同时按下 Ctrl、Alt 或 Win。";
+        m["This shortcut is already in use by another application."] = "该快捷键已被其他程序占用。";
+        m["This shortcut is already in use by another application. Choose a different one."] =
+            "该快捷键已被其他程序占用，请换一个组合。";
+        m["Translation defaults"] = "翻译默认设置";
+        m["Default target language"] = "默认翻译语言";
+        m["Auto translates Chinese into English and other languages into Chinese."] = "自动：中文译为英文，其他语言译为中文。";
+        m["Default engine"] = "默认引擎";
+        m["Bing, Microsoft and Xfyun recognize text with the local OCR model and send only the text; Doubao sends the selected screenshot to its vision model. The translation window always sends text."] =
+            "必应、微软和讯飞先用本机 OCR 模型识别文字，只发送文字；豆包把框选的截图发给视觉模型。翻译窗口始终只发送文字。";
+        m["Minimum font size (pt)"] = "最小字号 (pt)";
+        m["Overlay text grows to fill the selected area and shrinks to this size before scrolling."] =
+            "选区译文会放大到铺满选区，缩至此字号后仍放不下才出现滚动条。";
+        m["Global shortcuts"] = "全局快捷键";
+        m["Screenshot shortcut"] = "截图翻译快捷键";
+        m["Translation window shortcut"] = "翻译窗口快捷键";
+        m["Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on."] =
+            "两个快捷键都需包含 Ctrl、Alt 或 Win，启用翻译期间归翻译专用。";
+        m["The two shortcuts must be different."] = "两个快捷键不能相同。";
+        m["A shortcut needs Ctrl, Alt or Win plus another key."] = "快捷键需包含 Ctrl、Alt 或 Win 加另一个按键。";
 
         // Options dialog pages.
         m["Modules"] = "模块";

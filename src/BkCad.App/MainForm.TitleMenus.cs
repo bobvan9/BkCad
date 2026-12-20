@@ -689,6 +689,7 @@ public sealed partial class MainForm
     {
         new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
         new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
+        new() { Label = "Get WireGuard config for this PC", Icon = MenuIcon.FromName("shield"), Action = RunWireGuardProvisionAsync },
     };
 
     private void ShowOptions() => ShowSettingsDialog();

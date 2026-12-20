@@ -4,6 +4,7 @@
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -24,6 +25,7 @@ internal sealed class TrayIcon : IDisposable
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
+    private const int WM_HOTKEY = 0x0312;
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -113,6 +115,8 @@ internal sealed class TrayIcon : IDisposable
 
         public Action? LeftClick;
         public Action? RightClick;
+        public Action? Hotkey;
+        public Action? WindowHotkey;
         public Action? TaskbarCreated;
         public IntPtr Handle { get; private set; }
 
@@ -168,6 +172,16 @@ internal sealed class TrayIcon : IDisposable
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
                 return IntPtr.Zero;
             }
+            if (msg == WM_HOTKEY && wParam.ToInt32() == ScreenTranslateHotkey.HotkeyId)
+            {
+                Hotkey?.Invoke();
+                return IntPtr.Zero;
+            }
+            if (msg == WM_HOTKEY && wParam.ToInt32() == TranslateWindowHotkey.HotkeyId)
+            {
+                WindowHotkey?.Invoke();
+                return IntPtr.Zero;
+            }
             if (TaskbarCreatedMessage != 0 && (uint)msg == (uint)TaskbarCreatedMessage)
             {
                 TaskbarCreated?.Invoke();
@@ -189,6 +203,7 @@ internal sealed class TrayIcon : IDisposable
 
     private static readonly Color BrandBlue = UiTheme.Hex("#1f6feb");
     private static readonly Color ShotColor = UiTheme.Hex("#0d9488");
+    private static readonly Color TranslateColor = UiTheme.Hex("#8b5cf6");
     private static readonly Color NotepadColor = UiTheme.Hex("#c9780a");
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
@@ -208,9 +223,20 @@ internal sealed class TrayIcon : IDisposable
         _onExit = onExit;
         _windows = windows;
         _activeModule = activeModule ?? (() => null);
-        _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu };
+        _window = new TrayWindow
+        {
+            LeftClick = _onShow,
+            RightClick = ShowMenu,
+            Hotkey = ScreenTranslator.StartFromHotkey,
+            WindowHotkey = ScreenTranslator.OpenWindowFromHotkey,
+        };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
+        // The user-configurable shortcuts (default Alt+D / Ctrl+Alt+T) start the
+        // translators from anywhere; the Options dialog can change them.
+        ScreenTranslator.Load();
+        ScreenTranslateHotkey.Attach(_window.Handle);
+        TranslateWindowHotkey.Attach(_window.Handle);
         var icon = AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
         AddIcon();
@@ -253,7 +279,8 @@ internal sealed class TrayIcon : IDisposable
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>
     internal List<MenuItem> BuildMenu() =>
-        BuildMenuItems(_onShow, _onWorkspace, _onExit, _windows(), AccessoryItems(), _activeModule());
+        BuildMenuItems(_onShow, _onWorkspace, _onExit, _windows(),
+            AccessoryItems(QuickTools.ScreenTranslate, OnlineTranslateWindow.ShowWindow), _activeModule());
 
     internal static List<MenuItem> BuildMenuItems(Action onShow, Action<ModuleKind> onWorkspace, Action onExit,
         IReadOnlyList<(string Label, Action Run)> windows, IReadOnlyList<MenuItem> accessories,
@@ -313,12 +340,24 @@ internal sealed class TrayIcon : IDisposable
         return items;
     }
 
-    /// <summary>The tool entries of the tray menu; only switched-on tools appear.</summary>
-    internal static List<MenuItem> AccessoryItems()
+    /// <summary>The tool entries of the tray menu; only switched-on tools appear, and the translate tools also need the translate module.</summary>
+    internal static List<MenuItem> AccessoryItems(Action translate, Action onlineTranslate)
     {
         var items = new List<MenuItem>();
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
             items.Add(new MenuItem { Label = Loc.T("Screenshot"), Icon = MenuIcon.FromName("screenshot"), Accent = ShotColor, Action = QuickTools.Screenshot });
+        var translateModule = AppModules.IsEnabled(AppModule.Translate);
+        if (translateModule && ScreenTranslator.Enabled)
+            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Icon = MenuIcon.FromName("languages"), Accent = TranslateColor, Shortcut = ScreenTranslateHotkey.Current.Format(), Action = translate });
+        if (translateModule && TrayTools.IsEnabled(TrayTool.OnlineTranslate))
+            items.Add(new MenuItem
+            {
+                Label = Loc.T("Online translation"),
+                Icon = MenuIcon.FromName("type"),
+                Accent = TranslateColor,
+                Shortcut = ScreenTranslator.Enabled ? TranslateWindowHotkey.Current.Format() : "",
+                Action = onlineTranslate,
+            });
         if (TrayTools.IsEnabled(TrayTool.Notepad))
             items.Add(new MenuItem { Label = Loc.T("Notepad"), Icon = MenuIcon.FromName("file-text"), Accent = NotepadColor, Action = QuickTools.Notepad });
         if (TrayTools.IsEnabled(TrayTool.Calculator))
@@ -352,6 +391,8 @@ internal sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        ScreenTranslateHotkey.Detach();
+        TranslateWindowHotkey.Detach();
         var data = NewData();
         if (_iconAdded && !Shell_NotifyIcon(NIM_DELETE, ref data))
             AppLog.Warn($"Tray icon could not be removed (Win32 error {Marshal.GetLastPInvokeError()}).");

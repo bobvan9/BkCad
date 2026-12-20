@@ -1,8 +1,9 @@
 // The roaming payload: the parts of the local BkCad profile that travel
-// between PCs (editor settings, theme, UI language, plot defaults, mail
-// accounts, the feature-module switches and the tray-tool switches). Webview
-// profiles, window sessions, recovery files, 3D local storage and the update
-// cache stay on the PC.
+// between PCs (editor settings, theme, UI language, translate hotkey/switch,
+// translate defaults and window hotkey, plot defaults, mail accounts, the
+// feature-module switches and the tray-tool switches). Webview profiles,
+// window sessions, recovery files, 3D local storage and the update cache stay
+// on the PC.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Roam;
@@ -19,6 +21,10 @@ internal sealed class RoamApplyResult
     public bool Settings;
     public bool Theme;
     public bool Language;
+    public bool Hotkey;
+    public bool Translate;
+    public bool TranslateSettings;
+    public bool WindowHotkey;
     public bool Plot;
     public bool Mail;
     public bool Modules;
@@ -27,7 +33,7 @@ internal sealed class RoamApplyResult
     /// <summary>At least one group could not be written; the caller must not advance its sync watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Plot || Mail || Modules || TrayTools;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools;
 }
 
 internal static class RoamPayload
@@ -35,22 +41,35 @@ internal static class RoamPayload
     public const int Schema = 1;
 
     /// <summary>The current PC's roamable configuration as a JSON object (fixed key order for hashing).</summary>
-    public static JsonObject Build() => new()
+    public static JsonObject Build()
     {
-        ["schema"] = Schema,
-        ["settings"] = SettingsJson.ToJson(AppStore.LoadSettings()),
-        ["theme"] = AppStore.LoadTheme() switch
+        var translate = AppStore.LoadTranslateSettings().Normalized();
+        return new JsonObject
         {
-            ThemeMode.Light => "light",
-            ThemeMode.Dark => "dark",
-            _ => "system",
-        },
-        ["lang"] = Loc.Code(AppStore.LoadLanguage()),
-        ["plot"] = ReadPlot(),
-        ["mail"] = BuildMail(),
-        ["modules"] = BuildModules(),
-        ["trayTools"] = BuildTrayTools(),
-    };
+            ["schema"] = Schema,
+            ["settings"] = SettingsJson.ToJson(AppStore.LoadSettings()),
+            ["theme"] = AppStore.LoadTheme() switch
+            {
+                ThemeMode.Light => "light",
+                ThemeMode.Dark => "dark",
+                _ => "system",
+            },
+            ["lang"] = Loc.Code(AppStore.LoadLanguage()),
+            ["hotkey"] = NormalizeHotkey(AppStore.LoadHotkey()),
+            ["translate"] = AppStore.LoadTranslateEnabled(),
+            ["plot"] = ReadPlot(),
+            ["mail"] = BuildMail(),
+            ["modules"] = BuildModules(),
+            ["trayTools"] = BuildTrayTools(),
+            ["translateSettings"] = new JsonObject
+            {
+                ["engine"] = translate.Engine,
+                ["target"] = translate.Target,
+                ["minFontPt"] = translate.MinFontPt,
+            },
+            ["translateHotkey"] = NormalizeHotkey(AppStore.LoadWindowHotkey()),
+        };
+    }
 
     /// <summary>Stable SHA-256 (upper-case hex) of the payload's canonical JSON text.</summary>
     public static string Hash(JsonNode payload) =>
@@ -87,6 +106,44 @@ internal static class RoamPayload
         {
             result.Language = AppStore.SaveLanguage(lang == "zh" ? Lang.Zh : Lang.En);
             if (!result.Language) failed = true;
+        }
+
+        if (payload.ContainsKey("hotkey"))
+        {
+            var hotkey = ReadString(payload, "hotkey");
+            if (!string.IsNullOrEmpty(hotkey) && HotkeyGesture.TryParse(hotkey, out var gesture))
+                result.Hotkey = AppStore.SaveHotkey(gesture.Format());
+            else
+                result.Hotkey = Delete("hotkey.txt");
+            if (!result.Hotkey) failed = true;
+        }
+
+        if (payload["translate"] is JsonValue tv && tv.TryGetValue<bool>(out var translate))
+        {
+            result.Translate = AppStore.SaveTranslateEnabled(translate);
+            if (!result.Translate) failed = true;
+        }
+
+        if (payload["translateSettings"] is JsonObject translateSettings)
+        {
+            var fallback = TranslateSettings.Default;
+            var target = ReadString(translateSettings, "target");
+            var next = new TranslateSettings(
+                ReadString(translateSettings, "engine") ?? fallback.Engine,
+                string.IsNullOrWhiteSpace(target) ? fallback.Target : target,
+                ReadInt(translateSettings, "minFontPt", fallback.MinFontPt)).Normalized();
+            result.TranslateSettings = AppStore.SaveTranslateSettings(next);
+            if (!result.TranslateSettings) failed = true;
+        }
+
+        if (payload.ContainsKey("translateHotkey"))
+        {
+            var hotkey = ReadString(payload, "translateHotkey");
+            if (!string.IsNullOrEmpty(hotkey) && HotkeyGesture.TryParse(hotkey, out var gesture))
+                result.WindowHotkey = AppStore.SaveWindowHotkey(gesture.Format());
+            else
+                result.WindowHotkey = Delete("translate-hotkey.txt");
+            if (!result.WindowHotkey) failed = true;
         }
 
         if (payload.ContainsKey("plot"))
@@ -310,6 +367,9 @@ internal static class RoamPayload
 
     private static string? ReadString(JsonObject o, string name) =>
         o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static string? NormalizeHotkey(string? text) =>
+        HotkeyGesture.TryParse(text, out var gesture) ? gesture.Format() : null;
 
     private static int ReadInt(JsonObject o, string name, int fallback)
     {

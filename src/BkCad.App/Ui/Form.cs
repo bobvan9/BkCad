@@ -179,6 +179,7 @@ public class Form : Window, IWin32Window, IDisposable
     private bool _keyPreview;
     private bool _handleCreated;
     private bool _roundedCorners;
+    private bool _borderlessResizable;
     private Color _backColor = Color.Empty;
     private bool _autoScroll;
     private Size? _pendingClientSize;
@@ -198,6 +199,15 @@ public class Form : Window, IWin32Window, IDisposable
         AllowsTransparency = true;
         base.Background = null;
         _surface.CornerRadius = radius;
+    }
+
+    /// <summary>Keeps a borderless window resizable: the system frame stays hidden and the
+    /// form tests its own edges in WM_NCHITTEST. Call it in the constructor after
+    /// FormBorderStyle is set to None and before the window is shown.</summary>
+    protected void EnableBorderlessResize()
+    {
+        _borderlessResizable = true;
+        ApplyBorderStyle();
     }
 
     public Form()
@@ -255,7 +265,7 @@ public class Form : Window, IWin32Window, IDisposable
     }
 
     private bool IsFixedSizeStyle => _borderStyle is FormBorderStyle.FixedDialog or FormBorderStyle.FixedSingle
-        or FormBorderStyle.FixedToolWindow or FormBorderStyle.None;
+        or FormBorderStyle.FixedToolWindow || (_borderStyle == FormBorderStyle.None && !_borderlessResizable);
 
     private void ApplyBorderStyle()
     {
@@ -263,7 +273,7 @@ public class Form : Window, IWin32Window, IDisposable
         {
             case FormBorderStyle.None:
                 WindowStyle = WindowStyle.None;
-                ResizeMode = ResizeMode.NoResize;
+                ResizeMode = _borderlessResizable ? ResizeMode.CanResize : ResizeMode.NoResize;
                 break;
             case FormBorderStyle.FixedDialog:
             case FormBorderStyle.FixedSingle:
@@ -557,6 +567,13 @@ public class Form : Window, IWin32Window, IDisposable
         get => new((int)Math.Round(_surface.ActualWidth), (int)Math.Round(_surface.ActualHeight));
         set
         {
+            if (_borderStyle == FormBorderStyle.None && _borderlessResizable)
+            {
+                // A borderless window has no frame to add: the client area is the whole window.
+                Width = value.Width;
+                Height = value.Height;
+                return;
+            }
             _surface.SetExplicitSize(value.Width, value.Height);
             if (IsFixedSizeStyle || _autoSize)
             {

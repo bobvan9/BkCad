@@ -1,0 +1,346 @@
+// Client for the company translation service (BkErp.Api /Translate endpoints):
+// Doubao screenshot translation and text translation / multi-engine compare.
+// Every call carries the ERP account's access token from the roaming session
+// (the user signs in to the ERP workspace with "Remember me"); engine keys
+// live on the server only. Do not send X-Client-Version: the API's client
+// version gate rejects old desktop clients with HTTP 426.
+
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using BkCad.App.Roam;
+using BkCad.Editor;
+
+namespace BkCad.App.Translate;
+
+internal sealed class TranslateApiException : Exception
+{
+    public string Code { get; }
+
+    public TranslateApiException(string code, string message) : base(message)
+    {
+        Code = code;
+    }
+}
+
+internal sealed record TranslateTextResult(string Translation, string Target, string Engine, string EngineName);
+
+internal sealed record TranslateResultItem(
+    string Engine, string EngineName, bool Ok, string Translation, string Target, string ErrorCode, string ErrorMessage);
+
+internal sealed record TranslateBlock(
+    int Left, int Top, int Right, int Bottom, string Text, string Translation,
+    int? TextColor, float FontSizePx, bool Bold, int? BackgroundColor)
+{
+    public RectangleF ToPixelRect(Size image)
+    {
+        var sx = image.Width / 1000f;
+        var sy = image.Height / 1000f;
+        return new RectangleF(Left * sx, Top * sy, (Right - Left) * sx, (Bottom - Top) * sy);
+    }
+}
+
+internal sealed record TranslateEngineInfo(string Id, string Name, bool Available, string Reason);
+
+internal sealed record TranslateTargetInfo(string Code, string Name);
+
+internal sealed record TranslateEnginesPayload(
+    string Default, IReadOnlyList<TranslateEngineInfo> Engines, IReadOnlyList<TranslateTargetInfo> Targets);
+
+/// <summary>The text translation engines the server offers; the names match the service settings page.</summary>
+internal static class TranslateEngines
+{
+    public static readonly (string Id, string Label)[] Choices =
+    [
+        ("bing", "Bing Translate (free)"),
+        ("microsoft", "Microsoft Translate (Azure)"),
+        ("xfyun", "Xfyun Translate (new)"),
+        ("doubao", "Doubao (Volcano Ark)"),
+    ];
+
+    /// <summary>Localized engine name for an engine id; the server-supplied name when the id is unknown.</summary>
+    public static string NameOf(string engine, string serverName = "") => engine switch
+    {
+        "bing" => Loc.T("Bing Translate (free)"),
+        "microsoft" => Loc.T("Microsoft Translate (Azure)"),
+        "xfyun" => Loc.T("Xfyun Translate (new)"),
+        "doubao" => Loc.T("Doubao (Volcano Ark)"),
+        _ => serverName,
+    };
+
+    /// <summary>Short name used by the engine checkboxes in the translation window.</summary>
+    public static string ShortNameOf(string engine, string serverName = "") => engine switch
+    {
+        "bing" => Loc.T("Bing"),
+        "microsoft" => Loc.T("Microsoft"),
+        "xfyun" => Loc.T("Xfyun"),
+        "doubao" => Loc.T("Doubao"),
+        _ => serverName.Length > 0 ? serverName : engine,
+    };
+
+    /// <summary>Result card title (full engine name without the parenthetical).</summary>
+    public static string CardTitleOf(string engine, string serverName = "") => engine switch
+    {
+        "bing" => Loc.T("Bing Translate"),
+        "microsoft" => Loc.T("Microsoft Translate"),
+        "xfyun" => Loc.T("Xfyun Translate"),
+        "doubao" => Loc.T("Doubao Translate"),
+        _ => serverName.Length > 0 ? serverName : engine,
+    };
+}
+
+internal sealed class ErpTranslateClient
+{
+    public static ErpTranslateClient Shared { get; } = new();
+
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
+
+    private readonly HttpClient _http;
+    private readonly string _baseUrl;
+    private readonly Func<string?> _token;
+    private readonly Func<string, CancellationToken, Task<string?>> _renew;
+
+    internal ErpTranslateClient() : this(
+        SharedHttpClient(),
+        RoamClient.DefaultBaseUrl,
+        () => RoamService.Shared.AccessToken,
+        RoamService.Shared.RenewAccessTokenAsync)
+    {
+    }
+
+    internal ErpTranslateClient(
+        HttpClient http, string baseUrl, Func<string?> token, Func<string, CancellationToken, Task<string?>> renew)
+    {
+        _http = http;
+        _baseUrl = baseUrl.TrimEnd('/');
+        _token = token;
+        _renew = renew;
+    }
+
+    private static HttpClient SharedHttpClient() => new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    /// <summary>Engines, default engine and target languages as configured on the server.</summary>
+    public async Task<TranslateEnginesPayload> GetEnginesAsync(CancellationToken ct = default)
+    {
+        var body = await RequestAsync(HttpMethod.Get, "/Translate/Get/Engines", null, ct).ConfigureAwait(false);
+        return ParseEngines(body);
+    }
+
+    /// <summary>Single-engine text translation; a null or empty engine uses the server default.</summary>
+    public async Task<TranslateTextResult> TranslateAsync(
+        string text, string? engine = null, string target = "auto", CancellationToken ct = default)
+    {
+        var payload = new JsonObject { ["text"] = text, ["target"] = target };
+        if (!string.IsNullOrEmpty(engine)) payload["engine"] = engine;
+        var body = await PostAsync("/Translate/Post/Translate", payload, ct).ConfigureAwait(false);
+        return ParseTextResult(body);
+    }
+
+    /// <summary>Multi-engine compare; a null or empty list compares every engine.</summary>
+    public async Task<List<TranslateResultItem>> CompareAsync(
+        string text, IReadOnlyList<string>? engines = null, string target = "auto", CancellationToken ct = default)
+    {
+        var payload = new JsonObject { ["text"] = text, ["target"] = target };
+        if (engines is { Count: > 0 })
+        {
+            var list = new JsonArray();
+            foreach (var engine in engines) list.Add(engine);
+            payload["engines"] = list;
+        }
+        var body = await PostAsync("/Translate/Post/Compare", payload, ct).ConfigureAwait(false);
+        return ParseCompareResult(body);
+    }
+
+    /// <summary>Doubao vision screenshot translation: PNG in, translated text blocks out.</summary>
+    public async Task<List<TranslateBlock>> TranslateScreenshotAsync(
+        byte[] png, string target = "auto", CancellationToken ct = default)
+    {
+        var payload = new JsonObject
+        {
+            ["image"] = "data:image/png;base64," + Convert.ToBase64String(png),
+            ["target"] = target,
+        };
+        var body = await PostAsync("/Translate/Post/Screenshot", payload, ct).ConfigureAwait(false);
+        return ParseBlocks(body);
+    }
+
+    private Task<string> PostAsync(string path, JsonObject payload, CancellationToken ct) =>
+        RequestAsync(HttpMethod.Post, path, payload.ToJsonString(), ct);
+
+    private async Task<string> RequestAsync(HttpMethod method, string path, string? json, CancellationToken ct)
+    {
+        var token = _token();
+        if (string.IsNullOrEmpty(token))
+            throw new TranslateApiException("not_signed_in",
+                Loc.T("Sign in to the ERP workspace with \"Remember me\" to use translation."));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(RequestTimeout);
+
+        var (status, body) = await SendOnceAsync(method, path, json, token, timeout.Token).ConfigureAwait(false);
+        if (status == HttpStatusCode.Unauthorized)
+        {
+            var renewed = await _renew(token, timeout.Token).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(renewed)) throw SessionExpired();
+            (status, body) = await SendOnceAsync(method, path, json, renewed, timeout.Token).ConfigureAwait(false);
+            if (status == HttpStatusCode.Unauthorized) throw SessionExpired();
+        }
+
+        if ((int)status is < 200 or > 299)
+        {
+            if (TryReadError(body, out var code, out var message))
+                throw new TranslateApiException(code, message);
+            if (status == HttpStatusCode.Forbidden)
+                throw new TranslateApiException("forbidden", Loc.T("This ERP account cannot use translation."));
+            throw new TranslateApiException("http_" + (int)status,
+                Loc.F("The translation service returned HTTP {0}.", (int)status));
+        }
+        return body;
+    }
+
+    private async Task<(HttpStatusCode Status, string Body)> SendOnceAsync(
+        HttpMethod method, string path, string? json, string token, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(method, _baseUrl + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (json != null)
+            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return (response.StatusCode, body);
+    }
+
+    private static TranslateApiException SessionExpired() =>
+        new("unauthorized",
+            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."));
+
+    private static bool TryReadError(string body, out string code, out string message)
+    {
+        code = "";
+        message = "";
+        try
+        {
+            if (JsonNode.Parse(body) is JsonObject root && root["error"] is JsonObject error)
+            {
+                code = Text(error, "code");
+                message = Text(error, "message");
+                return message.Length > 0;
+            }
+        }
+        catch (JsonException)
+        {
+            // Not the error envelope; fall back to the HTTP status message.
+        }
+        return false;
+    }
+
+    internal static TranslateEnginesPayload ParseEngines(string body)
+    {
+        var root = ParseObject(body);
+        if (root["engines"] is not JsonArray engineNodes || root["targets"] is not JsonArray targetNodes)
+            throw BadResponse();
+        var engines = new List<TranslateEngineInfo>();
+        foreach (var node in engineNodes)
+        {
+            if (node is not JsonObject item) continue;
+            var id = Text(item, "id");
+            if (id.Length == 0) continue;
+            var available = item["available"] is JsonValue av && av.TryGetValue<bool>(out var value) && value;
+            engines.Add(new TranslateEngineInfo(id, Text(item, "name"), available, Text(item, "reason")));
+        }
+        var targets = new List<TranslateTargetInfo>();
+        foreach (var node in targetNodes)
+        {
+            if (node is not JsonObject item) continue;
+            var code = Text(item, "code");
+            if (code.Length == 0) continue;
+            targets.Add(new TranslateTargetInfo(code, Text(item, "name")));
+        }
+        return new TranslateEnginesPayload(Text(root, "default"), engines, targets);
+    }
+
+    internal static TranslateTextResult ParseTextResult(string body)
+    {
+        var root = ParseObject(body);
+        return new TranslateTextResult(
+            Text(root, "translation"), Text(root, "target"), Text(root, "engine"), Text(root, "engineName"));
+    }
+
+    internal static List<TranslateResultItem> ParseCompareResult(string body)
+    {
+        var root = ParseObject(body);
+        if (root["results"] is not JsonArray items) throw BadResponse();
+        var results = new List<TranslateResultItem>();
+        foreach (var node in items)
+        {
+            if (node is not JsonObject item) continue;
+            var ok = item["ok"] is JsonValue ov && ov.TryGetValue<bool>(out var value) && value;
+            var error = item["error"] as JsonObject;
+            results.Add(new TranslateResultItem(
+                Text(item, "engine"),
+                Text(item, "engineName"),
+                ok,
+                Text(item, "translation"),
+                Text(item, "target"),
+                error == null ? "" : Text(error, "code"),
+                error == null ? "" : Text(error, "message")));
+        }
+        return results;
+    }
+
+    internal static List<TranslateBlock> ParseBlocks(string body)
+    {
+        var root = ParseObject(body);
+        if (root["blocks"] is not JsonArray items) throw BadResponse();
+        var blocks = new List<TranslateBlock>();
+        foreach (var node in items)
+        {
+            if (node is not JsonObject item) continue;
+            blocks.Add(new TranslateBlock(
+                (int)Number(item, "left"),
+                (int)Number(item, "top"),
+                (int)Number(item, "right"),
+                (int)Number(item, "bottom"),
+                Text(item, "text"),
+                Text(item, "translation"),
+                NullableInt(item, "textColor"),
+                (float)Number(item, "fontSizePx"),
+                item["bold"] is JsonValue bv && bv.TryGetValue<bool>(out var bold) && bold,
+                NullableInt(item, "backgroundColor")));
+        }
+        return blocks;
+    }
+
+    private static JsonObject ParseObject(string body)
+    {
+        try
+        {
+            return JsonNode.Parse(body) as JsonObject ?? throw new JsonException("Expected a JSON object.");
+        }
+        catch (JsonException)
+        {
+            throw BadResponse();
+        }
+    }
+
+    private static TranslateApiException BadResponse() =>
+        new("bad_response", Loc.T("The translation service returned an unexpected response."));
+
+    private static string Text(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+
+    private static double Number(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<double>(out var d) ? d : 0;
+
+    private static int? NullableInt(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<double>(out var d) ? (int)d : null;
+}

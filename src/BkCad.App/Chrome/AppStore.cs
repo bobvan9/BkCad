@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -84,6 +85,79 @@ internal static class AppStore
     public static bool SaveLanguage(Lang lang)
     {
         var saved = Write("lang.txt", Loc.Code(lang));
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    public static string? LoadHotkey() => TryReadText("hotkey.txt", out var text) ? text.Trim() : null;
+
+    public static bool SaveHotkey(string gesture)
+    {
+        var saved = Write("hotkey.txt", gesture);
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    public static bool LoadTranslateEnabled() =>
+        !TryReadText("translate.txt", out var text) ||
+        !string.Equals(text.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+
+    public static bool SaveTranslateEnabled(bool enabled)
+    {
+        var saved = Write("translate.txt", enabled ? "on" : "off");
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    public static string? LoadWindowHotkey() =>
+        TryReadText("translate-hotkey.txt", out var text) ? text.Trim() : null;
+
+    public static bool SaveWindowHotkey(string gesture)
+    {
+        var saved = Write("translate-hotkey.txt", gesture);
+        RoamService.Shared.NotifyLocalChanged();
+        return saved;
+    }
+
+    public static TranslateSettings LoadTranslateSettings()
+    {
+        var s = TranslateSettings.Default;
+        if (!TryReadText("translate-settings.json", out var text)) return s;
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject saved) return s;
+            var engine = saved["engine"] is JsonValue ev && ev.TryGetValue<string>(out var engineText)
+                ? engineText
+                : s.Engine;
+            var target = saved["target"] is JsonValue tv && tv.TryGetValue<string>(out var targetText)
+                ? targetText
+                : s.Target;
+            var fontPt = s.MinFontPt;
+            if (saved["minFontPt"] is JsonValue fv)
+            {
+                if (fv.TryGetValue<int>(out var i)) fontPt = i;
+                else if (fv.TryGetValue<double>(out var d) && double.IsFinite(d))
+                    fontPt = (int)Math.Round(Math.Clamp(d, int.MinValue, int.MaxValue));
+            }
+            return new TranslateSettings(engine, target, fontPt).Normalized();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: translate-settings.json is damaged; defaults used.", ex);
+            return s;
+        }
+    }
+
+    public static bool SaveTranslateSettings(TranslateSettings settings)
+    {
+        var normalized = settings.Normalized();
+        var json = new JsonObject
+        {
+            ["engine"] = normalized.Engine,
+            ["target"] = normalized.Target,
+            ["minFontPt"] = normalized.MinFontPt,
+        };
+        var saved = Write("translate-settings.json", json.ToJsonString());
         RoamService.Shared.NotifyLocalChanged();
         return saved;
     }

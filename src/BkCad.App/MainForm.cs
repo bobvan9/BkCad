@@ -20,6 +20,7 @@ using BkCad.App.Panels;
 using BkCad.App.Pdf;
 using BkCad.App.Roam;
 using BkCad.App.ThreeD;
+using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
@@ -2876,6 +2877,23 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _ => Loc.T("Configuration sync failed. Check the network and try again."),
         };
         NotifyRoam(text);
+    }
+
+    /// <summary>Manual "Get WireGuard config for this PC" from every workspace's Tools menu.</summary>
+    internal async void RunWireGuardProvisionAsync()
+    {
+        WireGuardProvisionResult? result;
+        try
+        {
+            result = await WireGuardProvisioner.Shared.TryRunAsync(manual: true);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Manual WireGuard provisioning failed.", ex);
+            result = null;
+        }
+        if (IsDisposed) return;
+        NotifyRoam(result?.Message ?? Loc.T("WireGuard provisioning failed. Check the network and try again."));
     }
 
     public void OpenSearch()

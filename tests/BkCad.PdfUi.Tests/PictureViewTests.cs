@@ -87,7 +87,7 @@ public sealed class PictureViewTests
         Assert.DoesNotContain("Keyboard shortcuts", menuText);
         Assert.Contains("File:[Open picture... | --- | Close picture]", menuText);
         Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
-        Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | --- | Options...]", menuText);
+        Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | Get WireGuard config for this PC | --- | Options...]", menuText);
         Assert.Equal(new[] { "OPEN", "CLOSE", "OPTIONS" }, QuickIds(form));
         AssertNoPicShortcuts(form);
 

@@ -73,6 +73,61 @@ internal sealed class RoamService
         get { lock (_stateLock) return _state.Username; }
     }
 
+    /// <summary>The signed-in account's current ERP access token, or null when no session is linked.</summary>
+    public string? AccessToken
+    {
+        get
+        {
+            lock (_stateLock)
+                return _state.Username.Length > 0 && _state.Token.Length > 0 ? _state.Token : null;
+        }
+    }
+
+    /// <summary>
+    /// Exchanges a token the API rejected (401) for a fresh one through the ERP refresh
+    /// endpoint. Returns the token now in use (a newer one when another caller already
+    /// renewed it), or null when there is no session or the server refused the renewal
+    /// (the linked session is cleared, as in roaming). Network failures propagate.
+    /// </summary>
+    public async Task<string?> RenewAccessTokenAsync(string rejectedToken, CancellationToken ct = default)
+    {
+        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false))
+            return AccessToken;
+        try
+        {
+            string user;
+            string token;
+            lock (_stateLock)
+            {
+                user = _state.Username;
+                token = _state.Token;
+            }
+            if (user.Length == 0 || token.Length == 0) return null;
+            if (!string.Equals(token, rejectedToken, StringComparison.Ordinal)) return token;
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(RequestTimeout);
+            var refreshed = await _client.RefreshAsync(token, timeout.Token).ConfigureAwait(false);
+            if (refreshed == null || !IsValidToken(refreshed.AccessToken))
+            {
+                ClearExpired();
+                return null;
+            }
+            if (refreshed.Username.Length > 0 &&
+                !string.Equals(refreshed.Username, user, StringComparison.OrdinalIgnoreCase))
+            {
+                ClearExpired();
+                return null;
+            }
+            UpdateState(user, s => s.Token = refreshed.AccessToken);
+            return refreshed.AccessToken;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     // ERP session ------------------------------------------------------------
 
     /// <summary>Called when the ERP page reports a remembered session (username + access token).</summary>

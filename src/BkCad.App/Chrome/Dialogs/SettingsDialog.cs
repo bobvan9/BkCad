@@ -1,8 +1,9 @@
-// Tabbed Options dialog shared by every workspace: General, Theme, 2D, 3D
-// and Email pages, each owning one group of settings.
+// Tabbed Options dialog shared by every workspace: General, Theme, Translate,
+// 2D, 3D and Email pages, each owning one group of settings.
 
 using System.Globalization;
 using BkCad.App.Mail;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD.Model;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -38,6 +39,11 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly RadioButton _langEn, _langZh;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
+    private readonly HotkeyBox _shotHotkey, _windowHotkey;
+    private readonly Label? _shotHotkeyHint, _windowHotkeyHint;
+    private readonly ComboBox _translateTarget, _translateEngine;
+    private readonly TextBox _translateFont;
+    private readonly CheckBox _translateOn;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
@@ -83,10 +89,11 @@ internal sealed class SettingsDialog : ShellDialog
             moduleIndex++;
         }
         var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
+        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
         var toolGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
-            RowCount = 1,
+            RowCount = 2,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
@@ -94,9 +101,12 @@ internal sealed class SettingsDialog : ShellDialog
         };
         for (var c = 0; c < 3; c++) toolGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
         toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var toolCells = new List<(TrayTool Tool, CheckBox Box)>
+        toolGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var toolCells = new List<(TrayTool? Tool, CheckBox Box)>
         {
             (TrayTool.Screenshot, Dlg.Check("Screenshot", TrayTools.IsEnabled(TrayTool.Screenshot))),
+            (null, _translateOn),
+            (TrayTool.OnlineTranslate, Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate))),
             (TrayTool.Notepad, Dlg.Check("Notepad", TrayTools.IsEnabled(TrayTool.Notepad))),
             (TrayTool.Calculator, Dlg.Check("Calculator", TrayTools.IsEnabled(TrayTool.Calculator))),
         };
@@ -104,7 +114,7 @@ internal sealed class SettingsDialog : ShellDialog
         {
             var (tool, check) = toolCells[i];
             check.Margin = new Padding(0, 2, 8, 2);
-            _trayTools[tool] = check;
+            if (tool is { } key) _trayTools[key] = check;
             toolGrid.Controls.Add(check, i % 3, i / 3);
         }
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
@@ -147,6 +157,38 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
         var themeHint = Dlg.Label("System follows the device setting.", muted: true);
         var pageTheme = Page(Section("Theme", themeRow, themeHint));
+
+        // Translate: defaults, engines and the two global shortcuts.
+        var translate = AppStore.LoadTranslateSettings().Normalized();
+        var targetChoices = new List<ComboOption> { new(TranslateProtocol.AutoTarget, TranslateProtocol.AutoTargetKey) };
+        foreach (var language in TranslateProtocol.Languages)
+            targetChoices.Add(new ComboOption(language.Code, language.Name));
+        _translateTarget = Dlg.Combo(targetChoices, translate.Target, 260);
+        _translateEngine = Dlg.Combo(
+            TranslateEngines.Choices.Select(c => new ComboOption(c.Id, c.Label)), translate.Engine, 260);
+        _translateFont = Dlg.Input(translate.MinFontPt.ToString(CultureInfo.InvariantCulture), 90);
+
+        _shotHotkey = NewHotkeyBox(ScreenTranslateHotkey.Current, ScreenTranslateHotkey.Default);
+        var resetShot = NewHotkeyResetButton(_shotHotkey, ScreenTranslateHotkey.Default);
+        _shotHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_shotHotkeyHint);
+        _windowHotkey = NewHotkeyBox(TranslateWindowHotkey.Current, TranslateWindowHotkey.Default);
+        var resetWindow = NewHotkeyResetButton(_windowHotkey, TranslateWindowHotkey.Default);
+        _windowHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_windowHotkeyHint);
+        var pageTranslate = Page(
+            Section("Translation defaults",
+                Dlg.Field("Default target language", _translateTarget,
+                    "Auto translates Chinese into English and other languages into Chinese.", out var targetHint),
+                Dlg.Field("Default engine", _translateEngine,
+                    "Bing, Microsoft and Xfyun recognize text with the local OCR model and send only the text; Doubao sends the selected screenshot to its vision model. The translation window always sends text.", out var engineHint),
+                Dlg.Field("Minimum font size (pt)", _translateFont,
+                    "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out var fontHint)),
+            Section("Global shortcuts",
+                Dlg.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, resetShot),
+                    "Click the box and press a new key combination.", out _shotHotkeyHint),
+                Dlg.Field("Translation window shortcut", HotkeyRow(_windowHotkey, resetWindow),
+                    "Click the box and press a new key combination.", out _windowHotkeyHint),
+                WrapHint("Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on.", 360)));
+        foreach (var hint in new[] { targetHint, engineHint, fontHint }) LimitHint(hint, 360);
 
         // 2D: editor interaction and display settings.
         _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
@@ -207,6 +249,7 @@ internal sealed class SettingsDialog : ShellDialog
         _tabs = new TabStrip();
         _tabs.AddTab("General", pageGeneral);
         _tabs.AddTab("Theme", pageTheme);
+        _tabs.AddTab("Translate", pageTranslate);
         _tabs.AddTab("2D", page2D);
         _tabs.AddTab("3D", page3D);
         _mailTabIndex = _tabs.TabCount;
@@ -319,11 +362,95 @@ internal sealed class SettingsDialog : ShellDialog
         return page;
     }
 
+    private static Label WrapHint(string text, int width)
+    {
+        var label = Dlg.Label(text, muted: true);
+        label.MaximumSize = new Size(width, 0);
+        return label;
+    }
+
+    private static void LimitHint(Label? label, int width)
+    {
+        if (label != null) label.MaximumSize = new Size(width, 0);
+    }
+
+    private static HotkeyBox NewHotkeyBox(HotkeyGesture current, HotkeyGesture fallback) =>
+        new(current, fallback) { Margin = new Padding(0), Dock = DockStyle.Top, Height = 24 };
+
+    private static Button NewHotkeyResetButton(HotkeyBox box, HotkeyGesture fallback)
+    {
+        var button = Dlg.SmallButton("Reset");
+        button.Margin = new Padding(6, 0, 0, 0);
+        button.Height = 24;
+        button.Click += (_, _) => box.Gesture = fallback;
+        return button;
+    }
+
+    private static TableLayoutPanel HotkeyRow(Control box, Control reset)
+    {
+        var row = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 3, 0, 3),
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        row.Controls.Add(box, 0, 0);
+        row.Controls.Add(reset, 1, 0);
+        return row;
+    }
+
     public static SettingsDialogOutcome Show(IWin32Window owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
     {
         using var dlg = new SettingsDialog(settings, theme, actions);
         dlg.ShowDialog(owner);
         return dlg.Outcome;
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ScreenTranslateHotkey.BeginEdit();
+        TranslateWindowHotkey.BeginEdit();
+        if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict(_shotHotkeyHint);
+        if (!TranslateWindowHotkey.CurrentAvailable) ShowHotkeyConflict(_windowHotkeyHint);
+    }
+
+    private static void ShowHotkeyConflict(Label? hint)
+    {
+        if (hint == null) return;
+        hint.Text = Loc.T("This shortcut is already in use by another application. Choose a different one.");
+        hint.ForeColor = ThemeManager.Active.Danger;
+    }
+
+    private static void ResetHotkeyHint(Label? hint)
+    {
+        if (hint == null) return;
+        hint.Text = Loc.T("Click the box and press a new key combination.");
+        hint.ForeColor = ThemeManager.Active.FgMuted;
+    }
+
+    private void ShowShortcutInUse() =>
+        MessageBox.Show(this, Loc.T("This shortcut is already in use by another application. Choose a different one."),
+            Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        ScreenTranslateHotkey.EndEdit();
+        TranslateWindowHotkey.EndEdit();
+        base.OnFormClosed(e);
+    }
+
+    private static int ReadMinFontPt(string text)
+    {
+        if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+            return TranslateSettings.DefaultMinFontPt;
+        return Math.Clamp(value, TranslateSettings.MinFontPtLimit, TranslateSettings.MaxFontPtLimit);
     }
 
     private bool Apply()
@@ -362,6 +489,44 @@ internal sealed class SettingsDialog : ShellDialog
         }
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
         if (mailPrefs == null) _mailPrefsPanel.ClearError();
+
+        var shotGesture = _shotHotkey.Gesture;
+        var windowGesture = _windowHotkey.Gesture;
+        if (!shotGesture.IsValid || !windowGesture.IsValid)
+        {
+            MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (shotGesture == windowGesture)
+        {
+            MessageBox.Show(this, Loc.T("The two shortcuts must be different."),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        var wasEnabled = ScreenTranslator.Enabled;
+        var enable = _translateOn.Checked;
+        var oldShot = ScreenTranslateHotkey.Current;
+        if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
+        if (!ScreenTranslateHotkey.CommitEdit(shotGesture))
+        {
+            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
+            ShowShortcutInUse();
+            return false;
+        }
+        if (!TranslateWindowHotkey.CommitEdit(windowGesture))
+        {
+            if (shotGesture != oldShot) ScreenTranslateHotkey.CommitEdit(oldShot);
+            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
+            ShowShortcutInUse();
+            return false;
+        }
+        var translateSettings = new TranslateSettings(
+            Dlg.SelectedValue<string>(_translateEngine) ?? TranslateSettings.DefaultEngine,
+            Dlg.SelectedValue<string>(_translateTarget) ?? TranslateProtocol.AutoTarget,
+            ReadMinFontPt(_translateFont.Text)).Normalized();
+        AppStore.SaveTranslateSettings(translateSettings);
+        OnlineTranslateWindow.ReloadSettings();
 
         var disabledTrayTools = _trayTools.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         TrayTools.Save(disabledTrayTools);

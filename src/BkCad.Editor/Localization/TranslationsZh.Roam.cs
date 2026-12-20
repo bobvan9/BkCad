@@ -13,6 +13,7 @@ public static partial class TranslationsZh
         m["Open in browser"] = "在浏览器中打开";
         m["Upload local config to cloud"] = "上传本机配置到云端";
         m["Download cloud config"] = "下载云端配置";
+        m["Get WireGuard config for this PC"] = "获取本机 WireGuard 配置";
 
         // Options > General.
         m["Cloud sync"] = "云端同步";
@@ -29,6 +30,28 @@ public static partial class TranslationsZh
         m["Configuration sync failed. Check the network and try again."] = "配置同步失败，请检查网络后重试。";
         m["Configuration roaming is on for {0}."] = "配置漫游已启用：{0}";
         m["Configuration roaming is off."] = "配置漫游已关闭。";
+
+        // WireGuard self-provisioning notices.
+        m["This PC is registered in ERP as WireGuard device {0} ({1}); the configuration was saved to {2}."] =
+            "已为本机在 ERP 中登记 WireGuard 设备 {0}（{1}），配置已保存到 {2}。";
+        m["WireGuard configuration for {0} ({1}) was saved to {2}."] =
+            "已获取 WireGuard 配置 {0}（{1}），已保存到 {2}。";
+        m["WireGuard configuration for {0} ({1}) is up to date: {2}"] =
+            "WireGuard 配置已是最新（{0}，{1}）：{2}";
+        m["This PC was linked to the existing ERP WireGuard device {0} ({1}); no new configuration is needed."] =
+            "已关联 ERP 中已有的 WireGuard 设备 {0}（{1}），无需新的配置。";
+        m["This PC is linked to the ERP WireGuard device {0} ({1}), which keeps its own keys; no configuration file was generated."] =
+            "本机已关联 ERP 中的 WireGuard 设备 {0}（{1}），该设备自行保管密钥，未生成配置文件。";
+        m["Sign in to ERP with \"Remember me\" to receive this PC's WireGuard configuration."] =
+            "请先在 ERP 工作区勾选「记住我」登录，以领取本机的 WireGuard 配置。";
+        m["Could not reach the ERP server to get the WireGuard configuration. Check the network and try again."] =
+            "无法连接 ERP 服务器获取 WireGuard 配置，请检查网络后重试。";
+        m["Could not save the WireGuard configuration file to {0}."] =
+            "无法将 WireGuard 配置文件保存到 {0}。";
+        m["WireGuard provisioning failed. Check the network and try again."] =
+            "获取 WireGuard 配置失败，请检查网络后重试。";
+        m["The ERP server returned HTTP {0}."] = "ERP 服务器返回了 HTTP {0}。";
+        m["The ERP server returned an unexpected response."] = "ERP 服务器返回了无法识别的响应。";
 
         // Start-up fallbacks.
         m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."] =

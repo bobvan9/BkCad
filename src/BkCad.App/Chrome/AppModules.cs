@@ -12,13 +12,14 @@ internal enum AppModule
     Pic,
     Mail,
     Erp,
+    Translate,
 }
 
 internal static class AppModules
 {
     private static readonly AppModule[] Order =
     {
-        AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp,
+        AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Translate,
     };
 
     private static HashSet<AppModule> _disabled = new();
@@ -34,7 +35,8 @@ internal static class AppModules
         AppModule.Pdf => "pdf",
         AppModule.Pic => "pic",
         AppModule.Mail => "mail",
-        _ => "erp",
+        AppModule.Erp => "erp",
+        _ => "translate",
     };
 
     public static string Label(AppModule module) => module switch
@@ -43,7 +45,8 @@ internal static class AppModules
         AppModule.Pdf => "PDF",
         AppModule.Pic => "PIC",
         AppModule.Mail => "MAIL",
-        _ => "ERP",
+        AppModule.Erp => "ERP",
+        _ => "Screen translate",
     };
 
     public static bool IsEnabled(AppModule module) => !_disabled.Contains(module);

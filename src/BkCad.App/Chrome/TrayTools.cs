@@ -7,6 +7,7 @@ namespace BkCad.App.Chrome;
 internal enum TrayTool
 {
     Screenshot,
+    OnlineTranslate,
     Notepad,
     Calculator,
 }
@@ -15,7 +16,7 @@ internal static class TrayTools
 {
     private static readonly TrayTool[] Order =
     {
-        TrayTool.Screenshot, TrayTool.Notepad, TrayTool.Calculator,
+        TrayTool.Screenshot, TrayTool.OnlineTranslate, TrayTool.Notepad, TrayTool.Calculator,
     };
 
     private static HashSet<TrayTool> _disabled = new();
@@ -25,6 +26,7 @@ internal static class TrayTools
     public static string Key(TrayTool tool) => tool switch
     {
         TrayTool.Screenshot => "screenshot",
+        TrayTool.OnlineTranslate => "online-translate",
         TrayTool.Notepad => "notepad",
         _ => "calculator",
     };
@@ -32,6 +34,7 @@ internal static class TrayTools
     public static string Label(TrayTool tool) => tool switch
     {
         TrayTool.Screenshot => "Screenshot",
+        TrayTool.OnlineTranslate => "Online translation",
         TrayTool.Notepad => "Notepad",
         _ => "Calculator",
     };

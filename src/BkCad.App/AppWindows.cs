@@ -6,7 +6,9 @@
 // Only an explicit new window creates another main window.
 
 using BkCad.App.Chrome;
+using BkCad.App.Erp;
 using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App;
@@ -29,7 +31,8 @@ internal sealed class AppWindows : IDisposable
         // Language must be applied before the tray menu is built: its labels
         // are read once at construction.
         Loc.Set(AppStore.LoadLanguage());
-        // Module and tray-tool switches come first too: the tray menu reads them on every open.
+        // Module and tray-tool switches come first too: the tray icon and the translate
+        // shortcut read them when they attach.
         AppModules.Load();
         TrayTools.Load();
         Current = this;
@@ -38,8 +41,10 @@ internal sealed class AppWindows : IDisposable
         _marshal = new Control();
         _ = _marshal.Handle;
         _tray = new TrayIcon(ShowLast, ShowWorkspace, ExitAll, WindowList, ActiveModule);
+        AppModules.Changed += OnModulesChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
+        if (RoamService.Shared.Connected) _ = AutoProvisionWireGuardAsync();
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -326,7 +331,8 @@ internal sealed class AppWindows : IDisposable
 
     private MainForm? RoamTarget() => _lastActive ?? _forms.LastOrDefault();
 
-    private void OnRoamSessionChanged(bool active, string username) =>
+    private void OnRoamSessionChanged(bool active, string username)
+    {
         RunOnUi(() =>
         {
             var text = active
@@ -334,6 +340,24 @@ internal sealed class AppWindows : IDisposable
                 : Loc.T("Configuration roaming is off.");
             RoamTarget()?.NotifyRoam(text);
         });
+        if (active) _ = AutoProvisionWireGuardAsync();
+    }
+
+    private async Task AutoProvisionWireGuardAsync()
+    {
+        WireGuardProvisionResult? result;
+        try
+        {
+            result = await WireGuardProvisioner.Shared.TryRunAsync(manual: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("WireGuard: automatic provisioning failed.", ex);
+            return;
+        }
+        if (result is not { AutoNotify: true } || _disposed) return;
+        RunOnUi(() => RoamTarget()?.NotifyRoam(result.Message));
+    }
 
     private void OnRoamApplied(RoamApplyResult applied) => RunOnUi(() => ApplyRoamedConfig(applied));
 
@@ -354,13 +378,24 @@ internal sealed class AppWindows : IDisposable
         }
         foreach (var form in _forms.ToArray()) form.ReloadRoamedConfig(applied);
         if (applied.Mail) RoamTarget()?.ResolveRoamedMailStorage();
+        if (applied.Hotkey) ScreenTranslateHotkey.Reload();
+        if (applied.WindowHotkey) TranslateWindowHotkey.Reload();
+        if (applied.Hotkey || applied.Translate || applied.WindowHotkey) ScreenTranslator.Load();
+        if (applied.TranslateSettings || applied.Translate) OnlineTranslateWindow.ReloadSettings();
         RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
+    }
+
+    private void OnModulesChanged()
+    {
+        // The translate shortcut follows the translate module switch.
+        ScreenTranslator.Load();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        AppModules.Changed -= OnModulesChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
         RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;

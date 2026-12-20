@@ -1,6 +1,7 @@
 // Launch chooser: shown before the main window. The Open, ERP and EMAIL
 // buttons lead on the left; the three New buttons and the accessory tools
-// (screenshot, notepad, calculator) sit in two vertical columns on the right.
+// (screenshot, screen translate, notepad, calculator) sit in two vertical
+// columns on the right.
 
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
@@ -73,6 +74,7 @@ internal sealed class StartupChooserForm : Form
     private static readonly Color DwgColor = UiTheme.Hex("#0b8fd6");
     private static readonly Color PaintColor = UiTheme.Hex("#1ea66b");
     private static readonly Color ShotColor = UiTheme.Hex("#0d9488");
+    private static readonly Color TranslateColor = UiTheme.Hex("#8b5cf6");
     private static readonly Color NotepadColor = UiTheme.Hex("#c9780a");
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
@@ -175,7 +177,10 @@ internal sealed class StartupChooserForm : Form
         if (AppModules.IsEnabled(AppModule.Pdf)) mid.Add(0);
         mid.Add(1);
         if (AppModules.IsEnabled(AppModule.Pic)) mid.Add(2);
-        var right = new List<int> { 4, 5, 6 };
+        var right = new List<int> { 4 };
+        if (AppModules.IsEnabled(AppModule.Translate)) right.Add(5);
+        right.Add(6);
+        right.Add(7);
         return new[] { left.ToArray(), mid.ToArray(), right.ToArray() };
     }
 
@@ -439,8 +444,9 @@ internal sealed class StartupChooserForm : Form
                 case 1: PaintButton(g, theme, slot.Rect, "New DWG", "file-plus", false, 1, DwgColor); break;
                 case 2: PaintButton(g, theme, slot.Rect, "New picture", "images", false, 2, PaintColor); break;
                 case 4: PaintToolButton(g, theme, slot.Rect, "Screenshot", "screenshot", 4, ShotColor); break;
-                case 5: PaintToolButton(g, theme, slot.Rect, "Notepad", "file-text", 5, NotepadColor); break;
-                case 6: PaintToolButton(g, theme, slot.Rect, "Calculator", "calculator", 6, CalculatorColor); break;
+                case 5: PaintToolButton(g, theme, slot.Rect, "Screen translate", "languages", 5, TranslateColor); break;
+                case 6: PaintToolButton(g, theme, slot.Rect, "Notepad", "file-text", 6, NotepadColor); break;
+                case 7: PaintToolButton(g, theme, slot.Rect, "Calculator", "calculator", 7, CalculatorColor); break;
             }
         }
 
@@ -768,6 +774,7 @@ internal sealed class StartupChooserForm : Form
     {
         0 => AppModules.IsEnabled(AppModule.Pdf),
         2 => AppModules.IsEnabled(AppModule.Pic),
+        5 => AppModules.IsEnabled(AppModule.Translate),
         8 => AppModules.IsEnabled(AppModule.Mail),
         9 => AppModules.IsEnabled(AppModule.Erp),
         _ => true,
@@ -807,12 +814,13 @@ internal sealed class StartupChooserForm : Form
             Finish(new StartupChoice(StartupKind.NewPaint));
             return;
         }
-        if (idx is >= 4 and <= 6)
+        if (idx is >= 4 and <= 7)
         {
             _hover = -1;
             Cursor = Cursors.Default;
             if (idx == 4) QuickTools.Screenshot();
-            else if (idx == 5) QuickTools.Notepad();
+            else if (idx == 5) QuickTools.ScreenTranslate();
+            else if (idx == 6) QuickTools.Notepad();
             else QuickTools.Calculator();
             Invalidate();
             return;
