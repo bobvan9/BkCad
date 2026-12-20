@@ -264,10 +264,11 @@ public sealed partial class Renderer
         return new SceneBoundingSphere(new Vec3(cx, cy, cz), r);
     }
 
-    public void SetModel(MeshData? m, int faceCount, int edgeCount)
+    public void SetModel(MeshData? m, int faceCount, int edgeCount, bool isPartial = false)
     {
         lock (_gate)
         {
+            _partialModel = isPartial;
             _modelMesh = m != null && m.Indices.Length > 0 ? m : null;
             SetBox("model", _modelMesh?.Positions);
             _faceStateData = new byte[Math.Max(0, faceCount)];
@@ -405,7 +406,7 @@ public sealed partial class Renderer
         var w = ow * ss;
         var h = oh * ss;
         var changed = _outW != ow || _outH != oh || _ss != ss || _width != w || _height != h ||
-            _pixels.Length != w * h || _outPixels.Length != ow * oh;
+            (_pump is null && (_pixels.Length != w * h || _outPixels.Length != ow * oh));
         if (changed)
         {
             _outW = ow;
@@ -413,15 +414,12 @@ public sealed partial class Renderer
             _ss = ss;
             _width = w;
             _height = h;
-            _pixels = new uint[w * h];
-            _depth = new float[w * h];
-            _stencil = new byte[w * h];
-            _ghostDepth = new float[w * h];
-            _ghostMask = new byte[w * h];
-            // At 1× the output buffer is the raster buffer itself, except under a pump: a pumped frame
-            // is drawn straight into the slot it publishes from, and until that happens the buffer a
-            // host may be blitting must not be the one the next frame rasterises into.
-            _outPixels = ss == 1 && _pump is null ? _pixels : new uint[ow * oh];
+            // Pumped GPU frames resolve directly into a publication slot without a software target.
+            if (_pump is null)
+            {
+                EnsureRasterBuffers();
+                _outPixels = ss == 1 ? _pixels : new uint[ow * oh];
+            }
         }
         Camera.Width = _cssW;
         Camera.Height = _cssH;
@@ -510,10 +508,8 @@ public sealed partial class Renderer
         lock (_gate) DrawCore();
     }
 
-    private void DrawCore()
+    private void EnsureRasterBuffers()
     {
-        if (Lost) return;
-        PromoteFrame();
         if (_pixels.Length != _width * _height)
         {
             _pixels = new uint[_width * _height];
@@ -522,9 +518,20 @@ public sealed partial class Renderer
             _ghostDepth = new float[_width * _height];
             _ghostMask = new byte[_width * _height];
         }
+    }
+
+    private void DrawCore()
+    {
+        if (Lost) return;
+        PromoteFrame();
         if (_pump is not null) BeginSlot();
-        else if (_outPixels.Length != _outW * _outH)
-            _outPixels = _ss == 1 ? _pixels : new uint[_outW * _outH];
+        else
+        {
+            EnsureRasterBuffers();
+            if (_ss == 1) _outPixels = _pixels;
+            else if (_outPixels.Length != _outW * _outH || ReferenceEquals(_outPixels, _pixels))
+                _outPixels = new uint[_outW * _outH];
+        }
         if (_isWorker)
         {
             DrawSoftware();
@@ -538,7 +545,7 @@ public sealed partial class Renderer
             return;
         }
         // The backend trial times whole frames, so both sides pay for the overlay equally.
-        var timed = Backend == BackendMode.Auto && _gpuFaster is null && GpuEligible();
+        var timed = Backend == BackendMode.Auto && _gpuFaster is null && !SkipGpuTrial && GpuEligible();
         var started = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
         try
         {
@@ -548,10 +555,23 @@ public sealed partial class Renderer
             if (!TryGpuComposite())
             {
                 GpuComposited = false;
+                EnsureRasterBuffers();
                 if (_facesOnGpu) ReadbackGpuFaces();
                 if (!TryDrawParallel()) DrawSoftware();
                 Downsample();
                 Fxaa();
+            }
+            else if (_lines.Count != 0 || _points.Count != 0)
+            {
+                // Always-on-top annotations need only the resolved colour, never the model depth.
+                ResetGlState();
+                _blend = true;
+                _depthTest = _depthMask = false;
+                var target = new Target { W = _width, H = _height, Color = _outPixels };
+                var vp = _cam.ViewProj();
+                foreach (var b in Ordered(_lines, "always")) DrawLineBatch(target, b, vp, null);
+                foreach (var b in Ordered(_points, "always")) DrawPointBatch(target, b, vp, null);
+                ResetGlState();
             }
         }
         finally

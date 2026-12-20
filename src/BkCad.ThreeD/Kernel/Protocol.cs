@@ -97,6 +97,7 @@ public sealed class BBox
 
 public sealed class BuildResult
 {
+    public AssemblyModel.DisplayPreview? DisplayOnly { get; init; }
     public MeshData? Mesh { get; set; }
     public List<FaceInfo> Faces { get; set; } = new();
     public List<EdgeInfo> Edges { get; set; } = new();

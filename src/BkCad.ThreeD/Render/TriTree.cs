@@ -23,6 +23,7 @@
 // the region is broad enough that the report would be most of the body, the tree says so and the pass
 // walks the index buffer as it always has.
 
+using System.Numerics;
 using BkCad.ThreeD.Kernel;
 
 namespace BkCad.ThreeD.Render;
@@ -31,6 +32,8 @@ internal sealed class TriTree
 {
     /// <summary>Triangles per leaf: small enough that a pick reads few extras, large enough that the
     /// tree stays shallow and cheap to build.</summary>
+    private const int OrderedLeafTris = 64;
+    private bool _ordered;
     private const int LeafTris = 8;
     /// <summary>Below this many triangles the walk is cheaper than any tree.</summary>
     private const int MinTris = 2048;
@@ -71,9 +74,11 @@ internal sealed class TriTree
         if (n < MinTris || P.Length < 9 || I.Length < 3) { _skipped = m; return; }
 
         _tris = n;
-        if (_tri.Length < n) _tri = new int[n];
-        if (_cen.Length < n * 3) _cen = new float[n * 3];
-        for (var t = 0; t < n; t++)
+        // CAD triangles arrive grouped by face; contiguous ranges avoid a blocking median sort on first pick.
+        _ordered = n >= 100_000;
+        if (!_ordered && _tri.Length < n) _tri = new int[n];
+        if (!_ordered && _cen.Length < n * 3) _cen = new float[n * 3];
+        for (var t = 0; !_ordered && t < n; t++)
         {
             _tri[t] = t;
             var k = t * 3;
@@ -87,7 +92,8 @@ internal sealed class TriTree
         }
         if (_out.Length < 4096) _out = new int[4096];
 
-        var cap = Math.Max(16, 2 * (n / LeafTris + 2));
+        var leafSize = _ordered ? OrderedLeafTris : LeafTris;
+        var cap = Math.Max(16, 2 * (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)((n + leafSize - 1) / leafSize)));
         if (_lo.Length < cap * 3)
         {
             _lo = new double[cap * 3];
@@ -104,16 +110,15 @@ internal sealed class TriTree
     private int BuildNode(uint[] I, float[] P, int l, int r, int depth)
     {
         var idx = NewNode();
-        if (r - l <= LeafTris || depth >= MaxDepth)
+        if (r - l <= (_ordered ? OrderedLeafTris : LeafTris) || depth >= MaxDepth)
         {
             Box(I, P, l, r, idx);
             _left[idx] = l;
             _count[idx] = -(r - l) - 1; // negative marks a leaf, and keeps a zero-length one readable
             return idx;
         }
-        var axis = WidestAxis(l, r);
         var m = (l + r) / 2;
-        NthElement(l, r, m, axis);
+        if (!_ordered) NthElement(l, r, m, WidestAxis(l, r));
         var a = BuildNode(I, P, l, m, depth + 1);
         var b = BuildNode(I, P, m, r, depth + 1);
         var o = idx * 3;
@@ -204,22 +209,21 @@ internal sealed class TriTree
     private void Box(uint[] I, float[] P, int l, int r, int idx)
     {
         var o = idx * 3;
-        _lo[o] = _lo[o + 1] = _lo[o + 2] = double.MaxValue;
-        _hi[o] = _hi[o + 1] = _hi[o + 2] = double.MinValue;
+        var lo = new Vector3(float.MaxValue);
+        var hi = new Vector3(float.MinValue);
         for (var t = l; t < r; t++)
         {
-            var k = _tri[t] * 3;
+            var k = (_ordered ? t : _tri[t]) * 3;
             for (var v = 0; v < 3; v++)
             {
                 var p = (int)I[k + v] * 3;
-                for (var i = 0; i < 3; i++)
-                {
-                    var x = P[p + i];
-                    if (x < _lo[o + i]) _lo[o + i] = x;
-                    if (x > _hi[o + i]) _hi[o + i] = x;
-                }
+                var point = new Vector3(P[p], P[p + 1], P[p + 2]);
+                lo = Vector3.Min(lo, point);
+                hi = Vector3.Max(hi, point);
             }
         }
+        _lo[o] = lo.X; _lo[o + 1] = lo.Y; _lo[o + 2] = lo.Z;
+        _hi[o] = hi.X; _hi[o + 1] = hi.Y; _hi[o + 2] = hi.Z;
     }
 
     /// <summary>The triangles that can cover a pixel inside the region these four planes bound, in
@@ -233,7 +237,7 @@ internal sealed class TriTree
         var n = 0;
         Visit(_root, pl, planes, ref n);
         if (n > _tris / 4) return false;
-        if (n > 1) Array.Sort(_out, 0, n);
+        if (!_ordered && n > 1) Array.Sort(_out, 0, n);
         LastCandidates = n;
         tris = new ArraySegment<int>(_out, 0, n);
         return true;
@@ -262,7 +266,7 @@ internal sealed class TriTree
                 _out = b;
             }
             var at = _left[idx];
-            for (var i = 0; i < c; i++) _out[n++] = _tri[at + i];
+            for (var i = 0; i < c; i++) _out[n++] = _ordered ? at + i : _tri[at + i];
             return;
         }
         Visit(_left[idx], pl, planes, ref n);

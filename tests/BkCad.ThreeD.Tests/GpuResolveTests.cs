@@ -118,6 +118,36 @@ public class GpuResolveTests
         r.Dispose();
     }
 
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void GestureKeepsTopmostLinesAndPointsWithoutDepthReadback(string tier)
+    {
+        var r = SetupInteractive(Tier(tier));
+        var plain = Frame(r);
+        r.SetLines("axis", new LineBatch
+        {
+            Positions = new float[] { -2, 0, 0, 2, 0, 0 },
+            Colors = new byte[] { 211, 58, 44, 255 }, Width = 2, Depth = "always",
+        });
+        var lines = Frame(r);
+        Assert.True(r.GpuComposited);
+        Assert.True(Compare(plain, lines).over > 20);
+        var point = new PointBatch
+        {
+            Positions = new float[] { 0, 0, 0 }, Colors = new byte[] { 0, 255, 0, 255 },
+            SizeStyle = new float[] { 12, 2 }, Depth = "always",
+        };
+        r.SetPoints("origin", point);
+        var both = Frame(r);
+        Assert.True(r.GpuComposited);
+        Assert.True(Compare(lines, both).over > 5);
+        point.Depth = "test";
+        r.SetPoints("origin", point);
+        r.Draw();
+        Assert.False(r.GpuComposited);
+        r.Dispose();
+    }
     [Fact]
     public void AGestureFrameKeepsItsFullOutputSizeOnTheGpu()
     {

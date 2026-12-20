@@ -516,10 +516,12 @@ public class RendererTests
         Assert.Null(none);
     }
 
-    [Fact]
-    public void IndexedPickMatchesTheWalkItReplaces()
+    [Theory]
+    [InlineData(96, 48)]
+    [InlineData(336, 168)]
+    public void IndexedPickMatchesTheWalkItReplaces(int slices, int stacks)
     {
-        var mesh = DenseSphere(96, 48);
+        var mesh = DenseSphere(slices, stacks);
         var tris = mesh.Indices.Length / 3;
         Renderer Mk(bool reject, SectionPlane? sec)
         {

@@ -35,6 +35,62 @@ public class AssemblyTests
     }
 
     [Fact]
+    public void DiskMeshesSurviveReopenAndRecoverFromCorruption()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var step = StepFixture("assembly-two-pins.stp");
+            BuildResult Open(string source, double quality, out ModelBuilder builder)
+            {
+                var model = AssemblyModel.Read(source, meshCacheDirectory: folder.FullName)!;
+                builder = new ModelBuilder();
+                return builder.BuildAssembly(model, _ => true, quality, Quat.Identity, Vec3.Zero, "f1");
+            }
+
+            var cold = Open(step, 1, out var original);
+            var path = Assert.Single(folder.GetFiles("*.bkmesh")).FullName;
+            var stamp = DateTime.UtcNow.AddDays(-1);
+            File.SetLastWriteTimeUtc(path, stamp);
+            stamp = File.GetLastWriteTimeUtc(path);
+            AssemblyModel.DisplayPreview? preview = null;
+            var parsed = false;
+            var reopened = AssemblyModel.Read(step, meshCacheDirectory: folder.FullName,
+                stagedProgress: (stage, amount) => parsed |= amount > 0,
+                onPreview: p => { Assert.False(parsed); preview = p; })!;
+            Assert.NotNull(preview);
+            Assert.Equal(cold.Mesh!.Positions, preview.Mesh.Positions);
+            Assert.Equal(cold.Mesh.Indices, preview.Mesh.Indices);
+            Assert.Equal(cold.Mesh.VertexFace, preview.Mesh.VertexFace);
+            Assert.Equal(cold.Mesh.EdgeIds, preview.Mesh.EdgeIds);
+            Assert.Equal(cold.Mesh.EdgePositions, preview.Mesh.EdgePositions);
+            Assert.Equal(cold.Faces.Count * 4, preview.Colors.Length);
+            Assert.Equal(cold.Edges.Count, preview.EdgeCount);
+            var restored = new ModelBuilder();
+            var hot = restored.BuildAssembly(reopened, _ => true, 1, Quat.Identity, Vec3.Zero, "f1");
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+            Assert.Equal(cold.Mesh!.Positions, hot.Mesh!.Positions);
+            Assert.Equal(cold.Mesh.Indices, hot.Mesh.Indices);
+            Assert.Equal(cold.Mesh.EdgeIds, hot.Mesh.EdgeIds);
+            Assert.Equal(cold.Faces.Select(f => f.Name), hot.Faces.Select(f => f.Name));
+            Assert.Equal(original.MassProperties()!.Volume, restored.MassProperties()!.Volume, 6);
+
+            var bytes = File.ReadAllBytes(path);
+            bytes[^1] ^= 1;
+            File.WriteAllBytes(path, bytes);
+            Assert.Null(StepMeshCache.Read(path, 2, default));
+            var repaired = Open(step, 1, out _);
+            Assert.Equal(cold.Mesh.Positions, repaired.Mesh!.Positions);
+            Assert.NotEqual(bytes, File.ReadAllBytes(path));
+            Open(step, 0, out _);
+            Open(step + "\n", 1, out _);
+            Assert.Equal(3, folder.GetFiles("*.bkmesh").Length);
+            Assert.Empty(folder.GetFiles("*.tmp"));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void CombinesVisibleComponentsIntoOneBody()
     {
         var assembly = Sample();

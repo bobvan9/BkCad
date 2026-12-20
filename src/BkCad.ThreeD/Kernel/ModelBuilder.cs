@@ -620,7 +620,6 @@ public sealed partial class ModelBuilder
             vertices[i * 3 + 1] = (float)verts[i].Y;
             vertices[i * 3 + 2] = (float)verts[i].Z;
         }
-        var faces = new List<FaceInfo>();
         var edgePull = new float[edges.Count];
         for (var i = 0; i < edges.Count; i++)
         {
@@ -639,6 +638,23 @@ public sealed partial class ModelBuilder
             }
             edgePull[i] = exact ? 0f : (float)tol;
         }
+        return DescribeMesh(st, new MeshData
+        {
+            Positions = m.Positions,
+            Normals = m.Normals,
+            Indices = m.Indices,
+            VertexFace = vertexFace,
+            EdgePositions = keptLines.ToArray(),
+            EdgeIds = keptIds.ToArray(),
+            Vertices = vertices,
+            ChordTolerance = tol,
+            EdgePull = edgePull,
+        }, edges);
+    }
+
+    private static MeshCache DescribeMesh(BuildState st, MeshData mesh, List<NamedEdge> edges)
+    {
+        var faces = new List<FaceInfo>(st.Faces.Count);
         foreach (var f in st.Faces)
         {
             var d = f.Desc;
@@ -663,18 +679,7 @@ public sealed partial class ModelBuilder
         }).ToList();
         return new MeshCache
         {
-            Mesh = new MeshData
-            {
-                Positions = m.Positions,
-                Normals = m.Normals,
-                Indices = m.Indices,
-                VertexFace = vertexFace,
-                EdgePositions = keptLines.ToArray(),
-                EdgeIds = keptIds.ToArray(),
-                Vertices = vertices,
-                ChordTolerance = tol,
-                EdgePull = edgePull,
-            },
+            Mesh = mesh,
             Faces = faces,
             Edges = edgeInfos,
         };

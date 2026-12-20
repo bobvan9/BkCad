@@ -72,6 +72,17 @@ public sealed class AssemblyNode
 
 public sealed class AssemblyModel
 {
+    internal string? MeshCachePrefix { get; private init; }
+    private string? previewKey;
+    private StepMeshCache.Entry[]? previewEntries;
+
+    internal StepMeshCache.Entry[]? TakePreviewEntries(string key)
+    {
+        var entries = Interlocked.Exchange(ref previewEntries, null);
+        return key == previewKey ? entries : null;
+    }
+
+    public sealed record DisplayPreview(MeshData Mesh, byte[] Colors, int EdgeCount);
     public AssemblyNode Root { get; }
     public IReadOnlyList<AssemblyNode> Leaves { get; }
     public string RootName => Root.Name;
@@ -142,7 +153,9 @@ public sealed class AssemblyModel
     /// <paramref name="progress"/> receives OCCT's overall transfer position (0..1).
     /// </summary>
     public static AssemblyModel? Read(string? stepText, string? sourcePath = null, Action<double>? progress = null,
-        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null)
+        CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null,
+        string? meshCacheDirectory = null, double previewQuality = 1,
+        Action<DisplayPreview>? onPreview = null)
     {
         if (stepText != null && string.IsNullOrWhiteSpace(stepText)) return null;
         if (string.IsNullOrWhiteSpace(sourcePath) && string.IsNullOrWhiteSpace(stepText)) return null;
@@ -165,9 +178,25 @@ public sealed class AssemblyModel
             reader.SetColorMode(true);
             stagedProgress?.Invoke(ReadStage.Parsing, 0);
             IFSelect_ReturnStatus status;
-            if (cancel.CanBeCanceled || stagedProgress != null)
+            string? prefix = null;
+            string? key = null;
+            StepMeshCache.Entry[]? cached = null;
+            AssemblyModel Result(AssemblyNode node) => new(node) { MeshCachePrefix = prefix, previewKey = key, previewEntries = cached };
+            if (cancel.CanBeCanceled || stagedProgress != null || meshCacheDirectory != null)
             {
                 using var file = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (meshCacheDirectory != null)
+                {
+                    prefix = StepMeshCache.SourcePrefix(file, meshCacheDirectory, cancel);
+                    file.Position = 0;
+                    if (onPreview != null)
+                    {
+                        key = StepMeshCache.Key(prefix, previewQuality, Quat.Identity, Vec3.Zero, 1);
+                        cached = StepMeshCache.Read(key, null, cancel);
+                        if (cached != null && StepMeshCache.Preview(cached, cancel) is { } preview)
+                            onPreview(preview);
+                    }
+                }
                 var stream = new ProgressStream(file, file.Length, cancel,
                     stagedProgress == null ? null : f => stagedProgress(ReadStage.Parsing, f));
                 try
@@ -222,7 +251,7 @@ public sealed class AssemblyModel
             {
                 var root = BuildNode(free.Value(1), colorTool, new TopLoc_Location(), "0", null, 0);
                 if (root == null || root.Children.Count == 0) return null;
-                return new AssemblyModel(root);
+                return Result(root);
             }
             var group = new AssemblyNode { Id = "", Name = "", IsAssembly = true };
             for (var i = 1; i <= free.Count; i++)
@@ -234,7 +263,7 @@ public sealed class AssemblyModel
                     group.Children.Add(child);
                 }
             }
-            return group.Children.Count > 0 ? new AssemblyModel(group) : null;
+            return group.Children.Count > 0 ? Result(group) : null;
         }
         finally
         {

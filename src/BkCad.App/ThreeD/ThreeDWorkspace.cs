@@ -362,7 +362,7 @@ internal sealed partial class ThreeDWorkspace : Control
         LoadPartDocument(_active, doc, loc, assembly, component);
 
     private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null,
-        ComponentSource? component = null, string? sourcePath = null, string? preparedBlob = null, Sh? preparedShape = null)
+        ComponentSource? component = null, string? sourcePath = null, string? preparedBlob = null, Sh? preparedShape = null, bool keepView = false)
     {
         var active = ReferenceEquals(win, _active);
         if (active)
@@ -395,7 +395,7 @@ internal sealed partial class ThreeDWorkspace : Control
         win.Session.Component = component;
         if (preparedBlob != null && preparedShape != null) win.Session.PrepareImport(preparedBlob, preparedShape);
         win.Session.Selection.Clear();
-        win.Session.FitPending = true;
+        win.Session.FitPending = !keepView;
         win.ShowStart = false;
         if (!active)
         {
@@ -408,7 +408,7 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         var cam = _viewport.Camera;
         cam.StopAnimation();
-        cam.SetState(cam.State() with { Rot = Camera.Views[ViewNames.Trimetric] });
+        if (!keepView) cam.SetState(cam.State() with { Rot = Camera.Views[ViewNames.Trimetric] });
         RebuildNow();
         HideStartCard();
         LayoutTree();
@@ -556,11 +556,52 @@ internal sealed partial class ThreeDWorkspace : Control
                 BuildResult? res = null;
                 Exception? error = null;
                 var canceled = false;
+                BuildResult? pendingPreview = null;
+                long firstPreviewAt = 0;
+                void ShowPreview(object? sender, EventArgs args)
+                {
+                    var first = Volatile.Read(ref firstPreviewAt);
+                    if (first == 0 || Stopwatch.GetElapsedTime(first).TotalMilliseconds < 100) return;
+                    var preview = Interlocked.Exchange(ref pendingPreview, null);
+                    if (preview != null) Present(preview);
+                }
+                void Present(BuildResult preview)
+                {
+                    if (IsDisposed || token.IsCancellationRequested || !ReferenceEquals(_buildRequest, cts) ||
+                        !ReferenceEquals(win, _active) || seq != win.RebuildRequest) return;
+                    if (_viewport.ShowingCache) return;
+                    if (preview.DisplayOnly is { } display)
+                    {
+                        _viewport.ShowCache(display, keepView: true);
+                        return;
+                    }
+                    session.ApplyPartial(preview);
+                    _viewport.SyncModel(settleFit: false, isPartial: true);
+                }
+                // A fast merge finishes before the next tick and needs no intermediate GPU upload.
+                _rebuildClock.Tick += ShowPreview;
+                var lastProgress = 0L;
                 try
                 {
                     res = await Task.Run(() => session.RunBuild(input,
-                        (done, total, name) => PostBuildProgress(win, seq, done, total, name),
-                        partial => PostBuildPartial(win, seq, partial), token), token);
+                        (done, total, name) =>
+                        {
+                            var now = Stopwatch.GetTimestamp();
+                            if (done != total && lastProgress != 0 && Stopwatch.GetElapsedTime(lastProgress, now).TotalMilliseconds < 100) return;
+                            lastProgress = now;
+                            PostBuildProgress(win, seq, done, total, name);
+                        },
+                        partial =>
+                        {
+                            // Progress starts at the final merge. Earlier previews can be useful for seconds.
+                            if (Volatile.Read(ref lastProgress) == 0 || partial.DisplayOnly != null)
+                            {
+                                Post(() => Present(partial));
+                                return;
+                            }
+                            Interlocked.CompareExchange(ref firstPreviewAt, Stopwatch.GetTimestamp(), 0);
+                            Interlocked.Exchange(ref pendingPreview, partial);
+                        }, token), token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -572,6 +613,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 }
                 finally
                 {
+                    _rebuildClock.Tick -= ShowPreview;
                     if (ReferenceEquals(_buildRequest, cts)) _buildRequest = null;
                     cts.Dispose();
                 }
@@ -668,17 +710,6 @@ internal sealed partial class ThreeDWorkspace : Control
             _rebuildBase = name.Length > 0 ? Loc.F("Rebuilding {0}/{1} · {2}", done, total, name) : Loc.F("Rebuilding {0}/{1}", done, total);
             _rebuildText = FormatRebuildText(_rebuildBase);
             Invalidate();
-        });
-    }
-
-    private void PostBuildPartial(PartWindow win, int seq, BuildResult partial)
-    {
-        if (IsDisposed) return;
-        Post(() =>
-        {
-            if (IsDisposed || !ReferenceEquals(win, _active) || seq != win.RebuildRequest) return;
-            win.Session.ApplyPartial(partial);
-            _viewport.SyncModel(settleFit: false);
         });
     }
 
@@ -1650,6 +1681,22 @@ internal sealed partial class ThreeDWorkspace : Control
         using var readCts = CancellationTokenSource.CreateLinkedTokenSource(signal);
         var readToken = readCts.Token;
         var reportRead = BeginReadNotice(fileName, readCts, out var endRead);
+        var quality = _settings.Quality;
+        PartWindow? previewWindow = null;
+        var previewVersion = 0;
+        var created = false;
+        var reading = true;
+        void Preview(AssemblyModel.DisplayPreview cached) => Post(() =>
+        {
+            if (!reading || IsDisposed || readToken.IsCancellationRequested || quality != _settings.Quality || _rebuildBusy) return;
+            var previous = _active;
+            previewWindow = CommitOpenTarget();
+            created = !ReferenceEquals(previous, previewWindow);
+            previewVersion = previewWindow.DocumentVersion;
+            previewWindow.SourcePath = originPath;
+            _viewport.ShowCache(cached);
+            RefreshWindowBar();
+        });
         try
         {
             err = await Task.Run((Func<string?>)(() =>
@@ -1665,7 +1712,17 @@ internal sealed partial class ThreeDWorkspace : Control
                     {
                         try
                         {
-                            assembly = AssemblyModel.Read(sourceBacked ? null : data, sourcePath, null, token, reportRead);
+                            var cacheRoot = Environment.GetEnvironmentVariable("BKCad_DATA") ??
+                                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BkCad");
+                            var cacheDir = originPath != null && Files.IsStepFile(fileName) && Path.IsPathFullyQualified(cacheRoot)
+                                ? Path.Combine(cacheRoot, "Cache", "StepMeshes") : null;
+                            void Report(ReadStage stage, double fraction)
+                            {
+                                reportRead(stage, fraction);
+                                if (stage == ReadStage.Transferring && fraction == 0 && (sourceBacked || data!.Length >= 5_000_000))
+                                    Post(() => { if (!IsDisposed && !token.IsCancellationRequested) _viewport.Renderer.RequestGpuWarmup(); });
+                            }
+                            assembly = AssemblyModel.Read(sourceBacked ? null : data, sourcePath, null, token, Report, cacheDir, quality, Preview);
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
                         {
@@ -1706,9 +1763,24 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         finally
         {
+            reading = false;
             endRead();
+            if (!IsDisposed && previewWindow != null && !Changed(previewWindow, previewVersion) &&
+                (readToken.IsCancellationRequested || err != null || outOfMemory || canceled))
+            {
+                previewWindow.SourcePath = null;
+                if (created && _windows.Count > 1 && (previewWindow != _active || _openRequest?.Token == signal))
+                    CloseWindow(previewWindow);
+                else if (previewWindow == _active && _viewport.ShowingCache && _openRequest?.Token == signal)
+                {
+                    _viewport.ClearModel();
+                    _viewport.SetLoading(false);
+                    ShowStartCard();
+                }
+            }
         }
         if (signal.IsCancellationRequested) return;
+        if (readToken.IsCancellationRequested) canceled = true;
         if (outOfMemory)
         {
             ShowOutOfMemory(fileName);
@@ -1731,7 +1803,8 @@ internal sealed partial class ThreeDWorkspace : Control
                 err);
             return;
         }
-        var win = CommitOpenTarget();
+        if (previewWindow != null && (Changed(previewWindow, previewVersion) || previewWindow != _active)) return;
+        var win = previewWindow ?? CommitOpenTarget();
         var baseName = Files.SafeName(Path.GetFileNameWithoutExtension(fileName));
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));
         doc.Material = Materials.DefaultImportMaterial();
@@ -1750,7 +1823,8 @@ internal sealed partial class ThreeDWorkspace : Control
         win.ParentLeafId = null;
         var prepared = assembly == null && format == "step";
         LoadPartDocument(win, doc, null, assembly, sourcePath: originPath,
-            preparedBlob: prepared ? blobId : null, preparedShape: prepared ? checkedShape : null);
+            preparedBlob: prepared ? blobId : null, preparedShape: prepared ? checkedShape : null,
+            keepView: previewWindow != null && assembly != null && _viewport.ShowingCache);
         _session.Store.Dirty = true;
         SyncChrome();
         AppLog.Info($"Opened 3D file: {fileName} ({(assembly != null ? "assembly" : "part")})");

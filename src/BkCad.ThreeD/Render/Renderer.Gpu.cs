@@ -235,11 +235,16 @@ public sealed partial class Renderer
         return new Vector4((float)l[0], (float)l[1], (float)l[2], a);
     }
 
+    // Four software trial frames can block input for a second on large assemblies.
+    private bool _partialModel;
+    private bool SkipGpuTrial => _partialModel || _modelMesh is { Indices.Length: >= 3 * 500_000 };
+
     private bool WantsGpu()
     {
         if (Backend == BackendMode.Cpu) return false;
         if (Backend == BackendMode.Gpu) return GpuEligible();
         if (_gpuFaster is not null) return _gpuFaster.Value && GpuEligible();
+        if (SkipGpuTrial) return GpuEligible();
         // Undecided: an undecided interactive frame is downscaled, so it cannot say anything about idle ones.
         return !_interactive && _trialStage == 1 && GpuEligible();
     }
@@ -250,7 +255,7 @@ public sealed partial class Renderer
     private bool GpuDrawsInteractive()
     {
         if (Backend == BackendMode.Cpu) return false;
-        if (Backend == BackendMode.Gpu ? _gpuFaster == false : _gpuFaster != true) return false;
+        if (_gpuFaster == false || (Backend == BackendMode.Auto && _gpuFaster is null && !SkipGpuTrial)) return false;
         if (Lost || _bandActive || HasPreviewBody) return false;
         if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
         if (Backend != BackendMode.Auto) return true;

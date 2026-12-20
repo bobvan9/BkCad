@@ -689,14 +689,18 @@ public static partial class Occ
         cancel.ThrowIfCancellationRequested();
         if (!cancel.CanBeCanceled)
         {
-            new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true).Perform();
+            _ = new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true);
             return;
         }
-        var mesh = new BRepMesh_IncrementalMesh(shape, tolerance, false, angular, true);
+        // The shape constructor performs meshing immediately, so pass cancellation on the first run.
+        var parameters = new OCC.Core.IMeshTools.IMeshTools_Parameters
+        {
+            Deflection = tolerance, Angle = angular, Relative = 0, InParallel = 1,
+        };
         var relay = new ProgressRelay(_ => { }, cancel);
         try
         {
-            mesh.Perform(relay.Start());
+            _ = new BRepMesh_IncrementalMesh(shape, ref parameters, relay.Start());
             GC.KeepAlive(relay);
         }
         catch (Exception) when (cancel.IsCancellationRequested)

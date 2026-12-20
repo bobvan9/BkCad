@@ -41,7 +41,10 @@ public sealed partial class Renderer
     {
         if (GpuReadbackForced || !_facesOnGpu) return false;
         if (Section != null || _previewMesh != null) return false;
-        if (_solids.Count > 0 || _lines.Count > 0 || _points.Count > 0 || _tris.Count > 0) return false;
+        if (_solids.Count > 0 || _tris.Count > 0) return false;
+        if ((_lines.Count != 0 || _points.Count != 0) &&
+            (!_interactive || _ss != 1 || _lines.Values.Any(b => b.Depth != "always") ||
+             _points.Values.Any(b => b.Depth != "always"))) return false;
         var gpu = _gpu!;
         var ss = _ss;
         // The device's filter is the 2x2 the shader was written out for. A factor past the one the

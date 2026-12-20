@@ -39,6 +39,14 @@ public sealed partial class Renderer
     private int _slot, _pubW, _pubH;
     private int _next = -1;
     private bool _awaitPublish;
+    private volatile bool _warmGpu;
+
+    public void RequestGpuWarmup()
+    {
+        if (_pump is null || Backend == BackendMode.Cpu || Lost) return;
+        _warmGpu = true;
+        WakePump();
+    }
 
     private sealed class FrameSlot
     {
@@ -118,7 +126,19 @@ public sealed partial class Renderer
                 wake.Reset();
                 if (!Lost)
                 {
-                    try { Frame(Now()); }
+                    try
+                    {
+                        if (_warmGpu)
+                        {
+                            _warmGpu = false;
+                            if (_gpu is null && _gpuFaster is null && Backend != BackendMode.Cpu && _gpuThread < 0)
+                            {
+                                _gpuThread = Environment.CurrentManagedThreadId;
+                                EnsureGpu();
+                            }
+                        }
+                        Frame(Now());
+                    }
                     catch (Exception e)
                     {
                         // An unhandled exception on this thread would take the process down instead of

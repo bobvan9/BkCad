@@ -85,40 +85,112 @@ public sealed partial class ModelBuilder
             if (assemblyLeaves.TryGetValue(leaves[i].Id, out var cached)) leafBuilds[i] = cached;
             else pending.Add(i);
         }
-        if (pending.Count > 0) PrepareLeaves(leaves, pending, leafBuilds, featureId, rotation, offset, scale, cancel);
+        var previewSent = false;
+        var diskPath = assembly.MeshCachePrefix is { } source && pending.Count == assembly.Leaves.Count && pending.Count > 0
+            ? StepMeshCache.Key(source, quality, rotation, offset, scale) : null;
+        var restored = diskPath == null ? null : assembly.TakePreviewEntries(diskPath) ?? StepMeshCache.Read(diskPath, leaves.Count, cancel);
+        var firstGroup = new List<int>();
+        if (diskPath != null && restored == null && partial != null && pending.Count > 2 &&
+            Environment.ProcessorCount >= 4 && Occ.SubShapes(leaves[0].WorldShape!, TopoKind.face).Count >= 500)
+        {
+            // OCCT writes triangulation to shared topology, so keep every instance in the same batch.
+            foreach (var i in pending)
+                if (leaves[i].WorldShape!.IsPartner(leaves[0].WorldShape!)) firstGroup.Add(i);
+        }
+        if (firstGroup.Count > 0 && firstGroup.Count < pending.Count)
+        {
+            PrepareLeaves(leaves, firstGroup, leafBuilds, featureId, rotation, offset, scale, cancel);
+            var batch = firstGroup.Select(i => leafBuilds[i]).ToArray();
+            var firstTask = Task.Run(() => MeshLeaves(batch, quality, cancel), cancel);
+            try
+            {
+                PrepareLeaves(leaves, pending.Except(firstGroup).ToList(), leafBuilds, featureId, rotation, offset, scale, cancel);
+            }
+            finally
+            {
+                firstTask.GetAwaiter().GetResult();
+            }
+            PreviewFirst();
+        }
+        else if (pending.Count > 0)
+            PrepareLeaves(leaves, pending, leafBuilds, featureId, rotation, offset, scale, cancel);
         cancel.ThrowIfCancellationRequested();
-        MeshLeaves(leafBuilds, quality, cancel);
+        if (restored != null && restored.Length == leaves.Count && leafBuilds.Select((b, i) =>
+                restored[i].FaceCount == b!.State.Faces.Count && restored[i].EdgeCount == b.State.Edges!.Count &&
+                restored[i].Id == leaves[i].Id && restored[i].Mesh.ChordTolerance == MeshParams(b.State.Body!, quality).Tol).All(ok => ok))
+        {
+            for (var i = 0; i < restored.Length; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var leaf = leafBuilds[i]!;
+                leaf.Cache = DescribeMesh(leaf.State, restored[i].Mesh, leaf.State.Edges!);
+            }
+            diskPath = null;
+        }
+        void PreviewFirst()
+        {
+            var first = leafBuilds[0]!.Cache!;
+            if (first.Mesh is not { Indices.Length: > 0 }) return;
+            var boxes = leafBuilds.Select(b => b!.Box).OfType<BBox>().ToArray();
+            if (boxes.Length == 0) return;
+            cancel.ThrowIfCancellationRequested();
+            partial!(new BuildResult
+            {
+                Mesh = first.Mesh, Faces = new(first.Faces), Edges = new(first.Edges), Status = new(),
+                Bbox = new BBox
+                {
+                    Min = new Vec3(boxes.Min(b => b.Min.X), boxes.Min(b => b.Min.Y), boxes.Min(b => b.Min.Z)),
+                    Max = new Vec3(boxes.Max(b => b.Max.X), boxes.Max(b => b.Max.Y), boxes.Max(b => b.Max.Z)),
+                },
+                Ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds,
+            });
+            previewSent = true;
+        }
+        var preview = partial != null && pending.Count == leaves.Count && leaves.Count > 1 &&
+            leafBuilds.Sum(b => b!.State.Faces.Count) >= 5000;
+        if (preview && previewSent && quality >= 1 && diskPath != null &&
+            TryPreviewAssembly(leafBuilds, quality, partial!, cancel))
+        {
+            partial = null;
+        }
+        else
+        {
+            MeshLeaves(leafBuilds, quality, cancel, preview ? PreviewFirst : null);
+        }
         cancel.ThrowIfCancellationRequested();
 
         var faces = new List<NamedFace>();
         var edges = new List<NamedEdge>();
         var bodies = new List<Sh>();
-        var positions = new List<float>();
-        var normals = new List<float>();
-        var indices = new List<uint>();
-        var vertexFaces = new List<float>();
-        var edgePositions = new List<float>();
-        var edgeIds = new List<float>();
-        var edgePull = new List<float>();
-        var vertices = new List<float>();
+        var meshes = leafBuilds.Select(b => b!.Cache!.Mesh).OfType<MeshData>().ToArray();
+        var positions = new float[meshes.Sum(m => m.Positions.Length)];
+        var normals = new float[meshes.Sum(m => m.Normals.Length)];
+        var indices = new uint[meshes.Sum(m => m.Indices.Length)];
+        var vertexFaces = new float[meshes.Sum(m => m.VertexFace.Length)];
+        var edgePositions = new float[meshes.Sum(m => m.EdgePositions.Length)];
+        var edgeIds = new float[meshes.Sum(m => m.EdgeIds.Length)];
+        var edgePull = new float[leafBuilds.Sum(b => b!.Cache!.Mesh == null ? 0 : b.Cache.Edges.Count)];
+        var vertices = new float[meshes.Sum(m => m.Vertices.Length)];
+        int pos = 0, normal = 0, index = 0, vertexFace = 0, edgePos = 0, edgeId = 0, pull = 0, vertex = 0;
         var faceInfos = new List<FaceInfo>();
         var edgeInfos = new List<EdgeInfo>();
         Vec3? min = null, max = null;
         var chordTolerance = 0.0;
 
+        static T[] Prefix<T>(T[] data, int length) => length == data.Length ? data : data[..length];
         BuildResult Snapshot(List<FeatureStatus> status) => new()
         {
             Mesh = bodies.Count == 0 ? null : new MeshData
             {
-                Positions = positions.ToArray(),
-                Normals = normals.ToArray(),
-                Indices = indices.ToArray(),
-                VertexFace = vertexFaces.ToArray(),
-                EdgePositions = edgePositions.ToArray(),
-                EdgeIds = edgeIds.ToArray(),
-                Vertices = vertices.ToArray(),
+                Positions = Prefix(positions, pos),
+                Normals = Prefix(normals, normal),
+                Indices = Prefix(indices, index),
+                VertexFace = Prefix(vertexFaces, vertexFace),
+                EdgePositions = Prefix(edgePositions, edgePos),
+                EdgeIds = Prefix(edgeIds, edgeId),
+                Vertices = Prefix(vertices, vertex),
                 ChordTolerance = chordTolerance,
-                EdgePull = edgePull.ToArray(),
+                EdgePull = Prefix(edgePull, pull),
             },
             Faces = new List<FaceInfo>(faceInfos),
             Edges = new List<EdgeInfo>(edgeInfos),
@@ -130,7 +202,7 @@ public sealed partial class ModelBuilder
         const double PartialIntervalMs = 800;
         var total = leaves.Count;
         var done = 0;
-        var lastPartial = 0L;
+        var lastPartial = previewSent ? Stopwatch.GetTimestamp() : 0L;
         for (var li = 0; li < total; li++)
         {
             cancel.ThrowIfCancellationRequested();
@@ -140,7 +212,7 @@ public sealed partial class ModelBuilder
             var cache = built.Cache!;
             var faceOffset = faces.Count;
             var edgeOffset = edges.Count;
-            var vertexOffset = positions.Count / 3;
+            var vertexOffset = pos / 3;
             bodies.Add(built.State.Body!);
             faces.AddRange(built.State.Faces);
             foreach (var e in built.State.Edges!)
@@ -148,15 +220,22 @@ public sealed partial class ModelBuilder
             var mesh = cache.Mesh;
             if (mesh != null)
             {
-                positions.AddRange(mesh.Positions);
-                normals.AddRange(mesh.Normals);
-                foreach (var idx in mesh.Indices) indices.Add(idx + (uint)vertexOffset);
-                foreach (var vf in mesh.VertexFace) vertexFaces.Add(vf + faceOffset);
-                edgePositions.AddRange(mesh.EdgePositions);
-                foreach (var id in mesh.EdgeIds) edgeIds.Add(id + edgeOffset);
-                if (mesh.EdgePull.Length == cache.Edges.Count) edgePull.AddRange(mesh.EdgePull);
-                else for (var k = 0; k < cache.Edges.Count; k++) edgePull.Add((float)mesh.ChordTolerance);
-                vertices.AddRange(mesh.Vertices);
+                mesh.Positions.CopyTo(positions, pos);
+                pos += mesh.Positions.Length;
+                mesh.Normals.CopyTo(normals, normal);
+                normal += mesh.Normals.Length;
+                foreach (var idx in mesh.Indices) indices[index++] = idx + (uint)vertexOffset;
+                foreach (var vf in mesh.VertexFace) vertexFaces[vertexFace++] = vf + faceOffset;
+                mesh.EdgePositions.CopyTo(edgePositions, edgePos);
+                edgePos += mesh.EdgePositions.Length;
+                foreach (var id in mesh.EdgeIds) edgeIds[edgeId++] = id + edgeOffset;
+                if (mesh.EdgePull.Length == cache.Edges.Count)
+                    mesh.EdgePull.CopyTo(edgePull, pull);
+                else
+                    Array.Fill(edgePull, (float)mesh.ChordTolerance, pull, cache.Edges.Count);
+                pull += cache.Edges.Count;
+                mesh.Vertices.CopyTo(vertices, vertex);
+                vertex += mesh.Vertices.Length;
                 chordTolerance = Math.Max(chordTolerance, mesh.ChordTolerance);
             }
             faceInfos.AddRange(cache.Faces);
@@ -201,6 +280,11 @@ public sealed partial class ModelBuilder
         meshCache = null;
         var status = new List<FeatureStatus>();
         if (!string.IsNullOrEmpty(featureId)) status.Add(new FeatureStatus { Id = featureId, Ok = true });
+        if (diskPath != null && leafBuilds.All(b => b!.Cache!.Mesh != null))
+        {
+            var entries = leafBuilds.Select((b, i) => MeshEntry(leaves[i].Id, b!.Cache!)).ToArray();
+            StepMeshCache.Write(diskPath, entries, cancel);
+        }
         return Snapshot(status);
     }
 
@@ -435,10 +519,73 @@ public sealed partial class ModelBuilder
         }
     }
 
-    // Instances of one part share their topology, where OpenCascade stores the
-    // triangulation: it is meshed once per distinct topology while every leaf's
-    // mesh readback runs on its own core (read-only on the triangulations).
-    private void MeshLeaves(LeafBuild?[] leafBuilds, double quality, CancellationToken cancel = default)
+    private static StepMeshCache.Entry MeshEntry(string id, MeshCache cache)
+    {
+        var colors = new byte[cache.Faces.Count * 4];
+        for (var i = 0; i < cache.Faces.Count; i++)
+            if (cache.Faces[i].Color is { Length: 4 } c) c.CopyTo(colors, i * 4);
+        return new StepMeshCache.Entry(id, cache.Faces.Count, cache.Edges.Count, cache.Mesh!, colors);
+    }
+
+    private bool TryPreviewAssembly(LeafBuild?[] builds, double quality, Action<BuildResult> publish, CancellationToken cancel)
+    {
+        var heavy = builds.Where(b => b!.Cache == null).MaxBy(b => b!.State.Faces.Count);
+        if (heavy == null || heavy.State.Faces.Count < 2000 || heavy.Box == null) return false;
+        var body = heavy.State.Body!;
+        if (builds.Any(b => b != heavy && b!.State.Body!.IsPartner(body))) return false;
+        // OCCT attaches triangulations to topology. Keep the coarse pass off the exact shape.
+        Sh copy;
+        try { copy = new OCC.Core.BRepBuilderAPI.BRepBuilderAPI_Copy(body, true, false).Shape(); }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
+        {
+            Diagnostics.Report("3D preview copy failed", e);
+            return false;
+        }
+        cancel.ThrowIfCancellationRequested();
+        var exact = Task.Run(() => MeshState(heavy.State, quality, true, cancel), cancel);
+        try
+        {
+            MeshLeaves(builds.Where(b => b != heavy).ToArray(), quality, cancel);
+            if (exact.IsCompleted || builds.Any(b => b != heavy && b!.Cache?.Mesh == null)) return true;
+            var tolerance = Math.Max(0.0001, Vec.Dist(heavy.Box.Min, heavy.Box.Max) * 0.005);
+            RawMesh raw;
+            try { raw = Occ.MeshShape(copy, tolerance, 0.65, true, cancel); }
+            catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
+            {
+                Diagnostics.Report("3D preview meshing failed", e);
+                return true;
+            }
+            if (exact.IsCompleted || raw.Indices.Length == 0) return true;
+            var simplified = new MeshData
+            {
+                Positions = raw.Positions, Normals = raw.Normals, Indices = raw.Indices,
+                VertexFace = new float[raw.Positions.Length / 3], ChordTolerance = tolerance,
+            };
+            var faces = Occ.SubShapes(copy, TopoKind.face);
+            if (faces.Count != heavy.State.Faces.Count) return true;
+            var faceIndex = new Occ.ShapeIndex(faces);
+            var claimed = new HashSet<int>();
+            for (var g = 0; g + 2 < raw.FaceGroups.Length; g += 3)
+            {
+                var fi = PickClaimed(faceIndex.FindHash(raw.FaceGroups[g + 2]), claimed, 0);
+                claimed.Add(fi);
+                var start = raw.FaceGroups[g];
+                for (var k = start; k < start + raw.FaceGroups[g + 1]; k++) simplified.VertexFace[raw.Indices[k]] = fi;
+            }
+            var coarse = DescribeMesh(heavy.State, simplified, new List<NamedEdge>());
+            var entries = builds.Select(b => MeshEntry("", b == heavy ? coarse : b!.Cache!)).ToArray();
+            if (StepMeshCache.Preview(entries, cancel) is { } display && !exact.IsCompleted)
+                publish(new BuildResult { DisplayOnly = display });
+        }
+        finally
+        {
+            heavy.Cache = exact.GetAwaiter().GetResult();
+        }
+        return true;
+    }
+
+    // Instances share OCCT triangulations, but each placement needs its own mesh readback.
+    private void MeshLeaves(LeafBuild?[] leafBuilds, double quality, CancellationToken cancel = default, Action? firstReady = null)
     {
         cancel.ThrowIfCancellationRequested();
         var todo = new List<int>();
@@ -468,6 +615,7 @@ public sealed partial class ModelBuilder
             {
                 cancel.ThrowIfCancellationRequested();
                 leafBuilds[i]!.Cache = MeshState(leafBuilds[i]!.State, quality, true, cancel);
+                if (i == 0) firstReady?.Invoke();
             }
             return;
         }
@@ -505,6 +653,7 @@ public sealed partial class ModelBuilder
                 }
                 cancel.ThrowIfCancellationRequested();
                 built.Cache = MeshState(built.State, quality, false, cancel);
+                if (i == 0) firstReady?.Invoke();
             });
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)

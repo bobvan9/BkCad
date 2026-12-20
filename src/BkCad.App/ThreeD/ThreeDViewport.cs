@@ -229,9 +229,27 @@ internal sealed class ThreeDViewport : Control
 
     // ---- model and overlay synchronisation ----
 
+    internal bool ShowingCache { get; private set; }
+
+    internal void ShowCache(AssemblyModel.DisplayPreview preview, bool keepView = false)
+    {
+        ShowingCache = true;
+        SetLoading(true);
+        var cam = renderer.Camera;
+        cam.StopAnimation();
+        renderer.SetModel(preview.Mesh, preview.Colors.Length / 4, preview.EdgeCount, isPartial: true);
+        renderer.SetFaceColors(preview.Colors);
+        cam.SceneRadius = Math.Max(100, ModelRadius() * 2);
+        if (!keepView || (session.FitPending && session.Bbox == null))
+            cam.SetState(cam.FitState(ModelCenter(), ModelRadius(), Camera.Views[ViewNames.Trimetric]));
+        if (keepView && cam.Width > 1 && cam.Height > 1) session.FitPending = false;
+        renderer.RequestRender();
+    }
+
     /// <summary>Drops the displayed model without touching the pending fit (the document is rebuilding).</summary>
     public void ClearModel()
     {
+        ShowingCache = false;
         renderer.SetModel(null, 0, 0);
         renderer.Camera.SceneRadius = 100;
         RefreshStates();
@@ -242,9 +260,10 @@ internal sealed class ThreeDViewport : Control
 
     /// <summary>Syncs the model; with settleFit false (a build still in progress) the view fits the parts
     /// finished so far but the pending fit stays pending for the final result.</summary>
-    public void SyncModel(bool settleFit)
+    public void SyncModel(bool settleFit, bool isPartial = false)
     {
-        renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count);
+        ShowingCache = false;
+        renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count, isPartial);
         var b = session.Bbox;
         var diag = b != null
             ? Math.Sqrt((b.Max.X - b.Min.X) * (b.Max.X - b.Min.X) + (b.Max.Y - b.Min.Y) * (b.Max.Y - b.Min.Y) + (b.Max.Z - b.Min.Z) * (b.Max.Z - b.Min.Z))
@@ -600,6 +619,7 @@ internal sealed class ThreeDViewport : Control
     /// <summary>Picks model geometry and visible reference geometry under the cursor.</summary>
     public SelItem? PickItem(double x, double y, PickFilter? f = null)
     {
+        if (ShowingCache) return null;
         f ??= FilterOf?.Invoke() ?? AllPick;
         var want = new PickWant(f.Face, f.Edge, f.Vertex);
         var hit = want.Face || want.Edge || want.Vertex ? renderer.Pick(x, y, want) : null;
@@ -818,6 +838,7 @@ internal sealed class ThreeDViewport : Control
             QueueHover(x, y);
             return;
         }
+        if (ShowingCache) return;
         var ev = MakeEvent(x, y, button, cancelled ? "pointercancel" : "pointerup");
         if (cancelled) return;
         if (g == GestureKind.Pending)
