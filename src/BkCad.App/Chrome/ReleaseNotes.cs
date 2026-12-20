@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.20":
+                return Loc.IsZh ? Zh_1_0_5_20 : En_1_0_5_20;
             case "1.0.5.19":
                 return Loc.IsZh ? Zh_1_0_5_19 : En_1_0_5_19;
             case "1.0.5.18":
@@ -75,6 +77,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_20 =
+        "• 安装向导新增 WireGuard 冲突提示：在“自定义安装”（组件选择）页点击“下一步”（或维护模式点击“修复”）时，安装程序会先扫描本机；若发现安装隧道引擎时将停止并移除的外部 WireGuard 隧道服务（与本机 BkCad 隧道同名或 IP 网段重叠），会先列出这些服务并请求确认，可单击“返回上一步”取消勾选“内置 WireGuard 隧道引擎”或取消安装，确认后才会继续安装。只移除冲突的系统服务，不删除外部配置文件，也不卸载 WireGuard 客户端本身；静默安装不弹提示，仍按原方式在安装时处理冲突。\n" +
+        "• 安装向导的“自定义安装”（组件选择）窗口已放大，组件说明可以完整显示、不再被截断，并换上 BkCad 横幅；可选组件名称后显示各自的版本号（内置 WireGuard 隧道引擎、内置远程协助引擎），组件树默认展开。\n" +
+        "• 内置远程协助引擎改为默认勾选（仍须与内置 WireGuard 隧道引擎一同安装）；组件说明改为用于远程控制电脑，例如在家中远程控制公司的电脑，或从公司反向控制家中的电脑。\n" +
+        "• 安装程序按微软 UAC 规范声明需要管理员权限：启动安装时由 Windows 弹出标准的 UAC 提权提示（普通用户需输入管理员凭据），确认页的“安装”按钮带盾牌图标；不再用自定义启动条件拦截界面。";
+
+    private const string En_1_0_5_20 =
+        "• The installer now warns about WireGuard conflicts: when Next is clicked on the Customize (feature selection) dialog (or Repair in maintenance mode), setup first scans this PC and, if it finds external WireGuard tunnel services that installing the tunnel engine will stop and remove (same name or overlapping IP subnet as the BkCad tunnel for this PC), lists them and asks for confirmation; click Back to clear the Built-in WireGuard tunnel engine check box or cancel setup instead, and nothing is stopped or removed. Only the conflicting system services are removed; external configuration files and the WireGuard client itself are not touched. Silent installs show no prompt and still resolve conflicts during installation as before.\n" +
+        "• The installer's Customize (feature selection) dialog is enlarged so component descriptions are shown in full without clipping, with a BkCad banner; optional components show their own version numbers (Built-in WireGuard tunnel engine, Built-in remote assistance engine) and the feature tree starts expanded.\n" +
+        "• The built-in remote assistance engine is now selected by default (it still requires the built-in WireGuard tunnel engine), and its description now explains that it is for controlling computers remotely, for example controlling the office PC from home or the home PC from the office.\n" +
+        "• The installer declares administrator rights the standard UAC way: Windows shows its normal UAC elevation prompt when setup starts (standard users are asked for administrator credentials) and the Install button on the confirmation page carries the shield icon, instead of a custom launch condition blocking the UI.";
 
     private const string Zh_1_0_5_19 =
         "• 安装向导的“自定义安装”（组件选择）窗口已放大，组件说明可以完整显示、不再被截断，并换上 BkCad 横幅；可选组件名称后显示各自的版本号（内置 WireGuard 隧道引擎、内置远程协助引擎），组件树默认展开。\n" +
