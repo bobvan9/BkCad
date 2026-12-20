@@ -4,8 +4,11 @@ using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
 using BkCad.App.Roam;
+using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
+using BkCad.ThreeD.App;
+using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 // Tests move the process-wide BKCad_DATA variable, so run the suite serially.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -52,8 +55,6 @@ public sealed class RoamTests
             _old = Environment.GetEnvironmentVariable("BKCad_DATA");
             Dir = NewTempDir();
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
-            // Initialize the process-wide singleton on an empty profile so its save hooks stay idle.
-            RoamService.Shared.NotifyLocalChanged();
         }
 
         public string Dir { get; }
@@ -123,6 +124,7 @@ public sealed class RoamTests
             Density = "compact",
             UndoSendSeconds = 20,
             Signature = "  Ada\r\nSoftware  \r\n",
+            AttachmentFolder = @"E:\CloudAttachments",
         });
         MailStorageSettingsStore.Save(new MailStorageSettings
         {
@@ -131,6 +133,15 @@ public sealed class RoamTests
             RecentCount = 300,
             SyncMinutes = 30,
         });
+        Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings
+        {
+            ShowPlanes = true,
+            ShowOrigin = false,
+            InvertZoom = true,
+            Quality = 2,
+            DefaultUnits = "IPS",
+        }));
+        Assert.True(AppStore.SaveRemoteHideOwn(true));
     }
 
     private static JsonObject BuildPayloadInFreshProfile(Action configure)
@@ -171,7 +182,7 @@ public sealed class RoamTests
         Assert.Equal("a@x.com", (string?)payload["mail"]!["active"]);
         var accounts = payload["mail"]!["accounts"]!.AsArray();
         Assert.Single(accounts);
-        Assert.Null(accounts[0]!["password"]);
+        Assert.Equal("pw1", (string?)accounts[0]!["password"]);
         Assert.Equal(143, (int)accounts[0]!["imapPort"]!);
         Assert.Equal("starttls", (string?)accounts[0]!["smtpSecurity"]);
         Assert.Equal("briefcase", (string?)accounts[0]!["icon"]);
@@ -181,11 +192,20 @@ public sealed class RoamTests
         Assert.Null(prefs["autoAdvance"]);
         Assert.Equal(20, (int)prefs["undoSend"]!);
         Assert.Equal("Ada\nSoftware", (string?)prefs["signature"]);
+        Assert.Equal(@"E:\CloudAttachments", (string?)prefs["attachmentFolder"]);
         var storage = payload["mail"]!["storage"]!;
         Assert.Equal("", (string?)storage["folder"]);
+        Assert.False((bool)storage["keepLocalFolder"]!);
         Assert.Equal(2048, (int)storage["limitMb"]!);
         Assert.Equal(300, (int)storage["recentCount"]!);
         Assert.Equal(30, (int)storage["syncMinutes"]!);
+        var threeD = payload["threeD"]!;
+        Assert.True((bool)threeD["showPlanes"]!);
+        Assert.False((bool)threeD["showOrigin"]!);
+        Assert.True((bool)threeD["invertZoom"]!);
+        Assert.Equal(2, (int)threeD["quality"]!);
+        Assert.Equal("IPS", (string?)threeD["defaultUnits"]);
+        Assert.True((bool)payload["remoteHideOwn"]!);
 
         var hash1 = RoamPayload.Hash(payload);
         Assert.Matches("^[0-9A-F]{64}$", hash1);
@@ -211,11 +231,13 @@ public sealed class RoamTests
             Assert.True(AppStore.LoadTranslateEnabled());
             Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
             Assert.Null(AppStore.LoadWindowHotkey());
+            Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
+            Assert.Null(AppStore.LoadRemoteHideOwn());
 
             var result = RoamPayload.Apply(payload);
             Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
                         result.Translate && result.TranslateSettings && result.WindowHotkey &&
-                        result.Plot && result.Mail);
+                        result.Plot && result.Mail && result.ThreeDSettings && result.RemoteHideOwn);
             Assert.False(result.Failed);
 
             Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
@@ -248,8 +270,7 @@ public sealed class RoamTests
             var account = Assert.Single(book.Accounts);
             Assert.Equal("Ada", account.Name);
             Assert.Equal("login", account.Username);
-            // Passwords never roam: the account arrives without one and keeps any password already stored locally.
-            Assert.Equal("", account.Password);
+            Assert.Equal("pw1", account.Password);
             Assert.Equal("imap.x.com", account.ImapHost);
             Assert.Equal(143, account.ImapPort);
             Assert.Equal("starttls", account.ImapSecurity);
@@ -262,6 +283,7 @@ public sealed class RoamTests
             Assert.Equal("compact", prefs.Density);
             Assert.Equal(20, prefs.UndoSendSeconds);
             Assert.Equal("Ada\nSoftware", prefs.Signature);
+            Assert.Equal(@"E:\CloudAttachments", prefs.AttachmentFolder);
 
             var storage = MailStorageSettingsStore.Load();
             Assert.Equal("", storage.Folder);
@@ -271,7 +293,17 @@ public sealed class RoamTests
             Assert.False(storage.KeepLocalFolder);
             Assert.Null(MailRoamFolderStore.Load());
 
-            // The restored profile rebuilds the exact same payload, so it is not pushed back.
+            Assert.Equal(new ThreeDSettings
+            {
+                ShowPlanes = true,
+                ShowOrigin = false,
+                InvertZoom = true,
+                Quality = 2,
+                DefaultUnits = "IPS",
+            }, ThreeDDesktop.LoadThreeDSettings());
+            Assert.True(AppStore.LoadRemoteHideOwn());
+
+            // The restored profile rebuilds the exact same payload.
             Assert.Equal(RoamPayload.Hash(payload), RoamPayload.Hash(RoamPayload.Build()));
         }
         finally
@@ -327,7 +359,7 @@ public sealed class RoamTests
         AppStore.SaveTranslateSettings(new TranslateSettings("bing", "en", 12));
         AppStore.SaveWindowHotkey("Alt+Q");
         var untouched = RoamPayload.Apply(new JsonObject { ["schema"] = 1 });
-        Assert.False(untouched.TranslateSettings || untouched.WindowHotkey);
+        Assert.False(untouched.TranslateSettings || untouched.WindowHotkey || untouched.ThreeDSettings || untouched.RemoteHideOwn);
         Assert.Equal(new TranslateSettings("bing", "en", 12), AppStore.LoadTranslateSettings());
         Assert.Equal("Alt+Q", AppStore.LoadWindowHotkey());
     }
@@ -354,10 +386,11 @@ public sealed class RoamTests
         Assert.Equal("default", prefs.Density);
         Assert.Equal(5, prefs.UndoSendSeconds);
         Assert.Equal("Bob", prefs.Signature);
+        Assert.Equal("", prefs.AttachmentFolder);
     }
 
     [Fact]
-    public void AttachmentFolderIsPcLocalAndPreservedOnApply()
+    public void AttachmentFolderIsUploadedAndRestored()
     {
         var payload = BuildPayloadInFreshProfile(() =>
         {
@@ -367,7 +400,7 @@ public sealed class RoamTests
                 AttachmentFolder = @"E:\CloudAttachments",
             });
         });
-        Assert.Null(payload["mail"]!["preferences"]!["attachmentFolder"]);
+        Assert.Equal(@"E:\CloudAttachments", (string?)payload["mail"]!["preferences"]!["attachmentFolder"]);
 
         using var scope = new DataDirScope();
         MailPreferencesStore.Save(new MailPreferences
@@ -382,12 +415,18 @@ public sealed class RoamTests
         Assert.False(result.Failed);
         var prefs = MailPreferencesStore.Load();
         Assert.Equal("compact", prefs.Density);
-        Assert.Equal(@"D:\LocalAttachments", prefs.AttachmentFolder);
-        Assert.Null(RoamPayload.Build()["mail"]!["preferences"]!["attachmentFolder"]);
+        Assert.Equal(@"E:\CloudAttachments", prefs.AttachmentFolder);
+
+        // Older cloud payloads have no attachmentFolder key: the local folder is kept.
+        var legacy = payload.DeepClone().AsObject();
+        legacy["mail"]!["preferences"]!.AsObject().Remove("attachmentFolder");
+        MailPreferencesStore.Save(new MailPreferences { Density = "default", AttachmentFolder = @"D:\LocalAttachments" });
+        Assert.True(RoamPayload.Apply(legacy).Mail);
+        Assert.Equal(@"D:\LocalAttachments", MailPreferencesStore.Load().AttachmentFolder);
     }
 
     [Fact]
-    public void ApplyKeepsLocalMailboxPassword()
+    public void ApplyRestoresCloudMailboxPasswordAndClearsWhenEmpty()
     {
         var payload = BuildPayloadInFreshProfile(SaveSampleProfile);
         using var scope = new DataDirScope();
@@ -404,8 +443,120 @@ public sealed class RoamTests
         Assert.False(result.Failed);
         var account = Assert.Single(MailAccountStore.Load().Accounts);
         Assert.Equal("Ada", account.Name);
-        Assert.Equal("local-secret", account.Password);
+        Assert.Equal("pw1", account.Password);
+        Assert.Equal("pw1", (string?)payload["mail"]!["accounts"]![0]!["password"]);
+
+        var cleared = payload.DeepClone().AsObject();
+        cleared["mail"]!["accounts"]![0]!["password"] = "";
+        Assert.True(RoamPayload.Apply(cleared).Mail);
+        Assert.Equal("", Assert.Single(MailAccountStore.Load().Accounts).Password);
+    }
+
+    [Fact]
+    public void LegacyPayloadWithoutPasswordKeepsLocalMailboxPassword()
+    {
+        var payload = BuildPayloadInFreshProfile(SaveSampleProfile);
+        payload["mail"]!["accounts"]![0]!.AsObject().Remove("password");
         Assert.Null(payload["mail"]!["accounts"]![0]!["password"]);
+
+        using var scope = new DataDirScope();
+        var local = new MailAccountBook { ActiveEmail = "a@x.com" };
+        local.Accounts.Add(new MailAccount
+        {
+            Email = "a@x.com", Name = "Old", Password = "local-secret", ImapHost = "imap.x.com",
+        });
+        MailAccountStore.Save(local);
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var account = Assert.Single(MailAccountStore.Load().Accounts);
+        Assert.Equal("Ada", account.Name);
+        Assert.Equal("local-secret", account.Password);
+    }
+
+    [Fact]
+    public void ThreeDSettingsUploadRestoreAndKeepOtherLocalStorageKeys()
+    {
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings
+            {
+                ShowPlanes = true,
+                ShowOrigin = false,
+                InvertZoom = true,
+                Quality = 0,
+                DefaultUnits = "CGS",
+            }));
+        });
+        var threeD = payload["threeD"]!.AsObject();
+        Assert.True(payload.ContainsKey("threeD"));
+        Assert.True((bool)threeD["showPlanes"]!);
+        Assert.False((bool)threeD["showOrigin"]!);
+        Assert.True((bool)threeD["invertZoom"]!);
+        Assert.Equal(0, (int)threeD["quality"]!);
+        Assert.Equal("CGS", (string?)threeD["defaultUnits"]);
+
+        using var scope = new DataDirScope();
+        Directory.CreateDirectory(Path.Combine(scope.Dir, "3d"));
+        File.WriteAllText(Path.Combine(scope.Dir, "3d", "localstorage.json"),
+            "{\"parametric:theme\":\"dark\",\"3d:settings\":\"{\\\"showPlanes\\\":false}\"}");
+
+        var result = RoamPayload.Apply(payload);
+
+        Assert.True(result.ThreeDSettings);
+        Assert.False(result.Failed);
+        Assert.Equal(new ThreeDSettings
+        {
+            ShowPlanes = true,
+            ShowOrigin = false,
+            InvertZoom = true,
+            Quality = 0,
+            DefaultUnits = "CGS",
+        }, ThreeDDesktop.LoadThreeDSettings());
+        var stored = JsonNode.Parse(File.ReadAllText(Path.Combine(scope.Dir, "3d", "localstorage.json")))!.AsObject();
+        Assert.Equal("dark", (string?)stored["parametric:theme"]);
+        Assert.True(stored.ContainsKey("3d:settings"));
+
+        // Partial threeD objects fall back to defaults for the missing fields.
+        var partial = new JsonObject
+        {
+            ["schema"] = 1,
+            ["threeD"] = new JsonObject { ["defaultUnits"] = "MKS", ["quality"] = 9 },
+        };
+        Assert.True(RoamPayload.Apply(partial).ThreeDSettings);
+        var normalized = ThreeDDesktop.LoadThreeDSettings();
+        Assert.Equal("MKS", normalized.DefaultUnits);
+        Assert.Equal(1, normalized.Quality);
+        Assert.False(normalized.ShowPlanes);
+        Assert.True(normalized.ShowOrigin);
+    }
+
+    [Fact]
+    public void RemoteHideOwnUploadsAndRestores()
+    {
+        var unset = BuildPayloadInFreshProfile(() => { });
+        Assert.True(unset.ContainsKey("remoteHideOwn"));
+        Assert.Null(unset["remoteHideOwn"]);
+
+        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveRemoteHideOwn(true)));
+        Assert.True((bool)payload["remoteHideOwn"]!);
+
+        using var scope = new DataDirScope();
+        Assert.Null(AppStore.LoadRemoteHideOwn());
+        Assert.False(RoamPayload.Apply(unset).RemoteHideOwn);
+
+        var result = RoamPayload.Apply(payload);
+        Assert.True(result.RemoteHideOwn);
+        Assert.False(result.Failed);
+        Assert.True(AppStore.LoadRemoteHideOwn());
+        Assert.True((bool)RoamPayload.Build()["remoteHideOwn"]!);
+
+        var off = payload.DeepClone().AsObject();
+        off["remoteHideOwn"] = false;
+        Assert.True(RoamPayload.Apply(off).RemoteHideOwn);
+        Assert.False(AppStore.LoadRemoteHideOwn());
     }
 
     [Fact]
@@ -512,7 +663,7 @@ public sealed class RoamTests
     }
 
     [Fact]
-    public void KeepLocalFolderLeavesTheFolderOutOfThePayload()
+    public void KeepLocalFolderIsUploadedAndLocalProtectionStillApplies()
     {
         var payload = BuildPayloadInFreshProfile(() =>
         {
@@ -525,7 +676,8 @@ public sealed class RoamTests
             });
         });
         var storage = payload["mail"]!["storage"]!.AsObject();
-        Assert.False(storage.ContainsKey("folder"));
+        Assert.Equal(@"E:\MailStore", (string?)storage["folder"]);
+        Assert.True((bool)storage["keepLocalFolder"]!);
         Assert.Equal(256, (int)storage["limitMb"]!);
         Assert.Equal(20, (int)storage["recentCount"]!);
 
@@ -541,7 +693,7 @@ public sealed class RoamTests
         Assert.False(stored.KeepLocalFolder);
         Assert.Equal(256, stored.LimitMb);
         Assert.Equal(20, stored.RecentCount);
-        Assert.Null(MailRoamFolderStore.Load());
+        Assert.Equal(@"E:\MailStore", MailRoamFolderStore.Load()!.Folder);
     }
 
     [Fact]
@@ -565,7 +717,7 @@ public sealed class RoamTests
     }
 
     [Fact]
-    public async Task PullWithNewStorageFolderQueuesPendingAndStaysQuiet()
+    public async Task DownloadWithNewStorageFolderQueuesPendingRequest()
     {
         using var scope = new DataDirScope();
         AppStore.SaveTheme(ThemeMode.Light);
@@ -588,6 +740,8 @@ public sealed class RoamTests
         service.Applied += r => appliedResults.Add(r);
 
         await service.HandleErpSessionAsync("alice", Tok1);
+        Assert.Empty(handler.Calls);
+        Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
 
         Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
         Assert.True(Assert.Single(appliedResults).Mail);
@@ -598,10 +752,6 @@ public sealed class RoamTests
         Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
         Assert.Equal("t1", RoamStateStore.Load().ServerUpdatedAt);
         Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), RoamStateStore.Load().LastHash);
-
-        // The pending folder does not make every sync push: both sides stay quiet until the user decides.
-        Assert.False(await service.SyncNowAsync());
-        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
     }
 
     [Fact]
@@ -670,7 +820,7 @@ public sealed class RoamTests
         Assert.True(applied.Hotkey);
         Assert.True(applied.Plot);
         Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail ||
-                     applied.Modules || applied.TrayTools);
+                     applied.Modules || applied.TrayTools || applied.ThreeDSettings || applied.RemoteHideOwn);
         Assert.Null(AppStore.LoadHotkey());
         Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
     }
@@ -725,83 +875,48 @@ public sealed class RoamTests
     }
 
     [Fact]
-    public async Task FirstLinkSeedsCloudWhenNoRemoteConfigExists()
-    {
-        using var scope = new DataDirScope();
-        AppStore.SaveTheme(ThemeMode.Dark);
-        var handler = new FakeErpHandler
-        {
-            Respond = c => c.Method == "GET"
-                ? Json(HttpStatusCode.NotFound, "{}")
-                : Saved("2026-12-18T01:00:00.0000000Z"),
-        };
-        var service = NewService(handler);
-        var sessions = new List<(bool On, string User)>();
-        service.SessionChanged += (on, user) => sessions.Add((on, user));
-
-        await service.HandleErpSessionAsync("Alice", Tok1);
-
-        Assert.True(service.Connected);
-        Assert.Equal("alice", service.Username);
-        Assert.Equal((true, "alice"), Assert.Single(sessions));
-        Assert.Equal(2, handler.Calls.Count);
-        Assert.Equal("GET", handler.Calls[0].Method);
-        Assert.Equal("/BkCad/Get/Config", handler.Calls[0].Path);
-        Assert.Equal(Tok1, handler.Calls[0].Token);
-        Assert.Equal("POST", handler.Calls[1].Method);
-        Assert.Equal("/BkCad/Post/Config", handler.Calls[1].Path);
-        Assert.Equal(Tok1, handler.Calls[1].Token);
-        Assert.Contains("\"config\":", handler.Calls[1].Body);
-        Assert.Contains("\"theme\":\"dark\"", handler.Calls[1].Body);
-
-        var saved = RoamStateStore.Load();
-        Assert.Equal("alice", saved.Username);
-        Assert.Equal(Tok1, saved.Token);
-        Assert.Equal("2026-12-18T01:00:00.0000000Z", saved.ServerUpdatedAt);
-        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
-    }
-
-    [Fact]
-    public async Task FirstLinkPullsExistingCloudConfig()
+    public async Task SignInStoresTheSessionWithoutTouchingTheCloudOrLocalConfig()
     {
         using var scope = new DataDirScope();
         AppStore.SaveTheme(ThemeMode.Light);
-        AppStore.SaveLanguage(Lang.En);
         AppStore.SaveHotkey("Ctrl+Alt+T");
         var cloud = BuildPayloadInFreshProfile(() =>
         {
             SaveSampleProfile();
-            AppStore.SaveLanguage(Lang.Zh);
+            AppStore.SaveTheme(ThemeMode.Dark);
         });
         var handler = new FakeErpHandler
         {
             Respond = c => c.Method == "GET" ? Remote("t1", cloud) : Saved("should-not-save"),
         };
         var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
         var appliedResults = new List<RoamApplyResult>();
         service.Applied += r => appliedResults.Add(r);
 
-        await service.HandleErpSessionAsync("alice", Tok1);
+        await service.HandleErpSessionAsync("Alice", Tok1);
 
-        Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
-        Assert.Equal("zh", Loc.Code(AppStore.LoadLanguage()));
+        Assert.True(service.Connected);
+        Assert.Equal("alice", service.Username);
+        Assert.Equal(Tok1, service.AccessToken);
+        Assert.Equal((true, "alice"), Assert.Single(sessions));
+        Assert.Empty(appliedResults);
+        Assert.Empty(handler.Calls);
+        Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
         Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
-        Assert.Equal("A4", PlotStore.Load().Paper);
-        Assert.Single(MailAccountStore.Load().Accounts);
-        var applied = Assert.Single(appliedResults);
-        Assert.True(applied.Theme && applied.Language && applied.Hotkey && applied.Plot && applied.Mail);
-        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
+        Assert.Null(AppStore.LoadWindowHotkey());
+        Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
+        Assert.Null(AppStore.LoadRemoteHideOwn());
         var saved = RoamStateStore.Load();
-        Assert.Equal("t1", saved.ServerUpdatedAt);
-        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
-
-        // Immediately after a pull both sides agree, so the next sync is quiet.
-        Assert.False(await service.SyncNowAsync());
-        Assert.All(handler.Calls, c => Assert.Equal("GET", c.Method));
+        Assert.Equal("alice", saved.Username);
+        Assert.Equal(Tok1, saved.Token);
+        Assert.Equal("", saved.ServerUpdatedAt);
+        Assert.Equal("", saved.LastHash);
     }
 
     [Fact]
-    public async Task LocalChangePushesAndRemoteChangePulls()
+    public async Task LocalSavesAndNewerCloudCopyNeverSyncAutomatically()
     {
         using var scope = new DataDirScope();
         AppStore.SaveTheme(ThemeMode.Light);
@@ -810,70 +925,61 @@ public sealed class RoamTests
         {
             Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
         });
-        var handler = new FakeErpHandler
-        {
-            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t2"),
-        };
-        var service = NewService(handler);
-
-        Assert.False(await service.SyncNowAsync());
-        Assert.Single(handler.Calls);
-
-        AppStore.SaveTheme(ThemeMode.Dark);
-        Assert.True(await service.SyncNowAsync());
-        Assert.Equal(3, handler.Calls.Count);
-        Assert.Equal("GET", handler.Calls[1].Method);
-        Assert.Equal("POST", handler.Calls[2].Method);
-        Assert.Contains("\"theme\":\"dark\"", handler.Calls[2].Body);
-        var saved = RoamStateStore.Load();
-        Assert.Equal("t2", saved.ServerUpdatedAt);
-        Assert.Equal(RoamPayload.Hash(RoamPayload.Build()), saved.LastHash);
-
-        // Meanwhile the cloud changed and this PC did not: the cloud copy wins.
         var cloud = BuildPayloadInFreshProfile(() =>
         {
             AppStore.SaveTheme(ThemeMode.System);
             AppStore.SaveHotkey("Ctrl+Alt+K");
         });
-        handler.Respond = c => Remote("t3", cloud);
-        var appliedResults = new List<RoamApplyResult>();
-        service.Applied += r => appliedResults.Add(r);
-        Assert.True(await service.SyncNowAsync());
-        Assert.Equal(ThemeMode.System, AppStore.LoadTheme());
-        Assert.Equal("Ctrl+Alt+K", AppStore.LoadHotkey());
-        Assert.True(Assert.Single(appliedResults).Hotkey);
-        Assert.Equal(4, handler.Calls.Count);
-        Assert.Equal("GET", handler.Calls[3].Method);
-        Assert.Equal("t3", RoamStateStore.Load().ServerUpdatedAt);
-    }
-
-    [Fact]
-    public async Task ConflictKeepsLocalEditsAndOverwritesCloud()
-    {
-        using var scope = new DataDirScope();
-        AppStore.SaveTheme(ThemeMode.Light);
-        var oldHash = RoamPayload.Hash(RoamPayload.Build());
-        RoamStateStore.Save(new RoamState
-        {
-            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = oldHash,
-        });
-        AppStore.SaveTheme(ThemeMode.Dark);
-        var cloud = BuildPayloadInFreshProfile(() => AppStore.SaveTheme(ThemeMode.Light));
         var handler = new FakeErpHandler
         {
-            Respond = c => c.Method == "GET" ? Remote("t2", cloud) : Saved("t3"),
+            Respond = c => c.Method == "GET" ? Remote("t2", cloud) : Saved("t9"),
         };
         var service = NewService(handler);
-        RoamApplyResult? applied = null;
-        service.Applied += r => applied = r;
+        var appliedResults = new List<RoamApplyResult>();
+        service.Applied += r => appliedResults.Add(r);
+        await service.HandleErpSessionAsync("alice", Tok1);
+        Assert.Empty(handler.Calls);
 
-        Assert.True(await service.SyncNowAsync());
-        Assert.Null(applied);
+        AppStore.SaveTheme(ThemeMode.Dark);
+        AppStore.SaveHotkey("Ctrl+Alt+Z");
+        AppStore.SaveSettings(new EditorSettings { Grid = false, Pickbox = 9 });
+        AppStore.SaveLanguage(Lang.Zh);
+        AppStore.SaveTranslateEnabled(false);
+        AppStore.SaveTranslateSettings(new TranslateSettings("xfyun", "ja", 14));
+        AppStore.SaveWindowHotkey("Ctrl+Shift+Y");
+        AppStore.SaveDisabledModules(new[] { "pdf" });
+        AppStore.SaveDisabledTrayTools(new[] { "calculator" });
+        PlotStore.Save(new PlotState { Paper = "A4" });
+        var book = new MailAccountBook { ActiveEmail = "a@x.com" };
+        book.Accounts.Add(new MailAccount { Email = "a@x.com", Password = "secret", ImapHost = "imap.x.com" });
+        MailAccountStore.Save(book);
+        MailPreferencesStore.Save(new MailPreferences { Density = "compact", Signature = "sig" });
+        MailStorageSettingsStore.Save(new MailStorageSettings { LimitMb = 512 });
+        Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings { ShowPlanes = true, Quality = 2 }));
+        Assert.True(AppStore.SaveRemoteHideOwn(true));
+
+        // Wait past the old debounce window; nothing may leave the PC or be overwritten from the cloud.
+        await Task.Delay(2100);
+
+        Assert.Empty(handler.Calls);
+        Assert.Empty(appliedResults);
         Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
-        Assert.Equal(2, handler.Calls.Count);
-        Assert.Equal("POST", handler.Calls[1].Method);
-        Assert.Contains("\"theme\":\"dark\"", handler.Calls[1].Body);
-        Assert.Equal("t3", RoamStateStore.Load().ServerUpdatedAt);
+        Assert.Equal("Ctrl+Alt+Z", AppStore.LoadHotkey());
+        Assert.False(AppStore.LoadSettings().Grid);
+        Assert.Equal(9, AppStore.LoadSettings().Pickbox);
+        Assert.Equal("zh", Loc.Code(AppStore.LoadLanguage()));
+        Assert.False(AppStore.LoadTranslateEnabled());
+        Assert.Equal(new TranslateSettings("xfyun", "ja", 14), AppStore.LoadTranslateSettings());
+        Assert.Equal("Ctrl+Shift+Y", AppStore.LoadWindowHotkey());
+        Assert.Equal(new[] { "pdf" }, AppStore.LoadDisabledModules());
+        Assert.Equal(new[] { "calculator" }, AppStore.LoadDisabledTrayTools());
+        Assert.Equal("A4", PlotStore.Load().Paper);
+        Assert.Equal("secret", Assert.Single(MailAccountStore.Load().Accounts).Password);
+        Assert.Equal("compact", MailPreferencesStore.Load().Density);
+        Assert.Equal(512, MailStorageSettingsStore.Load().LimitMb);
+        Assert.True(ThreeDDesktop.LoadThreeDSettings().ShowPlanes);
+        Assert.True(AppStore.LoadRemoteHideOwn());
+        Assert.Equal("t1", RoamStateStore.Load().ServerUpdatedAt);
     }
 
     [Fact]
@@ -900,7 +1006,7 @@ public sealed class RoamTests
         };
         var service = NewService(handler);
 
-        Assert.False(await service.SyncNowAsync());
+        Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
         Assert.Equal(3, handler.Calls.Count);
         Assert.Equal(Tok1, handler.Calls[0].Token);
         Assert.Equal("/User/Post/RefreshToken", handler.Calls[1].Path);
@@ -930,7 +1036,7 @@ public sealed class RoamTests
         var sessions = new List<(bool On, string User)>();
         service.SessionChanged += (on, user) => sessions.Add((on, user));
 
-        Assert.False(await service.SyncNowAsync());
+        Assert.Equal(RoamManualResult.Failed, await service.DownloadNowAsync());
         Assert.False(service.Connected);
         Assert.Equal((false, "alice"), Assert.Single(sessions));
         var saved = RoamStateStore.Load();
@@ -1019,6 +1125,7 @@ public sealed class RoamTests
 
         handler.Respond = c => c.Method == "GET" ? Json(HttpStatusCode.NotFound, "{}") : Saved("t1");
         await service.HandleErpSessionAsync("alice", Tok1);
+        Assert.Empty(handler.Calls);
         Assert.Equal(RoamManualResult.NoCloudConfig, await service.DownloadNowAsync());
 
         AppStore.SaveTheme(ThemeMode.Dark);
@@ -1040,58 +1147,5 @@ public sealed class RoamTests
         Assert.Equal("Ctrl+Alt+M", AppStore.LoadHotkey());
         Assert.Single(appliedResults);
         Assert.Equal("t6", RoamStateStore.Load().ServerUpdatedAt);
-    }
-
-    [Fact]
-    public async Task DebouncedLocalChangePushesOnce()
-    {
-        using var scope = new DataDirScope();
-        AppStore.SaveTheme(ThemeMode.Light);
-        var local = RoamPayload.Build();
-        RoamStateStore.Save(new RoamState
-        {
-            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
-        });
-        var handler = new FakeErpHandler
-        {
-            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t2"),
-        };
-        var service = NewService(handler);
-
-        AppStore.SaveTheme(ThemeMode.Dark);
-        service.NotifyLocalChanged();
-        service.NotifyLocalChanged();
-        var deadline = DateTime.UtcNow.AddSeconds(8);
-        while (DateTime.UtcNow < deadline && !handler.Calls.Any(c => c.Method == "POST"))
-            await Task.Delay(50);
-        await Task.Delay(400);
-
-        var posts = handler.Calls.Where(c => c.Method == "POST").ToList();
-        var post = Assert.Single(posts);
-        Assert.Contains("\"theme\":\"dark\"", post.Body);
-        Assert.Equal("t2", RoamStateStore.Load().ServerUpdatedAt);
-    }
-
-    [Fact]
-    public void StartupSyncPushesPendingLocalChanges()
-    {
-        using var scope = new DataDirScope();
-        AppStore.SaveTheme(ThemeMode.Light);
-        var local = RoamPayload.Build();
-        RoamStateStore.Save(new RoamState
-        {
-            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = RoamPayload.Hash(local),
-        });
-        AppStore.SaveTheme(ThemeMode.Dark);
-        var handler = new FakeErpHandler
-        {
-            Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t9"),
-        };
-        var service = NewService(handler);
-
-        service.StartupSync();
-
-        Assert.Equal("POST", handler.Calls[^1].Method);
-        Assert.Equal("t9", RoamStateStore.Load().ServerUpdatedAt);
     }
 }

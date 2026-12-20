@@ -74,16 +74,16 @@ internal static class WpfText
     }
 
     /// <summary>Layout height of text wrapped to the given width (CSS pixels).</summary>
-    public static double WrappedHeight(string text, Font font, double maxWidth)
+    public static double WrappedHeight(string text, Font font, double maxWidth, int maxLines = 64)
     {
         if (string.IsNullOrEmpty(text)) return 0;
-        var ft = Make(text, font, Color.Black, 1.0, wrap: true, ellipsis: false, Math.Max(1, maxWidth));
+        var ft = Make(text, font, Color.Black, 1.0, wrap: true, ellipsis: false, Math.Max(1, maxWidth), maxLines);
         return ft.Height;
     }
 
     /// <summary>Builds a FormattedText laid out as one line (or wrapped when wrap is set).</summary>
     public static FormattedText Make(string text, Font font, Color color, double pixelsPerDip,
-        bool wrap, bool ellipsis, double maxWidth)
+        bool wrap, bool ellipsis, double maxWidth, int maxLines = 64)
     {
         var ft = new FormattedText(text, CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight,
             TypefaceFor(font), PxSize(font), (WpfBrush)Brush(color), pixelsPerDip)
@@ -93,7 +93,7 @@ internal static class WpfText
         if (wrap)
         {
             ft.MaxTextWidth = Math.Max(1, maxWidth);
-            ft.MaxLineCount = 64;
+            ft.MaxLineCount = maxLines;
             ft.Trimming = ellipsis ? TextTrimming.CharacterEllipsis : TextTrimming.None;
         }
         else

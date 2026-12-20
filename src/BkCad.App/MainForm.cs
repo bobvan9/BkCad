@@ -1973,7 +1973,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
             () => _remote.HideOwnHosts, hide => _ = _remote.SetHideOwnAsync(hide, manual: true));
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
-        if (outcome == SettingsDialogOutcome.SyncCloud) RunRoamManualAsync(upload: false);
+        if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
     }
 
@@ -2931,6 +2931,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ApplySettings();
         }
         if (applied.Mail) _mail.ReloadAccountsFromStore();
+        if (applied.ThreeDSettings && _threeD is { Ready: true } workspace)
+            workspace.ApplyDialogSettings(ThreeDDesktop.LoadThreeDSettings());
     }
 
     /// <summary>Settles a mail storage folder that arrived through roaming (may prompt on this window).</summary>
@@ -2966,14 +2968,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             result = RoamManualResult.Failed;
         }
         if (IsDisposed) return;
-        // A successful download is announced by the applied handler in AppWindows.
-        if (result == RoamManualResult.Ok && !upload && AppWindows.Current != null) return;
         var text = result switch
         {
-            RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration restored from the cloud."),
-            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to sync the configuration."),
+            RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
+            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to upload or download the configuration."),
             RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
-            _ => Loc.T("Configuration sync failed. Check the network and try again."),
+            _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
         };
         NotifyRoam(text);
     }

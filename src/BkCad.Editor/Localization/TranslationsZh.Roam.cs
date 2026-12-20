@@ -18,20 +18,20 @@ public static partial class TranslationsZh
         m["Disconnect BkCad WireGuard tunnel"] = "断开 BkCad 隧道";
 
         // Options > General.
-        m["Cloud sync"] = "云端同步";
-        m["Sync cloud settings"] = "同步云端设置";
+        m["Cloud configuration"] = "云端配置";
+        m["Download cloud settings"] = "下载云端设置";
         m["Upload local settings to cloud"] = "上传本地设置到云端";
-        m["Sync replaces this computer's settings with the cloud copy; upload overwrites the cloud copy."] =
-            "同步会用云端配置替换本机设置；上传会用本机设置覆盖云端配置。";
+        m["Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons."] =
+            "下载会用云端配置替换本机设置；上传会用本机设置覆盖云端配置。只有点击这两个按钮时才会上传或下载配置。";
 
         // Roaming notices.
         m["Configuration uploaded to the cloud."] = "配置已上传到云端。";
-        m["Configuration restored from the cloud."] = "已从云端同步配置。";
-        m["Sign in to ERP with \"Remember me\" to sync the configuration."] = "请先在 ERP 页面登录并勾选「记住我」后再同步配置。";
+        m["Configuration downloaded from the cloud."] = "已从云端下载配置。";
+        m["Sign in to ERP with \"Remember me\" to upload or download the configuration."] = "请先在 ERP 页面登录并勾选「记住我」后再上传或下载配置。";
         m["No configuration is saved in the cloud yet."] = "云端还没有保存的配置。";
-        m["Configuration sync failed. Check the network and try again."] = "配置同步失败，请检查网络后重试。";
-        m["Configuration roaming is on for {0}."] = "配置漫游已启用：{0}";
-        m["Configuration roaming is off."] = "配置漫游已关闭。";
+        m["Could not upload or download the configuration. Check the network and try again."] = "上传或下载配置失败，请检查网络后重试。";
+        m["Signed in to ERP as {0}."] = "已登录 ERP：{0}";
+        m["Signed out of ERP."] = "已退出 ERP 登录。";
 
         // WireGuard self-provisioning notices.
         m["This PC is registered in ERP as WireGuard device {0} ({1}); the configuration was saved to {2}."] =

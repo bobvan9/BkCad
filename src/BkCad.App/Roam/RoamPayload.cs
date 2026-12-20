@@ -1,8 +1,10 @@
-// The roaming payload: the parts of the local BkCad profile that travel
-// between PCs (editor settings, theme, UI language, translate hotkey/switch,
-// translate defaults and window hotkey, plot defaults, mail accounts, the
-// feature-module switches and the tray-tool switches). Webview profiles,
-// window sessions, recovery files, 3D local storage and the update cache stay
+// The roaming payload: every user configuration item from the local BkCad
+// profile (editor settings, theme, UI language, translate hotkey/switch,
+// translate defaults and window hotkey, plot defaults, mail accounts with
+// passwords, mail preferences including the attachment folder, mail storage
+// folder/limits, the feature-module switches, the tray-tool switches, 3D
+// settings and the remote hide-own preference). Webview profiles, window
+// sessions, recovery files, pending folder requests and the update cache stay
 // on the PC.
 
 using System.Security.Cryptography;
@@ -11,8 +13,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
+using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
+using BkCad.ThreeD.App;
 
 namespace BkCad.App.Roam;
 
@@ -29,11 +33,13 @@ internal sealed class RoamApplyResult
     public bool Mail;
     public bool Modules;
     public bool TrayTools;
+    public bool ThreeDSettings;
+    public bool RemoteHideOwn;
 
-    /// <summary>At least one group could not be written; the caller must not advance its sync watermark.</summary>
+    /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || ThreeDSettings || RemoteHideOwn;
 }
 
 internal static class RoamPayload
@@ -68,6 +74,8 @@ internal static class RoamPayload
                 ["minFontPt"] = translate.MinFontPt,
             },
             ["translateHotkey"] = NormalizeHotkey(AppStore.LoadWindowHotkey()),
+            ["threeD"] = BuildThreeD(),
+            ["remoteHideOwn"] = AppStore.LoadRemoteHideOwn() is bool hideOwn ? JsonValue.Create(hideOwn) : null,
         };
     }
 
@@ -154,8 +162,6 @@ internal static class RoamPayload
 
         if (payload["mail"] is JsonObject mail)
         {
-            // Mailbox passwords never travel through the cloud; accounts from another
-            // PC keep the password already stored on this PC for the same address.
             MailAccountBook? existing = null;
             try
             {
@@ -175,12 +181,14 @@ internal static class RoamPayload
                     {
                         if (node is not JsonObject a) continue;
                         var email = ReadString(a, "email") ?? "";
+                        // Older payloads have no password: keep the password already stored here for the same address.
+                        var hasPassword = a.ContainsKey("password");
                         book.Accounts.Add(new MailAccount
                         {
                             Email = email,
                             Name = ReadString(a, "name") ?? "",
                             Username = ReadString(a, "username") ?? "",
-                            Password = existing.Find(email)?.Password ?? "",
+                            Password = hasPassword ? ReadString(a, "password") ?? "" : existing.Find(email)?.Password ?? "",
                             ImapHost = ReadString(a, "imapHost") ?? "",
                             ImapPort = ReadInt(a, "imapPort", 993),
                             ImapSecurity = ReadString(a, "imapSecurity") ?? "ssl",
@@ -212,8 +220,9 @@ internal static class RoamPayload
                 Density = ReadString(prefs, "density") ?? "default",
                 UndoSendSeconds = ReadInt(prefs, "undoSend", MailPreferences.DefaultUndoSendSeconds),
                 Signature = ReadString(prefs, "signature") ?? "",
-                // The attachment folder is PC-local and never comes from the cloud.
-                AttachmentFolder = localPreferences.AttachmentFolder,
+                AttachmentFolder = prefs.ContainsKey("attachmentFolder")
+                    ? ReadString(prefs, "attachmentFolder") ?? ""
+                    : localPreferences.AttachmentFolder,
             }.Normalized();
             try
             {
@@ -257,6 +266,19 @@ internal static class RoamPayload
                 AppLog.Error("Roam: could not save the mail storage settings.", ex);
                 failed = true;
             }
+        }
+
+        if (payload["threeD"] is JsonObject threeD)
+        {
+            var next = AppSettings.NormalizeSettings(threeD, AppSettings.Default);
+            result.ThreeDSettings = ThreeDDesktop.SaveThreeDSettings(next);
+            if (!result.ThreeDSettings) failed = true;
+        }
+
+        if (payload["remoteHideOwn"] is JsonValue hideOwnValue && hideOwnValue.TryGetValue<bool>(out var hideOwn))
+        {
+            result.RemoteHideOwn = AppStore.SaveRemoteHideOwn(hideOwn);
+            if (!result.RemoteHideOwn) failed = true;
         }
 
         if (payload["modules"] is JsonArray modules)
@@ -320,6 +342,19 @@ internal static class RoamPayload
         return arr;
     }
 
+    private static JsonObject BuildThreeD()
+    {
+        var s = ThreeDDesktop.LoadThreeDSettings();
+        return new JsonObject
+        {
+            ["showPlanes"] = s.ShowPlanes,
+            ["showOrigin"] = s.ShowOrigin,
+            ["invertZoom"] = s.InvertZoom,
+            ["quality"] = s.Quality,
+            ["defaultUnits"] = s.DefaultUnits,
+        };
+    }
+
     private static JsonObject BuildMail()
     {
         var book = MailAccountStore.Load();
@@ -331,6 +366,7 @@ internal static class RoamPayload
                 ["email"] = account.Email,
                 ["name"] = account.Name,
                 ["username"] = account.Username,
+                ["password"] = account.Password,
                 ["imapHost"] = account.ImapHost,
                 ["imapPort"] = account.ImapPort,
                 ["imapSecurity"] = account.ImapSecurity,
@@ -342,14 +378,6 @@ internal static class RoamPayload
         }
         var prefs = MailPreferencesStore.Load();
         var storageSettings = MailStorageSettingsStore.Load();
-        var storage = new JsonObject();
-        // A PC that keeps its folder path locally leaves the folder out entirely
-        // (missing means "leave this PC's folder alone"), while an empty folder
-        // means the default location and is synced like any other path.
-        if (!storageSettings.KeepLocalFolder) storage["folder"] = storageSettings.Folder;
-        storage["limitMb"] = storageSettings.LimitMb;
-        storage["recentCount"] = storageSettings.RecentCount;
-        storage["syncMinutes"] = storageSettings.SyncMinutes;
         return new JsonObject
         {
             ["active"] = book.ActiveEmail,
@@ -359,9 +387,16 @@ internal static class RoamPayload
                 ["density"] = prefs.Density,
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
-                // AttachmentFolder is PC-local and intentionally not uploaded.
+                ["attachmentFolder"] = prefs.AttachmentFolder,
             },
-            ["storage"] = storage,
+            ["storage"] = new JsonObject
+            {
+                ["folder"] = storageSettings.Folder,
+                ["keepLocalFolder"] = storageSettings.KeepLocalFolder,
+                ["limitMb"] = storageSettings.LimitMb,
+                ["recentCount"] = storageSettings.RecentCount,
+                ["syncMinutes"] = storageSettings.SyncMinutes,
+            },
         };
     }
 

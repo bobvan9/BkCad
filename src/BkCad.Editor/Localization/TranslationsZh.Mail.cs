@@ -91,7 +91,7 @@ public static partial class TranslationsZh
         m["Local storage"] = "本地存储";
         m["Storage folder"] = "存放文件夹";
         m["Always keep the local folder path"] = "始终保留本地的文件夹路径";
-        m["Stays on this PC and is not synced with the cloud."] = "仅在本机使用，不与云端同步。";
+        m["When checked, downloading the cloud configuration keeps this PC's folder path."] = "勾选后，从云端下载配置时保留本机的文件夹路径。";
         m["Mail storage folder"] = "邮件存放文件夹";
         m["The cloud configuration uses a different folder for local mail storage on this PC. Choose which folder to use."] =
             "云端配置在这台电脑上使用了另一个本地邮件存放文件夹。请选择要使用的文件夹。";

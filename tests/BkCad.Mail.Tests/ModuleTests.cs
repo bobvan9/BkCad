@@ -27,7 +27,6 @@ public sealed class ModuleTests
             RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
-            RoamService.Shared.NotifyLocalChanged();
         }
 
         public string Dir { get; }

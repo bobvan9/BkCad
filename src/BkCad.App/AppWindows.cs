@@ -364,8 +364,8 @@ internal sealed class AppWindows : IDisposable
             TranslateAccess.Reset();
             ScreenTranslator.Load();
             var text = active
-                ? Loc.F("Configuration roaming is on for {0}.", username)
-                : Loc.T("Configuration roaming is off.");
+                ? Loc.F("Signed in to ERP as {0}.", username)
+                : Loc.T("Signed out of ERP.");
             RoamTarget()?.NotifyRoam(text);
             if (active) StartWireGuardMonitor();
             else StopWireGuardMonitor();
@@ -545,13 +545,24 @@ internal sealed class AppWindows : IDisposable
             foreach (var form in _forms.ToArray()) form.ApplyThemePreference(mode);
         }
         foreach (var form in _forms.ToArray()) form.ReloadRoamedConfig(applied);
+        if (applied.RemoteHideOwn)
+        {
+            if (AppStore.LoadRemoteHideOwn() is bool hide && RemoteComponent.IsInstalled)
+                _ = ApplyRemoteHideOwnAsync(hide);
+        }
         if (applied.Mail) RoamTarget()?.ResolveRoamedMailStorage();
         if (applied.Hotkey) ScreenTranslateHotkey.Reload();
         if (applied.WindowHotkey) TranslateWindowHotkey.Reload();
         if (applied.Hotkey || applied.Translate || applied.WindowHotkey) ScreenTranslator.Load();
         if (applied.TranslateSettings || applied.Translate) OnlineTranslateWindow.ReloadSettings();
         if (TranslateAccess.IsBlocked) DisableTranslationFeatures();
-        RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
+    }
+
+    private async Task ApplyRemoteHideOwnAsync(bool hide)
+    {
+        await RemoteHostProvisioner.Shared.SetHideOwnAsync(hide, manual: true).ConfigureAwait(false);
+        if (_disposed) return;
+        RunOnUi(() => RoamTarget()?.RefreshRemoteWorkspace());
     }
 
     private void OnModulesChanged()

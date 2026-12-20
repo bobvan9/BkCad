@@ -27,6 +27,7 @@ public sealed class RemotePaths
     public const string RuntimeVersionFileName = ".bkcad-runtime";
     public const string ConfigFileName = "BkRemote.toml";
     public const string OptionsFileName = "BkRemote2.toml";
+    public const string LocalConfigFileName = "BkRemote_local.toml";
 
     public string DataRoot { get; }
     public string RuntimeRoot => Path.Combine(DataRoot, "runtime");

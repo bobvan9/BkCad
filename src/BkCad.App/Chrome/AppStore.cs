@@ -6,7 +6,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 
@@ -45,7 +44,6 @@ internal static class AppStore
     public static bool SaveSettings(EditorSettings s)
     {
         var saved = Write("settings.json", SettingsJson.ToJson(s).ToJsonString());
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -68,7 +66,6 @@ internal static class AppStore
             ThemeMode.Dark => "dark",
             _ => "system",
         });
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -85,7 +82,6 @@ internal static class AppStore
     public static bool SaveLanguage(Lang lang)
     {
         var saved = Write("lang.txt", Loc.Code(lang));
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -94,7 +90,6 @@ internal static class AppStore
     public static bool SaveHotkey(string gesture)
     {
         var saved = Write("hotkey.txt", gesture);
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -105,7 +100,6 @@ internal static class AppStore
     public static bool SaveTranslateEnabled(bool enabled)
     {
         var saved = Write("translate.txt", enabled ? "on" : "off");
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -115,7 +109,6 @@ internal static class AppStore
     public static bool SaveWindowHotkey(string gesture)
     {
         var saved = Write("translate-hotkey.txt", gesture);
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -158,7 +151,6 @@ internal static class AppStore
             ["minFontPt"] = normalized.MinFontPt,
         };
         var saved = Write("translate-settings.json", json.ToJsonString());
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
@@ -186,14 +178,13 @@ internal static class AppStore
         var arr = new JsonArray();
         foreach (var key in keys) arr.Add(key);
         var saved = Write("modules.json", arr.ToJsonString());
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 
     /// <summary>
-    /// The local-only "hide my hosts from other users" preference for the remote
-    /// workspace; null until set once on this PC (not roamed: it gates a server
-    /// side visibility state and the server value is adopted when unset).
+    /// The local "hide my hosts from other users" preference for the remote
+    /// workspace; null until set once on this PC. It travels in the cloud
+    /// configuration; the server value is adopted when unset.
     /// </summary>
     public static bool? LoadRemoteHideOwn()
     {
@@ -206,7 +197,7 @@ internal static class AppStore
         };
     }
 
-    /// <summary>Saves the local remote-hide preference without triggering a cloud sync.</summary>
+    /// <summary>Saves the local remote-hide preference.</summary>
     public static bool SaveRemoteHideOwn(bool hide) => Write("remote-hide-own.txt", hide ? "on" : "off");
 
     /// <summary>The turned-off tray tools (empty when every tool is shown).</summary>
@@ -217,7 +208,6 @@ internal static class AppStore
         var arr = new JsonArray();
         foreach (var key in keys) arr.Add(key);
         var saved = Write("traytools.json", arr.ToJsonString());
-        RoamService.Shared.NotifyLocalChanged();
         return saved;
     }
 

@@ -506,7 +506,8 @@ internal sealed class OnlineTranslateWindow : Form
         title = new Label
         {
             Text = cardTitle,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
             Font = _boldFont,
             ForeColor = TranslateUi.InkColor,
             BackColor = Color.White,
@@ -769,6 +770,7 @@ internal sealed class OnlineTranslateWindow : Form
             entry.ServerName = info.Name;
             entry.Check.Text = TranslateEngines.ShortNameOf(entry.EngineId, entry.ServerName);
             entry.Title.Text = TranslateEngines.CardTitleOf(entry.EngineId, entry.ServerName);
+            FitCardHeader(entry);
         }
 
         if (_entries.Count == 0)
@@ -929,6 +931,19 @@ internal sealed class OnlineTranslateWindow : Form
             cards[i].Bounds = new Rectangle(x, 0, Math.Max(1, w), Math.Max(1, height));
             x += w + ResultGap;
         }
+        foreach (var entry in _entries)
+            FitCardHeader(entry);
+    }
+
+    private static void FitCardHeader(EngineEntry entry)
+    {
+        var headerWidth = Math.Max(1, entry.Card.Bounds.Width - entry.Card.Padding.Horizontal);
+        var titleW = ControlText.Measure(entry.Title.Text, entry.Title.Font).Width + entry.Title.Margin.Horizontal;
+        var metaW = entry.Meta.Text.Length == 0
+            ? 0
+            : ControlText.Measure(entry.Meta.Text, entry.Meta.Font).Width + entry.Meta.Margin.Horizontal;
+        var copyW = entry.Copy.PreferredLayoutSize().Width + entry.Copy.Margin.Horizontal;
+        entry.Meta.Visible = metaW > 0 && titleW + metaW + copyW <= headerWidth + 0.5;
     }
 
     private static void ShowHint(EngineEntry entry, string text, Color color)
@@ -944,6 +959,7 @@ internal sealed class OnlineTranslateWindow : Form
         entry.Box.ForeColor = TranslateUi.InkColor;
         entry.Box.Text = "";
         entry.Meta.Text = "";
+        entry.Meta.Visible = false;
         entry.Copy.Enabled = false;
         entry.CopyTimer.Stop();
         entry.Copy.Text = Loc.T("Copy");
@@ -957,6 +973,7 @@ internal sealed class OnlineTranslateWindow : Form
         entry.Failed = true;
         entry.LanguageName = "";
         entry.Meta.Text = "";
+        entry.Meta.Visible = false;
         entry.Copy.Enabled = false;
         entry.Hint.Visible = false;
         entry.Box.ForeColor = TranslateUi.ErrorColor;
@@ -1004,6 +1021,7 @@ internal sealed class OnlineTranslateWindow : Form
         entry.Box.ForeColor = TranslateUi.InkColor;
         entry.Box.Text = "";
         entry.Meta.Text = "";
+        entry.Meta.Visible = false;
         entry.Copy.Enabled = false;
         entry.CopyTimer.Stop();
         entry.Copy.Text = Loc.T("Copy");
@@ -1025,6 +1043,7 @@ internal sealed class OnlineTranslateWindow : Form
             entry.Copy.Enabled = hasText;
             entry.LanguageName = TranslateProtocol.DisplayName(outcome.Target);
             entry.Meta.Text = entry.LanguageName;
+            FitCardHeader(entry);
         }
         catch (OperationCanceledException)
         {

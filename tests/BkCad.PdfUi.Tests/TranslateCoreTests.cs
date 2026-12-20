@@ -3,7 +3,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
-using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 
@@ -62,7 +61,6 @@ public sealed class TranslateCoreTests
             Dir = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Dir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
-            RoamService.Shared.NotifyLocalChanged();
         }
 
         public string Dir { get; }

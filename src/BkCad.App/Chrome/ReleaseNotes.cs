@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.23":
+                return Loc.IsZh ? Zh_1_0_5_23 : En_1_0_5_23;
             case "1.0.5.22":
                 return Loc.IsZh ? Zh_1_0_5_22 : En_1_0_5_22;
             case "1.0.5.21":
@@ -81,6 +83,24 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_23 =
+        "• 云端配置改为只在手动点击时上传或下载：只有点击“上传本地设置到云端”才会把本机设置保存到云端，只有点击“下载云端设置”才会从云端读取配置；登录 ERP、启动程序和平时修改设置都不再自动上传或下载，避免把刚保存的邮箱账号、翻译快捷键等本机设置覆盖掉。\n" +
+        "• 云端配置补全全部设置项：通用设置、主题、语言、快捷键、截屏翻译与在线翻译设置、打印默认设置、功能模块与托盘工具开关、邮箱账号（含邮箱密码）、邮件偏好与附件下载文件夹、邮件本地存储文件夹与上限、3D 设置以及远程协助“隐藏我的主机”偏好都会上传；在其它电脑登录同一账号后手动下载即可恢复，并兼容旧版云端数据中缺少密码或附件文件夹的情况。\n" +
+        "• 远程协助改为独立的 BkRemote 会话窗口：每次连接打开一个单独窗口（保留其自带的工具栏与全屏支持），可同时连接多台电脑，不再嵌入 BkCad 内部。\n" +
+        "• 安装向导所有页面统一为 640×370 并带 BkCad 横幅，切换步骤时窗口大小不再变化；从 1.0.5.18 升级时，如果 Remote 组件因旧版默认未勾选而被记录为不安装且内置 WireGuard 隧道引擎仍为安装状态，会恢复为默认勾选（组件选择页中仍可取消）。\n" +
+        "• 修复在线翻译窗口结果卡片在引擎返回超长单行文本时不换行、撑宽窗口或超出卡片的问题：长文本现在在卡片内自动折行，标题与语言标签空间不足时自动隐藏语言标签。\n" +
+        "• 修复远程协助工作区不显示主机、点击“注册此电脑”无反应的问题（连接与应答超时被错误初始化为 0），本机在主机列表中照常显示在线并标注“此电脑”、不再显示连接按钮。\n" +
+        "• 修复安装或升级时在注册内置服务（如 InstallTunnelService）阶段报错 1721、安装回滚的问题：相关自定义操作改用 Windows Installer 解析的完整可执行文件路径。";
+
+    private const string En_1_0_5_23 =
+        "• Cloud configuration is now uploaded or downloaded only when you click the buttons: Upload local settings to cloud saves this PC's settings to the cloud, and Download cloud settings reads the cloud copy; signing in to ERP, starting the app and changing settings no longer sync automatically, so saved mailbox accounts, translation hotkeys and other local settings are no longer overwritten.\n" +
+        "• All settings are now included in the cloud configuration: general settings, theme, language, hotkeys, screen and online translation settings, plot defaults, module and tray tool switches, mail accounts (including mailbox passwords), mail preferences and attachment download folder, mail local storage folder and limits, 3D settings and the remote assistance Hide my hosts preference are uploaded, and a manual download restores them on another PC; cloud data saved by older versions without passwords or the attachment folder is handled safely.\n" +
+        "• Remote assistance sessions now open in standalone BkRemote windows: each connection gets its own window with the viewer's toolbar and fullscreen support, and several computers can be connected at once instead of embedding the remote desktop inside BkCad.\n" +
+        "• Every installer wizard page now uses the same 640x370 size with the BkCad banner, so the window no longer changes size between steps; when upgrading from 1.0.5.18, if the Remote component was recorded as not installed because older setup left it unchecked while the built-in WireGuard tunnel engine is still installed, Remote is restored to selected by default (it can still be cleared on the feature page).\n" +
+        "• Fixed long single-line translation results inflating the online translation window or overflowing their result cards: long text now wraps inside the card, and the language label is hidden when the card header runs out of room.\n" +
+        "• Fixed the remote assistance workspace showing no hosts and \"Register this PC\" doing nothing (connect and reply timeouts were initialised to zero); this PC is shown online with a \"This PC\" badge and no Connect button.\n" +
+        "• Fixed error 1721 and rollback at the built-in service registration step during install or upgrade (such as InstallTunnelService): the related custom actions now use full executable paths resolved by Windows Installer.";
 
     private const string Zh_1_0_5_22 =
         "• 修复远程协助工作区不显示主机、点击“注册此电脑”无反应的问题：客户端访问内置远程协助服务的连接与应答超时被错误初始化为 0，导致主机查询和注册请求立即超时；现已恢复正常并补充回归测试。\n" +

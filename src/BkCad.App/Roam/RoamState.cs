@@ -1,7 +1,7 @@
 // Roaming state: which ERP account this PC is linked to and the session token it
 // uses to read/write that account's cloud configuration. The token is protected
-// with DPAPI (current user) like the mail passwords, and the last synced
-// revision/hash are kept so later syncs can tell which side changed.
+// with DPAPI (current user) like the mail passwords; the last uploaded or
+// downloaded server revision and payload hash are recorded alongside it.
 
 using System.Security.Cryptography;
 using System.Text;

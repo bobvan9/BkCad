@@ -15,7 +15,7 @@ namespace BkCad.App.Chrome;
 internal enum SettingsDialogOutcome
 {
     None,
-    SyncCloud,
+    DownloadCloud,
     UploadCloud,
 }
 
@@ -131,10 +131,10 @@ internal sealed class SettingsDialog : ShellDialog
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
-        var syncCloud = Dlg.SmallButton("Sync cloud settings");
-        syncCloud.Click += (_, _) =>
+        var downloadCloud = Dlg.SmallButton("Download cloud settings");
+        downloadCloud.Click += (_, _) =>
         {
-            Outcome = SettingsDialogOutcome.SyncCloud;
+            Outcome = SettingsDialogOutcome.DownloadCloud;
             DialogResult = DialogResult.Cancel;
         };
         var uploadCloud = Dlg.SmallButton("Upload local settings to cloud");
@@ -152,16 +152,16 @@ internal sealed class SettingsDialog : ShellDialog
             WrapContents = false,
             Margin = new Padding(0, 2, 0, 0),
         };
-        syncRow.Controls.Add(syncCloud);
+        syncRow.Controls.Add(downloadCloud);
         syncRow.Controls.Add(uploadCloud);
-        var syncHint = Dlg.Label("Sync replaces this computer's settings with the cloud copy; upload overwrites the cloud copy.", muted: true);
+        var syncHint = Dlg.Label("Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.", muted: true);
         syncHint.MaximumSize = new Size(540, 0);
         var generalSections = new List<Control>
         {
             Section("Language", langRow, langHint),
             Section("Modules", moduleGrid, moduleHint),
             Section("Tray menu", toolGrid, toolHint),
-            Section("Cloud sync", syncRow, syncHint),
+            Section("Cloud configuration", syncRow, syncHint),
         };
         if (RemoteComponent.IsInstalled)
         {

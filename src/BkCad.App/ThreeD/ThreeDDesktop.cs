@@ -3,20 +3,106 @@
 // storage (OPFS), both under the app data directory.
 
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.ThreeD.App;
 using BkCad.ThreeD.Platform;
 
 namespace BkCad.App.ThreeD;
 
 internal static class ThreeDDesktop
 {
+    private static readonly object SettingsGate = new();
+    private static readonly JsonSerializerOptions CamelJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static bool installed;
+    private static DesktopLocalStorage? installedStorage;
 
     /// <summary>Where this app keeps the 3D parts and small stored values.</summary>
     public static string StoreDir { get; private set; } = "";
 
     public static string PartsDir => Path.Combine(StoreDir, "parts");
+
+    public static string LocalStorageFilePath => Path.Combine(AppStore.Dir, "3d", "localstorage.json");
+
+    private static string LegacyLocalStorageFilePath => Path.Combine(AppStore.Dir, "threed", "localstorage.json");
+
+    /// <summary>Reads the saved 3D settings by path (defaults when missing or damaged).</summary>
+    public static Settings LoadThreeDSettings()
+    {
+        lock (SettingsGate)
+        {
+            foreach (var path in new[] { LocalStorageFilePath, LegacyLocalStorageFilePath })
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    if (JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject obj) continue;
+                    var text = obj["3d:settings"] is JsonValue v && v.TryGetValue<string>(out var current) ? current
+                        : obj["threed:settings"] is JsonValue legacy && legacy.TryGetValue<string>(out var old) ? old : null;
+                    if (!string.IsNullOrEmpty(text))
+                        return AppSettings.NormalizeSettings(JsonNode.Parse(text), AppSettings.Default);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    AppLog.Warn($"3D: settings could not be read from {path}; defaults used.", ex);
+                }
+            }
+            return AppSettings.Default;
+        }
+    }
+
+    /// <summary>Saves the 3D settings into localstorage.json, keeping the other stored keys; false (logged) on failure.</summary>
+    public static bool SaveThreeDSettings(Settings settings)
+    {
+        var json = JsonSerializer.Serialize(settings, CamelJson);
+        lock (SettingsGate)
+        {
+            var path = LocalStorageFilePath;
+            var source = File.Exists(path) ? path
+                : File.Exists(LegacyLocalStorageFilePath) ? LegacyLocalStorageFilePath
+                : null;
+            var obj = new JsonObject();
+            if (source != null)
+            {
+                try
+                {
+                    if (JsonNode.Parse(File.ReadAllText(source, Encoding.UTF8)) is not JsonObject existing)
+                    {
+                        AppLog.Error($"3D: local storage {source} is not a JSON object; settings were not saved.");
+                        return false;
+                    }
+                    obj = (JsonObject)existing.DeepClone();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    AppLog.Error($"3D: local storage {source} could not be read; settings were not saved.", ex);
+                    return false;
+                }
+            }
+            obj["3d:settings"] = json;
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(temp, obj.ToJsonString(), Encoding.UTF8);
+                File.Move(temp, path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Error($"3D: settings could not be saved to {path}.", ex);
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn($"3D: temporary file {temp} could not be removed.", cleanup);
+                }
+                return false;
+            }
+            if (installedStorage is { } storage && string.Equals(storage.FilePath, path, StringComparison.OrdinalIgnoreCase))
+                storage.SetItemInMemory("3d:settings", json);
+            return true;
+        }
+    }
 
     public static void Install()
     {
@@ -38,7 +124,8 @@ internal static class ThreeDDesktop
         Directory.CreateDirectory(StoreDir);
         Directory.CreateDirectory(PartsDir);
         MigrateLegacyPartFiles(PartsDir);
-        Files.LocalStorage = new DesktopLocalStorage(Path.Combine(StoreDir, "localstorage.json"));
+        installedStorage = new DesktopLocalStorage(Path.Combine(StoreDir, "localstorage.json"));
+        Files.LocalStorage = installedStorage;
         Files.GetOpfsDir = () =>
         {
             try
@@ -89,6 +176,18 @@ internal sealed class DesktopLocalStorage : ILocalStorage
     {
         this.path = path;
         Load();
+    }
+
+    internal string FilePath => path;
+
+    /// <summary>Updates the in-memory value after the backing file was already written.</summary>
+    internal void SetItemInMemory(string key, string value)
+    {
+        lock (gate)
+        {
+            if (!values.ContainsKey(key)) order.Add(key);
+            values[key] = value;
+        }
     }
 
     private void Load()

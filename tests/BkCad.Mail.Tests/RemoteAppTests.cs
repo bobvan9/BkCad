@@ -947,6 +947,17 @@ public sealed class RemoteAppTests
     }
 
     [Fact]
+    public void EachConnectionPicksItsOwnNewSessionWindow()
+    {
+        IntPtr first = new(101), second = new(202), third = new(303);
+        Assert.Equal(third, RemoteSessionHost.PickNewSessionWindow(new[] { first, second }, new[] { first, second, third }));
+        Assert.Equal(third, RemoteSessionHost.PickNewSessionWindow(new[] { first, second }, new[] { second, third }));
+        Assert.Equal(IntPtr.Zero, RemoteSessionHost.PickNewSessionWindow(new[] { first, second }, new[] { first, second }));
+        Assert.Equal(first, RemoteSessionHost.PickNewSessionWindow(Array.Empty<IntPtr>(), new[] { first, second }));
+        Assert.Equal(IntPtr.Zero, RemoteSessionHost.PickNewSessionWindow(Array.Empty<IntPtr>(), Array.Empty<IntPtr>()));
+    }
+
+    [Fact]
     public void ConfigStampIsStableAndChangesWithEveryInput()
     {
         string server = RemoteDefaults.ServerHost;

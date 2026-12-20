@@ -91,8 +91,10 @@ public class Panel : Control
     protected override WpfSize MeasureOverride(WpfSize availableSize)
     {
         var pad = Padding;
-        var innerW = double.IsInfinity(availableSize.Width) ? double.PositiveInfinity : Math.Max(0, availableSize.Width - pad.Horizontal);
-        var innerH = double.IsInfinity(availableSize.Height) ? double.PositiveInfinity : Math.Max(0, availableSize.Height - pad.Vertical);
+        var availW = _wSet ? _w : availableSize.Width;
+        var availH = _hSet ? _h : availableSize.Height;
+        var innerW = double.IsInfinity(availW) ? double.PositiveInfinity : Math.Max(0, availW - pad.Horizontal);
+        var innerH = double.IsInfinity(availH) ? double.PositiveInfinity : Math.Max(0, availH - pad.Vertical);
         double usedTop = 0, usedBottom = 0, usedLeft = 0, usedRight = 0;
         double contentR = 0, contentB = 0;
         double fillW = 0, fillH = 0, sideH = 0, topW = 0;
@@ -567,15 +569,189 @@ public class TableLayoutPanel : Panel
 
     protected override WpfSize MeasureOverride(WpfSize availableSize)
     {
+        var pad = Padding;
         var plan = Plan();
-        double w = 0, h = 0;
-        for (var i = 0; i < plan.Cols; i++) w += plan.ColW[i];
-        for (var i = 0; i < plan.Rows; i++) h += plan.RowH[i];
-        w += Padding.Horizontal;
-        h += Padding.Vertical;
+        double naturalW = 0, naturalH = 0;
+        for (var i = 0; i < plan.Cols; i++) naturalW += plan.ColW[i];
+        for (var i = 0; i < plan.Rows; i++) naturalH += plan.RowH[i];
+        naturalW += pad.Horizontal;
+        naturalH += pad.Vertical;
+        var w = naturalW;
+        var h = naturalH;
+        var hasPercentColumns = plan.ColPct.Any(p => p);
+        if (hasPercentColumns && !_wSet && !double.IsInfinity(availableSize.Width) && naturalW > availableSize.Width)
+        {
+            ResolvePercentColumns(plan, Math.Max(0, availableSize.Width - pad.Horizontal));
+            RemeasureAutoRows(plan);
+            if (plan.RowPct.Any(p => p))
+            {
+                if (!double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
+                {
+                    ResolvePercentRows(plan, Math.Max(0, availableSize.Height - pad.Vertical));
+                    ConstrainPercentRowCells(plan);
+                }
+                else
+                {
+                    RemeasurePercentRowsNatural(plan);
+                }
+            }
+            w = 0;
+            h = 0;
+            for (var i = 0; i < plan.Cols; i++) w += plan.ColW[i];
+            for (var i = 0; i < plan.Rows; i++) h += plan.RowH[i];
+            w = Math.Min(w + pad.Horizontal, availableSize.Width);
+            h += pad.Vertical;
+            if (!double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
+                h = Math.Min(h, availableSize.Height);
+        }
         if (_wSet) w = _w;
         if (_hSet) h = _h;
         return ClampDesired(w, h);
+    }
+
+    private void ResolvePercentColumns(ColPlan plan, double innerW)
+    {
+        double fixedW = 0, pctTotal = 0;
+        for (var i = 0; i < plan.Cols; i++)
+        {
+            if (plan.ColPct[i]) pctTotal += i < _columnStyles.Count ? Math.Max(0, _columnStyles[i].Width) : 100;
+            else fixedW += plan.ColW[i];
+        }
+        if (pctTotal <= 0) return;
+        var remaining = Math.Max(0, innerW - fixedW);
+        for (var i = 0; i < plan.Cols; i++)
+            if (plan.ColPct[i])
+                plan.ColW[i] = remaining * ((i < _columnStyles.Count ? Math.Max(0, _columnStyles[i].Width) : 100) / pctTotal);
+    }
+
+    private void ResolvePercentRows(ColPlan plan, double innerH)
+    {
+        double fixedH = 0, pctTotal = 0;
+        for (var i = 0; i < plan.Rows; i++)
+        {
+            if (plan.RowPct[i]) pctTotal += i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100;
+            else fixedH += plan.RowH[i];
+        }
+        if (pctTotal <= 0) return;
+        var remaining = Math.Max(0, innerH - fixedH);
+        for (var i = 0; i < plan.Rows; i++)
+            if (plan.RowPct[i])
+                plan.RowH[i] = remaining * ((i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100) / pctTotal);
+    }
+
+    // Wrapping children in percent columns must be measured at the width the track gets:
+    // measuring them with infinity makes a single long line report its full unwrapped width
+    // (and a grid inside a fixed-width card then stretches WPF's arrange slot past the card).
+    private void RemeasureAutoRows(ColPlan plan)
+    {
+        foreach (var (c, cell) in _cells)
+        {
+            if (!c.IsLayoutVisible) continue;
+            var col = Math.Clamp(cell.Col, 0, plan.Cols - 1);
+            var row = Math.Clamp(cell.Row, 0, plan.Rows - 1);
+            var colEnd = Math.Min(plan.Cols, col + GetColumnSpan(c));
+            var rowEnd = Math.Min(plan.Rows, row + GetRowSpan(c));
+            var inPercentColumn = false;
+            double cellW = 0;
+            for (var i = col; i < colEnd; i++)
+            {
+                cellW += plan.ColW[i];
+                if (plan.ColPct[i]) inPercentColumn = true;
+            }
+            if (!inPercentColumn) continue;
+            var inPercentRow = false;
+            for (var i = row; i < rowEnd; i++)
+                if (plan.RowPct[i]) inPercentRow = true;
+            if (inPercentRow) continue;
+            c.Measure(new WpfSize(Math.Max(0, cellW - c._margin.Horizontal), double.PositiveInfinity));
+            var needH = c.PreferredLayoutSize().Height + c._margin.Vertical;
+            if (rowEnd - row == 1)
+            {
+                plan.RowH[row] = Math.Max(plan.RowH[row], needH);
+                continue;
+            }
+            double have = 0;
+            var lastAuto = -1;
+            for (var i = row; i < rowEnd; i++)
+            {
+                if (plan.RowPct[i]) continue;
+                have += plan.RowH[i];
+                lastAuto = i;
+            }
+            if (lastAuto >= 0 && needH > have) plan.RowH[lastAuto] += needH - have;
+        }
+    }
+
+    // Height-unconstrained grids (AutoSize containers) distribute the wrapped content height over percent rows.
+    private void RemeasurePercentRowsNatural(ColPlan plan)
+    {
+        foreach (var (c, cell) in _cells)
+        {
+            if (!c.IsLayoutVisible) continue;
+            var col = Math.Clamp(cell.Col, 0, plan.Cols - 1);
+            var row = Math.Clamp(cell.Row, 0, plan.Rows - 1);
+            var colEnd = Math.Min(plan.Cols, col + GetColumnSpan(c));
+            var rowEnd = Math.Min(plan.Rows, row + GetRowSpan(c));
+            var inPercentColumn = false;
+            double cellW = 0;
+            for (var i = col; i < colEnd; i++)
+            {
+                cellW += plan.ColW[i];
+                if (plan.ColPct[i]) inPercentColumn = true;
+            }
+            if (!inPercentColumn) continue;
+            var hasPercentRow = false;
+            for (var i = row; i < rowEnd; i++)
+                if (plan.RowPct[i]) hasPercentRow = true;
+            if (!hasPercentRow) continue;
+            c.Measure(new WpfSize(Math.Max(0, cellW - c._margin.Horizontal), double.PositiveInfinity));
+            var needH = c.PreferredLayoutSize().Height + c._margin.Vertical;
+            double fixedH = 0, pctTotal = 0;
+            for (var i = row; i < rowEnd; i++)
+            {
+                if (plan.RowPct[i]) pctTotal += i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100;
+                else fixedH += plan.RowH[i];
+            }
+            var extra = needH - fixedH;
+            if (pctTotal <= 0 || extra <= 0) continue;
+            for (var i = row; i < rowEnd; i++)
+            {
+                if (!plan.RowPct[i]) continue;
+                var weight = i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100;
+                plan.RowH[i] = Math.Max(plan.RowH[i], extra * (weight / pctTotal));
+            }
+        }
+    }
+
+    // A stretched WPF child is arranged at its DesiredSize when that exceeds its slot, so
+    // children in percent rows have to be re-measured against the resolved row height.
+    private void ConstrainPercentRowCells(ColPlan plan)
+    {
+        foreach (var (c, cell) in _cells)
+        {
+            if (!c.IsLayoutVisible) continue;
+            var col = Math.Clamp(cell.Col, 0, plan.Cols - 1);
+            var row = Math.Clamp(cell.Row, 0, plan.Rows - 1);
+            var colEnd = Math.Min(plan.Cols, col + GetColumnSpan(c));
+            var rowEnd = Math.Min(plan.Rows, row + GetRowSpan(c));
+            var inPercentColumn = false;
+            double cellW = 0;
+            for (var i = col; i < colEnd; i++)
+            {
+                cellW += plan.ColW[i];
+                if (plan.ColPct[i]) inPercentColumn = true;
+            }
+            if (!inPercentColumn) continue;
+            var hasPercentRow = false;
+            double cellH = 0;
+            for (var i = row; i < rowEnd; i++)
+            {
+                cellH += plan.RowH[i];
+                if (plan.RowPct[i]) hasPercentRow = true;
+            }
+            if (!hasPercentRow) continue;
+            c.Measure(new WpfSize(Math.Max(0, cellW - c._margin.Horizontal), Math.Max(0, cellH - c._margin.Vertical)));
+        }
     }
 
     protected override WpfSize ArrangeOverride(WpfSize finalSize)
@@ -586,31 +762,14 @@ public class TableLayoutPanel : Panel
         var plan = Plan();
         var colW = plan.ColW;
         var rowH = plan.RowH;
-        // Resolve percent columns against the final width.
-        double absPlusAuto = 0, pctTotal = 0;
-        for (var i = 0; i < plan.Cols; i++)
+        if (plan.ColPct.Any(p => p))
         {
-            if (plan.ColPct[i]) pctTotal += i < _columnStyles.Count ? Math.Max(0, _columnStyles[i].Width) : 100;
-            else absPlusAuto += colW[i];
+            ResolvePercentColumns(plan, innerW);
+            RemeasureAutoRows(plan);
         }
-        if (pctTotal > 0)
-        {
-            var remaining = Math.Max(0, innerW - absPlusAuto);
-            for (var i = 0; i < plan.Cols; i++)
-                if (plan.ColPct[i]) colW[i] = remaining * ((i < _columnStyles.Count ? Math.Max(0, _columnStyles[i].Width) : 100) / pctTotal);
-        }
-        double absPlusAutoH = 0, pctTotalH = 0;
-        for (var i = 0; i < plan.Rows; i++)
-        {
-            if (plan.RowPct[i]) pctTotalH += i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100;
-            else absPlusAutoH += rowH[i];
-        }
-        if (pctTotalH > 0)
-        {
-            var remaining = Math.Max(0, innerH - absPlusAutoH);
-            for (var i = 0; i < plan.Rows; i++)
-                if (plan.RowPct[i]) rowH[i] = remaining * ((i < _rowStyles.Count ? Math.Max(0, _rowStyles[i].Height) : 100) / pctTotalH);
-        }
+        ResolvePercentRows(plan, innerH);
+        if (plan.ColPct.Any(p => p) && plan.RowPct.Any(p => p))
+            ConstrainPercentRowCells(plan);
         var colX = new double[plan.Cols + 1];
         for (var i = 0; i < plan.Cols; i++) colX[i + 1] = colX[i] + colW[i];
         var rowY = new double[plan.Rows + 1];

@@ -1,5 +1,5 @@
 // Simplified Chinese display texts for the REMOTE workspace: the ribbon, host
-// list, session bar, edit dialog, remote host service and ERP remote client.
+// list, session launch, edit dialog, remote host service and ERP remote client.
 
 namespace BkCad.Editor;
 
@@ -54,13 +54,8 @@ public static partial class TranslationsZh
         m["Open a remote desktop session. The user at this host must accept the connection."] =
             "打开远程桌面会话，需要对方在此主机上同意连接。";
 
-        // Session bar.
-        m["Remote session"] = "远程会话";
-        m["Back to hosts"] = "返回主机列表";
-        m["Return to the host list. The remote session stays open."] = "返回主机列表，远程会话保持连接。";
-        m["Disconnect"] = "断开连接";
-        m["Close the remote session and disconnect."] = "关闭远程会话并断开连接。";
-        m["Connecting to {0}..."] = "正在连接 {0}...";
+        // Session launch.
+        m["Opening remote session..."] = "正在打开远程会话...";
 
         // Edit host dialog.
         m["Edit remote host"] = "编辑远程主机";
@@ -101,7 +96,6 @@ public static partial class TranslationsZh
         m["Your hosts are now visible to other ERP users."] = "你的主机现已对其他 ERP 用户可见。";
 
         // Viewer session.
-        m["The remote session has been closed."] = "远程会话已关闭。";
         m["The remote host id is invalid."] = "远程主机 ID 无效。";
         m["The BkRemote program is not installed. Reinstall the BkCad remote component."] =
             "未安装 BkRemote 程序，请重新安装 BkCad 远程组件。";

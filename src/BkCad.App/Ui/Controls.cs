@@ -144,6 +144,10 @@ public class Label : Control
         }
         var w = _wSet ? _w : textW + pad.Horizontal;
         var h = _hSet ? _h : textH + pad.Vertical;
+        if (!_wSet && !double.IsInfinity(availableSize.Width) && !double.IsNaN(availableSize.Width))
+            w = Math.Min(w, Math.Max(0, availableSize.Width));
+        if (!_hSet && !double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
+            h = Math.Min(h, Math.Max(0, availableSize.Height));
         return ClampDesired(w, h);
     }
 
@@ -1803,17 +1807,31 @@ public class TextBox : TextBoxBase
         _ph.Visibility = Text.Length == 0 && _placeholder.Length > 0 ? WpfVisibility.Visible : WpfVisibility.Collapsed;
     }
 
-    private (double Width, double Height) PreferredContentSize()
+    private (double Width, double Height) PreferredContentSize(double availableWidth = double.PositiveInfinity)
     {
         var font = Font;
+        var pad = Padding;
         if (_multiline)
         {
             var sz = ControlText.Measure("Xg", font);
-            return (Math.Max(120, ControlText.Measure(Text, font).Width + 12),
-                4 * Math.Max(16, sz.Height) + 10);
+            var naturalW = Math.Max(120, ControlText.Measure(Text, font).Width + 12);
+            var contentH = 4 * Math.Max(16, sz.Height) + 10;
+            if (_wordWrap && !double.IsInfinity(availableWidth) && !double.IsNaN(availableWidth))
+            {
+                var contentW = Math.Min(naturalW, Math.Max(0, availableWidth - pad.Horizontal));
+                var border = _borderStyle == BorderStyle.None ? 0.0 : 1.0;
+                var editW = Math.Max(1, contentW - 2 * (border + 2));
+                var wrappedH = string.IsNullOrEmpty(Text) ? 0 : WpfText.WrappedHeight(Text, font, editW, int.MaxValue);
+                contentH = Math.Max(contentH, Math.Ceiling(wrappedH) + 2 * border + 4);
+                return (contentW, contentH);
+            }
+            return (naturalW, contentH);
         }
         var size = ControlText.Measure(string.IsNullOrEmpty(Text) ? "Xg" : Text, font);
-        return (Math.Max(80, size.Width + 12), Math.Max(23, size.Height + 8));
+        var width = Math.Max(80, size.Width + 12);
+        if (!double.IsInfinity(availableWidth) && !double.IsNaN(availableWidth))
+            width = Math.Min(width, Math.Max(0, availableWidth - pad.Horizontal));
+        return (width, Math.Max(23, size.Height + 8));
     }
 
     /// <summary>The height a layout pass gives an AutoSize box once measured; safe to read before the first measure.</summary>
@@ -1829,9 +1847,13 @@ public class TextBox : TextBoxBase
     protected override WpfSize MeasureOverride(WpfSize availableSize)
     {
         var pad = Padding;
-        var (textW, textH) = PreferredContentSize();
+        var (textW, textH) = PreferredContentSize(availableSize.Width);
         var w = _wSet ? _w : textW + pad.Horizontal;
         var h = _hSet ? _h : textH + pad.Vertical;
+        if (!_wSet && !double.IsInfinity(availableSize.Width) && !double.IsNaN(availableSize.Width))
+            w = Math.Min(w, Math.Max(0, availableSize.Width));
+        if (!_hSet && !double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
+            h = Math.Min(h, Math.Max(0, availableSize.Height));
         return ClampDesired(w, h);
     }
 

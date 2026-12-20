@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
-using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -78,7 +77,6 @@ public sealed class TranslateWindowTests
             Directory.CreateDirectory(Dir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             TranslateAccess.Reset();
-            RoamService.Shared.NotifyLocalChanged();
         }
 
         public string Dir { get; }
@@ -572,6 +570,109 @@ public sealed class TranslateWindowTests
     }
 
     [Fact]
+    public async Task LongSingleLineTranslation_WrapsInsideCardWithoutInflatingLayout()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            const string metadata = """
+                {"default":"microsoft","engines":[
+                  {"id":"microsoft","name":"Microsoft","available":true,"reason":""},
+                  {"id":"xfyun","name":"Xfyun","available":true,"reason":""},
+                  {"id":"doubao","name":"Doubao","available":true,"reason":""}
+                ],"targets":[{"code":"zh","name":"Chinese"}]}
+                """;
+            var longText = string.Concat(Enumerable.Repeat(
+                "亲爱的团队:我有一个紧急项目，需要立即报价和执行，包括22 kV和33 kV两套设备，作为一个完整项目。", 40));
+            AppStore.SaveTranslateSettings(new TranslateSettings("microsoft", "auto", 10));
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) =>
+                {
+                    if (call.Path == "/Translate/Get/Engines") return Json(HttpStatusCode.OK, metadata);
+                    if (call.Path == "/Translate/Post/Translate")
+                    {
+                        var body = JsonNode.Parse(call.Body)!.AsObject();
+                        var engine = (string?)body["engine"] ?? "";
+                        return Json(HttpStatusCode.OK, new JsonObject
+                        {
+                            ["translation"] = engine == "xfyun" ? longText : "line1\nline2",
+                            ["target"] = "zh",
+                            ["engine"] = engine,
+                            ["engineName"] = engine,
+                        }.ToJsonString());
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                },
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    ShowWindow(win);
+                    await WaitUntilAsync(() => Entries(win).Count == 3, "engine metadata");
+                    foreach (var entry in Entries(win)) CheckOf(entry).Checked = true;
+                    Field<TextBox>(win, "_input").Text = "Hello";
+                    await CallTask(win, "TranslateAllAsync");
+                    Call(win, "LayoutResults");
+
+                    var area = Screen.FromControl(win).WorkingArea;
+                    var needed = 40 + 3 * 220 + 2 * 8;
+                    var expectedWidth = Math.Max(640, Math.Min(needed, area.Width));
+                    await WaitUntilAsync(() => win.ClientSize.Width == expectedWidth, "window width expansion");
+                    Call(win, "LayoutResults");
+                    var xfyun = Entry(win, "xfyun");
+                    var card = CardOf(xfyun);
+                    var box = BoxOf(xfyun);
+                    await WaitUntilAsync(() => card.ActualWidth > 0 && box.ActualWidth > 0, "result layout");
+
+                    var host = Field<Panel>(win, "_resultsHost");
+                    var grid = Assert.Single(card.Children.Cast<System.Windows.UIElement>().OfType<TableLayoutPanel>());
+                    Assert.Equal(longText, box.Text);
+                    Assert.DoesNotContain('\n', box.Text);
+                    Assert.True(box.TextLength > 2000);
+                    Assert.True(card.Bounds.Right <= host.ClientSize.Width,
+                        $"card right={card.Bounds.Right} host={host.ClientSize.Width}");
+                    Assert.True(grid.ActualWidth <= card.ActualWidth,
+                        $"grid width={grid.ActualWidth} card width={card.ActualWidth}");
+                    Assert.True(grid.ActualHeight <= card.ActualHeight,
+                        $"grid height={grid.ActualHeight} card height={card.ActualHeight}");
+                    Assert.True(box.ActualWidth <= grid.ActualWidth,
+                        $"box width={box.ActualWidth} grid width={grid.ActualWidth}");
+                    Assert.True(box.ActualHeight <= grid.ActualHeight,
+                        $"box height={box.ActualHeight} grid height={grid.ActualHeight}");
+
+                    var edit = (System.Windows.Controls.TextBox)typeof(TextBox)
+                        .GetField("_edit", Any)!.GetValue(box)!;
+                    Assert.Equal(System.Windows.TextWrapping.Wrap, edit.TextWrapping);
+                    Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Disabled,
+                        System.Windows.Controls.ScrollViewer.GetHorizontalScrollBarVisibility(edit));
+                    Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Auto,
+                        System.Windows.Controls.ScrollViewer.GetVerticalScrollBarVisibility(edit));
+                    Assert.True(edit.ActualWidth > 0 && edit.ActualWidth < box.ActualWidth,
+                        $"edit width={edit.ActualWidth} box width={box.ActualWidth}");
+                    Assert.True(edit.ActualHeight > 0 && edit.ActualHeight <= box.ActualHeight,
+                        $"edit height={edit.ActualHeight} box height={box.ActualHeight}");
+                    Assert.True(edit.LineCount > 1, $"expected wrapped lines, got {edit.LineCount}");
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
     public async Task Window_ResizesForCardsLaysOutResultsAndHandlesKeys()
     {
         using var scope = new DataDirScope();
@@ -759,7 +860,6 @@ public sealed class TranslateWindowTests
         var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
         var previousLang = Loc.Current;
         Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
-        RoamService.Shared.NotifyLocalChanged();
         try
         {
             UiHost.Run(() =>

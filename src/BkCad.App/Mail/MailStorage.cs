@@ -10,7 +10,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
-using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Mail;
@@ -30,7 +29,7 @@ public sealed class MailStorageSettings
     public int RecentCount { get; set; } = DefaultRecentCount;
     public int SyncMinutes { get; set; } = DefaultSyncMinutes;
 
-    /// <summary>This PC keeps its folder path to itself; the path is neither uploaded nor taken from the cloud.</summary>
+    /// <summary>When set on this PC, downloading the cloud configuration keeps this PC's folder path.</summary>
     public bool KeepLocalFolder { get; set; }
 
     public MailStorageSettings Clone() => new()
@@ -86,7 +85,6 @@ internal static class MailStorageSettingsStore
     public static void Save(MailStorageSettings settings)
     {
         Save(settings, FilePath);
-        RoamService.Shared.NotifyLocalChanged();
     }
 
     internal static void Save(MailStorageSettings settings, string path)

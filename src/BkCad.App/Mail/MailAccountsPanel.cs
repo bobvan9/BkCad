@@ -111,7 +111,7 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         folderRow.Controls.Add(browse, 1, 0);
 
         _keepLocalFolder = Dlg.Check("Always keep the local folder path", _currentStorage.KeepLocalFolder);
-        var keepHint = Dlg.Label("Stays on this PC and is not synced with the cloud.", muted: true);
+        var keepHint = Dlg.Label("When checked, downloading the cloud configuration keeps this PC's folder path.", muted: true);
         keepHint.MaximumSize = new Size(hintWidth + 168, 0);
         keepHint.Margin = new Padding(20, 0, 0, 2);
 

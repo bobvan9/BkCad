@@ -1,6 +1,4 @@
-// The REMOTE workspace ribbon: a shared RibbonBar with the Home page. The
-// session view (embedded desktop) has no ribbon; back and disconnect live in
-// the session bar.
+// The REMOTE workspace ribbon: a shared RibbonBar with the Home page.
 
 using BkCad.App.Chrome;
 

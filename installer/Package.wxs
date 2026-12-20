@@ -139,7 +139,20 @@
       <Binary Id="BkSetupCa" SourceFile="$(var.SetupCaPath)" />
       <CustomAction Id="ScanWireGuardConflicts" BinaryRef="BkSetupCa" DllEntry="ScanWireGuardConflicts"
                     Execute="immediate" Return="check" />
+      <!-- Managed custom action (SetupCa) invoked after MigrateFeatureStates: see
+           RestoreDefaultRemoteFeature for why Remote's pre-1.0.5.19 absent state must be reset.
+           The UI-sequence run marks BKREMOTEMIGRATIONFIXED so the execute-sequence run only covers
+           silent/basic-UI installs and never overrides a feature choice made in the wizard. -->
+      <Property Id="BKREMOTEMIGRATIONFIXED" Secure="yes" />
+      <CustomAction Id="RestoreDefaultRemoteFeature" BinaryRef="BkSetupCa" DllEntry="RestoreDefaultRemoteFeature"
+                    Execute="immediate" Return="check" />
+      <InstallUISequence>
+        <Custom Action="RestoreDefaultRemoteFeature" After="MigrateFeatureStates"
+                Condition="WIX_UPGRADE_DETECTED AND NOT Preselected" />
+      </InstallUISequence>
       <InstallExecuteSequence>
+        <Custom Action="RestoreDefaultRemoteFeature" After="MigrateFeatureStates"
+                Condition="WIX_UPGRADE_DETECTED AND NOT Preselected AND (UILevel = 2 OR UILevel = 3) AND NOT BKREMOTEMIGRATIONFIXED" />
         <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
         <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />
         <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />

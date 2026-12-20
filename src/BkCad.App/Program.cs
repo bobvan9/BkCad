@@ -39,8 +39,6 @@ static class Program
             return;
         }
         AppLog.Info($"BkCad {AppInfo.VersionText} starting (pid {Environment.ProcessId}, {RuntimeInformation.OSDescription}); args: {AppLog.FormatArgs(args)}");
-        // Pull a newer cloud configuration before any window reads the local profile.
-        BkCad.App.Roam.RoamService.Shared.StartupSync();
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => AppLog.Crash("UI thread", e.Exception);
         using var windows = new AppWindows(app);

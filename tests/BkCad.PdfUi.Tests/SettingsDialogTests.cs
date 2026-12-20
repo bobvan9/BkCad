@@ -13,7 +13,7 @@ public sealed class SettingsDialogTests
     private static readonly BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     [Fact]
-    public void GeneralPageOffersCloudSyncAndUpload()
+    public void GeneralPageOffersManualCloudDownloadAndUpload()
     {
         UiHost.Run(() =>
         {
@@ -43,13 +43,15 @@ public sealed class SettingsDialogTests
                 using var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
 
                 var buttons = dialog.Controls.SelectMany(Descendants).OfType<Button>().ToList();
-                var sync = Assert.Single(buttons, b => b.Text == "Sync cloud settings");
+                var download = Assert.Single(buttons, b => b.Text == "Download cloud settings");
                 var upload = Assert.Single(buttons, b => b.Text == "Upload local settings to cloud");
-                Assert.Equal("同步云端设置", TranslationsZh.Map["Sync cloud settings"]);
+                Assert.Equal("下载云端设置", TranslationsZh.Map["Download cloud settings"]);
                 Assert.Equal("上传本地设置到云端", TranslationsZh.Map["Upload local settings to cloud"]);
+                Assert.Equal("下载会用云端配置替换本机设置；上传会用本机设置覆盖云端配置。只有点击这两个按钮时才会上传或下载配置。",
+                    TranslationsZh.Map["Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons."]);
 
-                sync.PerformClick();
-                Assert.Equal(SettingsDialogOutcome.SyncCloud, dialog.Outcome);
+                download.PerformClick();
+                Assert.Equal(SettingsDialogOutcome.DownloadCloud, dialog.Outcome);
                 Assert.Empty(calls);
 
                 upload.PerformClick();

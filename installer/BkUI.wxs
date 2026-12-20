@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <!-- Custom feature-tree UI: the same dialog flow as the built-in WixUI_FeatureTree, but with
-       an enlarged customization dialog (640x370 instead of 370x270) so the feature titles with
-       engine versions and the full feature descriptions are readable without clipping, and a
-       BkCad-branded banner sized to match. -->
+  <!-- Custom feature-tree UI: the dialog flow of WixUI_FeatureTree, but every wizard page
+       uses the same 640x370 layout with the BkCad-branded top banner, so the installer
+       window never changes size between steps. Standard WixUI dialogs are replaced by
+       custom ones (Bk* ids) to avoid their fixed 370x270 dimensions. -->
   <?foreach WIXUIARCH in X86;X64;A64 ?>
   <Fragment>
     <UI Id="BkUI_FeatureTree_$(WIXUIARCH)" />
@@ -14,6 +14,50 @@
   <Fragment>
     <Binary Id="BkCadBannerBmp" SourceFile="assets\BkCadBanner.bmp" />
     <UI>
+      <Property Id="BURNMSIMODIFY" Secure="yes" />
+      <Property Id="BURNMSIREPAIR" Secure="yes" />
+      <Property Id="BURNMSIUNINSTALL" Secure="yes" />
+      <!-- Welcome -->
+      <Dialog Id="BkWelcomeDlg" Width="640" Height="370" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="104" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.WelcomeDlgTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="60" Transparent="yes" NoPrefix="yes" Text="!(loc.WelcomeDlgDescription)" ShowCondition="NOT Installed OR NOT PATCH" HideCondition="Installed AND PATCH" />
+        <Control Id="PatchDescription" Type="Text" X="40" Y="146" Width="560" Height="60" Transparent="yes" NoPrefix="yes" Text="!(loc.WelcomeUpdateDlgDescriptionUpdate)" ShowCondition="Installed AND PATCH" HideCondition="NOT Installed OR NOT PATCH" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="WixUI_InstallMode" Value="Update" Condition="Installed AND PATCH" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- License agreement -->
+      <Dialog Id="BkLicenseAgreementDlg" Width="640" Height="370" Title="!(loc.LicenseAgreementDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.LicenseAgreementDlgTitle)" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="560" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.LicenseAgreementDlgDescription)" />
+        <Control Id="LicenseText" Type="ScrollableText" X="20" Y="58" Width="600" Height="230" Sunken="yes" TabSkip="no">
+          <Text SourceFile="!(wix.WixUILicenseRtf)" />
+        </Control>
+        <Control Id="LicenseAcceptedCheckBox" Type="CheckBox" X="20" Y="300" Width="450" Height="18" CheckBoxValue="1" Property="LicenseAccepted" Text="!(loc.LicenseAgreementDlgLicenseAcceptedCheckBox)" />
+        <Control Id="Print" Type="PushButton" X="10" Y="343" Width="81" Height="17" Text="!(loc.WixUIPrint)">
+          <Publish Event="MsiPrint" Value="1" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" DisableCondition="LicenseAccepted &lt;&gt; &quot;1&quot;" EnableCondition="LicenseAccepted = &quot;1&quot;">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="!(wix.WixUICostingPopupOptOut) OR CostingComplete = 1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Features / installation directory -->
       <Dialog Id="BkCustomizeDlg" Width="640" Height="370" Title="!(loc.CustomizeDlg_Title)" TrackDiskSpace="yes">
         <Control Id="Tree" Type="SelectionTree" X="20" Y="74" Width="270" Height="230" Property="_BrowseProperty" Sunken="yes" TabSkip="no" Text="!(loc.CustomizeDlgTree)" />
         <Control Id="Browse" Type="PushButton" X="538" Y="309" Width="82" Height="17" Text="!(loc.CustomizeDlgBrowse)" HideCondition="Installed" DisableCondition="Installed">
@@ -55,6 +99,7 @@
           <Subscribe Event="SelectionPathOn" Attribute="Visible" />
         </Control>
       </Dialog>
+
       <!-- Confirmation page shown between the feature dialog and VerifyReady when the wizard's
            WireGuard conflict scan (ScanWireGuardConflicts) detects external tunnel services that
            installing the tunnel engine will stop and remove. [WGCONFLICTS] is filled by the scan. -->
@@ -74,6 +119,303 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
       </Dialog>
+
+      <!-- Ready to install / change / repair / remove -->
+      <Dialog Id="BkVerifyReadyDlg" Width="640" Height="370" Title="!(loc.VerifyReadyDlg_Title)" TrackDiskSpace="yes">
+        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="482" Y="343" Width="80" Height="17" Default="yes" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgInstall)" ShowCondition="NOT Installed AND ALLUSERS" EnableCondition="NOT Installed" DefaultCondition="NOT Installed">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="InstallNoShield" Type="PushButton" ElevationShield="no" X="482" Y="343" Width="80" Height="17" Default="yes" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgInstall)" ShowCondition="NOT Installed AND NOT ALLUSERS" EnableCondition="NOT Installed" DefaultCondition="NOT Installed">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="Change" Type="PushButton" ElevationShield="yes" X="482" Y="343" Width="80" Height="17" Default="yes" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgChange)" ShowCondition="WixUI_InstallMode = &quot;Change&quot; AND ALLUSERS AND (ADDLOCAL OR REMOVE)" EnableCondition="WixUI_InstallMode = &quot;Change&quot;" DefaultCondition="WixUI_InstallMode = &quot;Change&quot;">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="ChangeNoShield" Type="PushButton" ElevationShield="no" X="482" Y="343" Width="80" Height="17" Default="yes" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgChange)" ShowCondition="WixUI_InstallMode = &quot;Change&quot; AND (NOT ALLUSERS OR (NOT ADDLOCAL AND NOT REMOVE))" EnableCondition="WixUI_InstallMode = &quot;Change&quot;" DefaultCondition="WixUI_InstallMode = &quot;Change&quot;">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="Repair" Type="PushButton" X="482" Y="343" Width="80" Height="17" Default="yes" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgRepair)" ShowCondition="WixUI_InstallMode = &quot;Repair&quot;" EnableCondition="WixUI_InstallMode = &quot;Repair&quot;" DefaultCondition="WixUI_InstallMode = &quot;Repair&quot;">
+          <Publish Event="ReinstallMode" Value="ecmus" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="Reinstall" Value="All" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="Remove" Type="PushButton" ElevationShield="yes" X="482" Y="343" Width="80" Height="17" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgRemove)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot; AND ALLUSERS" EnableCondition="WixUI_InstallMode = &quot;Remove&quot;">
+          <Publish Event="Remove" Value="All" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="RemoveNoShield" Type="PushButton" ElevationShield="no" X="482" Y="343" Width="80" Height="17" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgRemove)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot; AND NOT ALLUSERS" EnableCondition="WixUI_InstallMode = &quot;Remove&quot;">
+          <Publish Event="Remove" Value="All" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="Update" Type="PushButton" ElevationShield="yes" X="482" Y="343" Width="80" Height="17" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgUpdate)" ShowCondition="WixUI_InstallMode = &quot;Update&quot; AND ALLUSERS" EnableCondition="WixUI_InstallMode = &quot;Update&quot;">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="UpdateNoShield" Type="PushButton" ElevationShield="no" X="482" Y="343" Width="80" Height="17" Hidden="yes" Disabled="yes" Text="!(loc.VerifyReadyDlgUpdate)" ShowCondition="WixUI_InstallMode = &quot;Update&quot; AND NOT ALLUSERS" EnableCondition="WixUI_InstallMode = &quot;Update&quot;">
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="InstallTitle" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.VerifyReadyDlgInstallTitle)" ShowCondition="NOT Installed" />
+        <Control Id="InstallText" Type="Text" X="25" Y="70" Width="590" Height="90" Hidden="yes" Text="!(loc.VerifyReadyDlgInstallText)" ShowCondition="NOT Installed" />
+        <Control Id="ChangeTitle" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.VerifyReadyDlgChangeTitle)" ShowCondition="WixUI_InstallMode = &quot;Change&quot;" />
+        <Control Id="ChangeText" Type="Text" X="25" Y="70" Width="590" Height="90" Hidden="yes" Text="!(loc.VerifyReadyDlgChangeText)" ShowCondition="WixUI_InstallMode = &quot;Change&quot;" />
+        <Control Id="RepairTitle" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.VerifyReadyDlgRepairTitle)" ShowCondition="WixUI_InstallMode = &quot;Repair&quot;" />
+        <Control Id="RepairText" Type="Text" X="25" Y="70" Width="590" Height="90" Hidden="yes" NoPrefix="yes" Text="!(loc.VerifyReadyDlgRepairText)" ShowCondition="WixUI_InstallMode = &quot;Repair&quot;" />
+        <Control Id="RemoveTitle" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.VerifyReadyDlgRemoveTitle)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot;" />
+        <Control Id="RemoveText" Type="Text" X="25" Y="70" Width="590" Height="90" Hidden="yes" NoPrefix="yes" Text="!(loc.VerifyReadyDlgRemoveText)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot;" />
+        <Control Id="UpdateTitle" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.VerifyReadyDlgUpdateTitle)" ShowCondition="WixUI_InstallMode = &quot;Update&quot;" />
+        <Control Id="UpdateText" Type="Text" X="25" Y="70" Width="590" Height="90" Hidden="yes" NoPrefix="yes" Text="!(loc.VerifyReadyDlgUpdateText)" ShowCondition="WixUI_InstallMode = &quot;Update&quot;" />
+        <Control Id="Back" Type="PushButton" X="426" Y="343" Width="56" Height="17" Text="!(loc.WixUIBack)" DefaultCondition="WixUI_InstallMode = &quot;Remove&quot;" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+      </Dialog>
+
+      <!-- Installation progress -->
+      <Dialog Id="BkProgressDlg" Width="640" Height="370" Title="!(loc.ProgressDlg_Title)" Modeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="TextInstalling" Type="Text" X="25" Y="64" Width="590" Height="35" Hidden="yes" NoPrefix="yes" Text="!(loc.ProgressDlgTextInstalling)" ShowCondition="NOT Installed OR (Installed AND (RESUME OR Preselected) AND NOT PATCH)" />
+        <Control Id="TitleInstalling" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.ProgressDlgTitleInstalling)" ShowCondition="NOT Installed OR (Installed AND (RESUME OR Preselected) AND NOT PATCH)" />
+        <Control Id="TextChanging" Type="Text" X="25" Y="64" Width="590" Height="35" Hidden="yes" NoPrefix="yes" Text="!(loc.ProgressDlgTextChanging)" ShowCondition="WixUI_InstallMode = &quot;Change&quot;" />
+        <Control Id="TitleChanging" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.ProgressDlgTitleChanging)" ShowCondition="WixUI_InstallMode = &quot;Change&quot;" />
+        <Control Id="TextRepairing" Type="Text" X="25" Y="64" Width="590" Height="35" Hidden="yes" NoPrefix="yes" Text="!(loc.ProgressDlgTextRepairing)" ShowCondition="WixUI_InstallMode = &quot;Repair&quot;" />
+        <Control Id="TitleRepairing" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.ProgressDlgTitleRepairing)" ShowCondition="WixUI_InstallMode = &quot;Repair&quot;" />
+        <Control Id="TextRemoving" Type="Text" X="25" Y="64" Width="590" Height="35" Hidden="yes" NoPrefix="yes" Text="!(loc.ProgressDlgTextRemoving)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot;" />
+        <Control Id="TitleRemoving" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.ProgressDlgTitleRemoving)" ShowCondition="WixUI_InstallMode = &quot;Remove&quot;" />
+        <Control Id="TextUpdating" Type="Text" X="25" Y="64" Width="590" Height="35" Hidden="yes" NoPrefix="yes" Text="!(loc.ProgressDlgTextUpdating)" ShowCondition="WixUI_InstallMode = &quot;Update&quot;" />
+        <Control Id="TitleUpdating" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="!(loc.ProgressDlgTitleUpdating)" ShowCondition="WixUI_InstallMode = &quot;Update&quot;" />
+        <Control Id="StatusLabel" Type="Text" X="25" Y="118" Width="60" Height="10" Text="!(loc.ProgressDlgStatusLabel)" />
+        <Control Id="ActionText" Type="Text" X="92" Y="118" Width="523" Height="10">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="ProgressBar" Type="ProgressBar" X="25" Y="134" Width="590" Height="10" ProgressBlocks="yes" Text="!(loc.ProgressDlgProgressBar)">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Installer completion -->
+      <Dialog Id="BkExitDialog" Width="640" Height="370" Title="!(loc.ExitDialog_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="100" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.ExitDialogTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="40" Transparent="yes" NoPrefix="yes" Text="!(loc.ExitDialogDescription)" />
+        <Control Id="OptionalText" Type="Text" X="40" Y="196" Width="560" Height="60" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="[WIXUI_EXITDIALOGOPTIONALTEXT]" ShowCondition="WIXUI_EXITDIALOGOPTIONALTEXT AND NOT Installed" />
+        <Control Id="OptionalCheckBox" Type="CheckBox" X="40" Y="262" Width="560" Height="18" Hidden="yes" Property="WIXUI_EXITDIALOGOPTIONALCHECKBOX" CheckBoxValue="1" Text="[WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT]" ShowCondition="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT AND NOT Installed" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Finish" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIFinish)" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUICancel)" />
+      </Dialog>
+
+      <!-- Maintenance welcome -->
+      <Dialog Id="BkMaintenanceWelcomeDlg" Width="640" Height="370" Title="!(loc.MaintenanceWelcomeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="104" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.MaintenanceWelcomeDlgTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="60" Transparent="yes" NoPrefix="yes" Text="!(loc.MaintenanceWelcomeDlgDescription)" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="!(wix.WixUICostingPopupOptOut) OR CostingComplete = 1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Maintenance action selection -->
+      <Dialog Id="BkMaintenanceTypeDlg" Width="640" Height="370" Title="!(loc.MaintenanceTypeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgTitle)" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="560" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgDescription)" />
+        <Control Id="ChangeButton" Type="PushButton" X="40" Y="72" Width="90" Height="17" ToolTip="!(loc.MaintenanceTypeDlgChangeButtonTooltip)" Default="yes" Text="!(loc.MaintenanceTypeDlgChangeButton)" DisableCondition="ARPNOMODIFY OR BURNMSIREPAIR OR BURNMSIUNINSTALL">
+          <Publish Property="WixUI_InstallMode" Value="Change" />
+        </Control>
+        <Control Id="ChangeText" Type="Text" X="142" Y="74" Width="470" Height="20" Text="!(loc.MaintenanceTypeDlgChangeText)" HideCondition="ARPNOMODIFY OR BURNMSIREPAIR OR BURNMSIUNINSTALL" />
+        <Control Id="ChangeDisabledText" Type="Text" X="142" Y="74" Width="470" Height="20" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgChangeDisabledText)" Hidden="yes" ShowCondition="ARPNOMODIFY OR BURNMSIREPAIR OR BURNMSIUNINSTALL" />
+        <Control Id="RepairButton" Type="PushButton" X="40" Y="122" Width="90" Height="17" ToolTip="!(loc.MaintenanceTypeDlgRepairButtonTooltip)" Text="!(loc.MaintenanceTypeDlgRepairButton)" DisableCondition="ARPNOREPAIR OR BURNMSIMODIFY OR BURNMSIUNINSTALL">
+          <Publish Property="WixUI_InstallMode" Value="Repair" />
+        </Control>
+        <Control Id="RepairText" Type="Text" X="142" Y="116" Width="470" Height="32" Text="!(loc.MaintenanceTypeDlgRepairText)" HideCondition="ARPNOREPAIR OR BURNMSIMODIFY OR BURNMSIUNINSTALL" />
+        <Control Id="RepairDisabledText" Type="Text" X="142" Y="116" Width="470" Height="32" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgRepairDisabledText)" Hidden="yes" ShowCondition="ARPNOREPAIR OR BURNMSIMODIFY OR BURNMSIUNINSTALL" />
+        <Control Id="RemoveButton" Type="PushButton" X="40" Y="178" Width="90" Height="17" ToolTip="!(loc.MaintenanceTypeDlgRemoveButtonTooltip)" Text="!(loc.MaintenanceTypeDlgRemoveButton)" DisableCondition="ARPNOREMOVE OR BURNMSIREPAIR OR BURNMSIMODIFY">
+          <Publish Property="WixUI_InstallMode" Value="Remove" />
+        </Control>
+        <Control Id="RemoveText" Type="Text" X="142" Y="180" Width="470" Height="20" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgRemoveText)" HideCondition="ARPNOREMOVE OR BURNMSIREPAIR OR BURNMSIMODIFY" />
+        <Control Id="RemoveDisabledText" Type="Text" X="142" Y="180" Width="470" Height="20" NoPrefix="yes" Text="!(loc.MaintenanceTypeDlgRemoveDisabledText)" Hidden="yes" ShowCondition="ARPNOREMOVE OR BURNMSIREPAIR OR BURNMSIMODIFY" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Resume suspended installation -->
+      <Dialog Id="BkResumeDlg" Width="640" Height="370" Title="!(loc.ResumeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="100" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.ResumeDlgTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="60" Transparent="yes" NoPrefix="yes" Text="!(loc.ResumeDlgDescription)" />
+        <Control Id="Install" Type="PushButton" ElevationShield="yes" X="482" Y="343" Width="80" Height="17" Default="yes" Text="!(loc.ResumeDlgInstall)" Hidden="yes" ShowCondition="ALLUSERS">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="!(wix.WixUICostingPopupOptOut) OR CostingComplete = 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="InstallNoShield" Type="PushButton" ElevationShield="no" X="482" Y="343" Width="80" Height="17" Default="yes" Text="!(loc.ResumeDlgInstall)" Hidden="yes" ShowCondition="NOT ALLUSERS">
+          <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="!(wix.WixUICostingPopupOptOut) OR CostingComplete = 1" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1" />
+          <Publish Event="SpawnDialog" Value="OutOfRbDiskDlg" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND (PROMPTROLLBACKCOST=&quot;P&quot; OR NOT PROMPTROLLBACKCOST)" />
+          <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="EnableRollback" Value="False" Condition="OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 0 AND PROMPTROLLBACKCOST=&quot;D&quot;" />
+          <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="(OutOfDiskSpace = 1 AND OutOfNoRbDiskSpace = 1) OR (OutOfDiskSpace = 1 AND PROMPTROLLBACKCOST=&quot;F&quot;)" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="426" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Fatal error -->
+      <Dialog Id="BkFatalError" Width="640" Height="370" Title="!(loc.FatalError_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="100" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.FatalErrorTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="100" Transparent="yes" NoPrefix="yes" Text="!(loc.FatalErrorDescription1) !(loc.FatalErrorDescription2)" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Finish" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIFinish)">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUICancel)" />
+      </Dialog>
+
+      <!-- User cancelled -->
+      <Dialog Id="BkUserExit" Width="640" Height="370" Title="!(loc.UserExit_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="100" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.UserExitTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="100" Transparent="yes" NoPrefix="yes" Text="!(loc.UserExitDescription1) !(loc.UserExitDescription2)" />
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Finish" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIFinish)">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUICancel)" />
+      </Dialog>
+
+      <!-- Preparing installer (modeless, shown while costing) -->
+      <Dialog Id="BkPrepareDlg" Width="640" Height="370" Title="!(loc.PrepareDlg_Title)" Modeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="40" Y="100" Width="560" Height="32" Transparent="yes" NoPrefix="yes" Text="!(loc.PrepareDlgTitle)" />
+        <Control Id="Description" Type="Text" X="40" Y="146" Width="560" Height="20" Transparent="yes" NoPrefix="yes" Text="!(loc.PrepareDlgDescription)" />
+        <Control Id="ActionText" Type="Text" X="40" Y="176" Width="560" Height="20" Transparent="yes" NoPrefix="yes">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="ActionData" Type="Text" X="40" Y="200" Width="560" Height="30" Transparent="yes" NoPrefix="yes">
+          <Subscribe Event="ActionData" Attribute="Text" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="462" Y="343" Width="56" Height="17" Disabled="yes" TabSkip="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="518" Y="343" Width="56" Height="17" Disabled="yes" TabSkip="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Files in use (standard dialog id, required by MSI) -->
+      <Dialog Id="FilesInUse" Width="640" Height="370" Title="!(loc.FilesInUse_Title)" KeepModeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.FilesInUseTitle)" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="560" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.FilesInUseDescription)" />
+        <Control Id="Text" Type="Text" X="20" Y="58" Width="600" Height="36" Text="!(loc.FilesInUseText)" />
+        <Control Id="List" Type="ListBox" X="20" Y="102" Width="600" Height="220" Property="FileInUseProcess" Sunken="yes" TabSkip="yes" />
+        <Control Id="Exit" Type="PushButton" X="436" Y="343" Width="56" Height="17" Text="!(loc.FilesInUseExit)">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Ignore" Type="PushButton" X="505" Y="343" Width="56" Height="17" Text="!(loc.WixUIIgnore)">
+          <Publish Event="EndDialog" Value="Ignore" />
+        </Control>
+        <Control Id="Retry" Type="PushButton" X="574" Y="343" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIRetry)">
+          <Publish Event="EndDialog" Value="Retry" />
+        </Control>
+      </Dialog>
+
+      <!-- Restart Manager files in use (standard dialog id, required by MSI) -->
+      <Dialog Id="MsiRMFilesInUse" Width="640" Height="370" Title="!(loc.MsiRMFilesInUse_Title)" KeepModeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.MsiRMFilesInUseTitle)" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="560" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.MsiRMFilesInUseDescription)" />
+        <Control Id="Text" Type="Text" X="20" Y="56" Width="600" Height="40" Text="!(loc.MsiRMFilesInUseText)" />
+        <Control Id="List" Type="ListBox" X="20" Y="104" Width="600" Height="120" Property="FileInUseProcess" Sunken="yes" TabSkip="yes" />
+        <Control Id="ShutdownOption" Type="RadioButtonGroup" X="26" Y="236" Width="590" Height="45" Property="BKUIRMOption">
+          <RadioButtonGroup Property="BKUIRMOption">
+            <RadioButton Value="UseRM" X="0" Y="0" Width="570" Height="16" Text="!(loc.MsiRMFilesInUseUseRM)" />
+            <RadioButton Value="DontUseRM" X="0" Y="20" Width="570" Height="16" Text="!(loc.MsiRMFilesInUseDontUseRM)" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="OK" Type="PushButton" X="518" Y="343" Width="56" Height="17" Default="yes" Text="!(loc.WixUIOK)">
+          <Publish Event="EndDialog" Value="Return" />
+          <Publish Event="RMShutdownAndRestart" Value="0" Condition="BKUIRMOption~=&quot;UseRM&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
     </UI>
   </Fragment>
 
@@ -84,51 +426,66 @@
       <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
 
       <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="BKUIRMOption" Value="UseRM" />
 
       <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="CancelDlg" />
       <DialogRef Id="DiskCostDlg" />
       <DialogRef Id="ErrorDlg" />
-      <DialogRef Id="FatalError" />
-      <DialogRef Id="FilesInUse" />
-      <DialogRef Id="MsiRMFilesInUse" />
-      <DialogRef Id="PrepareDlg" />
-      <DialogRef Id="ProgressDlg" />
-      <DialogRef Id="ResumeDlg" />
-      <DialogRef Id="UserExit" />
+      <DialogRef Id="OutOfDiskDlg" />
+      <DialogRef Id="OutOfRbDiskDlg" />
+      <DialogRef Id="WaitForCostingDlg" />
 
-      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+      <Publish Dialog="BkExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
 
-      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Condition="NOT Installed" />
-      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+      <Publish Dialog="BkWelcomeDlg" Control="Next" Event="NewDialog" Value="BkLicenseAgreementDlg" Condition="NOT Installed" />
+      <Publish Dialog="BkWelcomeDlg" Control="Next" Event="NewDialog" Value="BkVerifyReadyDlg" Condition="Installed AND PATCH" />
 
-      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
-      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="BkCustomizeDlg" Condition="LicenseAccepted = &quot;1&quot;" />
+      <Publish Dialog="BkLicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BkWelcomeDlg" />
+      <Publish Dialog="BkLicenseAgreementDlg" Control="Next" Event="NewDialog" Value="BkCustomizeDlg" Condition="LicenseAccepted = &quot;1&quot;" />
 
-      <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="1" Condition="Installed" />
-      <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="BkMaintenanceTypeDlg" Order="1" Condition="Installed" />
+      <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="BkLicenseAgreementDlg" Order="2" Condition="NOT Installed" />
       <Publish Dialog="BkCustomizeDlg" Control="Next" Event="DoAction" Value="ScanWireGuardConflicts" Order="1" />
       <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="BkWireGuardDlg" Order="2" Condition="WGCONFLICTSFOUND = &quot;1&quot; AND &amp;TunnelEngine = 3" />
-      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
+      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="BkVerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
 
       <Publish Dialog="BkWireGuardDlg" Control="Back" Event="NewDialog" Value="BkCustomizeDlg" Order="1" Condition="NOT Installed OR WixUI_InstallMode = &quot;Change&quot;" />
-      <Publish Dialog="BkWireGuardDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
-      <Publish Dialog="BkWireGuardDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="BkWireGuardDlg" Control="Back" Event="NewDialog" Value="BkMaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="BkWireGuardDlg" Control="Next" Event="NewDialog" Value="BkVerifyReadyDlg" />
 
       <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="3" />
       <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="4" />
 
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="BkCustomizeDlg" Order="1" Condition="NOT Installed OR WixUI_InstallMode = &quot;Change&quot;" />
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3" Condition="Installed AND PATCH" />
+      <Publish Dialog="BkVerifyReadyDlg" Control="Back" Event="NewDialog" Value="BkCustomizeDlg" Order="1" Condition="NOT Installed OR WixUI_InstallMode = &quot;Change&quot;" />
+      <Publish Dialog="BkVerifyReadyDlg" Control="Back" Event="NewDialog" Value="BkMaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="BkVerifyReadyDlg" Control="Back" Event="NewDialog" Value="BkWelcomeDlg" Order="3" Condition="Installed AND PATCH" />
 
-      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="BkMaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="BkMaintenanceTypeDlg" />
 
-      <Publish Dialog="MaintenanceTypeDlg" Control="ChangeButton" Event="NewDialog" Value="BkCustomizeDlg" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="DoAction" Value="ScanWireGuardConflicts" Order="1" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BkWireGuardDlg" Order="2" Condition="WGCONFLICTSFOUND = &quot;1&quot; AND &amp;TunnelEngine = 3" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="ChangeButton" Event="NewDialog" Value="BkCustomizeDlg" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="RepairButton" Event="DoAction" Value="ScanWireGuardConflicts" Order="1" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BkWireGuardDlg" Order="2" Condition="WGCONFLICTSFOUND = &quot;1&quot; AND &amp;TunnelEngine = 3" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BkVerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="BkVerifyReadyDlg" />
+      <Publish Dialog="BkMaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="BkMaintenanceWelcomeDlg" />
+
+      <InstallUISequence>
+        <Show Dialog="BkPrepareDlg" Before="AppSearch" />
+        <Show Dialog="BkResumeDlg" Before="BkProgressDlg" Condition="Installed AND (RESUME OR Preselected)" />
+        <Show Dialog="BkWelcomeDlg" Before="BkProgressDlg" Condition="NOT Installed OR PATCH" />
+        <Show Dialog="BkMaintenanceWelcomeDlg" Before="BkProgressDlg" Condition="Installed AND NOT RESUME AND NOT Preselected AND NOT PATCH" />
+        <Show Dialog="BkProgressDlg" Before="ExecuteAction" />
+        <Show Dialog="BkFatalError" OnExit="error" />
+        <Show Dialog="BkUserExit" OnExit="cancel" />
+        <Show Dialog="BkExitDialog" OnExit="success" />
+      </InstallUISequence>
+
+      <AdminUISequence>
+        <Show Dialog="BkFatalError" OnExit="error" />
+        <Show Dialog="BkUserExit" OnExit="cancel" />
+        <Show Dialog="BkExitDialog" OnExit="success" />
+      </AdminUISequence>
     </UI>
 
     <UIRef Id="WixUI_Common" />

@@ -72,8 +72,33 @@ public class RemoteEngineTests
             Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", options);
             Assert.DoesNotContain("approve-mode", options);
             Assert.DoesNotContain("disable-change-id", options);
+            string local = File.ReadAllText(Path.Combine(dir, RemotePaths.LocalConfigFileName));
+            Assert.Contains("enable-open-new-connections-in-tabs = 'N'", local);
             Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
             Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, RemoteDefaults.ServerKey));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void ViewerConfigForcesSeparateWindowsAndPreservesLocalSettings()
+    {
+        string dir = TempDir();
+        try
+        {
+            string localPath = Path.Combine(dir, RemotePaths.LocalConfigFileName);
+            File.WriteAllText(localPath,
+                "remote_id = '123456789'\n[options]\nenable-open-new-connections-in-tabs = 'Y'\nother = 'keep'\n[ui_flutter]\nwindow = 'value'\n");
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            string local = File.ReadAllText(localPath);
+            Assert.Contains("remote_id = '123456789'", local);
+            Assert.Contains("enable-open-new-connections-in-tabs = 'N'", local);
+            Assert.Contains("other = 'keep'", local);
+            Assert.Contains("[ui_flutter]", local);
+            Assert.Contains("window = 'value'", local);
+            Assert.DoesNotContain("rendezvous_server", local);
+            Assert.DoesNotContain("custom-rendezvous-server", local);
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
         }
         finally { Cleanup(dir); }
     }

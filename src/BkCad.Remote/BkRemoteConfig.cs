@@ -6,7 +6,8 @@ public sealed record HostConfigApplyResult(bool ConfigChanged, bool OptionsChang
 
 /// <summary>
 /// Writes the BkRemote (RustDesk 1.5.5) TOML files. The server reads
-/// BkRemote.toml (permanent password and salt) and BkRemote2.toml ([options]).
+/// BkRemote.toml (permanent password and salt) and BkRemote2.toml ([options]);
+/// the viewer also reads BkRemote_local.toml for per-user window options.
 /// Existing keys and unrelated options are preserved; files are only rewritten
 /// when their content differs.
 /// </summary>
@@ -59,7 +60,10 @@ public static class BkRemoteConfig
         return new HostConfigApplyResult(configChanged, optionsChanged, resolvedSalt);
     }
 
-    /// <summary>Writes the per-user viewer options without touching host-only settings.</summary>
+    /// <summary>
+    /// Writes the per-user viewer options without touching host-only settings,
+    /// and makes each connection open in its own window instead of a new tab.
+    /// </summary>
     public static bool ApplyViewerConfig(string configDir, string server, string? relay, string key)
     {
         if (!RemoteSecrets.IsValidServer(server)) return false;
@@ -74,7 +78,17 @@ public static class BkRemoteConfig
             ("relay-server", resolvedRelay),
             ("key", key),
         });
-        return WriteIfChanged(optionsPath, updated);
+        bool optionsChanged = WriteIfChanged(optionsPath, updated);
+
+        // RustDesk adds later --connect sessions as tabs unless this local option is "N".
+        string localPath = Path.Combine(configDir, RemotePaths.LocalConfigFileName);
+        string existingLocal = TryRead(localPath) ?? "";
+        string updatedLocal = UpdateOptions(existingLocal, null, new (string, string)[]
+        {
+            ("enable-open-new-connections-in-tabs", "N"),
+        });
+        bool localChanged = WriteIfChanged(localPath, updatedLocal);
+        return optionsChanged || localChanged;
     }
 
     public static string RendezvousWithPort(string server)
@@ -137,12 +151,12 @@ public static class BkRemoteConfig
         return string.Join("\n", TrimEmptyEdges(result)) + "\n";
     }
 
-    internal static string UpdateOptions(string existing, string rendezvousServer, IEnumerable<(string Key, string Value)> options)
+    internal static string UpdateOptions(string existing, string? rendezvousServer, IEnumerable<(string Key, string Value)> options)
     {
         var lines = new List<string>(SplitLines(existing));
         // Top-level rendezvous_server is cached by the app; keep it aligned with the custom server.
         bool inSection = false;
-        bool rendezvousDone = false;
+        bool rendezvousDone = rendezvousServer == null;
         int optionsStart = -1;
         int optionsEnd = lines.Count;
         for (int i = 0; i < lines.Count; i++)
@@ -162,7 +176,7 @@ public static class BkRemoteConfig
                     continue;
                 }
             }
-            if (!inSection && TryKey(trimmed, out string key) && key == "rendezvous_server")
+            if (rendezvousServer != null && !inSection && TryKey(trimmed, out string key) && key == "rendezvous_server")
             {
                 lines[i] = "rendezvous_server = " + TomlQuote(rendezvousServer);
                 rendezvousDone = true;
@@ -170,8 +184,8 @@ public static class BkRemoteConfig
         }
         if (!rendezvousDone)
         {
-            if (optionsStart >= 0) lines.Insert(optionsStart, "rendezvous_server = " + TomlQuote(rendezvousServer));
-            else lines.Insert(0, "rendezvous_server = " + TomlQuote(rendezvousServer));
+            if (optionsStart >= 0) lines.Insert(optionsStart, "rendezvous_server = " + TomlQuote(rendezvousServer!));
+            else lines.Insert(0, "rendezvous_server = " + TomlQuote(rendezvousServer!));
             if (optionsStart >= 0) { optionsStart++; optionsEnd++; }
         }
         var desired = new Dictionary<string, string>(StringComparer.Ordinal);

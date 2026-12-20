@@ -1,12 +1,10 @@
-// Roaming service: keeps this PC's roamable configuration in step with the
-// signed-in ERP account's cloud copy. The session comes from the EPX workspace
-// (the ERP web app reports it only when "remember me" was chosen). Local edits
-// are pushed after a short debounce; on sign-in, startup and manual sync the
-// two sides are compared through the last-synced server revision and payload
-// hash so whichever side changed wins (a first link pulls an existing cloud
-// copy, otherwise the local configuration seeds the cloud).
+// Roaming service: keeps the signed-in ERP account's session and uploads or
+// downloads the cloud configuration only when asked to (the manual upload and
+// download actions). Nothing is pushed or pulled automatically: signing in,
+// starting the app and editing local settings never touch the cloud copy.
+// The session comes from the ERP workspace (the ERP web app reports it only
+// when "remember me" was chosen).
 
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -26,16 +24,12 @@ internal sealed class RoamService
 {
     public static RoamService Shared { get; } = new();
 
-    private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
-    private const int DebounceMs = 1500;
 
     private readonly RoamClient _client;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
-    private readonly System.Threading.Timer _debounce;
     private RoamState _state;
-    private volatile bool _applying;
 
     /// <summary>Raised on a worker thread after a cloud configuration was written locally.</summary>
     public event Action<RoamApplyResult>? Applied;
@@ -51,7 +45,6 @@ internal sealed class RoamService
     {
         _client = client;
         _state = RoamStateStore.Load();
-        _debounce = new System.Threading.Timer(_ => _ = SyncDebouncedAsync());
     }
 
     private static HttpClient SharedHttpClient() => new(new SocketsHttpHandler
@@ -147,27 +140,19 @@ internal sealed class RoamService
         }
         try
         {
-            bool newAccount;
             lock (_stateLock)
             {
-                newAccount = !string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase);
-                if (newAccount)
-                {
+                if (!string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase))
                     _state = new RoamState { Username = username, Token = accessToken };
-                }
                 else
-                {
                     _state.Token = accessToken;
-                }
                 RoamStateStore.Save(_state);
             }
             Raise(() => SessionChanged?.Invoke(true, username));
-            await SyncLockedAsync(firstLink: newAccount, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            // Keep the session; the next change or startup sync retries.
-            AppLog.Warn("Roam: sync after sign-in failed.", ex);
+            AppLog.Warn("Roam: could not store the ERP session.", ex);
         }
         finally
         {
@@ -192,81 +177,7 @@ internal sealed class RoamService
         return Task.CompletedTask;
     }
 
-    // Sync triggers ----------------------------------------------------------
-
-    /// <summary>Called after a roamable local file is saved; schedules a debounced push.</summary>
-    public void NotifyLocalChanged()
-    {
-        if (_applying) return;
-        lock (_stateLock)
-        {
-            if (_state.Username.Length == 0 || _state.Token.Length == 0) return;
-        }
-        try { _debounce.Change(DebounceMs, Timeout.Infinite); }
-        catch (ObjectDisposedException) { }
-    }
-
-    /// <summary>Runs one sync against the cloud; true when the cloud or local files changed.</summary>
-    public async Task<bool> SyncNowAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            if (!await _gate.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false)) return false;
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        try
-        {
-            bool connected;
-            lock (_stateLock) connected = _state.Username.Length > 0 && _state.Token.Length > 0;
-            if (!connected) return false;
-            return await SyncLockedAsync(firstLink: false, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Roam: sync failed.", ex);
-            return false;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    /// <summary>Startup sync before any window exists (blocking, short timeout, no UI callbacks needed).</summary>
-    public void StartupSync()
-    {
-        bool connected;
-        lock (_stateLock) connected = _state.Username.Length > 0 && _state.Token.Length > 0;
-        if (!connected) return;
-        try
-        {
-            if (!_gate.Wait(TimeSpan.FromSeconds(1))) return;
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
-        try
-        {
-            using var cts = new CancellationTokenSource(StartupTimeout);
-            SyncLockedAsync(firstLink: false, cts.Token).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Roam: startup sync failed; the app continues offline.", ex);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    private Task SyncDebouncedAsync() => SyncNowAsync();
-
-    // Manual actions (ERP Tools menu) -----------------------------------------
+    // Manual actions ---------------------------------------------------------
 
     /// <summary>Overwrites the cloud copy with this PC's configuration.</summary>
     public async Task<RoamManualResult> UploadNowAsync(CancellationToken ct = default)
@@ -348,55 +259,7 @@ internal sealed class RoamService
         }
     }
 
-    // Sync core (caller holds _gate) -----------------------------------------
-
-    private async Task<bool> SyncLockedAsync(bool firstLink, CancellationToken ct)
-    {
-        var state = Snapshot();
-        if (state.Username.Length == 0 || state.Token.Length == 0) return false;
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
-        var token = timeout.Token;
-        try
-        {
-            var local = RoamPayload.Build();
-            var localHash = RoamPayload.Hash(local);
-            var remote = await WithAuthAsync(state, t => _client.GetAsync(t, token), token).ConfigureAwait(false);
-
-            if (remote == null)
-                return await PushLockedAsync(state, local, localHash, token).ConfigureAwait(false);
-
-            var linkPending = firstLink || state.ServerUpdatedAt.Length == 0;
-            if (linkPending)
-                return await PullLockedAsync(state, remote).ConfigureAwait(false);
-
-            if (!string.Equals(remote.UpdatedAt, state.ServerUpdatedAt, StringComparison.Ordinal))
-            {
-                if (string.Equals(localHash, state.LastHash, StringComparison.OrdinalIgnoreCase))
-                    return await PullLockedAsync(state, remote).ConfigureAwait(false);
-                // Both sides changed: keep this PC's edits and overwrite the cloud copy.
-                return await PushLockedAsync(state, local, localHash, token).ConfigureAwait(false);
-            }
-
-            if (!string.Equals(localHash, state.LastHash, StringComparison.OrdinalIgnoreCase))
-                return await PushLockedAsync(state, local, localHash, token).ConfigureAwait(false);
-
-            if (state.LastHash.Length == 0) UpdateState(state.Username, s => s.LastHash = localHash);
-            return false;
-        }
-        catch (RoamUnauthorizedException ex)
-        {
-            AppLog.Warn("Roam: session expired during sync.", ex);
-            ClearExpired();
-            return false;
-        }
-        catch (Exception ex) when (IsTransient(ex))
-        {
-            AppLog.Warn("Roam: sync request failed.", ex);
-            return false;
-        }
-    }
+    // Transfer core (caller holds _gate) -------------------------------------
 
     private async Task<T> WithAuthAsync<T>(RoamState state, Func<string, Task<T>> call, CancellationToken ct)
     {
@@ -435,41 +298,32 @@ internal sealed class RoamService
 
     private Task<bool> PullLockedAsync(RoamState state, RoamRemote remote)
     {
-        _applying = true;
-        try
+        var applied = RoamPayload.Apply(remote.Config);
+        if (applied.Failed)
         {
-            var applied = RoamPayload.Apply(remote.Config);
-            if (applied.Failed)
-            {
-                // Some groups could not be written: keep the cloud watermark where it was so the next sync retries.
-                AppLog.Error("Roam: cloud configuration was only partially applied; the sync watermark was not advanced.");
-                Raise(() => Applied?.Invoke(applied));
-                return Task.FromResult(false);
-            }
-            string newHash;
-            try { newHash = RoamPayload.Hash(RoamPayload.Build()); }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Roam: local payload could not be rebuilt after pull; remote hash used.", ex);
-                newHash = RoamPayload.Hash(remote.Config);
-            }
-            lock (_stateLock)
-            {
-                if (string.Equals(_state.Username, state.Username, StringComparison.OrdinalIgnoreCase))
-                {
-                    _state.ServerUpdatedAt = remote.UpdatedAt;
-                    _state.LastHash = newHash;
-                    RoamStateStore.Save(_state);
-                }
-            }
-            // Keep the guard up while the UI applies the result so the UI's own saves are not pushed back.
+            // Some groups could not be written: keep the cloud watermark where it was so a later download retries.
+            AppLog.Error("Roam: cloud configuration was only partially applied; the cloud watermark was not advanced.");
             Raise(() => Applied?.Invoke(applied));
-            return Task.FromResult(true);
+            return Task.FromResult(false);
         }
-        finally
+        string newHash;
+        try { newHash = RoamPayload.Hash(RoamPayload.Build()); }
+        catch (Exception ex)
         {
-            _applying = false;
+            AppLog.Warn("Roam: local payload could not be rebuilt after download; remote hash used.", ex);
+            newHash = RoamPayload.Hash(remote.Config);
         }
+        lock (_stateLock)
+        {
+            if (string.Equals(_state.Username, state.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                _state.ServerUpdatedAt = remote.UpdatedAt;
+                _state.LastHash = newHash;
+                RoamStateStore.Save(_state);
+            }
+        }
+        Raise(() => Applied?.Invoke(applied));
+        return Task.FromResult(true);
     }
 
     private void ClearExpired()

@@ -2,7 +2,7 @@
   <Import Project="..\src\BkCad.TunnelHost\TunnelEngineVersion.props" />
   <Import Project="..\src\BkCad.RemoteHost\RemoteEngineVersion.props" />
   <PropertyGroup>
-    <BkCadVersion>1.0.5.22</BkCadVersion>
+    <BkCadVersion>1.0.5.23</BkCadVersion>
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
     <TunnelEnginePublishDir>$(BkCadPublishDir)\TunnelEngine</TunnelEnginePublishDir>
     <RemoteEnginePublishDir>$(BkCadPublishDir)\Remote</RemoteEnginePublishDir>
