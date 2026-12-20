@@ -36,6 +36,17 @@ internal sealed class MailRibbon
 
     private RibbonBarTab HomeTab()
     {
+        var sync = new RibbonBarPanel { Title = "Sync" };
+        sync.Items.Add(new RibbonBarItem
+        {
+            Id = "fetch",
+            Icon = "download",
+            Label = "Fetch",
+            Tip = "Fetch mail",
+            Desc = "Sync the latest mail from the server now.",
+            Click = () => _ws.Execute("fetch"),
+        });
+
         var message = new RibbonBarPanel { Title = "Message" };
         message.Items.Add(Big("reply", "reply", "Reply", () => _ws.Execute("reply"), () => !_ws.CanReply));
         message.Items.Add(Big("reply-all", "reply-all", "Reply all", () => _ws.Execute("replyAll"), () => !_ws.CanReplyAll));
@@ -58,7 +69,7 @@ internal sealed class MailRibbon
         {
             Id = "home",
             Label = "Home",
-            Panels = { message, folders },
+            Panels = { sync, message, folders },
         };
     }
 }

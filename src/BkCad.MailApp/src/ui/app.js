@@ -5139,16 +5139,20 @@ export function renderApp(root, ctx) {
     }, { passive: true });
   }
 
+  const setRefreshBusy = (busy) => {
+    for (const btn of [refreshBtn, listRefreshBtn]) {
+      btn.disabled = busy;
+      btn.classList.toggle('is-busy', busy);
+      btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+  };
+
   const refresh = async () => {
     messageReads.forget();
     // A refresh keeps the current rows on screen rather than flashing an
     // empty card, so the only place it can report progress is the control
     // that started it.
-    for (const btn of [refreshBtn, listRefreshBtn]) {
-      btn.disabled = true;
-      btn.classList.add('is-busy');
-      btn.setAttribute('aria-busy', 'true');
-    }
+    setRefreshBusy(true);
     closeReader({ focusRow: false });
     clearNewMail();
     pullFlags(true);
@@ -5159,11 +5163,7 @@ export function renderApp(root, ctx) {
     // read, and the toast is about the folder that was refreshed.
     const label = viewLabel(view());
     const ok = await loadFolder();
-    for (const btn of [refreshBtn, listRefreshBtn]) {
-      btn.disabled = false;
-      btn.classList.remove('is-busy');
-      btn.setAttribute('aria-busy', 'false');
-    }
+    setRefreshBusy(false);
     // Confirming a refresh that did not happen is worse than saying nothing:
     // the rows on screen would be the ones from before. A mailbox whose
     // objects folder has not been created yet -- a new account -- is not a
@@ -5180,6 +5180,47 @@ export function renderApp(root, ctx) {
     refresh();
   });
   listRefreshBtn.addEventListener('click', refresh);
+
+  let fetching = false;
+  // The ribbon's Fetch button syncs with the server right away and waits for
+  // that sync to finish, then lists the folder from the updated local store.
+  const fetchMail = async () => {
+    if (ctx.sample || !hostAvailable()) return refresh();
+    if (fetching) return;
+    fetching = true;
+    hostServerSyncedAt = Date.now();
+    setRefreshBusy(true);
+    const working = toast(t('Fetching mail…'), { iconName: 'refresh', duration: 60_000 });
+    let failure = null;
+    let replied = null;
+    try {
+      replied = await hostRequest('mail.sync');
+    } catch (e) {
+      failure = e;
+    } finally {
+      fetching = false;
+    }
+    working();
+    try {
+      if (!frame.isConnected) return;
+      if (!failure) applyHostReplied(replied);
+      pullFlags(true);
+      const label = viewLabel(view());
+      const ok = await loadFolder();
+      if (failure) {
+        toast(tf('Could not fetch mail: {x}', failure?.message ?? failure), { iconName: 'alert' });
+        return;
+      }
+      toast(
+        ok ? t('Fetched the latest mail from the server.')
+          : mailbox().messages.length ? t('Could not refresh. Showing the last messages loaded.')
+            : tf('Could not load {x}.', label),
+        { iconName: ok ? 'refresh' : 'alert' },
+      );
+    } finally {
+      setRefreshBusy(false);
+    }
+  };
 
   const checkSnoozes = async () => {
     const returned = await snooze.wakeDue().catch(() => []);
@@ -5307,6 +5348,8 @@ export function renderApp(root, ctx) {
         return;
       case 'refresh':
         return refresh();
+      case 'fetch':
+        return fetchMail();
       case 'search':
         if (frame.classList.contains('nav-open')) setNavOpen(false);
         searchInput.focus();

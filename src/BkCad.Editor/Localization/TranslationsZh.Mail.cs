@@ -16,6 +16,10 @@ public static partial class TranslationsZh
         // Ribbon and menus.
         m["Mail tools"] = "邮件工具";
         m["Compose"] = "写信";
+        m["Sync"] = "同步";
+        m["Fetch"] = "收取";
+        m["Fetch mail"] = "收取邮件";
+        m["Sync the latest mail from the server now."] = "立即从服务器同步最新邮件。";
         m["Reply"] = "回复";
         m["Reply all"] = "全部回复";
         m["Forward"] = "转发";
