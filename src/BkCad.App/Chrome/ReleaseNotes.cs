@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.17":
+                return Loc.IsZh ? Zh_1_0_5_17 : En_1_0_5_17;
             case "1.0.5.16":
                 return Loc.IsZh ? Zh_1_0_5_16 : En_1_0_5_16;
             case "1.0.5.15":
@@ -69,6 +71,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_17 =
+        "• 新增在线翻译窗口（默认快捷键 Ctrl+Alt+T，可在“选项 → 翻译”中更改）：可选择必应网页翻译、微软翻译、讯飞机器翻译、豆包翻译中的一个或多个引擎并排对比译文；目标语言可选“自动”（中文译英文、其余译中文）或 32 种语言；勾选引擎后自动翻译，每个引擎的结果卡片可单独复制，窗口随卡片增多自动加宽。\n" +
+        "• 新增截屏翻译（默认快捷键 Alt+D，可在“选项 → 翻译”中更改）：框选屏幕区域后识别并翻译其中的文字，译文浮动显示在原选区内，支持复制与滚轮滚动；必应 / 微软 / 讯飞引擎在本机用 PP-OCRv6 识别文字后调用公司翻译服务，豆包引擎由服务端直接识别并翻译。\n" +
+        "• 翻译功能使用 ERP 工作区勾选“记住我”登录后的账号调用公司 ERP 服务器的翻译接口，各引擎的可用状态与凭据由服务器统一管理；翻译页新增默认引擎、默认目标语言、最小字号与两个快捷键设置，并随配置漫游同步；“选项 → 通用”的模块开关新增“截屏翻译”，托盘菜单与启动页新增“截屏翻译”“在线翻译”入口。\n" +
+        "• ERP 工作区登录后自动获取本机 WireGuard 配置：本机首次登录时自动在 ERP 中登记为 WireGuard 设备并取得 IP 与配置文件（保存到 %AppData%\\BkCad\\wireguard\\<设备名>.conf）；已登记的电脑直接复用原设备与配置，旧设备按其 WireGuard 隧道名自动关联。各工作区“工具”菜单新增“获取本机 WireGuard 配置”，可手动重新获取。\n" +
+        "• 3D：提升点选与旋转时的交互流畅度（拾取改用索引结构，旋转等交互帧复用 GPU 边线数据）；STEP 装配体再次打开时复用已缓存的网格，打开更快；读取 STEP 装配体期间逐步显示预览，在精确几何生成完成前即可看到模型。";
+
+    private const string En_1_0_5_17 =
+        "• New Online translation window (default shortcut Ctrl+Alt+T, changeable under Options > Translate): pick one or more of Bing web translate, Microsoft Translator, Xfyun machine translation and Doubao translate to compare the results side by side; the target language can be Auto (Chinese to English, anything else to Chinese) or any of 32 languages; selected engines translate straight away, every engine's result card has its own Copy button, and the window widens as cards are added.\n" +
+        "• New Screen translate (default shortcut Alt+D, changeable under Options > Translate): drag over an area of the screen to recognize and translate its text, with the translation floating in place over the selection, scrollable and copyable; Bing / Microsoft / Xfyun recognize the text locally with PP-OCRv6 and call the company translation service, while Doubao recognizes and translates on the server.\n" +
+        "• Translation uses the account signed in to the ERP workspace with Remember me to call the company ERP server's translation API; engine availability and credentials are managed on the server; the Translate page adds the default engine, default target language, minimum font size and the two shortcuts, all roaming with cloud settings; Options > General gains a Screen translate module switch, and the tray menu and start page offer Screen translate and Online translation.\n" +
+        "• Signing in to the ERP workspace now fetches this PC's WireGuard configuration automatically: on first sign-in the PC is registered as an ERP WireGuard device and receives an IP address and configuration file (saved to %AppData%\\BkCad\\wireguard\\<device>.conf); already registered PCs reuse their device and configuration, and old devices are matched by their WireGuard tunnel name. The Tools menu of every workspace gains Get WireGuard config for this PC to fetch it again by hand.\n" +
+        "• 3D: smoother picking and rotation (indexed picking and GPU edge data reused on interactive frames); STEP assemblies reopen faster by reusing cached meshes, and loading a STEP assembly shows a progressive preview of the model before the exact geometry finishes building.";
 
     private const string Zh_1_0_5_16 =
         "• 邮件工作区：改为本地优先显示，后台按设定间隔（默认 15 分钟，可在“选项 → 邮箱”修改）增量同步新邮件；首次同步只下载每个文件夹最近若干封，界面只显示保存在本机的邮件；超出本地存储上限时只删除最早的本地副本并记下同步位置，不会重新下载。宽窗口下列表与右侧预览并排显示（列表只显示主题，可拖动调整列表宽度并记住），未选择邮件时预览区显示占位提示；邮件改为单封显示，移除会话聚合与“归档或删除后打开下一会话”设置；HTML 邮件在禁止脚本的沙盒中按发件人原始排版显示，支持内嵌 cid 图片和远程图片。\n" +
