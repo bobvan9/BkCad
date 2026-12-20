@@ -400,6 +400,27 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_erpMode) SetErpMode(false);
     }
 
+    internal ModuleKind ActiveModule =>
+        _pdfMode ? ModuleKind.Pdf
+        : _paintMode ? ModuleKind.Pic
+        : _mailMode ? ModuleKind.Mail
+        : _erpMode ? ModuleKind.Erp
+        : _threeDMode ? ModuleKind.ThreeD
+        : ModuleKind.TwoD;
+
+    internal void EnterWorkspace(ModuleKind kind)
+    {
+        switch (kind)
+        {
+            case ModuleKind.TwoD: LeaveOtherModes(); break;
+            case ModuleKind.Pdf: SetPdfMode(true); break;
+            case ModuleKind.Pic: SetPaintMode(true); break;
+            case ModuleKind.ThreeD: SetThreeDMode(true); break;
+            case ModuleKind.Mail: SetMailMode(true); break;
+            case ModuleKind.Erp: SetErpMode(true); break;
+        }
+    }
+
     private static bool SamePath(string? a, string? b)
     {
         if (a == null || b == null) return false;

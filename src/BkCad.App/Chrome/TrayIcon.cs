@@ -1,6 +1,6 @@
 // Notification-area icon: a left click brings the most recent window back;
-// the context menu lists the open windows, opens a new one, launches the
-// Windows accessory tools and exits the application.
+// the context menu offers the workspaces, the open windows, the Windows
+// accessory tools and Exit.
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -187,19 +187,27 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
+    private static readonly Color BrandBlue = UiTheme.Hex("#1f6feb");
+    private static readonly Color ShotColor = UiTheme.Hex("#0d9488");
+    private static readonly Color NotepadColor = UiTheme.Hex("#c9780a");
+    private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
+
     private readonly TrayWindow _window;
-    private readonly Action _onShow, _onNewWindow, _onExit;
+    private readonly Action _onShow, _onExit;
+    private readonly Action<ModuleKind> _onWorkspace;
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
+    private readonly Func<ModuleKind?> _activeModule;
     private IntPtr _hIcon;
     private bool _iconAdded;
 
-    public TrayIcon(Action onShow, Action onNewWindow, Action onExit,
-        Func<IReadOnlyList<(string Label, Action Run)>> windows)
+    public TrayIcon(Action onShow, Action<ModuleKind> onWorkspace, Action onExit,
+        Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null)
     {
         _onShow = onShow;
-        _onNewWindow = onNewWindow;
+        _onWorkspace = onWorkspace;
         _onExit = onExit;
         _windows = windows;
+        _activeModule = activeModule ?? (() => null);
         _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
@@ -240,33 +248,68 @@ internal sealed class TrayIcon : IDisposable
             var wa = Screen.PrimaryScreen.WorkingArea;
             pt = new Point(wa.Right - 16, wa.Bottom - 16);
         }
-        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0));
+        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0), layout: MenuLayout.Tray);
     }
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>
-    internal List<MenuItem> BuildMenu()
+    internal List<MenuItem> BuildMenu() =>
+        BuildMenuItems(_onShow, _onWorkspace, _onExit, _windows(), AccessoryItems(), _activeModule());
+
+    internal static List<MenuItem> BuildMenuItems(Action onShow, Action<ModuleKind> onWorkspace, Action onExit,
+        IReadOnlyList<(string Label, Action Run)> windows, IReadOnlyList<MenuItem> accessories,
+        ModuleKind? activeModule = null)
     {
         var items = new List<MenuItem>
         {
-            new() { Label = Loc.T("Show main window"), Action = _onShow },
+            new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("home"), Accent = BrandBlue, Action = onShow },
         };
-        var list = _windows();
-        if (list.Count > 1)
+        if (windows.Count > 1)
         {
             items.Add(new MenuItem { Separator = true });
-            foreach (var (label, run) in list)
-                items.Add(new MenuItem { Label = label, Action = run });
+            items.Add(new MenuItem { Header = Loc.T("Open windows") });
+            foreach (var (label, run) in windows)
+                items.Add(new MenuItem { Label = label, Icon = MenuIcon.FromName("app-window"), Action = run });
         }
-        items.Add(new MenuItem { Separator = true });
-        items.Add(new MenuItem { Label = Loc.T("New window..."), Action = _onNewWindow });
-        var accessories = AccessoryItems();
+        var workspaces = WorkspaceItems(onWorkspace, activeModule);
+        if (workspaces.Count > 0)
+        {
+            items.Add(new MenuItem { Separator = true });
+            items.Add(new MenuItem { Header = Loc.T("Workspaces") });
+            items.AddRange(workspaces);
+        }
         if (accessories.Count > 0)
         {
             items.Add(new MenuItem { Separator = true });
+            items.Add(new MenuItem { Header = Loc.T("Tools") });
             items.AddRange(accessories);
         }
         items.Add(new MenuItem { Separator = true });
-        items.Add(new MenuItem { Label = Loc.T("Exit"), Action = _onExit });
+        items.Add(new MenuItem { Label = Loc.T("Exit"), Icon = MenuIcon.FromName("log-out"), Danger = true, Action = onExit });
+        return items;
+    }
+
+    /// <summary>The workspace tiles, in the title bar's order; the switched-off modules are left out.</summary>
+    internal static List<MenuItem> WorkspaceItems(Action<ModuleKind> onWorkspace, ModuleKind? activeModule = null)
+    {
+        var items = new List<MenuItem>();
+        void Add(ModuleKind kind, string label, string icon, AppModule? module)
+        {
+            if (module is { } m && !AppModules.IsEnabled(m)) return;
+            items.Add(new MenuItem
+            {
+                Label = label,
+                Icon = MenuIcon.FromName(icon),
+                Module = kind,
+                Checked = activeModule == kind,
+                Action = () => onWorkspace(kind),
+            });
+        }
+        Add(ModuleKind.Erp, "ERP", "monitor", AppModule.Erp);
+        Add(ModuleKind.Pdf, "PDF", "file-text", AppModule.Pdf);
+        Add(ModuleKind.Pic, "PIC", "image", AppModule.Pic);
+        Add(ModuleKind.TwoD, "2D", "pencil", null);
+        Add(ModuleKind.ThreeD, "3D", "layers", AppModule.ThreeD);
+        Add(ModuleKind.Mail, "MAIL", "mail", AppModule.Mail);
         return items;
     }
 
@@ -275,11 +318,11 @@ internal sealed class TrayIcon : IDisposable
     {
         var items = new List<MenuItem>();
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
-            items.Add(new MenuItem { Label = Loc.T("Screenshot"), Action = QuickTools.Screenshot });
+            items.Add(new MenuItem { Label = Loc.T("Screenshot"), Icon = MenuIcon.FromName("screenshot"), Accent = ShotColor, Action = QuickTools.Screenshot });
         if (TrayTools.IsEnabled(TrayTool.Notepad))
-            items.Add(new MenuItem { Label = Loc.T("Notepad"), Action = QuickTools.Notepad });
+            items.Add(new MenuItem { Label = Loc.T("Notepad"), Icon = MenuIcon.FromName("file-text"), Accent = NotepadColor, Action = QuickTools.Notepad });
         if (TrayTools.IsEnabled(TrayTool.Calculator))
-            items.Add(new MenuItem { Label = Loc.T("Calculator"), Action = QuickTools.Calculator });
+            items.Add(new MenuItem { Label = Loc.T("Calculator"), Icon = MenuIcon.FromName("calculator"), Accent = CalculatorColor, Action = QuickTools.Calculator });
         return items;
     }
 

@@ -249,6 +249,107 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void TrayMenuListsWorkspacesInTitleOrderWithoutNewWindow()
+    {
+        using var scope = new ModuleScope();
+        var oldLang = Loc.Current;
+        Loc.Set(Lang.En);
+        try
+        {
+            var fired = new List<ModuleKind>();
+            var menu = TrayIcon.BuildMenuItems(() => { }, fired.Add, () => { },
+                Array.Empty<(string Label, Action Run)>(), TrayIcon.AccessoryItems(), ModuleKind.Pdf);
+
+            Assert.DoesNotContain(menu, i => (i.Label ?? "").Contains("New window", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("Show main window", menu[0].Label);
+            Assert.NotNull(menu[0].Accent);
+            Assert.Contains(menu, i => i.Header == Loc.T("Workspaces"));
+            Assert.DoesNotContain(menu, i => i.Header == Loc.T("Open windows"));
+
+            var modules = menu.Where(i => i.Module != null).ToList();
+            Assert.Equal(new ModuleKind?[]
+            {
+                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+            }, modules.Select(i => i.Module));
+            Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "MAIL" }, modules.Select(i => i.Label));
+            Assert.Equal(new[] { "monitor", "file-text", "image", "pencil", "layers", "mail" }, modules.Select(i => i.Icon?.Name));
+            Assert.Equal(new[] { false, true, false, false, false, false }, modules.Select(i => i.Checked));
+
+            foreach (var item in modules) item.Action!();
+            Assert.Equal(new[]
+            {
+                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+            }, fired);
+
+            var exit = Assert.Single(menu, i => i.Label == Loc.T("Exit"));
+            Assert.True(exit.Danger);
+            Assert.Equal("log-out", exit.Icon?.Name);
+        }
+        finally
+        {
+            Loc.Set(oldLang);
+        }
+    }
+
+    [Fact]
+    public void TrayMenuLeavesOutTurnedOffWorkspacesButKeeps2D()
+    {
+        using var scope = new ModuleScope();
+        var oldLang = Loc.Current;
+        Loc.Set(Lang.En);
+        try
+        {
+            static List<ModuleKind?> Kinds() => TrayIcon.WorkspaceItems(_ => { }).Select(i => i.Module).ToList();
+            Assert.Equal(new ModuleKind?[]
+            {
+                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+            }, Kinds());
+
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.ThreeD, AppModule.Mail });
+            Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD }, Kinds());
+
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.ThreeD, AppModule.Mail });
+            Assert.Equal(new ModuleKind?[] { ModuleKind.TwoD }, Kinds());
+
+            TrayTools.Save(TrayTools.All);
+            var menu = TrayIcon.BuildMenuItems(() => { }, _ => { }, () => { },
+                new[] { ("First", (Action)(() => { })), ("Second", (Action)(() => { })) },
+                TrayIcon.AccessoryItems(), ModuleKind.TwoD);
+            Assert.Contains(menu, i => i.Header == Loc.T("Open windows"));
+            Assert.Equal(new[] { "First", "Second" }, menu.Where(i => i.Label is "First" or "Second").Select(i => i.Label));
+            Assert.DoesNotContain(menu, i => i.Header == Loc.T("Tools"));
+        }
+        finally
+        {
+            Loc.Set(oldLang);
+        }
+    }
+
+    [Fact]
+    public void TrayToolsAndWorkspaceHeadersAreLocalized()
+    {
+        using var scope = new ModuleScope();
+        var oldLang = Loc.Current;
+        try
+        {
+            Loc.Set(Lang.Zh);
+            Assert.Equal("工作区", Loc.T("Workspaces"));
+            Assert.Equal("已打开的窗口", Loc.T("Open windows"));
+            Assert.Equal("工具", Loc.T("Tools"));
+            Assert.Equal("显示主窗口", Loc.T("Show main window"));
+            Assert.Equal("退出", Loc.T("Exit"));
+
+            var tools = TrayIcon.AccessoryItems();
+            Assert.Equal(new[] { "screenshot", "file-text", "calculator" }, tools.Select(i => i.Icon?.Name));
+            Assert.All(tools, i => Assert.NotNull(i.Accent));
+        }
+        finally
+        {
+            Loc.Set(oldLang);
+        }
+    }
+
+    [Fact]
     public void RoamPayloadCarriesTrayToolSwitchesBothWays()
     {
         using var scope = new ModuleScope();

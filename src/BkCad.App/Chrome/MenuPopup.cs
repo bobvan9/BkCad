@@ -8,6 +8,12 @@ using System.Runtime.InteropServices;
 
 namespace BkCad.App.Chrome;
 
+internal enum MenuLayout
+{
+    Standard,
+    Tray,
+}
+
 internal enum MenuIconKind
 {
     None,
@@ -44,6 +50,12 @@ internal sealed class MenuItem
     public Action? Action;
     public List<MenuItem>? Submenu;
     public string? Title;
+
+    // Tray layout: a module tile in the workspace grid, a tinted icon badge and
+    // hover wash for a row, or the destructive styling of Exit.
+    public ModuleKind? Module;
+    public Color? Accent;
+    public bool Danger;
 }
 
 internal sealed class MenuPopup : Form
@@ -60,8 +72,25 @@ internal sealed class MenuPopup : Form
     [DllImport("user32.dll")]
     private static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
 
+    private const float TrayWidth = 300f;
+    private const float TrayPadX = 10f;
+    private const float TrayTop = 8f;
+    private const float TrayBrandH = 44f;
+    private const float TrayBrandGap = 4f;
+    private const float TraySectionH = 24f;
+    private const float TrayTileH = 48f;
+    private const float TrayTileGap = 6f;
+    private const float TrayRowH = 32f;
+    private const float TraySepH = 9f;
+    private const int TrayCols = 3;
+
+    private static readonly Color BrandBlue = UiTheme.Hex("#3b82f6");
+    private static readonly Color BrandIndigo = UiTheme.Hex("#6366f1");
+
     private readonly List<MenuItem> _items;
     private readonly UiTheme _theme;
+    private readonly List<RectangleF> _rects = new();
+    private readonly MenuLayout _layout;
     private int _hot = -1;
     private MenuPopup? _child;
     private bool _ignoreDeactivate;
@@ -70,7 +99,8 @@ internal sealed class MenuPopup : Form
     private readonly Action<int>? _onNavigate;
     private readonly bool _focusLast;
 
-    private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Form? rootOwner, Action<int>? onNavigate = null, bool focusLast = false)
+    private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Form? rootOwner,
+        Action<int>? onNavigate = null, bool focusLast = false, MenuLayout layout = MenuLayout.Standard)
     {
         _items = items;
         _parentMenu = parentMenu;
@@ -78,6 +108,7 @@ internal sealed class MenuPopup : Form
         _rootOwner = rootOwner;
         _onNavigate = onNavigate;
         _focusLast = focusLast;
+        _layout = layout;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -86,15 +117,16 @@ internal sealed class MenuPopup : Form
         KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         Padding = new Padding(0);
-        EnableRoundedCorners(6f);
+        EnableRoundedCorners(_layout == MenuLayout.Tray ? 10f : 6f);
     }
 
     public static MenuPopup? ShowMenu(Form? owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
-        UiTheme? theme = null, Action<int>? onNavigate = null, bool focusLast = false)
+        UiTheme? theme = null, Action<int>? onNavigate = null, bool focusLast = false,
+        MenuLayout layout = MenuLayout.Standard)
     {
         CloseAll();
         var menu = new MenuPopup(items.Where(i => i != null).ToList(), parentMenu: false, theme ?? ThemeManager.Active,
-            owner, onNavigate, focusLast);
+            owner, onNavigate, focusLast, layout);
         menu.ComputeSize();
         menu.Place(anchor, alignRight);
         Open.Add(menu);
@@ -168,36 +200,112 @@ internal sealed class MenuPopup : Form
 
     private void ComputeSize()
     {
-        var labelFont = ChromeStyle.Ui(12);
-        var kbdFont = ChromeStyle.Ui(11, mono: true);
-        var headerFont = ChromeStyle.Ui(11);
-        var max = 0f;
-        foreach (var it in _items)
+        float width;
+        if (_layout == MenuLayout.Tray)
         {
-            if (it.Separator) continue;
-            if (it.Header != null)
+            width = TrayWidth;
+        }
+        else
+        {
+            var labelFont = ChromeStyle.Ui(12);
+            var kbdFont = ChromeStyle.Ui(11, mono: true);
+            var headerFont = ChromeStyle.Ui(11);
+            var max = 0f;
+            foreach (var it in _items)
             {
-                max = Math.Max(max, ChromeStyle.Measure(null, it.Header, headerFont).Width + 16);
-                continue;
+                if (it.Separator) continue;
+                if (it.Header != null)
+                {
+                    max = Math.Max(max, ChromeStyle.Measure(null, it.Header, headerFont).Width + 16);
+                    continue;
+                }
+                var w = 4f + 14 + 8 + 16 + 8;
+                w += ChromeStyle.Measure(null, it.Label ?? "", labelFont).Width;
+                if (it.Shortcut != null) w += 8 + ChromeStyle.Measure(null, it.Shortcut, kbdFont).Width;
+                if (it.Submenu != null) w += 8 + 14;
+                w += 8;
+                max = Math.Max(max, w);
             }
-            var w = 4f + 14 + 8 + 16 + 8;
-            w += ChromeStyle.Measure(null, it.Label ?? "", labelFont).Width;
-            if (it.Shortcut != null) w += 8 + ChromeStyle.Measure(null, it.Shortcut, kbdFont).Width;
-            if (it.Submenu != null) w += 8 + 14;
-            w += 8;
-            max = Math.Max(max, w);
+            width = Math.Clamp((int)Math.Ceiling(max) + 8, 200, 360);
         }
-        var width = Math.Clamp((int)Math.Ceiling(max) + 8, 200, 360);
-        var height = 8;
-        foreach (var it in _items)
-        {
-            if (it.Separator) height += 9;
-            else if (it.Header != null) height += 25;
-            else height += 30;
-        }
+        var height = BuildLayout(width);
         var s = ChromeStyle.Scale(this);
         Size = new Size((int)Math.Ceiling(width * s), (int)Math.Ceiling(height * s));
         MinimumSize = Size;
+    }
+
+    /// <summary>Fills <see cref="_rects"/>, one DIP rectangle per item, and returns the menu height.</summary>
+    private float BuildLayout(float width)
+    {
+        _rects.Clear();
+        if (_layout != MenuLayout.Tray)
+        {
+            var y = 4f;
+            foreach (var it in _items)
+            {
+                var h = it.Separator ? 9f : it.Header != null ? 25f : 30f;
+                _rects.Add(new RectangleF(4, y, width - 8, h));
+                y += h;
+            }
+            return y + 4f;
+        }
+
+        var trayY = TrayTop + TrayBrandH + TrayBrandGap;
+        var avail = width - 2 * TrayPadX;
+        var tileW = (avail - (TrayCols - 1) * TrayTileGap) / TrayCols;
+        var inTiles = false;
+        var col = 0;
+        var row = 0;
+        var tileY = 0f;
+
+        void CloseTiles()
+        {
+            if (!inTiles) return;
+            trayY = tileY + (row + 1) * TrayTileH + row * TrayTileGap + 2f;
+            inTiles = false;
+        }
+
+        foreach (var it in _items)
+        {
+            if (it.Module != null)
+            {
+                if (!inTiles)
+                {
+                    inTiles = true;
+                    tileY = trayY;
+                    col = 0;
+                    row = 0;
+                }
+                else if (col >= TrayCols)
+                {
+                    col = 0;
+                    row++;
+                }
+                _rects.Add(new RectangleF(
+                    TrayPadX + col * (tileW + TrayTileGap),
+                    tileY + row * (TrayTileH + TrayTileGap), tileW, TrayTileH));
+                col++;
+                continue;
+            }
+            CloseTiles();
+            if (it.Separator)
+            {
+                _rects.Add(new RectangleF(TrayPadX, trayY, avail, TraySepH));
+                trayY += TraySepH;
+            }
+            else if (it.Header != null)
+            {
+                _rects.Add(new RectangleF(TrayPadX, trayY, avail, TraySectionH));
+                trayY += TraySectionH;
+            }
+            else
+            {
+                _rects.Add(new RectangleF(TrayPadX, trayY, avail, TrayRowH));
+                trayY += TrayRowH;
+            }
+        }
+        CloseTiles();
+        return trayY + 8f;
     }
 
     private void Place(Rectangle anchor, bool alignRight)
@@ -239,19 +347,7 @@ internal sealed class MenuPopup : Form
         Invalidate();
     }
 
-    private RectangleF ItemRect(int index)
-    {
-        var y = 4f;
-        for (var i = 0; i < index; i++)
-        {
-            if (_items[i].Separator) y += 9;
-            else if (_items[i].Header != null) y += 25;
-            else y += 30;
-        }
-        var h = _items[index].Separator ? 9 : _items[index].Header != null ? 25 : 30;
-        var s = ChromeStyle.Scale(this);
-        return new RectangleF(4, y, Width / s - 8, h);
-    }
+    private RectangleF ItemRect(int index) => _rects[index];
 
     private int HitTest(PointF p)
     {
@@ -267,8 +363,15 @@ internal sealed class MenuPopup : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         var s = ChromeStyle.BeginScale(e.Graphics, this);
-        using (var bg = new SolidBrush(_theme.BgElev)) e.Graphics.FillRectangle(bg, 0, 0, Width / s, Height / s);
-        ChromeStyle.Stroke(e.Graphics, new RectangleF(0, 0, Width / s, Height / s), 6, _theme.BorderStrong);
+        var w = Width / s;
+        var h = Height / s;
+        using (var bg = new SolidBrush(_theme.BgElev)) e.Graphics.FillRectangle(bg, 0, 0, w, h);
+        ChromeStyle.Stroke(e.Graphics, new RectangleF(0, 0, w, h), _layout == MenuLayout.Tray ? 10f : 6f, _theme.BorderStrong);
+        if (_layout == MenuLayout.Tray)
+        {
+            PaintTray(e.Graphics, w);
+            return;
+        }
         var labelFont = ChromeStyle.Ui(12);
         var kbdFont = ChromeStyle.Ui(11, mono: true);
         var headerFont = ChromeStyle.Ui(11);
@@ -313,6 +416,139 @@ internal sealed class MenuPopup : Form
             ChromeStyle.Text(e.Graphics, it.Label ?? "", labelFont, color,
                 new RectangleF(x, r.Y, Math.Max(5, right - x), 30));
         }
+    }
+
+    private Color Tint(Color color, float strength) =>
+        ModuleTheme.Mix(_theme.IsDark ? _theme.BgElev : Color.White, color, strength);
+
+    private Color AccentInk(Color color) => _theme.IsDark
+        ? ModuleTheme.Mix(color, Color.White, 0.38f)
+        : ModuleTheme.Mix(color, Color.Black, 0.32f);
+
+    private void PaintTray(UiGraphics g, float w)
+    {
+        var dark = _theme.IsDark;
+
+        // Brand card: the app mark, name and version on a soft blue-to-indigo wash.
+        var brand = new RectangleF(TrayPadX, TrayTop, w - 2 * TrayPadX, TrayBrandH);
+        var washA = ModuleTheme.Mix(_theme.BgElev, BrandBlue, dark ? 0.22f : 0.13f);
+        var washB = ModuleTheme.Mix(_theme.BgElev, BrandIndigo, dark ? 0.16f : 0.08f);
+        using (var brush = new LinearGradientBrush(brand, washA, washB, 0f))
+            ChromeStyle.Fill(g, brand, 8, brush);
+        ChromeStyle.Stroke(g, brand, 8, ModuleTheme.Mix(_theme.BgElev, BrandBlue, dark ? 0.36f : 0.24f));
+        AppIcon.Draw(g, new RectangleF(brand.X + 10, brand.Y + 9, 26, 26));
+        ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(15, bold: true), _theme.Fg,
+            new RectangleF(brand.X + 45, brand.Y, 100, brand.Height));
+        var version = "v" + AppInfo.VersionText;
+        var versionFont = ChromeStyle.Ui(10.5f, mono: true);
+        var versionW = ChromeStyle.Measure(g, version, versionFont).Width;
+        ChromeStyle.Text(g, version, versionFont, _theme.FgMuted,
+            new RectangleF(brand.Right - 10 - versionW, brand.Y, versionW + 1, brand.Height), StringAlignment.Far);
+
+        var labelFont = ChromeStyle.Ui(12);
+        var tileFont = ChromeStyle.Ui(12, bold: true);
+        var sectionFont = ChromeStyle.Ui(11, bold: true);
+        var kbdFont = ChromeStyle.Ui(11, mono: true);
+        for (var i = 0; i < _items.Count; i++)
+        {
+            var it = _items[i];
+            var r = _rects[i];
+            if (it.Separator)
+            {
+                using var pen = new Pen(_theme.Border);
+                g.DrawLine(pen, r.X + 4, r.Y + 4.5f, r.Right - 4, r.Y + 4.5f);
+                continue;
+            }
+            if (it.Header != null)
+            {
+                ChromeStyle.Text(g, it.Header, sectionFont, _theme.FgMuted,
+                    new RectangleF(r.X + 4, r.Y, r.Width - 8, r.Height));
+                continue;
+            }
+            if (it.Module is ModuleKind kind)
+            {
+                PaintTile(g, it, r, kind, tileFont, dark, i == _hot);
+                continue;
+            }
+            PaintRow(g, it, r, labelFont, kbdFont, dark, i == _hot);
+        }
+    }
+
+    private void PaintTile(UiGraphics g, MenuItem it, RectangleF r, ModuleKind kind, Font font, bool dark, bool hot)
+    {
+        var soft = ModuleTheme.Soft(kind, dark);
+        var ink = ModuleTheme.Ink(kind, dark);
+        var fill = hot ? ModuleTheme.Mix(soft, ink, dark ? 0.12f : 0.08f) : soft;
+        var border = it.Checked ? ModuleTheme.Mix(soft, ink, 0.78f)
+            : hot ? ModuleTheme.Mix(soft, ink, 0.50f)
+            : ModuleTheme.Mix(soft, ink, 0.22f);
+        ChromeStyle.Box(g, r, 8, fill, border, it.Checked ? 1.5f : 1f);
+
+        var badge = new RectangleF(r.X + 8, r.Y + (r.Height - 24) / 2, 24, 24);
+        ChromeStyle.Fill(g, badge, 7, ink);
+        var glyph = dark ? soft : Color.White;
+        ChromeStyle.Icon(g, it.Icon?.Name ?? "file", ChromeStyle.Center(badge, 14, 14), glyph);
+        var labelX = badge.Right + 7;
+        ChromeStyle.Text(g, it.Label ?? "", font, ink,
+            new RectangleF(labelX, r.Y, Math.Max(5, r.Right - 8 - labelX), r.Height));
+        if (it.Checked)
+        {
+            var dot = new RectangleF(r.Right - 13, r.Y + 5, 11, 11);
+            ChromeStyle.Fill(g, dot, 5.5f, ink);
+            ChromeStyle.Icon(g, "check", RectangleF.Inflate(dot, -2.6f, -2.6f), glyph);
+        }
+    }
+
+    private void PaintRow(UiGraphics g, MenuItem it, RectangleF r, Font labelFont, Font kbdFont, bool dark, bool hot)
+    {
+        var accent = it.Danger ? _theme.Danger : it.Accent;
+        if (hot)
+        {
+            if (accent is Color ac)
+            {
+                ChromeStyle.Fill(g, r, 6, Tint(ac, dark ? 0.20f : 0.09f));
+                ChromeStyle.Stroke(g, r, 6, Tint(ac, dark ? 0.50f : 0.30f));
+            }
+            else
+            {
+                ChromeStyle.Fill(g, r, 6, _theme.BgHover);
+            }
+        }
+        var x = r.X + 8;
+        if (it.Checked)
+        {
+            ChromeStyle.Icon(g, "check", new RectangleF(x, r.Y + (r.Height - 14) / 2, 14, 14), _theme.AccentText);
+            x += 14 + 8;
+        }
+        var slot = new RectangleF(x, r.Y + (r.Height - 24) / 2, 24, 24);
+        if (accent is Color color)
+        {
+            ChromeStyle.Box(g, slot, 7, Tint(color, dark ? 0.22f : 0.13f), Tint(color, dark ? 0.42f : 0.28f));
+            ChromeStyle.Icon(g, it.Icon?.Name ?? "file", ChromeStyle.Center(slot, 14, 14), AccentInk(color));
+        }
+        else
+        {
+            var iconColor = it.Disabled ? _theme.FgFaint : it.Danger ? _theme.Danger : _theme.FgMuted;
+            ChromeStyle.Icon(g, it.Icon?.Name ?? "file", ChromeStyle.Center(slot, 18, 18), iconColor);
+        }
+        var labelX = slot.Right + 9;
+        var right = r.Right - 8;
+        if (it.Submenu != null)
+        {
+            ChromeStyle.Icon(g, "chevron-right",
+                new RectangleF(right - 14, r.Y + (r.Height - 14) / 2, 14, 14), _theme.FgMuted);
+            right -= 14 + 8;
+        }
+        if (it.Shortcut != null)
+        {
+            var kw = ChromeStyle.Measure(g, it.Shortcut, kbdFont).Width;
+            ChromeStyle.Text(g, it.Shortcut, kbdFont, _theme.FgMuted,
+                new RectangleF(right - kw, r.Y, kw + 1, r.Height), StringAlignment.Far);
+            right -= kw + 8;
+        }
+        var textColor = it.Disabled ? _theme.FgFaint : it.Danger ? _theme.Danger : _theme.Fg;
+        ChromeStyle.Text(g, it.Label ?? "", labelFont, textColor,
+            new RectangleF(labelX, r.Y, Math.Max(5, right - labelX), r.Height));
     }
 
     private void DrawIcon(UiGraphics g, MenuIcon? icon, RectangleF box, float itemY)
@@ -441,10 +677,12 @@ internal sealed class MenuPopup : Form
         switch (keyData)
         {
             case Keys.Down:
-                Move(1);
+                if (_layout == MenuLayout.Tray) MoveSpatial(0, 1);
+                else Move(1);
                 return true;
             case Keys.Up:
-                Move(-1);
+                if (_layout == MenuLayout.Tray) MoveSpatial(0, -1);
+                else Move(-1);
                 return true;
             case Keys.Home:
                 PickFirst();
@@ -467,6 +705,11 @@ internal sealed class MenuPopup : Form
                     CloseFromHere();
                     return true;
                 }
+                if (_layout == MenuLayout.Tray)
+                {
+                    MoveSpatial(-1, 0);
+                    return true;
+                }
                 if (_onNavigate != null)
                 {
                     CloseAll();
@@ -475,6 +718,7 @@ internal sealed class MenuPopup : Form
                 return true;
             case Keys.Right:
                 if (_hot >= 0 && list[_hot].Submenu != null) Activate(_hot);
+                else if (_layout == MenuLayout.Tray) MoveSpatial(1, 0);
                 else if (!_parentMenu && _onNavigate != null)
                 {
                     CloseAll();
@@ -512,6 +756,45 @@ internal sealed class MenuPopup : Form
             _hot = i;
             Invalidate();
             return;
+        }
+    }
+
+    /// <summary>Tray arrow keys: tiles follow their 3-column grid, full-width rows step vertically.</summary>
+    private void MoveSpatial(int dx, int dy)
+    {
+        if (_hot < 0)
+        {
+            PickFirst();
+            return;
+        }
+        var from = _rects[_hot];
+        // Full-width rows (Show, window entries, tools, Exit) have no horizontal neighbours.
+        if (dx != 0 && from.Width > TrayWidth * 0.5f) return;
+        var cx = from.X + from.Width / 2;
+        var cy = from.Y + from.Height / 2;
+        var best = -1;
+        var bestScore = float.MaxValue;
+        for (var i = 0; i < _items.Count; i++)
+        {
+            var it = _items[i];
+            if (i == _hot || it.Separator || it.Header != null || it.Disabled) continue;
+            var r = _rects[i];
+            var x = r.X + r.Width / 2;
+            var y = r.Y + r.Height / 2;
+            var along = (x - cx) * dx + (y - cy) * dy;
+            if (along <= 0.5f) continue;
+            var ortho = Math.Abs((x - cx) * dy - (y - cy) * dx);
+            var score = along + ortho * 4f;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = i;
+            }
+        }
+        if (best >= 0)
+        {
+            _hot = best;
+            Invalidate();
         }
     }
 

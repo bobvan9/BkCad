@@ -37,7 +37,7 @@ internal sealed class AppWindows : IDisposable
         // listener and the roaming service marshal onto the UI thread through it.
         _marshal = new Control();
         _ = _marshal.Handle;
-        _tray = new TrayIcon(ShowLast, NewWindow, ExitAll, WindowList);
+        _tray = new TrayIcon(ShowLast, ShowWorkspace, ExitAll, WindowList, ActiveModule);
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
     }
@@ -243,6 +243,35 @@ internal sealed class AppWindows : IDisposable
 
     private IReadOnlyList<(string Label, Action Run)> WindowList() =>
         _forms.Where(f => !f.IsDisposed).Select(f => (f.Text, (Action)f.RestoreFromTray)).ToList();
+
+    private ModuleKind? ActiveModule() =>
+        (_lastActive ?? _forms.LastOrDefault(f => !f.IsDisposed))?.ActiveModule;
+
+    /// <summary>Brings up the window already showing the workspace, or switches the active window to it.</summary>
+    private void ShowWorkspace(ModuleKind kind)
+    {
+        if (WorkspaceModule(kind) is { } module && !AppModules.IsEnabled(module)) return;
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            chooser.BringUp();
+            return;
+        }
+        var target = _forms.FirstOrDefault(f => !f.IsDisposed && f.ActiveModule == kind)
+                     ?? _lastActive ?? _forms.LastOrDefault(f => !f.IsDisposed)
+                     ?? OpenWindow(new StartupChoice(StartupKind.New2D));
+        target.RestoreFromTray();
+        target.EnterWorkspace(kind);
+    }
+
+    private static AppModule? WorkspaceModule(ModuleKind kind) => kind switch
+    {
+        ModuleKind.Erp => AppModule.Erp,
+        ModuleKind.Pdf => AppModule.Pdf,
+        ModuleKind.Pic => AppModule.Pic,
+        ModuleKind.ThreeD => AppModule.ThreeD,
+        ModuleKind.Mail => AppModule.Mail,
+        _ => null,
+    };
 
     /// <summary>The balloon note shown once per run when the first window hides.</summary>
     public void ShowTrayHintOnce()
