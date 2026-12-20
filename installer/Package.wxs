@@ -131,6 +131,14 @@
       <CustomAction Id="ClearRemoteEngineVersion" Directory="SystemFolder"
                     ExeCommand="reg.exe delete &quot;HKLM\Software\BkCad&quot; /v RemoteEngineVersion /f /reg:64"
                     Execute="deferred" Impersonate="no" Return="ignore" />
+      <!-- Managed custom action (SetupCa) invoked by the wizard before VerifyReady: lists the
+           external WireGuard tunnel services that InstallTunnelService will stop and remove, so
+           the installer can show a confirmation page instead of silently removing them. Runs in
+           the (possibly unprivileged) UI sequence and only enumerates services; the elevated
+           engine install still performs the actual conflict cleanup. -->
+      <Binary Id="BkSetupCa" SourceFile="$(var.SetupCaPath)" />
+      <CustomAction Id="ScanWireGuardConflicts" BinaryRef="BkSetupCa" DllEntry="ScanWireGuardConflicts"
+                    Execute="immediate" Return="check" />
       <InstallExecuteSequence>
         <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
         <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />

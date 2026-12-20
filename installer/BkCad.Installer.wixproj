@@ -6,8 +6,10 @@
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
     <TunnelEnginePublishDir>$(BkCadPublishDir)\TunnelEngine</TunnelEnginePublishDir>
     <RemoteEnginePublishDir>$(BkCadPublishDir)\Remote</RemoteEnginePublishDir>
+    <SetupCaProject>$(MSBuildThisFileDirectory)SetupCa\BkCad.SetupCa.csproj</SetupCaProject>
+    <SetupCaPath>$(MSBuildThisFileDirectory)SetupCa\bin\x64\$(Configuration)\net48\BkCad.SetupCa.CA.dll</SetupCaPath>
     <OutputName>BkCad-$(BkCadVersion)-win-x64-setup</OutputName>
-    <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir);TunnelEngineVersion=$(TunnelEngineVersion);TunnelEnginePublishDir=$(TunnelEnginePublishDir);RemoteEngineVersion=$(RemoteEngineVersion);RemoteEnginePublishDir=$(RemoteEnginePublishDir)</DefineConstants>
+    <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir);TunnelEngineVersion=$(TunnelEngineVersion);TunnelEnginePublishDir=$(TunnelEnginePublishDir);RemoteEngineVersion=$(RemoteEngineVersion);RemoteEnginePublishDir=$(RemoteEnginePublishDir);SetupCaPath=$(SetupCaPath)</DefineConstants>
     <Cultures>zh-CN</Cultures>
     <InstallerPlatform>x64</InstallerPlatform>
     <SuppressIces>ICE38;ICE43;ICE57;ICE60;ICE64;ICE91</SuppressIces>
@@ -33,5 +35,11 @@
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\src\BkCad.RemoteHost\BkCad.RemoteHost.csproj"
              Targets="Restore;Publish"
              Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishSingleFile=true;EnableCompressionInSingleFile=true;IncludeNativeLibrariesForSelfExtract=false;PublishDir=$(RemoteEnginePublishDir)\" />
+  </Target>
+  <!-- Managed custom action host for the installer UI: scans for external WireGuard tunnel
+       services that installing the tunnel engine will stop and remove, so the wizard can
+       warn about them before the user commits to the installation. -->
+  <Target Name="BuildSetupCa" BeforeTargets="BeforeBuild">
+    <MSBuild Projects="$(SetupCaProject)" Targets="Restore;Build" Properties="Configuration=$(Configuration)" />
   </Target>
 </Project>

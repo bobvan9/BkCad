@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Managed MSI custom action (DTF/SfxCA) run from the installer UI sequence to detect
+       external WireGuard tunnel services that installing BkCad's tunnel engine will stop and
+       remove. It compiles the same detection sources as BkCad.TunnelHost so the prompt and the
+       engine's cleanup always agree; the engine itself still performs the actual removal. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <!-- The linked net10 sources rely on nullable annotations that the net48 reference
+         assemblies do not carry (e.g. string.IsNullOrEmpty), so flow warnings are noise here. -->
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>BkCad.SetupCa</AssemblyName>
+    <RootNamespace>BkCad.SetupCa</RootNamespace>
+    <Version>1.0.0.0</Version>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="WixToolset.Dtf.CustomAction" Version="6.0.2" ExcludeAssets="build;buildTransitive" GeneratePathProperty="true" />
+    <PackageReference Include="WixToolset.Dtf.WindowsInstaller" Version="6.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\..\src\BkCad.Tunnel\TunnelName.cs" Link="Shared\TunnelName.cs" />
+    <Compile Include="..\..\src\BkCad.Tunnel\TunnelStates.cs" Link="Shared\TunnelStates.cs" />
+    <Compile Include="..\..\src\BkCad.Tunnel\TunnelConfigPolicy.cs" Link="Shared\TunnelConfigPolicy.cs" />
+    <Compile Include="..\..\src\BkCad.TunnelHost\Ipv4Subnet.cs" Link="Shared\Ipv4Subnet.cs" />
+    <Compile Include="..\..\src\BkCad.TunnelHost\TunnelPaths.cs" Link="Shared\TunnelPaths.cs" />
+    <Compile Include="..\..\src\BkCad.TunnelHost\WindowsScm.cs" Link="Shared\WindowsScm.cs" />
+    <Compile Include="..\..\src\BkCad.TunnelHost\CommandLine.cs" Link="Shared\CommandLine.cs" />
+    <Compile Include="..\..\src\BkCad.TunnelHost\TunnelConflictCleaner.cs" Link="Shared\TunnelConflictCleaner.cs" />
+  </ItemGroup>
+
+  <!-- Pack the compiled assembly, its DTF dependency and the CLR-startup config into an SfxCA
+       custom action package (BkCad.SetupCa.CA.dll) that msiexec can load through the x64 SfxCA
+       stub. CustomAction.config must be packed: without it SfxCA binds to the legacy CLR v2.0,
+       which cannot load the net48 assembly. -->
+  <Target Name="PackSetupCa" AfterTargets="Build">
+    <PropertyGroup>
+      <SetupCaToolsDir>$(PkgWixToolset_Dtf_CustomAction)\tools\</SetupCaToolsDir>
+      <SetupCaPackage>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)BkCad.SetupCa.CA.dll</SetupCaPackage>
+    </PropertyGroup>
+    <ItemGroup>
+      <SetupCaContent Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll'" />
+    </ItemGroup>
+    <Exec Command="&quot;$(SetupCaToolsDir)WixToolset.Dtf.MakeSfxCA.exe&quot; &quot;$(SetupCaPackage)&quot; &quot;$(SetupCaToolsDir)x64\SfxCA.dll&quot; &quot;$(TargetPath)&quot; @(SetupCaContent->'&quot;%(FullPath)&quot;', ' ') &quot;$(MSBuildProjectDirectory)\CustomAction.config&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Copy SourceFiles="$(SetupCaPackage)" DestinationFolder="$(MSBuildProjectDirectory)\$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

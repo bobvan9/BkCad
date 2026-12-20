@@ -555,6 +555,66 @@ public sealed class WireGuardTunnelTests
     }
 
     [Fact]
+    public void ConflictScanReportsConflictsWithoutRemovingThem()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(Path.Combine(dir, "data"));
+            var targets = new TunnelConflictTargets();
+            Assert.True(targets.AddConfig("pc-1", SampleConfig));
+            const string official = "\"C:\\Program Files\\WireGuard\\wireguard.exe\" /tunnelservice \"C:\\Program Files\\WireGuard\\Data\\Configurations\\{0}.conf.dpapi\"";
+            var scm = new FakeScm();
+            FakeScm.Entry sameName = scm.Seed("WireGuardTunnel$pc-1", string.Format(official, "pc-1"));
+            FakeScm.Entry sameSubnet = scm.Seed("WireGuardTunnel$office-vpn", string.Format(official, "office-vpn"));
+            FakeScm.Entry unrelated = scm.Seed("WireGuardTunnel$other-vpn", string.Format(official, "other-vpn"));
+            string ownedImage = CommandLine.Quote(HostExe) + " --tunnel-service " + CommandLine.Quote(paths.ConfigPath("pc-2"));
+            FakeScm.Entry owned = scm.Seed("WireGuardTunnel$pc-2", ownedImage);
+            FakeScm.Entry stoppedSameSubnet = scm.Seed("WireGuardTunnel$stopped-vpn", string.Format(official, "stopped-vpn"), TunnelStates.Stopped);
+
+            Assert.True(Ipv4Subnet.TryParse("10.1.1.0/24", out Ipv4Subnet company));
+            Assert.True(Ipv4Subnet.TryParse("10.9.9.0/24", out Ipv4Subnet otherSubnet));
+            var adapterSubnets = new Dictionary<string, IReadOnlyList<Ipv4Subnet>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["office-vpn"] = new[] { company },
+                ["pc-2"] = new[] { company },
+                ["other-vpn"] = new[] { otherSubnet },
+                ["stopped-vpn"] = new[] { company },
+            };
+            IReadOnlyList<Ipv4Subnet> ReadAdapters(string name) =>
+                adapterSubnets.TryGetValue(name, out IReadOnlyList<Ipv4Subnet>? found) ? found : Array.Empty<Ipv4Subnet>();
+            var logs = new List<string>();
+            var cleaner = new TunnelConflictCleaner(scm, paths, targets, logs.Add, ReadAdapters,
+                _ => Array.Empty<Ipv4Subnet>(), TimeSpan.FromSeconds(1));
+
+            IReadOnlyList<TunnelConflict> conflicts = cleaner.FindConflicts();
+
+            Assert.Equal(2, conflicts.Count);
+            TunnelConflict nameConflict = Assert.Single(conflicts, c => c.ServiceName == "WireGuardTunnel$pc-1");
+            Assert.Equal("pc-1", nameConflict.TunnelName);
+            Assert.Equal(TunnelConflictReason.SameName, nameConflict.Reason);
+            Assert.Equal("", nameConflict.Detail);
+            Assert.True(nameConflict.Running);
+            TunnelConflict subnetConflict = Assert.Single(conflicts, c => c.ServiceName == "WireGuardTunnel$office-vpn");
+            Assert.Equal(TunnelConflictReason.SameSubnet, subnetConflict.Reason);
+            Assert.Equal("10.1.1.0/24", subnetConflict.Detail);
+            Assert.True(subnetConflict.Running);
+            Assert.Equal(0, sameName.Stops + sameName.Deletes);
+            Assert.Equal(0, sameSubnet.Stops + sameSubnet.Deletes);
+            Assert.Equal(0, unrelated.Stops + unrelated.Deletes);
+            Assert.Equal(0, owned.Stops + owned.Deletes);
+            Assert.Equal(0, stoppedSameSubnet.Stops + stoppedSameSubnet.Deletes);
+            Assert.False(sameName.Deleted);
+            Assert.False(sameSubnet.Deleted);
+            Assert.Empty(logs);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
     public void ConflictCleanerUsesPlainConfigWhenAdapterIsUnavailable()
     {
         string dir = NewTempDir();
@@ -573,6 +633,10 @@ public sealed class WireGuardTunnelTests
                 $"\"C:\\Program Files\\WireGuard\\wireguard.exe\" /service \"{plainConfigPath}\"");
             var cleaner = new TunnelConflictCleaner(scm, paths, targets, _ => { },
                 _ => Array.Empty<Ipv4Subnet>(), stopTimeout: TimeSpan.FromSeconds(1));
+
+            TunnelConflict detected = Assert.Single(cleaner.FindConflicts());
+            Assert.Equal(TunnelConflictReason.SameSubnet, detected.Reason);
+            Assert.Equal("10.7.7.0/24", detected.Detail);
 
             ConflictCleanupResult result = cleaner.Clean();
 

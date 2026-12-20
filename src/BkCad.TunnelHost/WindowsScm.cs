@@ -57,6 +57,8 @@ internal static class ServiceStates
 internal sealed class WindowsScm : IScm
 {
     private const uint SC_MANAGER_ALL_ACCESS = 0xF003F;
+    private const uint SC_MANAGER_CONNECT = 0x0001;
+    private const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
     private const uint SERVICE_QUERY_CONFIG = 0x0001;
     private const uint SERVICE_QUERY_STATUS = 0x0004;
     private const uint SERVICE_START = 0x0010;
@@ -79,6 +81,22 @@ internal sealed class WindowsScm : IScm
     private const int ERROR_SERVICE_NOT_ACTIVE = 1062;
     private const int ERROR_SERVICE_MARKED_FOR_DELETE = 1072;
     private const int ERROR_INSUFFICIENT_BUFFER = 122;
+
+    private readonly uint _managerAccess;
+
+    public WindowsScm() : this(SC_MANAGER_ALL_ACCESS)
+    {
+    }
+
+    private WindowsScm(uint managerAccess)
+    {
+        _managerAccess = managerAccess;
+    }
+
+    // Least-privilege handle for unprivileged callers (the installer UI sequence) that only
+    // enumerate and query tunnel services: connect + enumerate are granted to standard users,
+    // while full-access opens require elevation.
+    public static WindowsScm ReadOnly() => new(SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
 
     public void Dispose()
     {
@@ -319,9 +337,9 @@ internal sealed class WindowsScm : IScm
     private static ScmException Error(string operation, int error) =>
         new($"{operation} failed: {new Win32Exception(error).Message}", error);
 
-    private static IntPtr OpenScm()
+    private IntPtr OpenScm()
     {
-        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_ALL_ACCESS);
+        IntPtr scm = OpenSCManagerW(null, null, _managerAccess);
         if (scm == IntPtr.Zero)
         {
             int err = Marshal.GetLastWin32Error();

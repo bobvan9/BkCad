@@ -9,6 +9,17 @@ namespace BkCad.TunnelHost;
 
 internal sealed record ConflictCleanupResult(int Removed, int Failures);
 
+internal static class TunnelConflictReason
+{
+    public const string SameName = "same tunnel name";
+    public const string SameSubnet = "same IP subnet";
+}
+
+// An external WireGuard tunnel service that conflicts with BkCad's tunnels.
+// Detail lists the overlapping foreign subnets when Reason is SameSubnet; UI
+// front-ends (the installer prompt) use it to explain why a tunnel is removed.
+internal sealed record TunnelConflict(string ServiceName, string TunnelName, string Reason, string Detail, bool Running);
+
 // Stops and removes external WireGuard tunnel services (WireGuardTunnel$*) that
 // conflict with BkCad's tunnels before the engine is installed: same tunnel name
 // or same IPv4 subnet. Services and configs owned by BkCad are never touched, so
@@ -47,45 +58,19 @@ internal sealed class TunnelConflictCleaner
 
     public ConflictCleanupResult Clean()
     {
-        IReadOnlyList<ServiceRecord> records;
-        try
-        {
-            records = _scm.Enumerate(TunnelPaths.LegacyTunnelServicePrefix);
-        }
-        catch (Exception ex) when (ex is ScmException or IOException or UnauthorizedAccessException)
-        {
-            _log("conflict check: could not enumerate tunnel services: " + ex.Message);
+        IReadOnlyList<TunnelConflict> conflicts = FindConflicts(out bool enumerationFailed);
+        if (enumerationFailed)
             return new ConflictCleanupResult(0, 1);
-        }
 
         int removed = 0;
         int failures = 0;
-        foreach (ServiceRecord record in records.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (TunnelConflict conflict in conflicts)
         {
-            string serviceName = record.Name;
-            if (!serviceName.StartsWith(TunnelPaths.LegacyTunnelServicePrefix, StringComparison.OrdinalIgnoreCase))
-                continue;
-            string tunnelName = serviceName[TunnelPaths.LegacyTunnelServicePrefix.Length..];
-            if (!TunnelName.IsValid(tunnelName))
-                continue;
-            if (TunnelOwnership.IsOwned(tunnelName, record.ImagePath, _paths))
-                continue;
-
-            bool sameName = _targets.HasName(tunnelName);
-            bool sameSubnet = false;
-            if (!sameName && record.State != TunnelStates.Stopped)
-            {
-                sameSubnet = _targets.OverlapsSubnet(_adapterSubnets(tunnelName))
-                    || _targets.OverlapsSubnet(_plainConfigSubnets(record.ImagePath));
-            }
-            if (!sameName && !sameSubnet)
-                continue;
-
-            string reason = sameName ? "same tunnel name" : "same IP subnet";
-            _log($"conflict check: removing external tunnel service {serviceName} ({reason})");
+            string serviceName = conflict.ServiceName;
+            _log($"conflict check: removing external tunnel service {serviceName} ({conflict.Reason})");
             try
             {
-                if (record.State != TunnelStates.Stopped)
+                if (conflict.Running)
                     _scm.Stop(serviceName, _stopTimeout);
                 _scm.Delete(serviceName);
                 removed++;
@@ -99,6 +84,69 @@ internal sealed class TunnelConflictCleaner
         if (removed > 0)
             _log($"conflict check: removed {removed} conflicting external tunnel service(s).");
         return new ConflictCleanupResult(removed, failures);
+    }
+
+    // Read-only counterpart of Clean(): reports the external tunnel services that
+    // installing the engine would stop and remove, without touching them.
+    public IReadOnlyList<TunnelConflict> FindConflicts() => FindConflicts(out _);
+
+    private IReadOnlyList<TunnelConflict> FindConflicts(out bool enumerationFailed)
+    {
+        enumerationFailed = false;
+        IReadOnlyList<ServiceRecord> records;
+        try
+        {
+            records = _scm.Enumerate(TunnelPaths.LegacyTunnelServicePrefix);
+        }
+        catch (Exception ex) when (ex is ScmException or IOException or UnauthorizedAccessException)
+        {
+            _log("conflict check: could not enumerate tunnel services: " + ex.Message);
+            enumerationFailed = true;
+            return Array.Empty<TunnelConflict>();
+        }
+
+        var conflicts = new List<TunnelConflict>();
+        foreach (ServiceRecord record in records.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            string serviceName = record.Name;
+            if (!serviceName.StartsWith(TunnelPaths.LegacyTunnelServicePrefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+            string tunnelName = serviceName[TunnelPaths.LegacyTunnelServicePrefix.Length..];
+            if (!TunnelName.IsValid(tunnelName))
+                continue;
+            if (TunnelOwnership.IsOwned(tunnelName, record.ImagePath, _paths))
+                continue;
+
+            bool running = record.State != TunnelStates.Stopped;
+            bool sameName = _targets.HasName(tunnelName);
+            string detail = "";
+            bool sameSubnet = false;
+            if (!sameName && running)
+            {
+                detail = DescribeOverlap(_adapterSubnets(tunnelName));
+                if (detail.Length == 0)
+                    detail = DescribeOverlap(_plainConfigSubnets(record.ImagePath));
+                sameSubnet = detail.Length > 0;
+            }
+            if (!sameName && !sameSubnet)
+                continue;
+
+            string reason = sameName ? TunnelConflictReason.SameName : TunnelConflictReason.SameSubnet;
+            conflicts.Add(new TunnelConflict(serviceName, tunnelName, reason, detail, running));
+        }
+        return conflicts;
+    }
+
+    private string DescribeOverlap(IReadOnlyList<Ipv4Subnet> foreign)
+    {
+        var overlapping = new List<string>();
+        foreach (Ipv4Subnet candidate in foreign)
+        {
+            string text = candidate.ToString();
+            if (_targets.Overlaps(candidate) && !overlapping.Contains(text))
+                overlapping.Add(text);
+        }
+        return string.Join(", ", overlapping);
     }
 
     private static IReadOnlyList<Ipv4Subnet> ReadPlainConfigSubnets(string imagePath)
@@ -146,15 +194,22 @@ internal sealed class TunnelConflictTargets
 
     public void AddSubnet(Ipv4Subnet subnet) => _subnets.Add(subnet);
 
+    public bool Overlaps(Ipv4Subnet candidate)
+    {
+        foreach (Ipv4Subnet target in _subnets)
+        {
+            if (target.Overlaps(candidate))
+                return true;
+        }
+        return false;
+    }
+
     public bool OverlapsSubnet(IEnumerable<Ipv4Subnet> foreign)
     {
         foreach (Ipv4Subnet candidate in foreign)
         {
-            foreach (Ipv4Subnet target in _subnets)
-            {
-                if (target.Overlaps(candidate))
-                    return true;
-            }
+            if (Overlaps(candidate))
+                return true;
         }
         return false;
     }
@@ -303,9 +358,9 @@ internal static class TunnelConfigAddresses
             int eq = line.IndexOf('=');
             if (eq <= 0 || !line[..eq].Trim().Equals("Address", StringComparison.OrdinalIgnoreCase))
                 continue;
-            foreach (string token in line[(eq + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (string rawToken in line[(eq + 1)..].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (Ipv4Subnet.TryParse(token, out Ipv4Subnet subnet) && !result.Contains(subnet))
+                if (Ipv4Subnet.TryParse(rawToken.Trim(), out Ipv4Subnet subnet) && !result.Contains(subnet))
                     result.Add(subnet);
             }
         }

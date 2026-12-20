@@ -34,17 +34,6 @@ public static class TunnelCommands
     public const string Reconcile = "reconcile";
 }
 
-public static class TunnelStates
-{
-    public const string Running = "running";
-    public const string Stopped = "stopped";
-    public const string StartPending = "startPending";
-    public const string StopPending = "stopPending";
-    public const string Paused = "paused";
-    public const string NotFound = "notFound";
-    public const string Unknown = "unknown";
-}
-
 public static class TunnelErrorCodes
 {
     public const string Unavailable = "unavailable";

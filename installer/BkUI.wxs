@@ -55,6 +55,25 @@
           <Subscribe Event="SelectionPathOn" Attribute="Visible" />
         </Control>
       </Dialog>
+      <!-- Confirmation page shown between the feature dialog and VerifyReady when the wizard's
+           WireGuard conflict scan (ScanWireGuardConflicts) detects external tunnel services that
+           installing the tunnel engine will stop and remove. [WGCONFLICTS] is filled by the scan. -->
+      <Dialog Id="BkWireGuardDlg" Width="640" Height="370" Title="检测到已有的 WireGuard 隧道" TrackDiskSpace="no">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="640" Height="44" TabSkip="no" Text="BkCadBannerBmp" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="643" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="480" Height="15" Transparent="yes" NoPrefix="yes" Text="检测到已有的 WireGuard 隧道" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="560" Height="15" Transparent="yes" NoPrefix="yes" Text="安装内置 WireGuard 隧道引擎前，需要先处理与本机 BkCad 冲突的隧道。" />
+        <Control Id="Intro" Type="Text" X="24" Y="58" Width="592" Height="40" Text="继续安装时，安装程序会先停止并移除下列 WireGuard 隧道服务，以免与本机 BkCad 的隧道冲突。只移除系统服务，不删除配置文件，也不卸载 WireGuard 客户端本身；随后再安装并启动 BkCad 隧道引擎。" />
+        <Control Id="Box" Type="GroupBox" X="20" Y="106" Width="600" Height="142" Text="将被停止并移除的隧道服务" />
+        <Control Id="ConflictList" Type="Text" X="32" Y="124" Width="576" Height="116" Text="[WGCONFLICTS]" />
+        <Control Id="Hint" Type="Text" X="24" Y="258" Width="592" Height="38" Text="如果希望保留这些隧道，请单击“返回上一步”，在组件列表中取消勾选“内置 WireGuard 隧道引擎”，或取消安装。" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="334" Width="643" Height="0" />
+        <Control Id="Back" Type="PushButton" X="398" Y="343" Width="78" Height="17" Text="返回上一步" />
+        <Control Id="Next" Type="PushButton" X="482" Y="343" Width="86" Height="17" Default="yes" Text="继续安装" />
+        <Control Id="Cancel" Type="PushButton" X="574" Y="343" Width="56" Height="17" Cancel="yes" Text="取消">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
     </UI>
   </Fragment>
 
@@ -87,7 +106,13 @@
 
       <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="1" Condition="Installed" />
       <Publish Dialog="BkCustomizeDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" Order="2" Condition="NOT Installed" />
-      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="DoAction" Value="ScanWireGuardConflicts" Order="1" />
+      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="BkWireGuardDlg" Order="2" Condition="WGCONFLICTSFOUND = &quot;1&quot; AND &amp;TunnelEngine = 3" />
+      <Publish Dialog="BkCustomizeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
+
+      <Publish Dialog="BkWireGuardDlg" Control="Back" Event="NewDialog" Value="BkCustomizeDlg" Order="1" Condition="NOT Installed OR WixUI_InstallMode = &quot;Change&quot;" />
+      <Publish Dialog="BkWireGuardDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="BkWireGuardDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
 
       <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="3" />
       <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="4" />
@@ -99,7 +124,9 @@
       <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
 
       <Publish Dialog="MaintenanceTypeDlg" Control="ChangeButton" Event="NewDialog" Value="BkCustomizeDlg" />
-      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="DoAction" Value="ScanWireGuardConflicts" Order="1" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="BkWireGuardDlg" Order="2" Condition="WGCONFLICTSFOUND = &quot;1&quot; AND &amp;TunnelEngine = 3" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="WGCONFLICTSFOUND &lt;&gt; &quot;1&quot; OR &amp;TunnelEngine &lt;&gt; 3" />
       <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
       <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
     </UI>
