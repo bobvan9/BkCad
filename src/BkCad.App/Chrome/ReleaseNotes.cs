@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.19":
+                return Loc.IsZh ? Zh_1_0_5_19 : En_1_0_5_19;
             case "1.0.5.18":
                 return Loc.IsZh ? Zh_1_0_5_18 : En_1_0_5_18;
             case "1.0.5.17":
@@ -73,6 +75,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_19 =
+        "• 安装向导的“自定义安装”（组件选择）窗口已放大，组件说明可以完整显示、不再被截断，并换上 BkCad 横幅；可选组件名称后显示各自的版本号（内置 WireGuard 隧道引擎、内置远程协助引擎），组件树默认展开。\n" +
+        "• 内置远程协助引擎改为默认勾选（仍须与内置 WireGuard 隧道引擎一同安装）；组件说明改为用于远程控制电脑，例如在家中远程控制公司的电脑，或从公司反向控制家中的电脑。\n" +
+        "• 安装程序按微软 UAC 规范声明需要管理员权限：启动安装时由 Windows 弹出标准的 UAC 提权提示（普通用户需输入管理员凭据），确认页的“安装”按钮带盾牌图标；不再用自定义启动条件拦截界面。";
+
+    private const string En_1_0_5_19 =
+        "• The installer's Customize (feature selection) dialog is enlarged so component descriptions are shown in full without clipping, with a BkCad banner; optional components show their own version numbers (Built-in WireGuard tunnel engine, Built-in remote assistance engine) and the feature tree starts expanded.\n" +
+        "• The built-in remote assistance engine is now selected by default (it still requires the built-in WireGuard tunnel engine), and its description now explains that it is for controlling computers remotely, for example controlling the office PC from home or the home PC from the office.\n" +
+        "• The installer declares administrator rights the standard UAC way: Windows shows its normal UAC elevation prompt when setup starts (standard users are asked for administrator credentials) and the Install button on the confirmation page carries the shield icon, instead of a custom launch condition blocking the UI.";
 
     private const string Zh_1_0_5_18 =
         "• 新增内置 WireGuard 隧道引擎：安装包新增“内置 WireGuard 隧道引擎”可选组件（默认勾选），由 BKTunnelManager 服务驱动 WireGuard 内核建立公司网络隧道，无需另行安装 WireGuard 客户端；在 ERP 工作区勾选“记住我”登录后自动登记本机、获取配置并连接，隧道断开时自动重新获取配置恢复；各工作区“工具”菜单提供“获取本机 WireGuard 配置”“重新连接 BkCad WireGuard 隧道”“断开 BkCad WireGuard 隧道”；安装或升级隧道引擎时会先清理与本机 BkCad 隧道同名或 IP 网段冲突的外部 WireGuard 隧道服务（不删除外部配置文件，也不会接管其他外部隧道）；BkCad 的隧道服务统一以 BK 开头（BKTunnelManager 与 BKTunnel$<隧道名>）。\n" +
