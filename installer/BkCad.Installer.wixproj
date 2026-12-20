@@ -40,6 +40,9 @@
        services that installing the tunnel engine will stop and remove, so the wizard can
        warn about them before the user commits to the installation. -->
   <Target Name="BuildSetupCa" BeforeTargets="BeforeBuild">
-    <MSBuild Projects="$(SetupCaProject)" Targets="Restore;Build" Properties="Configuration=$(Configuration)" />
+    <!-- Built with its own dotnet build: running Restore and Build as MSBuild tasks inside this
+         build reuses a project evaluation from before restore, so the reference-assembly targets
+         of Microsoft.NETFramework.ReferenceAssemblies are missing on a clean checkout (MSB3644). -->
+    <Exec Command="dotnet build &quot;$(SetupCaProject)&quot; -c $(Configuration) -p:Platform=x64 --nologo" />
   </Target>
 </Project>
