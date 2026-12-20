@@ -93,6 +93,34 @@ internal sealed class RemoteHostProvisioner
     public string RustDeskId => Volatile.Read(ref _rustDeskId);
 
     /// <summary>
+    /// Returns this PC's RustDesk ID even before registration has completed,
+    /// so the host list can recognise the local computer and hide its Connect button.
+    /// </summary>
+    public async Task<string> ResolveLocalRustDeskIdAsync(CancellationToken ct = default)
+    {
+        string current = RustDeskId;
+        if (current.Length > 0) return current;
+        try
+        {
+            var reply = await _host.StatusAsync(ct).ConfigureAwait(false);
+            if (reply.Ok && reply.Status != null)
+            {
+                string id = (reply.Status.RustDeskId ?? "").Trim();
+                if (RemoteSessionHost.IsRustDeskId(id))
+                {
+                    Volatile.Write(ref _rustDeskId, id);
+                    return id;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The service is unavailable; the list falls back to showing Connect buttons.
+        }
+        return "";
+    }
+
+    /// <summary>
     /// Automatic runs skip when another run is in flight; manual runs wait for
     /// it so the user always gets the result of their own click.
     /// </summary>

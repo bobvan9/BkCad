@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.22":
+                return Loc.IsZh ? Zh_1_0_5_22 : En_1_0_5_22;
             case "1.0.5.21":
                 return Loc.IsZh ? Zh_1_0_5_21 : En_1_0_5_21;
             case "1.0.5.20":
@@ -79,6 +81,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_22 =
+        "• 修复远程协助工作区不显示主机、点击“注册此电脑”无反应的问题：客户端访问内置远程协助服务的连接与应答超时被错误初始化为 0，导致主机查询和注册请求立即超时；现已恢复正常并补充回归测试。\n" +
+        "• 远程协助主机列表会识别当前运行 BkCad 的这台电脑，照常显示在线状态并标注“此电脑”，不再显示连接按钮。";
+
+    private const string En_1_0_5_22 =
+        "• Fixed the remote assistance workspace showing no hosts and \"Register this PC\" doing nothing: the client's connect and reply timeouts for the built-in remote assistance service were initialised to zero, so host queries and registration requests timed out immediately; they are now initialised correctly and covered by a regression test.\n" +
+        "• The remote host list now recognises the computer running BkCad, shows its online status with a \"This PC\" badge and omits its Connect button.";
 
     private const string Zh_1_0_5_21 =
         "• 修复安装或升级时在注册内置服务（如 “InstallTunnelService”）阶段报错 1721、安装回滚的问题：安装程序调用隧道引擎与远程协助引擎宿主程序时，改由 Windows Installer 解析已安装文件的完整路径（此前只写了相对路径，在部分电脑上无法启动程序）；同时修正了停止/卸载服务、清理引擎目录与版本登记等安装自定义操作的可执行文件路径。";

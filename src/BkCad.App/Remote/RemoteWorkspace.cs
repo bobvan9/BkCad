@@ -27,6 +27,7 @@ internal sealed class RemoteWorkspace : Panel
     private bool _isAdmin;
     private string _server = RemoteDefaults.ServerHost;
     private string _serverKey = RemoteDefaults.ServerKey;
+    private string _localRustDeskId = "";
     private bool _loading;
     private string _error = "";
     private bool _busy;
@@ -155,6 +156,9 @@ internal sealed class RemoteWorkspace : Panel
         {
             var reply = await ErpRemoteClient.Shared.GetHostsAsync().ConfigureAwait(true);
             if (IsDisposed) return;
+            string localId = await RemoteHostProvisioner.Shared.ResolveLocalRustDeskIdAsync().ConfigureAwait(true);
+            if (IsDisposed) return;
+            if (localId.Length > 0) _localRustDeskId = localId;
             _hosts = reply.Hosts.ToList();
             _hideOwnHosts = reply.HideOwnHosts;
             _isAdmin = reply.IsAdmin;
@@ -162,7 +166,7 @@ internal sealed class RemoteWorkspace : Panel
             if (RemoteSecrets.IsValidKey(reply.ServerKey)) _serverKey = reply.ServerKey.Trim();
             _loading = false;
             _error = "";
-            _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin);
+            _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
             _list.SetState(false, "");
             StateChanged?.Invoke();
         }
@@ -193,7 +197,7 @@ internal sealed class RemoteWorkspace : Panel
         if (result.Ok)
         {
             _hideOwnHosts = result.HideOwnHosts;
-            _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin);
+            _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
             ShowNotice(result.Message);
         }
         else if (result.Message.Length > 0)
@@ -216,10 +220,11 @@ internal sealed class RemoteWorkspace : Panel
             if (result != null) ShowNotice(result.Message);
             if (result?.Status == RemoteProvisionStatus.Registered)
             {
+                if (result.RustDeskId.Length > 0) _localRustDeskId = result.RustDeskId;
                 if (result.HideOwnHosts != _hideOwnHosts)
                 {
                     _hideOwnHosts = result.HideOwnHosts;
-                    _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin);
+                    _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
                 }
                 await RefreshOnceAsync().ConfigureAwait(true);
             }

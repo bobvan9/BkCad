@@ -45,6 +45,7 @@ public static partial class TranslationsZh
         m["Not controllable"] = "不可远程控制";
         m["Remote control off"] = "远程控制已关闭";
         m["Hidden from others"] = "已对他人隐藏";
+        m["This PC"] = "此电脑";
         m["Owner: {0}"] = "所有者：{0}";
         m["Last seen {0}"] = "上次在线 {0}";
         m["Remote control is turned off for this host."] = "此主机已关闭远程控制。";

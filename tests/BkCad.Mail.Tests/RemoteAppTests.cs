@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App;
@@ -496,6 +497,52 @@ public sealed class RemoteAppTests
         Assert.True(unavailable.Unavailable);
         Assert.Equal(RemoteErrorCodes.Unavailable, unavailable.Code);
         Assert.NotEmpty(unavailable.Message);
+    }
+
+    [Fact]
+    public void SharedHostClientUsesNonZeroTimeouts()
+    {
+        var type = typeof(RemoteHostClient);
+        var connect = (TimeSpan)type.GetField("_connectTimeout", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(RemoteHostClient.Shared)!;
+        var exchange = (TimeSpan)type.GetField("_exchangeTimeout", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(RemoteHostClient.Shared)!;
+        Assert.True(connect > TimeSpan.Zero);
+        Assert.True(exchange > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void LocalHostMatchesOnlyTheCurrentMachinesRustDeskId()
+    {
+        var own = new RemoteHostRowDto(7, RustDeskId, "bk12-pc", "BK12-PC", "windows", 1, "bob",
+            true, true, true, null, "", Password, true);
+
+        Assert.True(RemoteHostListControl.IsLocalHost(own, RustDeskId));
+        Assert.True(RemoteHostListControl.IsLocalHost(own, " " + RustDeskId + " "));
+        Assert.False(RemoteHostListControl.IsLocalHost(own, "987654321"));
+        Assert.False(RemoteHostListControl.IsLocalHost(own, ""));
+        Assert.False(RemoteHostListControl.IsLocalHost(own, null));
+        Assert.False(RemoteHostListControl.IsLocalHost(own with { RustDeskId = "987654321" }, RustDeskId));
+    }
+
+    [Fact]
+    public async Task ProvisionerResolvesLocalRustDeskIdFromHostServiceBeforeRegistration()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(new RoamTests.FakeErpHandler(), Tok1),
+            () => Machine, () => "", () => null, _ => { });
+
+        Assert.Equal("", provisioner.RustDeskId);
+        Assert.Equal(RustDeskId, await provisioner.ResolveLocalRustDeskIdAsync());
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+        Assert.Equal(RustDeskId, await provisioner.ResolveLocalRustDeskIdAsync());
+        Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
     }
 
     [Fact]

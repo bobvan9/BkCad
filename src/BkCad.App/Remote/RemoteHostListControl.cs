@@ -28,7 +28,9 @@ internal sealed class RemoteHostListControl : Control
         public RectangleF Card;
         public RectangleF Connect;
         public RectangleF Edit;
+        public bool HasConnect;
         public bool HasEdit;
+        public bool IsLocal;
     }
 
     private sealed class SectionLayout
@@ -41,6 +43,7 @@ internal sealed class RemoteHostListControl : Control
     }
 
     private IReadOnlyList<RemoteHostRowDto> _hosts = Array.Empty<RemoteHostRowDto>();
+    private string _localRustDeskId = "";
     private bool _hideOwn;
     private bool _isAdmin;
     private bool _loading;
@@ -73,15 +76,24 @@ internal sealed class RemoteHostListControl : Control
         AccessibleName = Loc.T("Remote hosts");
     }
 
-    public void SetHosts(IReadOnlyList<RemoteHostRowDto> hosts, bool hideOwn, bool isAdmin)
+    public void SetHosts(IReadOnlyList<RemoteHostRowDto> hosts, bool hideOwn, bool isAdmin,
+        string localRustDeskId = "")
     {
         _hosts = hosts;
+        _localRustDeskId = localRustDeskId.Trim();
         _hideOwn = hideOwn;
         _isAdmin = isAdmin;
         _hotRow = null;
         _hotPart = Part.None;
         _retryHot = false;
         Invalidate();
+    }
+
+    internal static bool IsLocalHost(RemoteHostRowDto row, string? localRustDeskId)
+    {
+        string local = (localRustDeskId ?? "").Trim();
+        return local.Length > 0 &&
+               string.Equals(row.RustDeskId.Trim(), local, StringComparison.OrdinalIgnoreCase);
     }
 
     public void SetState(bool loading, string error, string? emptyText = null)
@@ -254,10 +266,19 @@ internal sealed class RemoteHostListControl : Control
             {
                 var card = new RectangleF(PadX, y, cardW, RowH);
                 float btnY = card.Y + (RowH - ButtonH) / 2f;
-                var connect = new RectangleF(card.Right - 14f - connectW, btnY, connectW, ButtonH);
+                bool isLocal = IsLocalHost(row, _localRustDeskId);
+                bool hasConnect = !isLocal;
+                var connect = hasConnect
+                    ? new RectangleF(card.Right - 14f - connectW, btnY, connectW, ButtonH)
+                    : RectangleF.Empty;
                 bool hasEdit = _isAdmin;
-                var edit = hasEdit ? new RectangleF(connect.X - 8f - editW, btnY, editW, ButtonH) : RectangleF.Empty;
-                var layout = new RowLayout { Row = row, Card = card, Connect = connect, Edit = edit, HasEdit = hasEdit };
+                float editRight = hasConnect ? connect.X - 8f : card.Right - 14f;
+                var edit = hasEdit ? new RectangleF(editRight - editW, btnY, editW, ButtonH) : RectangleF.Empty;
+                var layout = new RowLayout
+                {
+                    Row = row, Card = card, Connect = connect, Edit = edit,
+                    HasConnect = hasConnect, HasEdit = hasEdit, IsLocal = isLocal,
+                };
                 section.Rows.Add(layout);
                 _rows.Add(layout);
                 y += RowH + RowGap;
@@ -286,7 +307,11 @@ internal sealed class RemoteHostListControl : Control
             g.FillEllipse(dot, card.X + 15f, nameY + 6f, 8f, 8f);
 
         float xName = card.X + 30f;
-        float textRight = (layout.HasEdit ? layout.Edit.X : layout.Connect.X) - 10f;
+        float textRight = layout.HasConnect
+            ? layout.Connect.X - 10f
+            : layout.HasEdit
+                ? layout.Edit.X - 10f
+                : card.Right - 14f;
         var nameFont = ChromeStyle.Ui(13.5f, bold: true);
         float nameAvailable = Math.Max(40f, textRight - xName);
         ChromeStyle.Text(g, row.Name, nameFont, t.Fg, new RectangleF(xName, nameY, nameAvailable, 20f));
@@ -296,6 +321,11 @@ internal sealed class RemoteHostListControl : Control
         const float chipH = 18f;
         float chipY = nameY + 1f;
         var warnFill = ChromeStyle.Mixed(t.BgElev, t.Warning, t.IsDark ? 0.26f : 0.15f);
+        if (layout.IsLocal)
+        {
+            chipX = PaintChip(g, "This PC", chipX, chipY, chipH, textRight, chipFont,
+                ChromeStyle.Mixed(t.BgElev, t.Accent, t.IsDark ? 0.26f : 0.13f), t.AccentText) + 6f;
+        }
         if (!row.IsWindows)
         {
             string label = row.PlatformLabel.Length > 0
@@ -333,17 +363,20 @@ internal sealed class RemoteHostListControl : Control
                 editHot ? t.BorderStrong : t.Border);
             ChromeStyle.Text(g, "Edit", ChromeStyle.Ui(12.5f), t.Fg, layout.Edit, StringAlignment.Center);
         }
-        if (row.CanControl)
+        if (layout.HasConnect)
         {
-            ChromeStyle.Fill(g, layout.Connect, 6f,
-                connectHot ? ChromeStyle.Mixed(t.Accent, t.Fg, 0.14f) : t.Accent);
-            ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f, bold: true), t.AccentFg, layout.Connect,
-                StringAlignment.Center);
-        }
-        else
-        {
-            ChromeStyle.Box(g, layout.Connect, 6f, t.BgHover, t.Border);
-            ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f), t.FgFaint, layout.Connect, StringAlignment.Center);
+            if (row.CanControl)
+            {
+                ChromeStyle.Fill(g, layout.Connect, 6f,
+                    connectHot ? ChromeStyle.Mixed(t.Accent, t.Fg, 0.14f) : t.Accent);
+                ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f, bold: true), t.AccentFg, layout.Connect,
+                    StringAlignment.Center);
+            }
+            else
+            {
+                ChromeStyle.Box(g, layout.Connect, 6f, t.BgHover, t.Border);
+                ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f), t.FgFaint, layout.Connect, StringAlignment.Center);
+            }
         }
     }
 
@@ -378,7 +411,7 @@ internal sealed class RemoteHostListControl : Control
         foreach (var row in _rows)
         {
             if (!row.Card.Contains(p)) continue;
-            if (row.Connect.Contains(p)) return (row, Part.Connect);
+            if (row.HasConnect && row.Connect.Contains(p)) return (row, Part.Connect);
             if (row.HasEdit && row.Edit.Contains(p)) return (row, Part.Edit);
             return (row, Part.None);
         }
@@ -418,7 +451,7 @@ internal sealed class RemoteHostListControl : Control
                 RefreshRequested?.Invoke();
                 break;
             case Part.Connect:
-                if (row != null && row.Row.CanControl) ConnectRequested?.Invoke(row.Row);
+                if (row != null && row.HasConnect && row.Row.CanControl) ConnectRequested?.Invoke(row.Row);
                 break;
             case Part.Edit:
                 if (row != null) EditRequested?.Invoke(row.Row);

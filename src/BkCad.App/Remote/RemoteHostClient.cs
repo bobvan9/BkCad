@@ -21,11 +21,12 @@ internal sealed record RemoteHostReply(bool Ok, string Code, string Error, Remot
 
 internal sealed class RemoteHostClient
 {
-    public static RemoteHostClient Shared { get; } = new();
-
     private static readonly UTF8Encoding Utf8NoBom = new(false);
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DefaultExchangeTimeout = TimeSpan.FromSeconds(15);
+
+    // Keep the singleton after the static fields above: the default constructor captures their values.
+    public static RemoteHostClient Shared { get; } = new();
 
     private readonly string _pipeName;
     private readonly TimeSpan _connectTimeout;
