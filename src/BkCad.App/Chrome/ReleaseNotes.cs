@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.18":
+                return Loc.IsZh ? Zh_1_0_5_18 : En_1_0_5_18;
             case "1.0.5.17":
                 return Loc.IsZh ? Zh_1_0_5_17 : En_1_0_5_17;
             case "1.0.5.16":
@@ -71,6 +73,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_18 =
+        "• 新增内置 WireGuard 隧道引擎：安装包新增“内置 WireGuard 隧道引擎”可选组件（默认勾选），由 BKTunnelManager 服务驱动 WireGuard 内核建立公司网络隧道，无需另行安装 WireGuard 客户端；在 ERP 工作区勾选“记住我”登录后自动登记本机、获取配置并连接，隧道断开时自动重新获取配置恢复；各工作区“工具”菜单提供“获取本机 WireGuard 配置”“重新连接 BkCad WireGuard 隧道”“断开 BkCad WireGuard 隧道”；安装或升级隧道引擎时会先清理与本机 BkCad 隧道同名或 IP 网段冲突的外部 WireGuard 隧道服务（不删除外部配置文件，也不会接管其他外部隧道）；BkCad 的隧道服务统一以 BK 开头（BKTunnelManager 与 BKTunnel$<隧道名>）。\n" +
+        "• 新增内置远程协助组件（安装包可选组件，须与隧道引擎一同勾选，使用独立版本号）：随包安装随 Windows 启动的 BKRemoteHost 服务，并在 BkCad 中增加 REMOTE 工作区；标题栏模式切换、托盘菜单、启动页入口和“选项 → 通用”的模块开关仅在安装该组件后出现。REMOTE 工作区列出“我的主机”和“其他用户的主机”：自己的主机可直接远程控制；控制他人的主机必须由对方在目标电脑上点击“允许控制”（也可仅允许查看或拒绝）；Linux 等无法远控的主机有标记且不能连接；IT 管理员可编辑主机（重命名、备注、启用或停用远程控制）；远程桌面显示在 BkCad 内部，会话栏可返回主机列表或断开连接。\n" +
+        "• “选项 → 通用”的远程协助设置可勾选“对其他用户隐藏我的主机”：隐藏后其他用户（包括管理员）都看不到你名下的主机，自己始终可见，该设置与 ERP 服务器同步。\n" +
+        "• 在线翻译与截屏翻译改为按 ERP 账号授权：需在 ERP 工作区勾选“记住我”登录，可用引擎由公司服务端按账号下发，未开通翻译服务的账号会提示联系管理员开通。";
+
+    private const string En_1_0_5_18 =
+        "• New built-in WireGuard tunnel engine: the installer offers an optional Built-in WireGuard tunnel engine component (selected by default) that drives the WireGuard kernel through the BKTunnelManager service to bring up the company network tunnel, so no separate WireGuard client is needed; signing in to the ERP workspace with Remember me registers this PC, fetches its configuration and connects automatically, and a dropped tunnel re-provisions itself; the Tools menu of every workspace offers Get WireGuard config for this PC, Reconnect BkCad WireGuard tunnel and Disconnect BkCad WireGuard tunnel; installing or upgrading the engine first removes external WireGuard tunnel services whose name or IP subnet conflicts with BkCad's tunnels (their config files are kept and other external tunnels are never adopted); BkCad's tunnel services all start with BK (BKTunnelManager and BKTunnel$<tunnel>).\n" +
+        "• New built-in remote assistance component (optional installer component that requires the tunnel engine and has its own version): it installs the auto-start BKRemoteHost service and adds the REMOTE workspace to BkCad; the title bar mode switch, tray entry, start page button and the Options > General module switch appear only when the component is installed. The REMOTE workspace lists My hosts and Other users' hosts: your own hosts can be controlled directly, while controlling another user's host requires that user to click Accept on the target PC (view-only or deny are also offered); hosts that cannot be controlled (such as Linux) are marked and cannot be connected; IT administrators can edit hosts (rename, note, enable or disable remote control); the remote desktop is shown inside BkCad, with Back to host list and Disconnect in the session bar.\n" +
+        "• The Remote assistance section of Options > General offers Hide my hosts from other users: hidden hosts are invisible to other users (including administrators) while remaining visible to their owner, and the preference is synced with the ERP server.\n" +
+        "• Online translation and screen translation are now authorized per ERP account: sign in to the ERP workspace with Remember me; the available engines are supplied by the company server for the account, and accounts without the translation service are told to contact the administrator.";
 
     private const string Zh_1_0_5_17 =
         "• 新增在线翻译窗口（默认快捷键 Ctrl+Alt+T，可在“选项 → 翻译”中更改）：可选择必应网页翻译、微软翻译、讯飞机器翻译、豆包翻译中的一个或多个引擎并排对比译文；目标语言可选“自动”（中文译英文、其余译中文）或 32 种语言；勾选引擎后自动翻译，每个引擎的结果卡片可单独复制，窗口随卡片增多自动加宽。\n" +
