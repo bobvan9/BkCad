@@ -12,10 +12,12 @@
            InstallerVersion="500">
 
     <SummaryInformation Description="BkCad $(var.BkCadVersion) 安装程序" Codepage="936" />
-    <!-- The built-in WireGuard tunnel engine registers a LocalSystem service, so installing
-         without elevation cannot work. Tell the user to relaunch as administrator and stop. -->
-    <Launch Condition="Privileged"
-            Message="安装 BkCad 需要管理员权限。请关闭此窗口，右键点击安装包并选择“以管理员身份运行”后再安装。" />
+    <!-- perMachine with ALLUSERS=1 marks the package as requiring elevation: Windows Installer
+         raises the standard UAC prompt when the installer starts (or asks for administrator
+         credentials from a standard user) and the Install button carries the shield. Do not add
+         a launch condition on the Privileged property: that is not UAC-compliant and would block
+         the standard elevation flow instead of letting Windows prompt. -->
+    <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
     <!-- Windows Installer compares only the first three ProductVersion fields (1.0.5.1 equals
          1.0.5.0), so same-band packages take AllowSameVersionUpgrades to still remove the old
          installation before installing this one. -->
@@ -287,19 +289,19 @@
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="FileAssociations" />
-      <Feature Id="TunnelEngine" Title="内置 WireGuard 隧道引擎"
-               Description="安装内置 WireGuard 内核与隧道服务，无需另装 WireGuard 客户端。需要从公司局域网外访问本机，或从公司局域网外访问公司 NAS 时，请保留勾选；登录 ERP 后 BkCad 会自动连接公司网络。如果没有这类远程访问需求，可以取消勾选（仅保存配置，不安装隧道服务）；不确定用途时建议保持默认。"
-               Level="1" AllowAbsent="yes" AllowAdvertise="no">
+      <Feature Id="TunnelEngine" Title="内置 WireGuard 隧道引擎 $(var.TunnelEngineVersion)"
+               Description="安装内置 WireGuard 内核与隧道服务，无需另装 WireGuard 客户端。从公司局域网外访问本机，或从公司局域网外访问公司 NAS 时需要使用此组件（内置远程协助引擎也依赖它）；登录 ERP 后 BkCad 会自动连接公司网络。如果没有这类远程访问需求，可以取消勾选（仅保存配置，不安装隧道服务）；不确定用途时建议保持默认。"
+               Level="1" Display="expand" AllowAbsent="yes" AllowAdvertise="no">
         <ComponentGroupRef Id="TunnelFiles" />
-        <Feature Id="Remote" Title="内置远程协助引擎"
-                 Description="安装内置远程协助引擎（BkRemote），登录 ERP 后可在 BkCad 的远程面板中查看并协助同事的电脑。此组件必须配合内置 WireGuard 隧道引擎使用；如果不需要远程协助功能，可以取消勾选。"
-                 Level="2" AllowAbsent="yes" AllowAdvertise="no">
+        <Feature Id="Remote" Title="内置远程协助引擎 $(var.RemoteEngineVersion)"
+                 Description="安装内置远程协助引擎（BkRemote），用于远程控制电脑：例如在家中远程控制公司的电脑，或从公司反向控制家中的电脑。登录 ERP 后，在 BkCad 的远程面板中即可对已绑定的主机发起远程控制。此组件必须配合内置 WireGuard 隧道引擎使用；默认勾选，如果不需要远程控制功能，可以取消勾选。"
+                 Level="1" AllowAbsent="yes" AllowAdvertise="no">
           <ComponentGroupRef Id="RemoteFiles" />
         </Feature>
       </Feature>
     </Feature>
 
-    <ui:WixUI Id="WixUI_FeatureTree" InstallDirectory="INSTALLFOLDER" />
+    <ui:WixUI Id="BkUI_FeatureTree" InstallDirectory="INSTALLFOLDER" />
     <UIRef Id="WixUI_ErrorProgressText" />
   </Package>
 
