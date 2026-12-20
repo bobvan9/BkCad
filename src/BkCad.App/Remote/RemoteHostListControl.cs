@@ -1,0 +1,503 @@
+// Host list of the REMOTE workspace: own hosts connect directly with the
+// permanent password, other ERP users' hosts ask the person in front of the
+// target PC to accept. IT administrators can edit name, note and the remote
+// control switch. Custom painted to match the ribbon/title chrome.
+
+using System.Drawing.Drawing2D;
+using BkCad.App.Chrome;
+using BkCad.Editor;
+
+namespace BkCad.App.Remote;
+
+internal sealed class RemoteHostListControl : Control
+{
+    private const float PadX = 20f;
+    private const float HeaderH = 64f;
+    private const float RowH = 68f;
+    private const float RowGap = 8f;
+    private const float SectionH = 34f;
+    private const float ScrollW = 8f;
+    private const float BannerH = 44f;
+    private const float ButtonH = 28f;
+
+    private enum Part { None, Connect, Edit, Retry }
+
+    private sealed class RowLayout
+    {
+        public RemoteHostRowDto Row = null!;
+        public RectangleF Card;
+        public RectangleF Connect;
+        public RectangleF Edit;
+        public bool HasEdit;
+    }
+
+    private sealed class SectionLayout
+    {
+        public string Title = "";
+        public RectangleF Header;
+        public string Empty = "";
+        public RectangleF EmptyRect;
+        public readonly List<RowLayout> Rows = new();
+    }
+
+    private IReadOnlyList<RemoteHostRowDto> _hosts = Array.Empty<RemoteHostRowDto>();
+    private bool _hideOwn;
+    private bool _isAdmin;
+    private bool _loading;
+    private string _error = "";
+    private string _emptyText = "No remote hosts found.";
+    private float _scroll;
+    private float _maxScroll;
+    private float _contentHeight;
+    private RectangleF _retryRect = RectangleF.Empty;
+    private RectangleF _thumbRect = RectangleF.Empty;
+    private RectangleF _trackRect = RectangleF.Empty;
+    private float _dragStartY;
+    private float _dragStartScroll;
+    private bool _thumbDrag;
+    private readonly List<SectionLayout> _sections = new();
+    private readonly List<RowLayout> _rows = new();
+    private RemoteHostRowDto? _hotRow;
+    private Part _hotPart = Part.None;
+    private bool _retryHot;
+
+    public event Action? RefreshRequested;
+    public event Action<RemoteHostRowDto>? ConnectRequested;
+    public event Action<RemoteHostRowDto>? EditRequested;
+
+    public RemoteHostListControl()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        AccessibleName = Loc.T("Remote hosts");
+    }
+
+    public void SetHosts(IReadOnlyList<RemoteHostRowDto> hosts, bool hideOwn, bool isAdmin)
+    {
+        _hosts = hosts;
+        _hideOwn = hideOwn;
+        _isAdmin = isAdmin;
+        _hotRow = null;
+        _hotPart = Part.None;
+        _retryHot = false;
+        Invalidate();
+    }
+
+    public void SetState(bool loading, string error, string? emptyText = null)
+    {
+        _loading = loading;
+        _error = error;
+        if (!string.IsNullOrEmpty(emptyText)) _emptyText = emptyText!;
+        if (_error.Length == 0) _retryHot = false;
+        Invalidate();
+    }
+
+    private static PointF CssPoint(Point p, float s) => new(p.X / s, p.Y / s);
+
+    private static float TextTop(string error, IReadOnlyList<RemoteHostRowDto> hosts) =>
+        HeaderH + (error.Length > 0 && hosts.Count > 0 ? BannerH : 0f);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var s = ChromeStyle.BeginScale(g, this);
+        var t = ModuleTheme.Ui(ModuleKind.Remote);
+        float w = Width / s;
+        float h = Height / s;
+        using (var bg = new SolidBrush(t.BgApp)) g.FillRectangle(bg, 0, 0, w, h);
+
+        PaintHeader(g, t, w);
+        using (var pen = new Pen(t.Border)) g.DrawLine(pen, 0, HeaderH - 0.5f, w, HeaderH - 0.5f);
+
+        _retryRect = RectangleF.Empty;
+        _thumbRect = RectangleF.Empty;
+        _trackRect = RectangleF.Empty;
+        _sections.Clear();
+        _rows.Clear();
+        _maxScroll = 0;
+
+        float bodyTop = HeaderH;
+        float bodyH = Math.Max(0, h - bodyTop);
+        if (_loading && _hosts.Count == 0)
+        {
+            ChromeStyle.Text(g, "Loading hosts...", ChromeStyle.Ui(13f), t.FgMuted,
+                new RectangleF(PadX, bodyTop, w - PadX * 2, bodyH), StringAlignment.Center, wrap: true);
+            return;
+        }
+        if (_error.Length > 0 && _hosts.Count == 0)
+        {
+            PaintErrorState(g, t, w, bodyTop, bodyH);
+            return;
+        }
+        if (_hosts.Count == 0)
+        {
+            ChromeStyle.Text(g, _emptyText, ChromeStyle.Ui(13f), t.FgMuted,
+                new RectangleF(PadX, bodyTop, w - PadX * 2, bodyH), StringAlignment.Center, wrap: true);
+            return;
+        }
+
+        float contentTop = TextTop(_error, _hosts);
+        if (_error.Length > 0)
+        {
+            var banner = new RectangleF(PadX, bodyTop + 7f, w - PadX * 2 - ScrollW - 4f, 30f);
+            PaintBanner(g, t, banner);
+        }
+        float contentH = Math.Max(10f, h - contentTop);
+        BuildLayout(g, w, contentTop, contentH);
+
+        var state = g.Save();
+        g.SetClip(new RectangleF(0, contentTop, w, contentH), CombineMode.Intersect);
+        foreach (var section in _sections)
+        {
+            ChromeStyle.Text(g, section.Title, ChromeStyle.Ui(12.5f, bold: true), t.FgMuted, section.Header);
+            if (section.Rows.Count == 0)
+            {
+                ChromeStyle.Text(g, section.Empty, ChromeStyle.Ui(12.5f), t.FgFaint, section.EmptyRect);
+                continue;
+            }
+            foreach (var row in section.Rows) PaintRow(g, t, row);
+        }
+        g.Restore(state);
+
+        PaintScrollbar(g, t, w, contentTop, contentH);
+    }
+
+    private void PaintHeader(UiGraphics g, UiTheme t, float w)
+    {
+        var titleFont = ChromeStyle.Ui(15f, bold: true);
+        ChromeStyle.Text(g, "Remote assistance", titleFont, t.Fg, new RectangleF(PadX, 12f, w - PadX * 2, 24f));
+        if (_isAdmin)
+        {
+            var chipFont = ChromeStyle.Ui(11f, bold: true);
+            string chip = Loc.T("IT administrator");
+            float cw = ChromeStyle.Measure(g, chip, chipFont).Width + 14f;
+            float titleRight = PadX + ChromeStyle.Measure(g, "Remote assistance", titleFont).Width;
+            var chipRect = new RectangleF(titleRight + 10f, 14f, cw, 20f);
+            if (chipRect.Right <= w - PadX)
+            {
+                ChromeStyle.Fill(g, chipRect, 10f, ChromeStyle.Mixed(t.BgApp, t.Accent, t.IsDark ? 0.30f : 0.16f));
+                ChromeStyle.Text(g, chip, chipFont, t.AccentText, chipRect, StringAlignment.Center);
+            }
+        }
+        ChromeStyle.Text(g, "Control your own hosts directly; other users' hosts need their approval on the target PC.",
+            ChromeStyle.Ui(12f), t.FgMuted, new RectangleF(PadX, 38f, w - PadX * 2, 18f));
+    }
+
+    private void PaintErrorState(UiGraphics g, UiTheme t, float w, float bodyTop, float bodyH)
+    {
+        float midY = bodyTop + bodyH * 0.40f;
+        ChromeStyle.Text(g, _error, ChromeStyle.Ui(13f), t.Danger,
+            new RectangleF(PadX, Math.Max(bodyTop, midY - 48f), w - PadX * 2, 64f), StringAlignment.Center,
+            wrap: true, ellipsis: false);
+        var font = ChromeStyle.Ui(12.5f, bold: true);
+        float bw = Math.Max(84f, ChromeStyle.Measure(g, "Retry", font).Width + 32f);
+        _retryRect = new RectangleF((w - bw) / 2f, midY + 26f, bw, 30f);
+        ChromeStyle.Fill(g, _retryRect, 6f,
+            _retryHot ? ChromeStyle.Mixed(t.Accent, t.Fg, 0.14f) : t.Accent);
+        ChromeStyle.Text(g, "Retry", font, t.AccentFg, _retryRect, StringAlignment.Center);
+    }
+
+    private void PaintBanner(UiGraphics g, UiTheme t, RectangleF r)
+    {
+        ChromeStyle.Box(g, r, 6f,
+            ChromeStyle.Mixed(t.BgElev, t.Danger, t.IsDark ? 0.22f : 0.09f),
+            ChromeStyle.Mixed(t.Border, t.Danger, 0.35f));
+        float retryW = Math.Max(60f, ChromeStyle.Measure(g, "Retry", ChromeStyle.Ui(12f)).Width + 22f);
+        _retryRect = new RectangleF(r.Right - 8f - retryW, r.Y + 4f, retryW, r.Height - 8f);
+        ChromeStyle.Box(g, _retryRect, 5f, _retryHot ? t.BgHover : t.BgElev, t.Border);
+        ChromeStyle.Text(g, "Retry", ChromeStyle.Ui(12f), t.Fg, _retryRect, StringAlignment.Center);
+        ChromeStyle.Text(g, _error, ChromeStyle.Ui(12f), t.Danger,
+            new RectangleF(r.X + 12f, r.Y, Math.Max(0, _retryRect.X - r.X - 20f), r.Height));
+    }
+
+    private void BuildLayout(UiGraphics? g, float w, float contentTop, float contentH)
+    {
+        _sections.Clear();
+        _rows.Clear();
+        float cardW = Math.Max(140f, w - PadX * 2f - ScrollW - 4f);
+        var own = new List<RemoteHostRowDto>();
+        var others = new List<RemoteHostRowDto>();
+        foreach (var host in _hosts) (host.IsOwn ? own : others).Add(host);
+
+        float y = contentTop - _scroll;
+        y = AddSection(g, y, cardW, Loc.F("My hosts ({0})", own.Count), own);
+        y += 10f;
+        y = AddSection(g, y, cardW, Loc.F("Other users' hosts ({0})", others.Count), others);
+
+        _contentHeight = Math.Max(0f, y - (contentTop - _scroll));
+        _maxScroll = Math.Max(0f, _contentHeight - contentH);
+        if (_scroll > _maxScroll) _scroll = _maxScroll;
+        if (_scroll < 0) _scroll = 0;
+    }
+
+    private float AddSection(UiGraphics? g, float y, float cardW, string title, List<RemoteHostRowDto> rows)
+    {
+        var section = new SectionLayout
+        {
+            Title = title,
+            Header = new RectangleF(PadX + 2f, y + 10f, cardW - 4f, 20f),
+        };
+        y += SectionH;
+        if (rows.Count == 0)
+        {
+            section.Empty = "No hosts.";
+            section.EmptyRect = new RectangleF(PadX + 2f, y + 2f, cardW - 4f, 20f);
+            y += 28f;
+        }
+        else
+        {
+            var connectFont = ChromeStyle.Ui(12.5f, bold: true);
+            float connectW = Math.Max(76f, 28f + ChromeStyle.Measure(g, "Connect", connectFont).Width);
+            float editW = 20f + ChromeStyle.Measure(g, "Edit", ChromeStyle.Ui(12.5f)).Width;
+            foreach (var row in rows)
+            {
+                var card = new RectangleF(PadX, y, cardW, RowH);
+                float btnY = card.Y + (RowH - ButtonH) / 2f;
+                var connect = new RectangleF(card.Right - 14f - connectW, btnY, connectW, ButtonH);
+                bool hasEdit = _isAdmin;
+                var edit = hasEdit ? new RectangleF(connect.X - 8f - editW, btnY, editW, ButtonH) : RectangleF.Empty;
+                var layout = new RowLayout { Row = row, Card = card, Connect = connect, Edit = edit, HasEdit = hasEdit };
+                section.Rows.Add(layout);
+                _rows.Add(layout);
+                y += RowH + RowGap;
+            }
+            y -= RowGap;
+        }
+        _sections.Add(section);
+        return y;
+    }
+
+    private void PaintRow(UiGraphics g, UiTheme t, RowLayout layout)
+    {
+        var row = layout.Row;
+        bool hot = ReferenceEquals(_hotRow, row);
+        bool connectHot = hot && _hotPart == Part.Connect;
+        bool editHot = hot && _hotPart == Part.Edit;
+        ChromeStyle.Box(g, layout.Card, 8f, hot ? t.BgHover : t.BgElev, hot ? t.BorderStrong : t.Border);
+
+        var card = layout.Card;
+        bool hasNote = row.Note.Length > 0;
+        float nameY = card.Y + (hasNote ? 8f : 13f);
+        float line2Y = nameY + 21f;
+        float noteY = line2Y + 18f;
+
+        using (var dot = new SolidBrush(row.Online ? t.Success : t.FgFaint))
+            g.FillEllipse(dot, card.X + 15f, nameY + 6f, 8f, 8f);
+
+        float xName = card.X + 30f;
+        float textRight = (layout.HasEdit ? layout.Edit.X : layout.Connect.X) - 10f;
+        var nameFont = ChromeStyle.Ui(13.5f, bold: true);
+        float nameAvailable = Math.Max(40f, textRight - xName);
+        ChromeStyle.Text(g, row.Name, nameFont, t.Fg, new RectangleF(xName, nameY, nameAvailable, 20f));
+        float nameW = Math.Min(nameAvailable, ChromeStyle.Measure(g, row.Name, nameFont).Width);
+        float chipX = xName + nameW + 8f;
+        var chipFont = ChromeStyle.Ui(11f);
+        const float chipH = 18f;
+        float chipY = nameY + 1f;
+        var warnFill = ChromeStyle.Mixed(t.BgElev, t.Warning, t.IsDark ? 0.26f : 0.15f);
+        if (!row.IsWindows)
+        {
+            string label = row.PlatformLabel.Length > 0
+                ? Loc.F("{0} · not controllable", row.PlatformLabel)
+                : Loc.T("Not controllable");
+            chipX = PaintChip(g, label, chipX, chipY, chipH, textRight, chipFont, warnFill, t.Warning) + 6f;
+        }
+        else if (!row.RemoteEnabled)
+        {
+            chipX = PaintChip(g, "Remote control off", chipX, chipY, chipH, textRight, chipFont, warnFill,
+                t.Warning) + 6f;
+        }
+        if (row.IsOwn && _hideOwn)
+        {
+            PaintChip(g, "Hidden from others", chipX, chipY, chipH, textRight, chipFont,
+                ChromeStyle.Mixed(t.BgElev, t.Accent, t.IsDark ? 0.26f : 0.13f), t.AccentText);
+        }
+
+        var parts = new List<string> { Loc.F("ID {0}", row.RustDeskId) };
+        if (row.ComputerName.Length > 0 &&
+            !string.Equals(row.ComputerName, row.Name, StringComparison.OrdinalIgnoreCase))
+            parts.Add(row.ComputerName);
+        if (!row.IsOwn && row.OwnerUsername.Length > 0) parts.Add(Loc.F("Owner: {0}", row.OwnerUsername));
+        if (!row.Online && row.LastSeenAt is { } seen)
+            parts.Add(Loc.F("Last seen {0}", seen.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
+        ChromeStyle.Text(g, string.Join(" · ", parts), ChromeStyle.Ui(12f), t.FgMuted,
+            new RectangleF(xName, line2Y, Math.Max(0, textRight - xName), 17f));
+        if (hasNote)
+            ChromeStyle.Text(g, row.Note, ChromeStyle.Ui(12f), t.FgFaint,
+                new RectangleF(xName, noteY, Math.Max(0, textRight - xName), 17f));
+
+        if (layout.HasEdit)
+        {
+            ChromeStyle.Box(g, layout.Edit, 6f, editHot ? t.BgActive : t.BgPanel,
+                editHot ? t.BorderStrong : t.Border);
+            ChromeStyle.Text(g, "Edit", ChromeStyle.Ui(12.5f), t.Fg, layout.Edit, StringAlignment.Center);
+        }
+        if (row.CanControl)
+        {
+            ChromeStyle.Fill(g, layout.Connect, 6f,
+                connectHot ? ChromeStyle.Mixed(t.Accent, t.Fg, 0.14f) : t.Accent);
+            ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f, bold: true), t.AccentFg, layout.Connect,
+                StringAlignment.Center);
+        }
+        else
+        {
+            ChromeStyle.Box(g, layout.Connect, 6f, t.BgHover, t.Border);
+            ChromeStyle.Text(g, "Connect", ChromeStyle.Ui(12.5f), t.FgFaint, layout.Connect, StringAlignment.Center);
+        }
+    }
+
+    private static float PaintChip(UiGraphics g, string text, float x, float y, float h, float maxRight, Font font,
+        Color fill, Color ink)
+    {
+        string label = Loc.T(text);
+        float cw = ChromeStyle.Measure(g, label, font).Width + 14f;
+        if (x + cw > maxRight) return x;
+        var rect = new RectangleF(x, y, cw, h);
+        ChromeStyle.Fill(g, rect, h / 2f, fill);
+        ChromeStyle.Text(g, label, font, ink, rect, StringAlignment.Center);
+        return x + cw;
+    }
+
+    private void PaintScrollbar(UiGraphics g, UiTheme t, float w, float contentTop, float contentH)
+    {
+        if (_maxScroll <= 0 || contentH <= 0) return;
+        _trackRect = new RectangleF(w - ScrollW - 4f, contentTop + 4f, ScrollW, Math.Max(10f, contentH - 8f));
+        float total = Math.Max(1f, _contentHeight);
+        float thumbH = Math.Min(_trackRect.Height,
+            Math.Max(28f, _trackRect.Height * Math.Min(1f, contentH / total)));
+        float usable = Math.Max(0f, _trackRect.Height - thumbH);
+        float frac = _maxScroll > 0 ? Math.Clamp(_scroll / _maxScroll, 0f, 1f) : 0f;
+        _thumbRect = new RectangleF(_trackRect.X + 1f, _trackRect.Y + usable * frac, ScrollW - 2f, thumbH);
+        ChromeStyle.Fill(g, _thumbRect, 3f, t.BorderStrong);
+    }
+
+    private (RowLayout? Row, Part Part) HitTest(PointF p)
+    {
+        if (!_retryRect.IsEmpty && _retryRect.Contains(p)) return (null, Part.Retry);
+        foreach (var row in _rows)
+        {
+            if (!row.Card.Contains(p)) continue;
+            if (row.Connect.Contains(p)) return (row, Part.Connect);
+            if (row.HasEdit && row.Edit.Contains(p)) return (row, Part.Edit);
+            return (row, Part.None);
+        }
+        return (null, Part.None);
+    }
+
+    private bool TryScrollbarDown(PointF p)
+    {
+        if (_maxScroll <= 0 || _thumbRect.IsEmpty || !_trackRect.Contains(p)) return false;
+        if (p.Y < _thumbRect.Top || p.Y > _thumbRect.Bottom)
+        {
+            float usable = Math.Max(0f, _trackRect.Height - _thumbRect.Height);
+            float frac = usable > 0
+                ? Math.Clamp((p.Y - _trackRect.Y - _thumbRect.Height / 2f) / usable, 0f, 1f)
+                : 0f;
+            _scroll = frac * _maxScroll;
+            Invalidate();
+        }
+        _dragStartScroll = _scroll;
+        _dragStartY = p.Y;
+        _thumbDrag = true;
+        Capture = true;
+        return true;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        if (e.Button != MouseButtons.Left) return;
+        var p = CssPoint(e.Location, ChromeStyle.Scale(this));
+        if (TryScrollbarDown(p)) return;
+        var (row, part) = HitTest(p);
+        switch (part)
+        {
+            case Part.Retry:
+                RefreshRequested?.Invoke();
+                break;
+            case Part.Connect:
+                if (row != null && row.Row.CanControl) ConnectRequested?.Invoke(row.Row);
+                break;
+            case Part.Edit:
+                if (row != null) EditRequested?.Invoke(row.Row);
+                break;
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var p = CssPoint(e.Location, ChromeStyle.Scale(this));
+        if (_thumbDrag)
+        {
+            float usable = Math.Max(0f, _trackRect.Height - _thumbRect.Height);
+            if (usable > 0 && _maxScroll > 0)
+                _scroll = Math.Clamp(_dragStartScroll + (p.Y - _dragStartY) * (_maxScroll / usable), 0f, _maxScroll);
+            Invalidate();
+            return;
+        }
+        var (row, part) = HitTest(p);
+        var rowRef = row?.Row;
+        bool retryHot = part == Part.Retry;
+        bool changed = !ReferenceEquals(rowRef, _hotRow) || part != _hotPart || retryHot != _retryHot;
+        _hotRow = rowRef;
+        _hotPart = part;
+        _retryHot = retryHot;
+        if (changed) Invalidate();
+        bool hand = part == Part.Retry || part == Part.Edit || (part == Part.Connect && rowRef is { CanControl: true });
+        Cursor = hand ? Cursors.Hand : Cursors.Default;
+        TipSpec? tip = null;
+        if (part == Part.Retry)
+            tip = new TipSpec(Loc.T("Retry"), Loc.T("Load the host list again."));
+        else if (rowRef != null && part == Part.Edit)
+            tip = new TipSpec(Loc.T("Edit host"), Loc.T("Rename, annotate or turn remote control on or off."));
+        else if (rowRef != null && part == Part.Connect)
+        {
+            if (!rowRef.CanControl)
+                tip = new TipSpec(Loc.T("Connect"),
+                    Loc.T(rowRef.IsWindows
+                        ? "Remote control is turned off for this host."
+                        : "This host cannot be controlled."));
+            else
+                tip = new TipSpec(Loc.T("Connect"),
+                    Loc.T(rowRef.IsOwn
+                        ? "Open a remote desktop session to this host."
+                        : "Open a remote desktop session. The user at this host must accept the connection."));
+        }
+        Tooltips.Hover(this, tip, PointToScreen(e.Location));
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hotRow != null || _hotPart != Part.None || _retryHot)
+        {
+            _hotRow = null;
+            _hotPart = Part.None;
+            _retryHot = false;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+        Tooltips.Hide();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_thumbDrag && e.Button == MouseButtons.Left)
+        {
+            _thumbDrag = false;
+            Capture = false;
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (_maxScroll <= 0) return;
+        _scroll = Math.Clamp(_scroll - Math.Sign(e.Delta) * RowH * 1.5f, 0f, _maxScroll);
+        Invalidate();
+    }
+}

@@ -20,7 +20,9 @@ internal static class TunnelHostProgram
                 return ServiceInstaller.Install(WriteConsole);
             case "--uninstall-service":
                 return ServiceInstaller.Uninstall(
-                    args.Any(a => string.Equals(a, "--keep-config", StringComparison.OrdinalIgnoreCase)), WriteConsole);
+                    args.Any(a => string.Equals(a, "--keep-config", StringComparison.OrdinalIgnoreCase)),
+                    args.Any(a => string.Equals(a, "--forget-version", StringComparison.OrdinalIgnoreCase)),
+                    WriteConsole);
             case "--manager-console":
                 return RunManagerConsole();
             default:
@@ -72,7 +74,7 @@ internal static class TunnelHostProgram
         Console.WriteLine("  --manager-service           run the tunnel manager service");
         Console.WriteLine("  --manager-console           run the tunnel manager in the console");
         Console.WriteLine("  --tunnel-service <conf>     run a WireGuard tunnel service");
-        Console.WriteLine("  --install-service           install and start the manager service");
-        Console.WriteLine("  --uninstall-service [--keep-config]  stop and remove BkCad tunnel services");
+        Console.WriteLine("  --install-service           remove conflicting external tunnel services, then install and start the manager service");
+        Console.WriteLine("  --uninstall-service [--keep-config] [--forget-version]  stop and remove BkCad tunnel services");
     }
 }

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using BkCad.App.Mail;
+using BkCad.App.Remote;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD.Model;
@@ -30,7 +31,9 @@ internal sealed record SettingsDialogActions(
     MailStorageSettings MailStorage,
     MailPreferences MailPreferences,
     Action<MailAccountsDialogResult> ApplyMail,
-    Action<MailPreferences> ApplyMailPreferences);
+    Action<MailPreferences> ApplyMailPreferences,
+    Func<bool>? GetRemoteHideOwn = null,
+    Action<bool>? ApplyRemoteHideOwn = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -52,6 +55,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
     private readonly CheckBox? _zoom;
+    private readonly CheckBox? _remoteHideOwn;
     private readonly MailAccountsPanel _mailPanel;
     private readonly MailPreferencesPanel _mailPrefsPanel;
     private readonly TabStrip _tabs;
@@ -74,7 +78,7 @@ internal sealed class SettingsDialog : ShellDialog
         var moduleGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
-            RowCount = 2,
+            RowCount = 3,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
@@ -83,9 +87,11 @@ internal sealed class SettingsDialog : ShellDialog
         for (var c = 0; c < 3; c++) moduleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
         moduleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         moduleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        moduleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var moduleIndex = 0;
         foreach (var module in AppModules.All)
         {
+            if (module == AppModule.Remote && !RemoteComponent.IsInstalled) continue;
             var check = Dlg.Check(AppModules.Label(module), AppModules.IsEnabled(module));
             check.Margin = new Padding(0, 2, 8, 2);
             _modules[module] = check;
@@ -150,11 +156,21 @@ internal sealed class SettingsDialog : ShellDialog
         syncRow.Controls.Add(uploadCloud);
         var syncHint = Dlg.Label("Sync replaces this computer's settings with the cloud copy; upload overwrites the cloud copy.", muted: true);
         syncHint.MaximumSize = new Size(540, 0);
-        var pageGeneral = Page(
+        var generalSections = new List<Control>
+        {
             Section("Language", langRow, langHint),
             Section("Modules", moduleGrid, moduleHint),
             Section("Tray menu", toolGrid, toolHint),
-            Section("Cloud sync", syncRow, syncHint));
+            Section("Cloud sync", syncRow, syncHint),
+        };
+        if (RemoteComponent.IsInstalled)
+        {
+            _remoteHideOwn = Dlg.Check("Hide my hosts from other users",
+                actions.GetRemoteHideOwn?.Invoke() ?? AppStore.LoadRemoteHideOwn() ?? false);
+            generalSections.Add(Section("Remote assistance", _remoteHideOwn,
+                Dlg.Label("Other ERP users cannot see your hosts. You always see your own hosts.", muted: true)));
+        }
+        var pageGeneral = Page(generalSections.ToArray());
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -694,6 +710,16 @@ internal sealed class SettingsDialog : ShellDialog
         TrayTools.Save(disabledTrayTools);
         var disabledModules = _modules.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         AppModules.Save(disabledModules);
+        if (_remoteHideOwn != null)
+        {
+            var hide = _remoteHideOwn.Checked;
+            var saved = _actions.GetRemoteHideOwn?.Invoke() ?? AppStore.LoadRemoteHideOwn() ?? false;
+            if (hide != saved)
+            {
+                if (_actions.ApplyRemoteHideOwn != null) _actions.ApplyRemoteHideOwn(hide);
+                else AppStore.SaveRemoteHideOwn(hide);
+            }
+        }
 
         _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _actions.SetTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);

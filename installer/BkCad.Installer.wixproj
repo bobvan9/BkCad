@@ -1,9 +1,13 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
+  <Import Project="..\src\BkCad.TunnelHost\TunnelEngineVersion.props" />
+  <Import Project="..\src\BkCad.RemoteHost\RemoteEngineVersion.props" />
   <PropertyGroup>
     <BkCadVersion>1.0.5.17</BkCadVersion>
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
+    <TunnelEnginePublishDir>$(BkCadPublishDir)\TunnelEngine</TunnelEnginePublishDir>
+    <RemoteEnginePublishDir>$(BkCadPublishDir)\Remote</RemoteEnginePublishDir>
     <OutputName>BkCad-$(BkCadVersion)-win-x64-setup</OutputName>
-    <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir)</DefineConstants>
+    <DefineConstants>BkCadVersion=$(BkCadVersion);BkCadPublishDir=$(BkCadPublishDir);TunnelEngineVersion=$(TunnelEngineVersion);TunnelEnginePublishDir=$(TunnelEnginePublishDir);RemoteEngineVersion=$(RemoteEngineVersion);RemoteEnginePublishDir=$(RemoteEnginePublishDir)</DefineConstants>
     <Cultures>zh-CN</Cultures>
     <InstallerPlatform>x64</InstallerPlatform>
     <SuppressIces>ICE38;ICE43;ICE57;ICE60;ICE64;ICE91</SuppressIces>
@@ -12,11 +16,22 @@
     <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
     <BindVariable Include="WixUILicenseRtf=$(MSBuildThisFileDirectory)license.rtf" />
   </ItemGroup>
-  <!-- The tunnel host ships next to the app and must be harvested into the same MSI; publish it
-       into the shared publish folder so the AppFiles wildcard picks up the exe and native DLLs. -->
+  <!-- The tunnel engine is an independently versioned component shipped in its own subfolder.
+       Publish it as a single-file self-contained host so its runtime never overlaps with the app's
+       files and can stay running untouched when an app-only upgrade keeps the same engine version. -->
   <Target Name="PublishTunnelHost" BeforeTargets="BeforeBuild">
+    <RemoveDir Directories="$(TunnelEnginePublishDir)" />
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\src\BkCad.TunnelHost\BkCad.TunnelHost.csproj"
              Targets="Restore;Publish"
-             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishDir=$(BkCadPublishDir)\" />
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishSingleFile=true;EnableCompressionInSingleFile=true;IncludeNativeLibrariesForSelfExtract=false;PublishDir=$(TunnelEnginePublishDir)\" />
+  </Target>
+  <!-- The remote host is likewise an independently versioned component in its own Remote
+       subfolder. It carries the rebranded BkRemote runtime archive and is published as a
+       single-file self-contained service host. -->
+  <Target Name="PublishRemoteHost" BeforeTargets="BeforeBuild">
+    <RemoveDir Directories="$(RemoteEnginePublishDir)" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\src\BkCad.RemoteHost\BkCad.RemoteHost.csproj"
+             Targets="Restore;Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishSingleFile=true;EnableCompressionInSingleFile=true;IncludeNativeLibrariesForSelfExtract=false;PublishDir=$(RemoteEnginePublishDir)\" />
   </Target>
 </Project>

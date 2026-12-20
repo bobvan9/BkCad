@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security;
+using Microsoft.Win32;
 
 namespace BkCad.TunnelHost;
 
@@ -22,6 +24,7 @@ internal sealed record ServiceSpec(
 internal interface IScm : IDisposable
 {
     ServiceRecord? Query(string name);
+    IReadOnlyList<ServiceRecord> Enumerate(string namePrefix);
     void Create(ServiceSpec spec);
     void Delete(string name);
     void Start(string name, TimeSpan timeout);
@@ -110,6 +113,37 @@ internal sealed class WindowsScm : IScm
         {
             CloseServiceHandle(scm);
         }
+    }
+
+    public IReadOnlyList<ServiceRecord> Enumerate(string namePrefix)
+    {
+        var names = new List<string>();
+        try
+        {
+            using RegistryKey? services = RegistryKey
+                .OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+                .OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
+            if (services != null)
+            {
+                foreach (string sub in services.GetSubKeyNames())
+                {
+                    if (sub.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
+                        names.Add(sub);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            throw new ScmException("Enumerate services failed: " + ex.Message);
+        }
+        var records = new List<ServiceRecord>();
+        foreach (string name in names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+        {
+            ServiceRecord? record = Query(name);
+            if (record != null)
+                records.Add(record);
+        }
+        return records;
     }
 
     public void Create(ServiceSpec spec)

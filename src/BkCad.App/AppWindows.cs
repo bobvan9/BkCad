@@ -7,6 +7,7 @@
 
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
+using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -24,6 +25,8 @@ internal sealed class AppWindows : IDisposable
     private StartupChooserForm? _chooser;
     private CancellationTokenSource? _wgWatchCts;
     private Task? _wgWatchTask;
+    private CancellationTokenSource? _remoteWatchCts;
+    private Task? _remoteWatchTask;
     private bool _hintShown;
     private bool _exiting;
     private bool _disposed;
@@ -54,7 +57,9 @@ internal sealed class AppWindows : IDisposable
         if (RoamService.Shared.Connected)
         {
             StartWireGuardMonitor();
+            StartRemoteWatch();
             _ = AutoProvisionWireGuardAsync();
+            _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
         }
     }
@@ -159,7 +164,7 @@ internal sealed class AppWindows : IDisposable
             StartupKind.OpenPdf => _forms.LastOrDefault(f => f.PdfMode),
             StartupKind.OpenPaint => _forms.LastOrDefault(f => f.PaintMode),
             StartupKind.Open2D => _forms.LastOrDefault(f =>
-                !f.PdfMode && !f.ThreeDMode && !f.PaintMode && !f.MailMode && !f.ErpMode),
+                !f.PdfMode && !f.ThreeDMode && !f.PaintMode && !f.MailMode && !f.ErpMode && !f.RemoteMode),
             _ => null,
         };
         return preferred ?? _lastActive ?? _forms.LastOrDefault();
@@ -268,6 +273,14 @@ internal sealed class AppWindows : IDisposable
     private void ShowWorkspace(ModuleKind kind)
     {
         if (WorkspaceModule(kind) is { } module && !AppModules.IsEnabled(module)) return;
+        if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled)
+        {
+            var text = Loc.T("The remote component is not installed.");
+            var owner = _lastActive ?? _forms.LastOrDefault(f => !f.IsDisposed);
+            if (owner != null) MessageBox.Show(owner, text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else MessageBox.Show(text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (_chooser is { IsDisposed: false } chooser)
         {
             chooser.BringUp();
@@ -287,6 +300,7 @@ internal sealed class AppWindows : IDisposable
         ModuleKind.Pic => AppModule.Pic,
         ModuleKind.ThreeD => AppModule.ThreeD,
         ModuleKind.Mail => AppModule.Mail,
+        ModuleKind.Remote => AppModule.Remote,
         _ => null,
     };
 
@@ -355,11 +369,90 @@ internal sealed class AppWindows : IDisposable
             RoamTarget()?.NotifyRoam(text);
             if (active) StartWireGuardMonitor();
             else StopWireGuardMonitor();
+            if (active) StartRemoteWatch();
+            else StopRemoteWatch();
         });
         if (active)
         {
             _ = AutoProvisionWireGuardAsync();
+            _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
+        }
+    }
+
+    private async Task AutoProvisionRemoteAsync()
+    {
+        if (!RemoteComponent.IsInstalled) return;
+        RemoteProvisionResult? result;
+        try
+        {
+            result = await RemoteHostProvisioner.Shared.TryProvisionAsync(manual: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Remote: automatic provisioning failed.", ex);
+            return;
+        }
+        if (result is not { AutoNotify: true } || _disposed) return;
+        RunOnUi(() =>
+        {
+            RoamTarget()?.NotifyRoam(result.Message);
+            RoamTarget()?.RefreshRemoteWorkspace();
+        });
+    }
+
+    private static readonly TimeSpan RemoteHeartbeatInterval = TimeSpan.FromSeconds(45);
+
+    private void StartRemoteWatch()
+    {
+        if (_disposed || _remoteWatchTask is { IsCompleted: false }) return;
+        if (!RemoteComponent.IsInstalled) return;
+        var cts = new CancellationTokenSource();
+        _remoteWatchCts = cts;
+        _remoteWatchTask = RunRemoteWatchAsync(cts.Token);
+    }
+
+    private void StopRemoteWatch()
+    {
+        CancellationTokenSource? cts = _remoteWatchCts;
+        _remoteWatchCts = null;
+        _remoteWatchTask = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private async Task RunRemoteWatchAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(RemoteHeartbeatInterval, ct).ConfigureAwait(false);
+                if (_disposed) return;
+                var provisioner = RemoteHostProvisioner.Shared;
+                if (provisioner.LastResult is not { Status: RemoteProvisionStatus.Registered })
+                {
+                    var provisioned = await provisioner.TryProvisionAsync(manual: false, ct).ConfigureAwait(false);
+                    if (provisioned is { AutoNotify: true })
+                    {
+                        RunOnUi(() =>
+                        {
+                            RoamTarget()?.NotifyRoam(provisioned.Message);
+                            RoamTarget()?.RefreshRemoteWorkspace();
+                        });
+                    }
+                    continue;
+                }
+                await provisioner.HeartbeatAsync(ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Remote: host heartbeat stopped.", ex);
         }
     }
 
@@ -509,6 +602,7 @@ internal sealed class AppWindows : IDisposable
         if (_disposed) return;
         _disposed = true;
         StopWireGuardMonitor();
+        StopRemoteWatch();
         AppModules.Changed -= OnModulesChanged;
         TranslateAccess.Changed -= OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;

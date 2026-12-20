@@ -10,6 +10,8 @@
     <Project Path="src/BkCad.Imaging/BkCad.Imaging.csproj" />
     <Project Path="src/BkCad.Tunnel/BkCad.Tunnel.csproj" />
     <Project Path="src/BkCad.TunnelHost/BkCad.TunnelHost.csproj" />
+    <Project Path="src/BkCad.Remote/BkCad.Remote.csproj" />
+    <Project Path="src/BkCad.RemoteHost/BkCad.RemoteHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BkCad.Imaging.Tests/BkCad.Imaging.Tests.csproj" />

@@ -45,7 +45,7 @@ internal static class WireGuardMachine
 {
     private const string MachineGuidKey = @"SOFTWARE\Microsoft\Cryptography";
     private const string ServicesKey = @"SYSTEM\CurrentControlSet\Services";
-    private const string TunnelPrefix = "WireGuardTunnel$";
+    private const string TunnelPrefix = "BKTunnel$";
 
     public static WireGuardMachineInfo Current() => new(
         MachineId(),

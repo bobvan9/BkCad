@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Net;
 using System.Runtime.InteropServices;
 using BkCad.App.Erp;
 using BkCad.Tunnel;
@@ -15,7 +17,7 @@ public sealed class WireGuardTunnelTests
         "\n" +
         "[Peer]\n" +
         "PublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n" +
-        "PresharedKey = cHJlc2hhcmVka2V5cHJlc2hhcmVka2V5MTIzNDU2Nw=\n" +
+        "PresharedKey = cHJlc2hhcmVka2V5cHJlc2hhcmVka2V5MTIzNDU2Nzg=\n" +
         "Endpoint = 203.0.113.10:39691\n" +
         "AllowedIPs = 10.1.1.0/24\n";
 
@@ -65,6 +67,15 @@ public sealed class WireGuardTunnelTests
                 ? new ServiceRecord(name, entry.Spec.ImagePath, entry.State, entry.State == TunnelStates.Running ? 4321 : 0, 0, 0)
                 : null;
 
+        public IReadOnlyList<ServiceRecord> Enumerate(string namePrefix) =>
+            Services.Keys
+                .Where(name => name.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .Select(Query)
+                .Where(record => record != null)
+                .Select(record => record!)
+                .ToList();
+
         public void Create(ServiceSpec spec)
         {
             if (Services.TryGetValue(spec.Name, out Entry? existing) && !existing.Deleted)
@@ -110,6 +121,18 @@ public sealed class WireGuardTunnelTests
     private static TunnelManager NewManager(FakeScm scm, TunnelPaths paths, List<string>? logs = null) =>
         new(scm, paths, HostExe, m => logs?.Add(m),
             _ => new TunnelStats(100, 200, 1_700_000_000), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+
+    [Fact]
+    public void TunnelEngineVersionIsIndependentFourPartVersion()
+    {
+        Assert.Equal("1.0.0.0", TunnelEngineVersion.Format("1.0.0"));
+        Assert.Equal("2.3.4.5", TunnelEngineVersion.Format("2.3.4.5"));
+        Assert.Equal("0.0.0.0", TunnelEngineVersion.Format(null));
+        Assert.Equal("0.0.0.0", TunnelEngineVersion.Format("not-a-version"));
+        Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", TunnelEngineVersion.Current);
+        Assert.NotEqual("0.0.0.0", TunnelEngineVersion.Current);
+        Assert.Equal(TunnelEngineVersion.Current, TunnelEngineVersion.Format(TunnelEngineVersion.Current));
+    }
 
     [Fact]
     public void TunnelNameFollowsWireGuardRules()
@@ -170,6 +193,190 @@ public sealed class WireGuardTunnelTests
     }
 
     [Fact]
+    public void TunnelConfigParsesAndBuildsNativeDriverLayout()
+    {
+        const string privateKey = "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=";
+        const string publicKey = "C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=";
+        const string peer2Key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=";
+        const string preshared = "cHJlc2hhcmVka2V5cHJlc2hhcmVka2V5MTIzNDU2Nzg=";
+        string configText =
+            "[Interface]\n" +
+            $"PrivateKey = {privateKey}\n" +
+            "Address = 10.1.1.15/24, fd00::15/64, 10.1.1.15/24\n" +
+            "DNS = 223.5.5.5, 2400:3200::1\n" +
+            "ListenPort = 51820\n" +
+            "MTU = 1420\n" +
+            "Table = off\n" +
+            "SaveConfig = false\n" +
+            "[Peer]\n" +
+            $"PublicKey = {publicKey}\n" +
+            $"PresharedKey = {preshared}\n" +
+            "Endpoint = 203.0.113.10:39691\n" +
+            "AllowedIPs = 10.1.1.0/24, 10.1.1.128/25, fd00::/64, 10.1.1.5/24\n" +
+            "PersistentKeepalive = 25\n" +
+            "[Peer]\n" +
+            $"PublicKey = {peer2Key}\n" +
+            "Endpoint = [2001:db8::1]:51820\n" +
+            "AllowedIPs = 0.0.0.0/0\n" +
+            "PersistentKeepalive = off\n";
+
+        WireGuardTunnelConfig config = WireGuardTunnelConfig.Parse("pc-1", configText);
+        Assert.Equal("pc-1", config.Name);
+        Assert.Equal(Convert.FromBase64String(privateKey), config.Interface.PrivateKey);
+        Assert.Equal((ushort)51820, config.Interface.ListenPort);
+        Assert.Equal(1420, config.Interface.Mtu);
+        Assert.Equal(2, config.Interface.Addresses.Count);
+        Assert.Equal(2, config.Interface.Dns.Count);
+        Assert.Equal(2, config.Peers.Count);
+        Assert.Equal(Convert.FromBase64String(publicKey), config.Peers[0].PublicKey);
+        Assert.Equal(Convert.FromBase64String(preshared), config.Peers[0].PresharedKey);
+        Assert.Equal((ushort)25, config.Peers[0].PersistentKeepalive);
+        Assert.Equal(4, config.Peers[0].AllowedIps.Count);
+        Assert.Equal((ushort)0, config.Peers[1].PersistentKeepalive);
+        Assert.Null(config.Peers[1].PresharedKey);
+
+        IReadOnlyList<WireGuardIpPrefix> routes = config.Routes();
+        Assert.Equal(new[] { "10.1.1.0/24", "10.1.1.128/25", "fd00::/64", "0.0.0.0/0" },
+            routes.Select(r => r.ToString()).ToArray());
+
+        config.ResolveEndpoints();
+        Assert.Equal(IPAddress.Parse("203.0.113.10"), config.Peers[0].EndpointAddress);
+        Assert.Equal(IPAddress.Parse("2001:db8::1"), config.Peers[1].EndpointAddress);
+
+        byte[] driver = config.BuildDriverConfiguration();
+        Assert.Equal(80 + 136 + 4 * 24 + 136 + 24, driver.Length);
+        Assert.Equal(2u | 4u | 8u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(0, 4)));
+        Assert.Equal((ushort)51820, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(4, 2)));
+        Assert.Equal(Convert.FromBase64String(privateKey), driver.AsSpan(6, 32).ToArray());
+        Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(72, 4)));
+
+        int peer0 = 80;
+        Assert.Equal(1u | 2u | 4u | 8u | 32u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(peer0, 4)));
+        Assert.Equal(Convert.FromBase64String(publicKey), driver.AsSpan(peer0 + 8, 32).ToArray());
+        Assert.Equal(Convert.FromBase64String(preshared), driver.AsSpan(peer0 + 40, 32).ToArray());
+        Assert.Equal((ushort)25, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(peer0 + 72, 2)));
+        int endpoint0 = peer0 + 76;
+        Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(endpoint0, 2)));
+        Assert.Equal((byte)0x9B, driver[endpoint0 + 2]);
+        Assert.Equal((byte)0x0B, driver[endpoint0 + 3]);
+        Assert.Equal(new byte[] { 203, 0, 113, 10 }, driver.AsSpan(endpoint0 + 4, 4).ToArray());
+        Assert.Equal(4u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(peer0 + 128, 4)));
+        int allowed0 = peer0 + 136;
+        Assert.Equal(new byte[] { 10, 1, 1, 0 }, driver.AsSpan(allowed0, 4).ToArray());
+        Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(allowed0 + 16, 2)));
+        Assert.Equal((byte)24, driver[allowed0 + 18]);
+        Assert.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(allowed0 + 20, 4)));
+        Assert.Equal(new byte[] { 10, 1, 1, 128 }, driver.AsSpan(allowed0 + 24, 4).ToArray());
+        Assert.Equal((byte)25, driver[allowed0 + 24 + 18]);
+        int allowed2 = allowed0 + 48;
+        Assert.Equal((ushort)23, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(allowed2 + 16, 2)));
+        Assert.Equal((byte)64, driver[allowed2 + 18]);
+
+        int peer1 = peer0 + 136 + 4 * 24;
+        Assert.Equal(1u | 8u | 32u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(peer1, 4)));
+        Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(peer1 + 72, 2)));
+        int endpoint1 = peer1 + 76;
+        Assert.Equal((ushort)23, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(endpoint1, 2)));
+        Assert.Equal((byte)0xCA, driver[endpoint1 + 2]);
+        Assert.Equal((byte)0x6C, driver[endpoint1 + 3]);
+        Assert.Equal(IPAddress.Parse("2001:db8::1").GetAddressBytes(), driver.AsSpan(endpoint1 + 8, 16).ToArray());
+        Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(driver.AsSpan(peer1 + 128, 4)));
+        int allowed1 = peer1 + 136;
+        Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(driver.AsSpan(allowed1 + 16, 2)));
+        Assert.Equal((byte)0, driver[allowed1 + 18]);
+    }
+
+    [Theory]
+    [InlineData("[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n")]
+    [InlineData("[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\n[Peer]\nAllowedIPs = 10.0.0.0/8\n")]
+    [InlineData("[Interface]\nPrivateKey = short\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n")]
+    [InlineData("[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n")]
+    [InlineData("[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\nEndpoint = ::1:51820\n")]
+    [InlineData("[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\nAllowedIPs = 10.0.0.0/33\n")]
+    [InlineData("[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\nPostUp = calc.exe\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n")]
+    [InlineData("[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\n[Interface]\nPrivateKey = YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY=\n[Peer]\nPublicKey = C6Yr4VTdRxwNichnyMcOjpp+uV63vEWJQaF4yCIwbWQ=\n")]
+    public void TunnelConfigRejectsInvalidOrUnsupportedSettings(string text)
+    {
+        Assert.Throws<WireGuardConfigException>(() => WireGuardTunnelConfig.Parse("pc-1", text));
+    }
+
+    [Fact]
+    public void DeterministicAdapterGuidIsStableAndDistinct()
+    {
+        Guid first = WireGuardNative.DeterministicGuid("pc-1");
+        Guid again = WireGuardNative.DeterministicGuid("pc-1");
+        Guid other = WireGuardNative.DeterministicGuid("pc-2");
+        Assert.NotEqual(Guid.Empty, first);
+        Assert.Equal(first, again);
+        Assert.NotEqual(first, other);
+    }
+
+    [Fact]
+    public void DriverInteropStructsMatchWindowsLayout()
+    {
+        Assert.Equal(28, Marshal.SizeOf<WireGuardNetwork.SOCKADDR_INET>());
+        Assert.Equal(32, Marshal.SizeOf<WireGuardNetwork.IP_ADDRESS_PREFIX>());
+        Assert.Equal(80, Marshal.SizeOf<WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW>());
+        Assert.Equal(104, Marshal.SizeOf<WireGuardNetwork.MIB_IPFORWARD_ROW2>());
+        Assert.Equal(168, Marshal.SizeOf<WireGuardNetwork.MIB_IPINTERFACE_ROW>());
+        Assert.Equal(64, Marshal.SizeOf<WireGuardNetwork.DNS_INTERFACE_SETTINGS>());
+
+        Assert.Equal(28, (int)Marshal.OffsetOf<WireGuardNetwork.IP_ADDRESS_PREFIX>(
+            nameof(WireGuardNetwork.IP_ADDRESS_PREFIX.PrefixLength)));
+        Assert.Equal(32, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW>(
+            nameof(WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW.InterfaceLuid)));
+        Assert.Equal(60, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW>(
+            nameof(WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW.OnLinkPrefixLength)));
+        Assert.Equal(64, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW>(
+            nameof(WireGuardNetwork.MIB_UNICASTIPADDRESS_ROW.DadState)));
+        Assert.Equal(12, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPFORWARD_ROW2>(
+            nameof(WireGuardNetwork.MIB_IPFORWARD_ROW2.DestinationPrefix)));
+        Assert.Equal(44, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPFORWARD_ROW2>(
+            nameof(WireGuardNetwork.MIB_IPFORWARD_ROW2.NextHop)));
+        Assert.Equal(88, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPFORWARD_ROW2>(
+            nameof(WireGuardNetwork.MIB_IPFORWARD_ROW2.Protocol)));
+        Assert.Equal(8, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPINTERFACE_ROW>(
+            nameof(WireGuardNetwork.MIB_IPINTERFACE_ROW.InterfaceLuid)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPINTERFACE_ROW>(
+            nameof(WireGuardNetwork.MIB_IPINTERFACE_ROW.InterfaceIdentifier)));
+        Assert.Equal(52, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPINTERFACE_ROW>(
+            nameof(WireGuardNetwork.MIB_IPINTERFACE_ROW.RouterDiscoveryBehavior)));
+        Assert.Equal(160, (int)Marshal.OffsetOf<WireGuardNetwork.MIB_IPINTERFACE_ROW>(
+            nameof(WireGuardNetwork.MIB_IPINTERFACE_ROW.ReachableTime)));
+        Assert.Equal(8, (int)Marshal.OffsetOf<WireGuardNetwork.DNS_INTERFACE_SETTINGS>(
+            nameof(WireGuardNetwork.DNS_INTERFACE_SETTINGS.Flags)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<WireGuardNetwork.DNS_INTERFACE_SETTINGS>(
+            nameof(WireGuardNetwork.DNS_INTERFACE_SETTINGS.NameServer)));
+        Assert.Equal(56, (int)Marshal.OffsetOf<WireGuardNetwork.DNS_INTERFACE_SETTINGS>(
+            nameof(WireGuardNetwork.DNS_INTERFACE_SETTINGS.ProfileNameServer)));
+
+        var v4 = WireGuardNetwork.SOCKADDR_INET.FromAddress(IPAddress.Parse("203.0.113.10"), 39691);
+        Assert.Equal((ushort)2, v4.Family);
+        Assert.Equal(IPAddress.Parse("203.0.113.10"), v4.ToAddress());
+        IntPtr native = Marshal.AllocHGlobal(28);
+        try
+        {
+            Marshal.WriteByte(native, 0, 0);
+            Marshal.StructureToPtr(v4, native, false);
+            var raw = new byte[28];
+            Marshal.Copy(native, raw, 0, raw.Length);
+            Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(0, 2)));
+            Assert.Equal((byte)0x9B, raw[2]);
+            Assert.Equal((byte)0x0B, raw[3]);
+            Assert.Equal(new byte[] { 203, 0, 113, 10 }, raw.AsSpan(4, 4).ToArray());
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(native);
+        }
+
+        var v6 = WireGuardNetwork.SOCKADDR_INET.FromAddress(IPAddress.Parse("2001:db8::1"), 51820);
+        Assert.Equal((ushort)23, v6.Family);
+        Assert.Equal(IPAddress.Parse("2001:db8::1"), v6.ToAddress());
+        Assert.Equal((ushort)BinaryPrimitives.ReverseEndianness((ushort)51820), v6.Port);
+    }
+
+    [Fact]
     public void ProtocolRoundTripsJson()
     {
         string requestJson = TunnelProtocol.Serialize(new TunnelRequest
@@ -221,6 +428,165 @@ public sealed class WireGuardTunnelTests
     }
 
     [Fact]
+    public void Ipv4SubnetsParseNormalizeAndOverlap()
+    {
+        Assert.True(Ipv4Subnet.TryParse("10.1.1.0/24", out Ipv4Subnet network));
+        Assert.True(Ipv4Subnet.TryParse(" 10.1.1.15/24 ", out Ipv4Subnet host));
+        Assert.Equal("10.1.1.0/24", host.ToString());
+        Assert.True(network.Overlaps(host));
+        Assert.True(network.Overlaps(host with { PrefixLength = 25 }));
+        Assert.False(network.Overlaps(new Ipv4Subnet(0x0A010200, 25)));
+
+        Assert.True(Ipv4Subnet.TryParse("10.2.0.1/16", out Ipv4Subnet other));
+        Assert.False(network.Overlaps(other));
+        Assert.True(Ipv4Subnet.TryParse("10.1.1.5", out Ipv4Subnet single));
+        Assert.Equal("10.1.1.5/32", single.ToString());
+        Assert.True(network.Overlaps(single));
+
+        Assert.False(Ipv4Subnet.TryParse("", out _));
+        Assert.False(Ipv4Subnet.TryParse("10.1.1.0/33", out _));
+        Assert.False(Ipv4Subnet.TryParse("10.1.1.0/-1", out _));
+        Assert.False(Ipv4Subnet.TryParse("::1/128", out _));
+        Assert.False(Ipv4Subnet.TryParse("not-an-ip/24", out _));
+    }
+
+    [Fact]
+    public void ConflictTargetsCollectBkCadConfigsAndDefaultSubnet()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(Path.Combine(dir, "managed"));
+            Directory.CreateDirectory(paths.ConfigsDir);
+            File.WriteAllText(paths.ConfigPath("pc-1"), SampleConfig);
+            string userDir = Path.Combine(dir, "profile", "wireguard");
+            Directory.CreateDirectory(userDir);
+            File.WriteAllText(Path.Combine(userDir, "laptop.conf"),
+                SampleConfig.Replace("Address = 10.1.1.15/24", "Address = 10.8.8.20/24")
+                    .Replace("AllowedIPs = 10.1.1.0/24", "AllowedIPs = 10.8.8.0/24"));
+            File.WriteAllText(Path.Combine(userDir, "broken.conf"), "not a config");
+            File.WriteAllText(Path.Combine(userDir, "bad name.conf"), SampleConfig);
+
+            TunnelConflictTargets targets = TunnelConflictTargets.Collect(paths, _ => { }, new[] { userDir });
+
+            Assert.True(targets.HasName("pc-1"));
+            Assert.True(targets.HasName("PC-1"));
+            Assert.True(targets.HasName("laptop"));
+            Assert.False(targets.HasName("broken"));
+            Assert.False(targets.HasName("bad name"));
+            Assert.Contains(targets.Subnets, s => s == new Ipv4Subnet(0x0A010100, 24));
+            Assert.Contains(targets.Subnets, s => s == new Ipv4Subnet(0x0A080800, 24));
+            Assert.True(Ipv4Subnet.TryParse(TunnelConflictTargets.DefaultCompanySubnet, out Ipv4Subnet company));
+            Assert.Contains(targets.Subnets, s => s == company);
+
+            TunnelConflictTargets fallback = TunnelConflictTargets.Collect(
+                new TunnelPaths(Path.Combine(dir, "empty")), _ => { }, Array.Empty<string>());
+            Assert.Empty(fallback.Names);
+            Assert.Contains(fallback.Subnets, s => s == company);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public void ConflictCleanerRemovesOnlyConflictingExternalTunnels()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(Path.Combine(dir, "data"));
+            var targets = new TunnelConflictTargets();
+            Assert.True(targets.AddConfig("pc-1", SampleConfig));
+            Assert.True(targets.AddConfig("pc-3", SampleConfig));
+            const string official = "\"C:\\Program Files\\WireGuard\\wireguard.exe\" /tunnelservice \"C:\\Program Files\\WireGuard\\Data\\Configurations\\{0}.conf.dpapi\"";
+            var scm = new FakeScm();
+            FakeScm.Entry sameName = scm.Seed("WireGuardTunnel$pc-1", string.Format(official, "pc-1"));
+            FakeScm.Entry sameSubnet = scm.Seed("WireGuardTunnel$office-vpn", string.Format(official, "office-vpn"));
+            FakeScm.Entry unrelated = scm.Seed("WireGuardTunnel$other-vpn", string.Format(official, "other-vpn"));
+            string ownedImage = CommandLine.Quote(HostExe) + " --tunnel-service " + CommandLine.Quote(paths.ConfigPath("pc-2"));
+            FakeScm.Entry owned = scm.Seed("WireGuardTunnel$pc-2", ownedImage);
+            FakeScm.Entry stoppedSameSubnet = scm.Seed("WireGuardTunnel$stopped-vpn", string.Format(official, "stopped-vpn"), TunnelStates.Stopped);
+            FakeScm.Entry stoppedSameName = scm.Seed("WireGuardTunnel$pc-3", string.Format(official, "pc-3"), TunnelStates.Stopped);
+
+            Assert.True(Ipv4Subnet.TryParse("10.1.1.0/24", out Ipv4Subnet company));
+            Assert.True(Ipv4Subnet.TryParse("10.9.9.0/24", out Ipv4Subnet otherSubnet));
+            var adapterSubnets = new Dictionary<string, IReadOnlyList<Ipv4Subnet>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["office-vpn"] = new[] { company },
+                ["pc-2"] = new[] { company },
+                ["other-vpn"] = new[] { otherSubnet },
+                ["stopped-vpn"] = new[] { company },
+            };
+            IReadOnlyList<Ipv4Subnet> ReadAdapters(string name) =>
+                adapterSubnets.TryGetValue(name, out IReadOnlyList<Ipv4Subnet>? found) ? found : Array.Empty<Ipv4Subnet>();
+            var logs = new List<string>();
+            var cleaner = new TunnelConflictCleaner(scm, paths, targets, logs.Add, ReadAdapters,
+                _ => Array.Empty<Ipv4Subnet>(), TimeSpan.FromSeconds(1));
+
+            ConflictCleanupResult result = cleaner.Clean();
+
+            Assert.Equal(3, result.Removed);
+            Assert.Equal(0, result.Failures);
+            Assert.Equal(1, sameName.Stops);
+            Assert.True(sameName.Deleted);
+            Assert.Equal(1, sameSubnet.Stops);
+            Assert.True(sameSubnet.Deleted);
+            Assert.Equal(0, unrelated.Stops);
+            Assert.False(unrelated.Deleted);
+            Assert.Equal(0, owned.Starts);
+            Assert.Equal(0, owned.Stops);
+            Assert.Equal(0, owned.Deletes);
+            Assert.False(owned.Deleted);
+            Assert.Equal(0, stoppedSameSubnet.Stops);
+            Assert.Equal(0, stoppedSameSubnet.Deletes);
+            Assert.False(stoppedSameSubnet.Deleted);
+            Assert.Equal(0, stoppedSameName.Stops);
+            Assert.Equal(1, stoppedSameName.Deletes);
+            Assert.True(stoppedSameName.Deleted);
+            Assert.Contains(logs, line => line.Contains("WireGuardTunnel$office-vpn") && line.Contains("same IP subnet"));
+            Assert.Contains(logs, line => line.Contains("removed 3 conflicting"));
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public void ConflictCleanerUsesPlainConfigWhenAdapterIsUnavailable()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(Path.Combine(dir, "data"));
+            string plainConfigPath = Path.Combine(dir, "foreign.conf");
+            string foreignConfig = SampleConfig
+                .Replace("Address = 10.1.1.15/24", "Address = 10.7.7.20/24")
+                .Replace("AllowedIPs = 10.1.1.0/24", "AllowedIPs = 10.7.7.0/24");
+            File.WriteAllText(plainConfigPath, foreignConfig);
+            var targets = new TunnelConflictTargets();
+            Assert.True(targets.AddConfig("pc-1", foreignConfig.Replace("10.7.7.20/24", "10.7.7.15/24")));
+            var scm = new FakeScm();
+            FakeScm.Entry foreign = scm.Seed("WireGuardTunnel$plain-vpn",
+                $"\"C:\\Program Files\\WireGuard\\wireguard.exe\" /service \"{plainConfigPath}\"");
+            var cleaner = new TunnelConflictCleaner(scm, paths, targets, _ => { },
+                _ => Array.Empty<Ipv4Subnet>(), stopTimeout: TimeSpan.FromSeconds(1));
+
+            ConflictCleanupResult result = cleaner.Clean();
+
+            Assert.Equal(1, result.Removed);
+            Assert.Equal(1, foreign.Stops);
+            Assert.True(foreign.Deleted);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
     public void ApplyCreatesStartsAndRestartsOnChange()
     {
         string dir = NewTempDir();
@@ -239,7 +605,7 @@ public sealed class WireGuardTunnelTests
             Assert.Equal(100, first.Tunnel.RxBytes);
             Assert.Equal(200, first.Tunnel.TxBytes);
             Assert.Equal(1_700_000_000, first.Tunnel.LastHandshakeUnix);
-            FakeScm.Entry entry = scm.Services["WireGuardTunnel$pc-1"];
+            FakeScm.Entry entry = scm.Services["BKTunnel$pc-1"];
             Assert.Equal(ServiceStates.AutoStart, entry.Spec.StartType);
             Assert.Equal(new[] { "Nsi", "TcpIp" }, entry.Spec.Dependencies);
             Assert.Equal(
@@ -353,7 +719,7 @@ public sealed class WireGuardTunnelTests
             Assert.False(failed.Ok);
             Assert.Equal(TunnelErrorCodes.StartFailed, failed.Code);
             Assert.Contains("start failed", failed.Error);
-            Assert.True(scm.Services["WireGuardTunnel$pc-1"].Deleted);
+            Assert.True(scm.Services["BKTunnel$pc-1"].Deleted);
 
             TunnelResponse retry = manager.Apply("pc-1", SampleConfig);
             Assert.True(retry.Ok);
@@ -393,7 +759,7 @@ public sealed class WireGuardTunnelTests
             TunnelResponse removed = manager.Remove("pc-1");
             Assert.True(removed.Ok);
             Assert.Equal(TunnelStates.NotFound, removed.Tunnel!.State);
-            Assert.True(scm.Services["WireGuardTunnel$pc-1"].Deleted);
+            Assert.True(scm.Services["BKTunnel$pc-1"].Deleted);
             Assert.False(File.Exists(paths.ConfigPath("pc-1")));
             Assert.Equal(TunnelStates.NotFound, manager.Status("pc-1").Tunnel!.State);
             Assert.False(manager.Start("pc-1").Ok);
@@ -424,10 +790,10 @@ public sealed class WireGuardTunnelTests
 
             manager.Reconcile();
 
-            Assert.Equal(TunnelStates.Running, scm.Services["WireGuardTunnel$pc-1"].State);
-            Assert.Equal(1, scm.Services["WireGuardTunnel$pc-1"].Starts);
+            Assert.Equal(TunnelStates.Running, scm.Services["BKTunnel$pc-1"].State);
+            Assert.Equal(1, scm.Services["BKTunnel$pc-1"].Starts);
             Assert.Equal(0, foreign.Starts);
-            Assert.False(scm.Services.ContainsKey("WireGuardTunnel$pc-3"));
+            Assert.False(scm.Services.ContainsKey("BKTunnel$pc-3"));
 
             TunnelResponse list = manager.ListStatus();
             Assert.True(list.Ok);
@@ -437,10 +803,10 @@ public sealed class WireGuardTunnelTests
             Assert.True(list.Tunnels[1].Foreign);
             Assert.Equal(TunnelStates.NotFound, list.Tunnels[2].State);
 
-            scm.Services["WireGuardTunnel$pc-1"].State = TunnelStates.Stopped;
+            scm.Services["BKTunnel$pc-1"].State = TunnelStates.Stopped;
             manager.Reconcile();
-            Assert.Equal(TunnelStates.Running, scm.Services["WireGuardTunnel$pc-1"].State);
-            Assert.Equal(2, scm.Services["WireGuardTunnel$pc-1"].Starts);
+            Assert.Equal(TunnelStates.Running, scm.Services["BKTunnel$pc-1"].State);
+            Assert.Equal(2, scm.Services["BKTunnel$pc-1"].Starts);
         }
         finally
         {
@@ -535,7 +901,7 @@ public sealed class WireGuardTunnelTests
             Assert.True(disconnected.Ok);
             Assert.True(disconnected.Changed);
             Assert.False(string.IsNullOrWhiteSpace(disconnected.Message));
-            Assert.Equal(TunnelStates.Stopped, scm.Services["WireGuardTunnel$pc-1"].State);
+            Assert.Equal(TunnelStates.Stopped, scm.Services["BKTunnel$pc-1"].State);
 
             WireGuardTunnelDisconnectResult nothing = await controller.DisconnectAllAsync();
             Assert.True(nothing.Ok);
@@ -564,16 +930,32 @@ public sealed class WireGuardTunnelTests
         string dir = AppContext.BaseDirectory;
         string tunnelPath = Path.Combine(dir, "tunnel.dll");
         string driverPath = Path.Combine(dir, "wireguard.dll");
-        Assert.True(File.Exists(tunnelPath), $"tunnel.dll missing from {dir}");
+        Assert.False(File.Exists(tunnelPath), $"tunnel.dll should no longer be shipped in {dir}");
         Assert.True(File.Exists(driverPath), $"wireguard.dll missing from {dir}");
-        Assert.True(NativeLibrary.TryLoad(tunnelPath, out IntPtr tunnel), $"could not load {tunnelPath}");
-        Assert.True(NativeLibrary.TryGetExport(tunnel, "WireGuardTunnelService", out _));
         Assert.True(NativeLibrary.TryLoad(driverPath, out IntPtr driver), $"could not load {driverPath}");
-        Assert.True(NativeLibrary.TryGetExport(driver, "WireGuardOpenAdapter", out _));
-        Assert.True(NativeLibrary.TryGetExport(driver, "WireGuardGetConfiguration", out _));
-        Assert.True(NativeLibrary.TryGetExport(driver, "WireGuardCloseAdapter", out _));
+        foreach (string export in new[]
+        {
+            "WireGuardCreateAdapter", "WireGuardOpenAdapter", "WireGuardCloseAdapter",
+            "WireGuardGetAdapterLUID", "WireGuardSetConfiguration", "WireGuardGetConfiguration",
+            "WireGuardSetAdapterState", "WireGuardGetAdapterState", "WireGuardSetAdapterLogging",
+            "WireGuardGetRunningDriverVersion", "WireGuardDeleteDriver",
+        })
+        {
+            Assert.True(NativeLibrary.TryGetExport(driver, export, out _), $"wireguard.dll missing export {export}");
+        }
         Assert.True(File.Exists(Path.Combine(dir, "third-party", "wireguard", "wireguard-windows", "COPYING")));
         Assert.True(File.Exists(Path.Combine(dir, "third-party", "wireguard", "wireguard-nt", "LICENSE.txt")));
+    }
+
+    [Fact]
+    public void ServiceNamesUseBkPrefix()
+    {
+        var paths = new TunnelPaths(@"C:\ProgramData\BkCad\WireGuard");
+        Assert.Equal("BKTunnelManager", TunnelPaths.ManagerServiceName);
+        Assert.Equal("BkCadTunnelManager", TunnelPaths.LegacyManagerServiceName);
+        Assert.Equal("BKTunnel$", TunnelPaths.TunnelServicePrefix);
+        Assert.Equal("WireGuardTunnel$", TunnelPaths.LegacyTunnelServicePrefix);
+        Assert.Equal("BKTunnel$pc-1", paths.ServiceName("pc-1"));
     }
 
     [Fact]

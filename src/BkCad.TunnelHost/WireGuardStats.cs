@@ -6,7 +6,7 @@ internal sealed record TunnelStats(long RxBytes, long TxBytes, long LastHandshak
 
 // Reads live peer counters from the WireGuard NT adapter created for a tunnel.
 // The adapter is named after the configuration file (tunnel name), matching
-// what tunnel.dll passes to WireGuardCreateAdapter.
+// what WireGuardTunnelEngine passes to WireGuardCreateAdapter.
 internal static class WireGuardStats
 {
     private const int InterfaceSize = 80;

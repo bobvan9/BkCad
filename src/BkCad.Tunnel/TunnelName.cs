@@ -1,7 +1,6 @@
 // Tunnel names follow the rules of WireGuard for Windows (conf/name.go): the
-// service is named WireGuardTunnel$<name> and the tunnel library derives that
-// name from the configuration file name, so any name reaching the engine must
-// satisfy the same grammar.
+// engine's adapter is named after the tunnel, and BkCad's service is named
+// BKTunnel$<name>, so any name reaching the engine must satisfy the same grammar.
 
 using System.Text;
 

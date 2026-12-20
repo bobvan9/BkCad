@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <!-- Independent version of the built-in WireGuard tunnel engine. Bump this four-part version
+         whenever anything under BkCad.TunnelHost or its native engine files changes so BkCad
+         upgrades stop and replace the engine. App-only releases leave it unchanged and upgrades
+         keep the installed engine files and services running. -->
+    <TunnelEngineVersion>1.1.0.0</TunnelEngineVersion>
+  </PropertyGroup>
+</Project>

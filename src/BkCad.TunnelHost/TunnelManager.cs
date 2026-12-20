@@ -57,11 +57,11 @@ internal sealed class TunnelManager
             return Fail(TunnelErrorCodes.ServiceError, ex.Message);
         }
 
-        string serviceName = _paths.ServiceName(tunnelName);
+        string serviceName;
         ServiceRecord? record;
         try
         {
-            record = _scm.Query(serviceName);
+            (serviceName, record) = Locate(tunnelName);
         }
         catch (ScmException ex)
         {
@@ -129,8 +129,9 @@ internal sealed class TunnelManager
     {
         if (!TunnelName.IsValid(name)) return Fail(TunnelErrorCodes.InvalidName, "Invalid tunnel name.");
         string tunnelName = name!;
+        string serviceName;
         ServiceRecord? record;
-        try { record = _scm.Query(_paths.ServiceName(tunnelName)); }
+        try { (serviceName, record) = Locate(tunnelName); }
         catch (ScmException ex) { return ServiceError(ex); }
         if (record == null)
             return Fail(TunnelErrorCodes.NotFound, $"No tunnel service exists for {tunnelName}.");
@@ -139,7 +140,7 @@ internal sealed class TunnelManager
         if (record.State == TunnelStates.Running) return OkTunnel(tunnelName, TunnelStates.Running, started: false);
         try
         {
-            _scm.Start(_paths.ServiceName(tunnelName), _startTimeout);
+            _scm.Start(serviceName, _startTimeout);
         }
         catch (ScmException ex)
         {
@@ -153,8 +154,9 @@ internal sealed class TunnelManager
     {
         if (!TunnelName.IsValid(name)) return Fail(TunnelErrorCodes.InvalidName, "Invalid tunnel name.");
         string tunnelName = name!;
+        string serviceName;
         ServiceRecord? record;
-        try { record = _scm.Query(_paths.ServiceName(tunnelName)); }
+        try { (serviceName, record) = Locate(tunnelName); }
         catch (ScmException ex) { return ServiceError(ex); }
         if (record == null)
             return Fail(TunnelErrorCodes.NotFound, $"No tunnel service exists for {tunnelName}.");
@@ -162,7 +164,7 @@ internal sealed class TunnelManager
             return ForeignResponse(tunnelName, record);
         try
         {
-            _scm.Stop(_paths.ServiceName(tunnelName), _stopTimeout);
+            _scm.Stop(serviceName, _stopTimeout);
         }
         catch (ScmException ex)
         {
@@ -176,9 +178,9 @@ internal sealed class TunnelManager
     {
         if (!TunnelName.IsValid(name)) return Fail(TunnelErrorCodes.InvalidName, "Invalid tunnel name.");
         string tunnelName = name!;
-        string serviceName = _paths.ServiceName(tunnelName);
+        string serviceName;
         ServiceRecord? record;
-        try { record = _scm.Query(serviceName); }
+        try { (serviceName, record) = Locate(tunnelName); }
         catch (ScmException ex) { return ServiceError(ex); }
         if (record != null && !TunnelOwnership.IsOwned(tunnelName, record.ImagePath, _paths))
             return ForeignResponse(tunnelName, record);
@@ -217,7 +219,7 @@ internal sealed class TunnelManager
         if (!TunnelName.IsValid(name)) return Fail(TunnelErrorCodes.InvalidName, "Invalid tunnel name.");
         string tunnelName = name;
         ServiceRecord? record;
-        try { record = _scm.Query(_paths.ServiceName(tunnelName)); }
+        try { (_, record) = Locate(tunnelName); }
         catch (ScmException ex) { return ServiceError(ex); }
         if (record == null)
         {
@@ -257,7 +259,7 @@ internal sealed class TunnelManager
         foreach (string tunnelName in names)
         {
             ServiceRecord? record = null;
-            try { record = _scm.Query(_paths.ServiceName(tunnelName)); }
+            try { (_, record) = Locate(tunnelName); }
             catch (ScmException ex) { _log($"status {tunnelName}: {ex.Message}"); }
             if (record == null)
             {
@@ -290,10 +292,9 @@ internal sealed class TunnelManager
         {
             string tunnelName = Path.GetFileNameWithoutExtension(file);
             if (!TunnelName.IsValid(tunnelName)) continue;
-            string serviceName = _paths.ServiceName(tunnelName);
             try
             {
-                ServiceRecord? record = _scm.Query(serviceName);
+                (string serviceName, ServiceRecord? record) = Locate(tunnelName);
                 if (record != null && !TunnelOwnership.IsOwned(tunnelName, record.ImagePath, _paths))
                 {
                     _log($"reconcile {tunnelName}: skipped, service is managed externally");
@@ -330,6 +331,17 @@ internal sealed class TunnelManager
                 _log($"reconcile {tunnelName}: failed: {ex.Message}");
             }
         }
+    }
+
+    private (string ServiceName, ServiceRecord? Record) Locate(string tunnelName)
+    {
+        string serviceName = _paths.ServiceName(tunnelName);
+        ServiceRecord? record = _scm.Query(serviceName);
+        if (record != null) return (serviceName, record);
+        string legacyName = TunnelPaths.LegacyTunnelServicePrefix + tunnelName;
+        ServiceRecord? legacyRecord = _scm.Query(legacyName);
+        if (legacyRecord != null) return (legacyName, legacyRecord);
+        return (serviceName, null);
     }
 
     private string BuildImagePath(string confPath) =>

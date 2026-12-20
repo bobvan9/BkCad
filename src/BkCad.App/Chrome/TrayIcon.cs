@@ -4,6 +4,7 @@
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using BkCad.App.Remote;
 using BkCad.App.Translate;
 using BkCad.Editor;
 
@@ -337,6 +338,7 @@ internal sealed class TrayIcon : IDisposable
         Add(ModuleKind.TwoD, "2D", "pencil", null);
         Add(ModuleKind.ThreeD, "3D", "layers", AppModule.ThreeD);
         Add(ModuleKind.Mail, "MAIL", "mail", AppModule.Mail);
+        if (RemoteComponent.IsInstalled) Add(ModuleKind.Remote, "REMOTE", "app-window", AppModule.Remote);
         return items;
     }
 

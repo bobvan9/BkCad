@@ -32,7 +32,7 @@ internal sealed partial class TitleBarControl
 
     internal bool SearchFocused => _searchBox != null && _searchBox.Focused;
 
-    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.ThreeDMode ? "3D" : "2D";
+    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : _host.ThreeDMode ? "3D" : "2D";
 
     /// <summary>Keeps the 3D command search box and menus in step with the workspace.</summary>
     internal void RefreshThreeD()
@@ -93,7 +93,7 @@ internal sealed partial class TitleBarControl
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
-        right -= ModeSwitchWidth();   // ERP | PDF | PIC | 2D | 3D | MAIL switch at the far right
+        right -= ModeSwitchWidth();   // ERP | PDF | PIC | 2D | 3D | MAIL | REMOTE switch at the far right
         right -= 6f + 30f;            // theme
         right -= 6f;
         return new RectangleF(right - sw, 6, sw, 28);

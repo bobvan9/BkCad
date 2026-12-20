@@ -1,0 +1,218 @@
+using System.IO.Compression;
+using BkCad.Remote;
+using BkCad.RemoteHost;
+
+namespace BkCad.Mail.Tests;
+
+public class RemoteEngineTests
+{
+    private static string TempDir()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bkremote-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void Cleanup(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    [Fact]
+    public void HostConfigWritesServerPasswordApprovalAndPreservesOtherKeys()
+    {
+        string dir = TempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "BkRemote.toml"), "enc_id = 'abc'\npassword = 'old'\n");
+            File.WriteAllText(Path.Combine(dir, "BkRemote2.toml"),
+                "rendezvous_server = 'old:21116'\nnat_type = 1\n[options]\napprove-mode = 'password'\nkeep-me = 'yes'\n");
+            var first = BkRemoteConfig.ApplyHostConfig(dir, "Passw0rdTest", null,
+                "203.0.113.10", "relay.example.com", RemoteDefaults.ServerKey);
+            Assert.True(first.ConfigChanged);
+            Assert.True(first.OptionsChanged);
+            Assert.Equal(RemoteSecrets.SaltLength, first.Salt.Length);
+
+            string config = File.ReadAllText(Path.Combine(dir, "BkRemote.toml"));
+            Assert.Contains("password = 'Passw0rdTest'", config);
+            Assert.Contains("enc_id = 'abc'", config);
+            string options = File.ReadAllText(Path.Combine(dir, "BkRemote2.toml"));
+            Assert.Contains("rendezvous_server = '203.0.113.10:21116'", options);
+            Assert.Contains("custom-rendezvous-server = '203.0.113.10'", options);
+            Assert.Contains("relay-server = 'relay.example.com'", options);
+            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", options);
+            Assert.Contains("approve-mode = 'both'", options);
+            Assert.Contains("verification-method = 'use-permanent-password'", options);
+            Assert.Contains("allow-hide-cm = 'N'", options);
+            Assert.Contains("disable-change-id = 'Y'", options);
+            Assert.Contains("disable-change-permanent-password = 'Y'", options);
+            Assert.Contains("nat_type = 1", options);
+            Assert.Contains("keep-me = 'yes'", options);
+
+            var second = BkRemoteConfig.ApplyHostConfig(dir, "Passw0rdTest", first.Salt,
+                "203.0.113.10", "relay.example.com", RemoteDefaults.ServerKey);
+            Assert.False(second.ConfigChanged);
+            Assert.False(second.OptionsChanged);
+            Assert.Equal(first.Salt, second.Salt);
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void ViewerConfigDoesNotAddHostOnlyOptions()
+    {
+        string dir = TempDir();
+        try
+        {
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            string options = File.ReadAllText(Path.Combine(dir, "BkRemote2.toml"));
+            Assert.Contains("custom-rendezvous-server = '203.0.113.10'", options);
+            Assert.Contains("relay-server = '203.0.113.10'", options);
+            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", options);
+            Assert.DoesNotContain("approve-mode", options);
+            Assert.DoesNotContain("disable-change-id", options);
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, RemoteDefaults.ServerKey));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void SecretsAndProtocolValidation()
+    {
+        string password = RemoteSecrets.GeneratePassword();
+        Assert.Equal(RemoteSecrets.PasswordLength, password.Length);
+        Assert.True(RemoteSecrets.IsValidPassword(password));
+        Assert.False(RemoteSecrets.IsValidPassword("123"));
+        Assert.False(RemoteSecrets.IsValidPassword("bad password"));
+        Assert.True(RemoteSecrets.IsValidServer("203.0.113.10:21116"));
+        Assert.False(RemoteSecrets.IsValidServer("http://bad"));
+        Assert.True(RemoteSecrets.IsValidKey(RemoteDefaults.ServerKey));
+        var response = new RemoteResponse { Ok = true, Status = new RemoteStatusDto { RustDeskId = "123456789", Ready = true } };
+        string json = RemoteProtocol.Serialize(response);
+        RemoteResponse? parsed = RemoteProtocol.Deserialize<RemoteResponse>(json);
+        Assert.NotNull(parsed);
+        Assert.True(parsed!.Ok);
+        Assert.Equal("123456789", parsed.Status?.RustDeskId);
+    }
+
+    private static string BuildRuntimeZip(string dir, string exeContent = "stub")
+    {
+        string src = Path.Combine(dir, "src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, RemotePaths.ViewerExeName), exeContent);
+        string zip = Path.Combine(dir, "runtime.zip");
+        ZipFile.CreateFromDirectory(src, zip);
+        return zip;
+    }
+
+    [Fact]
+    public void RuntimeArchiveExtractsAndReusesMarker()
+    {
+        string dir = TempDir();
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            var paths = new RemotePaths(Path.Combine(dir, "data"), Path.Combine(dir, "config"));
+            string first = RuntimeArchive.EnsureExtracted(paths, zip, _ => { });
+            Assert.True(File.Exists(Path.Combine(first, RemotePaths.ViewerExeName)));
+            Assert.True(RuntimeArchive.IsReady(first, RuntimeArchive.Sha256File(zip)));
+            Assert.Equal(first, RuntimeArchive.FindReadyRuntime(paths, zip));
+            Assert.Equal(first, RuntimeArchive.EnsureExtracted(paths, zip, _ => { }));
+            Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "0123456789abcdef"));
+            RuntimeArchive.CleanupOldRuntimes(paths, first, _ => { });
+            Assert.False(Directory.Exists(Path.Combine(paths.RuntimeRoot, "0123456789abcdef")));
+            Assert.True(Directory.Exists(first));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    private sealed class FakeProcess : IRemoteProcess
+    {
+        public int Id => 4242;
+        public bool HasExited { get; private set; }
+        public int? ExitCode => HasExited ? 0 : null;
+        public bool Killed { get; private set; }
+        public void Kill() { Killed = true; HasExited = true; }
+        public bool WaitForExit(int milliseconds) => true;
+        public void Dispose() { }
+    }
+
+    private sealed class FakeLauncher : IRemoteProcessLauncher
+    {
+        public int Session { get; set; } = 7;
+        public int Launches { get; private set; }
+        public string? NextId { get; set; } = "123456789";
+        public FakeProcess? LastProcess { get; private set; }
+        public List<FakeProcess> Processes { get; } = new();
+        public int GetActiveSessionId() => Session;
+        public IRemoteProcess? LaunchServer(string exePath, string workingDir, int sessionId)
+        {
+            Assert.True(File.Exists(exePath));
+            Launches++;
+            LastProcess = new FakeProcess();
+            Processes.Add(LastProcess);
+            return LastProcess;
+        }
+        public string? ReadId(string exePath, string workingDir) => NextId;
+    }
+
+    [Fact]
+    public async Task SupervisorExtractsConfiguresAndRestarts()
+    {
+        string dir = TempDir();
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            var paths = new RemotePaths(Path.Combine(dir, "data"), Path.Combine(dir, "config"));
+            var fake = new FakeLauncher();
+            var supervisor = new RemoteHostSupervisor(paths, zip, _ => { }, fake);
+            supervisor.Start();
+            RemoteStatusDto? ready = null;
+            for (int i = 0; i < 100; i++)
+            {
+                ready = supervisor.Snapshot();
+                if (ready.Ready) break;
+                await Task.Delay(100);
+            }
+            Assert.NotNull(ready);
+            Assert.True(ready!.Ready);
+            Assert.Equal("123456789", ready.RustDeskId);
+            Assert.Equal(1, fake.Launches);
+            Assert.True(File.Exists(paths.StateFile));
+            Assert.True(File.Exists(paths.SystemConfigFile));
+
+            fake.NextId = "987654321";
+            RemoteStatusDto configured = supervisor.Configure(new RemoteRequest
+            {
+                Command = RemoteCommands.Configure,
+                Password = "NewPassw0rd1",
+                Server = "203.0.113.10",
+                Key = RemoteDefaults.ServerKey,
+            });
+            Assert.True(configured.ServerRunning);
+            Assert.Equal(2, fake.Launches);
+            Assert.True(fake.Processes[0].Killed);
+            Assert.False(fake.Processes[1].Killed);
+            Assert.Contains("password = 'NewPassw0rd1'", File.ReadAllText(paths.SystemConfigFile));
+
+            RemoteStatusDto refreshed = supervisor.RefreshId();
+            Assert.Equal("987654321", refreshed.RustDeskId);
+
+            await supervisor.StopAsync();
+            Assert.True(fake.LastProcess!.Killed);
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void ServiceDefinitionsUseBkPrefixAndTunnelDependency()
+    {
+        Assert.Equal("BKRemoteHost", RemotePaths.ServiceName);
+        Assert.Equal("BKTunnelManager", RemoteDefaults.TunnelManagerServiceName);
+        Assert.Equal("RemoteEngineVersion", RemoteDefaults.RegistryVersionValue);
+        Assert.StartsWith("BK", RemotePaths.ServiceName);
+        Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", RemoteEngineVersion.Current);
+    }
+}

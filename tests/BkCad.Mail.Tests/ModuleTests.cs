@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using BkCad.App;
 using BkCad.App.Chrome;
+using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -23,6 +24,7 @@ public sealed class ModuleTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
             RoamService.Shared.NotifyLocalChanged();
@@ -34,6 +36,7 @@ public sealed class ModuleTests
         {
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            RemoteComponent.SetInstalledForTests(null);
             TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldEnv);
@@ -54,7 +57,8 @@ public sealed class ModuleTests
         {
             var all = new[]
             {
-                AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Translate,
+                AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote,
+                AppModule.Translate,
             };
             Assert.Equal(all, AppModules.All);
             Assert.All(all, m => Assert.True(AppModules.IsEnabled(m)));
@@ -136,11 +140,15 @@ public sealed class ModuleTests
         Assert.Equal("pic", AppModules.Key(AppModule.Pic));
         Assert.Equal("mail", AppModules.Key(AppModule.Mail));
         Assert.Equal("erp", AppModules.Key(AppModule.Erp));
+        Assert.Equal("remote", AppModules.Key(AppModule.Remote));
         Assert.Equal("translate", AppModules.Key(AppModule.Translate));
         Assert.Equal("Screen translate", AppModules.Label(AppModule.Translate));
+        Assert.Equal("REMOTE", AppModules.Label(AppModule.Remote));
 
         Assert.True(AppModules.TryParse("PDF", out var pdf));
         Assert.Equal(AppModule.Pdf, pdf);
+        Assert.True(AppModules.TryParse("remote", out var remote));
+        Assert.Equal(AppModule.Remote, remote);
         Assert.True(AppModules.TryParse("translate", out var translate));
         Assert.Equal(AppModule.Translate, translate);
         Assert.False(AppModules.TryParse("2d", out _));
@@ -357,15 +365,17 @@ public sealed class ModuleTests
             Assert.Equal(new ModuleKind?[]
             {
                 ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Remote,
             }, modules.Select(i => i.Module));
-            Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "MAIL" }, modules.Select(i => i.Label));
-            Assert.Equal(new[] { "monitor", "file-text", "image", "pencil", "layers", "mail" }, modules.Select(i => i.Icon?.Name));
-            Assert.Equal(new[] { false, true, false, false, false, false }, modules.Select(i => i.Checked));
+            Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "MAIL", "REMOTE" }, modules.Select(i => i.Label));
+            Assert.Equal(new[] { "monitor", "file-text", "image", "pencil", "layers", "mail", "app-window" }, modules.Select(i => i.Icon?.Name));
+            Assert.Equal(new[] { false, true, false, false, false, false, false }, modules.Select(i => i.Checked));
 
             foreach (var item in modules) item.Action!();
             Assert.Equal(new[]
             {
                 ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Remote,
             }, fired);
 
             var exit = Assert.Single(menu, i => i.Label == Loc.T("Exit"));
@@ -390,12 +400,13 @@ public sealed class ModuleTests
             Assert.Equal(new ModuleKind?[]
             {
                 ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Remote,
             }, Kinds());
 
             AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.ThreeD, AppModule.Mail, AppModule.Translate });
-            Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD }, Kinds());
+            Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.Remote }, Kinds());
 
-            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.ThreeD, AppModule.Mail, AppModule.Translate });
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.ThreeD, AppModule.Mail, AppModule.Remote, AppModule.Translate });
             Assert.Equal(new ModuleKind?[] { ModuleKind.TwoD }, Kinds());
 
             TrayTools.Save(TrayTools.All);

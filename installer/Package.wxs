@@ -27,6 +27,27 @@
     <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/BkCad" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/BkCad" />
 
+    <!-- The tunnel engine is versioned independently from the app and records its installed
+         version under HKLM\Software\BkCad\TunnelEngineVersion. A missing marker (fresh install or
+         upgrade from a package predating engine versioning) defaults to 0.0.0.0 and forces a full
+         engine install. When the marker matches $(var.TunnelEngineVersion), app-only upgrades
+         leave the permanent engine files and running services untouched. -->
+    <Property Id="TUNNELENGINEVERSIONFOUND" Secure="yes">
+      <RegistrySearch Id="TunnelEngineVersionFromRegistry" Root="HKLM" Key="Software\BkCad"
+                      Name="TunnelEngineVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="INSTALLEDTUNNELENGINEVERSION" Value="0.0.0.0" Secure="yes" />
+    <SetProperty Id="INSTALLEDTUNNELENGINEVERSION" Value="[TUNNELENGINEVERSIONFOUND]"
+                 After="AppSearch" Sequence="both" Condition="TUNNELENGINEVERSIONFOUND" />
+    <!-- The remote host engine has its own independent version marker. -->
+    <Property Id="REMOTEENGINEVERSIONFOUND" Secure="yes">
+      <RegistrySearch Id="RemoteEngineVersionFromRegistry" Root="HKLM" Key="Software\BkCad"
+                      Name="RemoteEngineVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="INSTALLEDREMOTEENGINEVERSION" Value="0.0.0.0" Secure="yes" />
+    <SetProperty Id="INSTALLEDREMOTEENGINEVERSION" Value="[REMOTEENGINEVERSIONFOUND]"
+                 After="AppSearch" Sequence="both" Condition="REMOTEENGINEVERSIONFOUND" />
+
     <!-- Default the install folder to the directory used by a previous installation. Versions up to
          1.0.0.7 did not record it in the registry, so fall back to the location of their BkCad.App.exe
          component (the component GUID is deterministic and shared by every build since 1.0.0.6). -->
@@ -56,41 +77,106 @@
     <CustomAction Id="CleanStaleConfigMsiSystem" Directory="SystemFolder"
                   ExeCommand="cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
                   Execute="immediate" Return="ignore" />
-      <!-- Built-in WireGuard tunnel engine: the host exe registers its LocalSystem manager service,
-           which reconciles stored configurations on start-up and creates one tunnel service per config.
-           Upgrades keep %ProgramData%\BkCad\WireGuard; a full uninstall removes it. -->
+      <!-- Built-in WireGuard tunnel engine: the host exe removes running external WireGuard tunnel
+           services that use the same tunnel name or IP subnet as BkCad (BkCad-owned services and
+           configs are kept so upgrades do not lose them), registers its LocalSystem manager service,
+           which reconciles stored configurations on start-up, and creates one tunnel service per config.
+           The engine lives in its own TunnelEngine subfolder with stable permanent component GUIDs
+           and an independent version marker: app-only upgrades skip the stop/install actions and
+           file replacement, while an engine version change stops the old services, replaces the
+           files and starts the new engine. Upgrades keep %ProgramData%\BkCad\WireGuard; a full
+           uninstall or removing the TunnelEngine feature removes the engine folder and marker,
+           and a full uninstall also removes the data directory. -->
       <CustomAction Id="StopTunnelServicesBeforeInstall" Directory="INSTALLFOLDER"
-                    ExeCommand="BkCad.TunnelHost.exe --uninstall-service --keep-config"
+                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service --keep-config"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="InstallTunnelService" Directory="INSTALLFOLDER"
-                    ExeCommand="BkCad.TunnelHost.exe --install-service"
+                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --install-service"
                     Execute="deferred" Impersonate="no" Return="check" />
-      <CustomAction Id="UninstallTunnelServiceKeepConfig" Directory="INSTALLFOLDER"
-                    ExeCommand="BkCad.TunnelHost.exe --uninstall-service --keep-config"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="UninstallTunnelServiceClean" Directory="INSTALLFOLDER"
-                    ExeCommand="BkCad.TunnelHost.exe --uninstall-service"
+                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="UninstallTunnelServiceForRemovedFeature" Directory="INSTALLFOLDER"
-                    ExeCommand="BkCad.TunnelHost.exe --uninstall-service --keep-config"
+                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service --keep-config --forget-version"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="RemoveTunnelEngineFiles" Directory="INSTALLFOLDER"
+                    ExeCommand="cmd.exe /c rd /s /q TunnelEngine"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="ClearTunnelEngineVersion" Directory="SystemFolder"
+                    ExeCommand="reg.exe delete &quot;HKLM\Software\BkCad&quot; /v TunnelEngineVersion /f /reg:64"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <!-- Built-in remote assistance engine (BkRemote, a rebranded RustDesk 1.5.5 runtime) runs
+           as its own LocalSystem service BKRemoteHost and depends on BKTunnelManager. The feature
+           is nested under TunnelEngine and an error action rejects installing it without the
+           tunnel engine. Its files, version marker and service follow the same independent
+           versioning rules as the tunnel engine; host-only upgrades leave the service running. -->
+      <CustomAction Id="RemoteRequiresTunnel" Error="安装远程协助引擎需要同时选择“内置 WireGuard 隧道引擎”。请勾选隧道引擎，或取消勾选远程协助引擎后重试。" />
+      <CustomAction Id="StopRemoteHostBeforeInstall" Directory="INSTALLFOLDER"
+                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service --keep-config"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="InstallRemoteService" Directory="INSTALLFOLDER"
+                    ExeCommand="Remote\BkCad.RemoteHost.exe --install-service"
+                    Execute="deferred" Impersonate="no" Return="check" />
+      <CustomAction Id="UninstallRemoteServiceClean" Directory="INSTALLFOLDER"
+                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="UninstallRemoteServiceForRemovedFeature" Directory="INSTALLFOLDER"
+                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service --keep-config --forget-version"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="RemoveRemoteFiles" Directory="INSTALLFOLDER"
+                    ExeCommand="cmd.exe /c rd /s /q Remote"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="ClearRemoteEngineVersion" Directory="SystemFolder"
+                    ExeCommand="reg.exe delete &quot;HKLM\Software\BkCad&quot; /v RemoteEngineVersion /f /reg:64"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <InstallExecuteSequence>
         <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
         <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />
         <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
-        <Custom Action="StopTunnelServicesBeforeInstall" Before="InstallFiles" Condition="&amp;TunnelEngine = 3" />
-        <Custom Action="InstallTunnelService" After="InstallFiles" Condition="&amp;TunnelEngine = 3" />
+        <Custom Action="RemoteRequiresTunnel" After="CostFinalize"
+                Condition="&amp;Remote = 3 AND NOT (&amp;TunnelEngine = 3)" />
+        <Custom Action="StopRemoteHostBeforeInstall" Before="StopTunnelServicesBeforeInstall"
+                Condition="INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
+        <Custom Action="StopTunnelServicesBeforeInstall" Before="InstallFiles"
+                Condition="&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)" />
+        <Custom Action="InstallTunnelService" After="InstallFiles"
+                Condition="&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)" />
+        <Custom Action="InstallRemoteService" After="InstallTunnelService"
+                Condition="&amp;Remote = 3 AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
+        <Custom Action="UninstallRemoteServiceForRemovedFeature" Before="UninstallTunnelServiceForRemovedFeature"
+                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2)" />
         <Custom Action="UninstallTunnelServiceForRemovedFeature" Before="RemoveFiles"
-                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2) AND (!TunnelEngine = 3)" />
-        <Custom Action="UninstallTunnelServiceKeepConfig" Before="RemoveFiles"
-                      Condition="(REMOVE = &quot;ALL&quot;) AND UPGRADINGPRODUCTCODE" />
+                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2)" />
+        <Custom Action="UninstallRemoteServiceClean" Before="UninstallTunnelServiceClean"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="UninstallTunnelServiceClean" Before="RemoveFiles"
                       Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+        <Custom Action="RemoveRemoteFiles" After="RemoveFiles"
+                Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
+        <Custom Action="ClearRemoteEngineVersion" After="RemoveRemoteFiles"
+                Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
+        <Custom Action="RemoveTunnelEngineFiles" After="RemoveFiles"
+                Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
+        <Custom Action="ClearTunnelEngineVersion" After="RemoveTunnelEngineFiles"
+                Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
       </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="BkCad">
         <Directory Id="IconsFolder" Name="icons" />
+        <Directory Id="TunnelEngineFolder" Name="TunnelEngine">
+          <Directory Id="TunnelEngineThirdPartyFolder" Name="third-party">
+            <Directory Id="TunnelEngineWireGuardFolder" Name="wireguard">
+              <Directory Id="TunnelEngineWireGuardNtFolder" Name="wireguard-nt" />
+              <Directory Id="TunnelEngineWireGuardWindowsFolder" Name="wireguard-windows" />
+            </Directory>
+          </Directory>
+        </Directory>
+        <Directory Id="RemoteFolder" Name="Remote">
+          <Directory Id="RemoteThirdPartyFolder" Name="third-party">
+            <Directory Id="RemoteBkRemoteFolder" Name="bkremote" />
+          </Directory>
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -202,9 +288,14 @@
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="FileAssociations" />
       <Feature Id="TunnelEngine" Title="内置 WireGuard 隧道引擎"
-               Description="安装内置 WireGuard 内核与隧道服务，登录 ERP 后由 BkCad 自动连接公司网络，无需另装 WireGuard 客户端。取消勾选则不安装隧道服务，仅保存配置。"
+               Description="安装内置 WireGuard 内核与隧道服务，无需另装 WireGuard 客户端。需要从公司局域网外访问本机，或从公司局域网外访问公司 NAS 时，请保留勾选；登录 ERP 后 BkCad 会自动连接公司网络。如果没有这类远程访问需求，可以取消勾选（仅保存配置，不安装隧道服务）；不确定用途时建议保持默认。"
                Level="1" AllowAbsent="yes" AllowAdvertise="no">
         <ComponentGroupRef Id="TunnelFiles" />
+        <Feature Id="Remote" Title="内置远程协助引擎"
+                 Description="安装内置远程协助引擎（BkRemote），登录 ERP 后可在 BkCad 的远程面板中查看并协助同事的电脑。此组件必须配合内置 WireGuard 隧道引擎使用；如果不需要远程协助功能，可以取消勾选。"
+                 Level="2" AllowAbsent="yes" AllowAdvertise="no">
+          <ComponentGroupRef Id="RemoteFiles" />
+        </Feature>
       </Feature>
     </Feature>
 
@@ -215,10 +306,18 @@
   <Fragment>
     <ComponentGroup Id="AppFiles">
       <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\**">
+        <!-- The engine is packaged separately and independently versioned; legacy root engine files
+             from older publish layouts are excluded as well. -->
+        <Exclude Files="$(var.BkCadPublishDir)\TunnelEngine\**" />
+        <Exclude Files="$(var.BkCadPublishDir)\Remote\**" />
         <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.exe" />
         <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.dll" />
         <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.deps.json" />
         <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.runtimeconfig.json" />
+        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.exe" />
+        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.dll" />
+        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.deps.json" />
+        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.runtimeconfig.json" />
         <Exclude Files="$(var.BkCadPublishDir)\tunnel.dll" />
         <Exclude Files="$(var.BkCadPublishDir)\wireguard.dll" />
         <Exclude Files="$(var.BkCadPublishDir)\third-party\wireguard\**" />
@@ -226,13 +325,81 @@
       <Files Directory="IconsFolder" Include="icons\*.ico" />
     </ComponentGroup>
     <ComponentGroup Id="TunnelFiles">
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\BkCad.TunnelHost.exe" />
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\BkCad.TunnelHost.dll" />
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\BkCad.TunnelHost.deps.json" />
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\BkCad.TunnelHost.runtimeconfig.json" />
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\tunnel.dll" />
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\wireguard.dll" />
-      <Files Directory="INSTALLFOLDER" Subdirectory="third-party\wireguard" Include="$(var.BkCadPublishDir)\third-party\wireguard\**" />
+      <ComponentRef Id="TunnelEngineHostExe" />
+      <ComponentRef Id="TunnelEngineWireGuardDll" />
+      <ComponentRef Id="TunnelEngineWireGuardNtReadme" />
+      <ComponentRef Id="TunnelEngineWireGuardNtHeader" />
+      <ComponentRef Id="TunnelEngineWireGuardNtLicense" />
+      <ComponentRef Id="TunnelEngineWireGuardWindowsCopying" />
     </ComponentGroup>
+    <ComponentGroup Id="RemoteFiles">
+      <ComponentRef Id="RemoteEngineHostExe" />
+      <ComponentRef Id="RemoteEngineRuntimeZip" />
+      <ComponentRef Id="RemoteEngineAgpl" />
+      <ComponentRef Id="RemoteEnginePatching" />
+      <ComponentRef Id="RemoteEngineSha256" />
+    </ComponentGroup>
+  </Fragment>
+
+  <!-- Stable fixed GUIDs and Permanent="yes" keep the engine files across app-only upgrades even
+       when the old product is uninstalled first by MajorUpgrade. The component condition installs
+       them only when the engine version changes (or on repair); full uninstall and feature removal
+       delete the whole TunnelEngine folder through RemoveTunnelEngineFiles. Do not change these
+       GUIDs or paths without handling the previous installation's permanent components. -->
+  <Fragment>
+    <DirectoryRef Id="TunnelEngineFolder">
+      <Component Id="TunnelEngineHostExe" Guid="{3A77F893-7243-49DF-83EC-C156E99A1B20}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineHostExeFile" Source="$(var.TunnelEnginePublishDir)\BkCad.TunnelHost.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="TunnelEngineWireGuardDll" Guid="{141A864E-47ED-43EA-AA64-3F46F44DAB64}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineWireGuardDllFile" Source="$(var.TunnelEnginePublishDir)\wireguard.dll" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="TunnelEngineWireGuardNtFolder">
+      <Component Id="TunnelEngineWireGuardNtReadme" Guid="{0D2D67EA-C510-4904-BC61-845C1E7FDB5D}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineWireGuardNtReadmeFile" Source="$(var.TunnelEnginePublishDir)\third-party\wireguard\wireguard-nt\README.md" KeyPath="yes" />
+      </Component>
+      <Component Id="TunnelEngineWireGuardNtHeader" Guid="{1C4C0708-1706-47DC-AE4D-4FA2A7BA4915}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineWireGuardNtHeaderFile" Source="$(var.TunnelEnginePublishDir)\third-party\wireguard\wireguard-nt\wireguard.h" KeyPath="yes" />
+      </Component>
+      <Component Id="TunnelEngineWireGuardNtLicense" Guid="{71CC92BC-2E37-46BE-933D-AE45A44B0621}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineWireGuardNtLicenseFile" Source="$(var.TunnelEnginePublishDir)\third-party\wireguard\wireguard-nt\LICENSE.txt" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="TunnelEngineWireGuardWindowsFolder">
+      <Component Id="TunnelEngineWireGuardWindowsCopying" Guid="{CE71820B-2531-4E5E-854E-601E2C44A99C}" Permanent="yes"
+                 Condition="(INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL">
+        <File Id="TunnelEngineWireGuardWindowsCopyingFile" Source="$(var.TunnelEnginePublishDir)\third-party\wireguard\wireguard-windows\COPYING" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="RemoteFolder">
+      <Component Id="RemoteEngineHostExe" Guid="{B6B7F3E0-8D7B-4C36-A4D4-6A6B4E6F0C01}" Permanent="yes"
+                 Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
+        <File Id="RemoteEngineHostExeFile" Source="$(var.RemoteEnginePublishDir)\BkCad.RemoteHost.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="RemoteEngineRuntimeZip" Guid="{9F2E8B6A-2C3D-4E5F-9A1B-7C8D9E0F1A02}" Permanent="yes"
+                 Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
+        <File Id="RemoteEngineRuntimeZipFile" Source="$(var.RemoteEnginePublishDir)\BkRemoteRuntime.zip" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="RemoteBkRemoteFolder">
+      <Component Id="RemoteEngineAgpl" Guid="{1D4C6E8A-3B5F-4A7C-8E9D-2F0A1B2C3D03}" Permanent="yes"
+                 Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
+        <File Id="RemoteEngineAgplFile" Source="$(var.RemoteEnginePublishDir)\third-party\bkremote\AGPL-3.0.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="RemoteEnginePatching" Guid="{2E5D7F9B-4C6A-4B8D-9F0E-3A1B2C3D4E04}" Permanent="yes"
+                 Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
+        <File Id="RemoteEnginePatchingFile" Source="$(var.RemoteEnginePublishDir)\third-party\bkremote\PATCHING.md" KeyPath="yes" />
+      </Component>
+      <Component Id="RemoteEngineSha256" Guid="{3F6E8A0C-5D7B-4C9E-A01F-4B2C3D4E5F05}" Permanent="yes"
+                 Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
+        <File Id="RemoteEngineSha256File" Source="$(var.RemoteEnginePublishDir)\third-party\bkremote\BkRemoteRuntime.zip.sha256" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
   </Fragment>
 </Wix>

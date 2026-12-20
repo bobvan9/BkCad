@@ -5,6 +5,7 @@
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
 // (AGPL-3.0-only); the three-menu layout from the parametric app's shell.ts.
 
+using BkCad.App.Remote;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 
@@ -30,6 +31,8 @@ internal interface ITitleHost
     void SetMailMode(bool mail);
     bool ErpMode { get; }
     void SetErpMode(bool erp);
+    bool RemoteMode { get; }
+    void SetRemoteMode(bool remote);
 
     /// <summary>The title-bar menus of the active workspace (File, Edit, View, Tools, Help).</summary>
     (string Label, Func<List<MenuItem>> Items)[] TitleMenus();
@@ -116,6 +119,7 @@ internal sealed partial class TitleBarControl : Control
         labels.Add("2D");
         if (AppModules.IsEnabled(AppModule.ThreeD)) labels.Add("3D");
         if (AppModules.IsEnabled(AppModule.Mail)) labels.Add("MAIL");
+        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) labels.Add("REMOTE");
         return labels;
     }
 
@@ -136,6 +140,7 @@ internal sealed partial class TitleBarControl : Control
         : _host.PaintMode ? ModuleKind.Pic
         : _host.MailMode ? ModuleKind.Mail
         : _host.ErpMode ? ModuleKind.Erp
+        : _host.RemoteMode ? ModuleKind.Remote
         : _host.ThreeDMode ? ModuleKind.ThreeD
         : ModuleKind.TwoD;
 
@@ -148,6 +153,7 @@ internal sealed partial class TitleBarControl : Control
         var pic = _host.PaintMode;
         var mail = _host.MailMode;
         var erp = _host.ErpMode;
+        var remote = _host.RemoteMode;
         var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click, ModuleKind Kind)>();
         if (AppModules.IsEnabled(AppModule.Erp))
             segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true), ModuleKind.Erp));
@@ -155,7 +161,7 @@ internal sealed partial class TitleBarControl : Control
             segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true), ModuleKind.Pdf));
         if (AppModules.IsEnabled(AppModule.Pic))
             segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true), ModuleKind.Pic));
-        segs.Add(("2D", !pdfMode && !threeD && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
+        segs.Add(("2D", !pdfMode && !threeD && !pic && !mail && !erp && !remote, "mode:2d", "Switch to 2D",
             () =>
             {
                 if (pdfMode) _host.SetPdfMode(false);
@@ -163,11 +169,14 @@ internal sealed partial class TitleBarControl : Control
                 else if (threeD) _host.SetThreeDMode(false);
                 else if (mail) _host.SetMailMode(false);
                 else if (erp) _host.SetErpMode(false);
+                else if (remote) _host.SetRemoteMode(false);
             }, ModuleKind.TwoD));
         if (AppModules.IsEnabled(AppModule.ThreeD))
             segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true), ModuleKind.ThreeD));
         if (AppModules.IsEnabled(AppModule.Mail))
             segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true), ModuleKind.Mail));
+        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled)
+            segs.Add(("REMOTE", remote, "mode:remote", "Switch to REMOTE", () => _host.SetRemoteMode(true), ModuleKind.Remote));
         var widths = segs.Select(s => SegW(s.Label)).ToArray();
         var box = new RectangleF(x, 6, widths.Sum() + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);

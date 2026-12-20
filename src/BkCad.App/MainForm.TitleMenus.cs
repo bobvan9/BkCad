@@ -23,6 +23,7 @@ public sealed partial class MainForm
         if (_paintMode) return PicTitleMenus();
         if (_mailMode) return MailTitleMenus();
         if (_erpMode) return ErpTitleMenus();
+        if (_remoteMode) return RemoteTitleMenus();
         if (ShowingThreeD) return _threeD!.TitleMenus();
         return CadTitleMenus();
     }
@@ -33,6 +34,7 @@ public sealed partial class MainForm
         if (_paintMode) return PicTitleQuick(width);
         if (_mailMode) return MailTitleQuick(width);
         if (_erpMode) return ErpTitleQuick(width);
+        if (_remoteMode) return RemoteTitleQuick(width);
         if (ShowingThreeD) return ThreeDTitleQuick(width);
         return CadTitleQuick(width);
     }
@@ -45,6 +47,7 @@ public sealed partial class MainForm
             if (_paintMode) return _paintDirty ? "Edited" : _paint.FilePath != null ? "Saved" : "";
             if (_mailMode) return "";
             if (_erpMode) return "";
+            if (_remoteMode) return "";
             if (ShowingThreeD) return _threeD!.Dirty ? "Edited" : _threeD.HasLocation ? "Saved" : "";
             if (_doc == null) return "";
             return _doc.Drawing.Modified ? "Edited" : _doc.Ed.File != null ? "Saved" : "";
@@ -1015,6 +1018,46 @@ public sealed partial class MainForm
             new("HOME", "home", "ERP home", null, true, () => _erp.GoHome()),
             TitleQuick.Sep(),
             new("BROWSER", "arrow-up-right", "Open in browser", null, true, () => _erp.OpenExternal()),
+        };
+        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
+        return items;
+    }
+
+    // REMOTE -----------------------------------------------------------------
+
+    private (string Label, Func<List<MenuItem>> Items)[] RemoteTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    {
+        ("File", () => new List<MenuItem>
+        {
+            new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _remote.Reload() },
+            new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Action = () => _remote.RegisterThisPc() },
+            new() { Label = "Hide my hosts", Icon = MenuIcon.FromName("eye-off"), Checked = _remote.HideOwnHosts, Action = () => _remote.ToggleHideOwn() },
+        }),
+        ("Tools", () =>
+        {
+            var items = RoamConfigItems();
+            items.Add(Sep());
+            items.Add(OptionsItem());
+            return items;
+        }),
+        ("Help", () =>
+        {
+            var items = new List<MenuItem>();
+            items.AddRange(AppHelpItems());
+            items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
+            return items;
+        }),
+    };
+
+    private List<TitleQuick> RemoteTitleQuick(float width)
+    {
+        var items = new List<TitleQuick>
+        {
+            new("REFRESH", "refresh", "Refresh", "F5", true, () => _remote.Reload()),
+            new("REGISTER", "monitor", "Register this PC", null, true, () => _remote.RegisterThisPc()),
+            new("HIDEOWN", _remote.HideOwnHosts ? "eye-off" : "eye",
+                _remote.HideOwnHosts ? "Hide my hosts" : "Show my hosts", null, true, () => _remote.ToggleHideOwn(),
+                Pressed: _remote.HideOwnHosts),
         };
         if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;

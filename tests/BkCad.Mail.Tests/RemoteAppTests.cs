@@ -1,0 +1,915 @@
+using System.IO.Pipes;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using BkCad.App;
+using BkCad.App.Chrome;
+using BkCad.App.Remote;
+using BkCad.Editor;
+using BkCad.Remote;
+
+namespace BkCad.Mail.Tests;
+
+public sealed class RemoteAppTests
+{
+    private const string Api = "https://erp.test";
+    private const string Tok1 = "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbb.cccccccccc";
+    private const string Tok2 = "dddddddddddddddddddd.eeeeeeeeee.ffffffffff";
+    private const string Password = "Passw0rdTest";
+    private const string MachineId = "ebe020c3-9447-4403-aabd-6965912aaede";
+    private const string HardwareId = "smbios-78e89c9c89b4951aaa14047c167aed71";
+    private const string RustDeskId = "123456789";
+
+    private static readonly RemoteMachineInfo Machine = new(MachineId, HardwareId, "BK12-PC");
+
+    private sealed class EnglishScope : IDisposable
+    {
+        private readonly Lang _old = Loc.Current;
+
+        public EnglishScope() => Loc.Set(Lang.En);
+
+        public void Dispose() => Loc.Set(_old);
+    }
+
+    private static string NewTempDir()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bkremote-app-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void DeleteTempDir(string dir)
+    {
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static string NewPipeName() => "bkcad-remote-test-" + Guid.NewGuid().ToString("N");
+
+    private static HttpResponseMessage Json(HttpStatusCode code, string json) => new(code)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
+
+    private static HttpResponseMessage JsonOk(JsonObject body) => Json(HttpStatusCode.OK, body.ToJsonString());
+
+    private static ErpRemoteClient NewErp(RoamTests.FakeErpHandler handler, string? token,
+        Func<string, string?>? renew = null, List<string>? renewedFrom = null) =>
+        new(new HttpClient(handler), Api,
+            () => token,
+            (rejected, _) =>
+            {
+                renewedFrom?.Add(rejected);
+                return Task.FromResult(renew?.Invoke(rejected));
+            });
+
+    private static RemoteHostClient NewHostClient(string pipeName) =>
+        new(pipeName, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5));
+
+    private static JsonObject OwnHostJson() => new()
+    {
+        ["id"] = 7,
+        ["rustDeskId"] = RustDeskId,
+        ["name"] = "bk12-pc",
+        ["computerName"] = "BK12-PC",
+        ["platform"] = "windows",
+        ["ownerUserId"] = 1,
+        ["ownerUsername"] = "bob",
+        ["remoteEnabled"] = true,
+        ["canControl"] = true,
+        ["online"] = true,
+        ["lastSeenAt"] = "2026-12-20T08:00:00Z",
+        ["note"] = "Office PC",
+        ["password"] = Password,
+        ["isOwn"] = true,
+    };
+
+    private static JsonObject OtherHostJson() => new()
+    {
+        ["id"] = 12,
+        ["rustDeskId"] = "987654321",
+        ["name"] = "lab-linux",
+        ["computerName"] = "LAB-01",
+        ["platform"] = "linux",
+        ["ownerUserId"] = 3,
+        ["ownerUsername"] = "alice",
+        ["remoteEnabled"] = true,
+        ["canControl"] = false,
+        ["online"] = false,
+        ["lastSeenAt"] = null,
+        ["note"] = "",
+        ["password"] = "",
+        ["isOwn"] = false,
+    };
+
+    private static JsonObject RegisterBody(string password = Password, bool created = true, bool reassigned = false,
+        bool hideOwnHosts = false) => new()
+    {
+        ["hostId"] = 7,
+        ["name"] = "bk12-pc",
+        ["computerName"] = "BK12-PC",
+        ["rustDeskId"] = RustDeskId,
+        ["platform"] = "windows",
+        ["remoteEnabled"] = true,
+        ["canControl"] = true,
+        ["password"] = password,
+        ["hideOwnHosts"] = hideOwnHosts,
+        ["isAdmin"] = true,
+        ["ownerUsername"] = "bob",
+        ["server"] = RemoteDefaults.ServerHost,
+        ["serverKey"] = RemoteDefaults.ServerKey,
+        ["created"] = created,
+        ["reassigned"] = reassigned,
+    };
+
+    private static RemoteResponse StatusOk(string rustDeskId, bool configured = false, string stamp = "") => new()
+    {
+        Ok = true,
+        Status = new RemoteStatusDto
+        {
+            State = "running",
+            Ready = true,
+            RustDeskId = rustDeskId,
+            Server = RemoteDefaults.ServerHost,
+            Configured = configured,
+            ConfigStamp = stamp,
+            ServerRunning = true,
+        },
+    };
+
+    /// <summary>Single-instance named pipe server answering one JSON request line per connection.</summary>
+    private sealed class FakePipeHost : IDisposable
+    {
+        private readonly NamedPipeServerStream _pipe;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Func<RemoteRequest, RemoteResponse> _handle;
+        private readonly List<RemoteRequest> _requests = new();
+        private readonly Task _loop;
+        private bool _disposed;
+
+        public FakePipeHost(string pipeName, Func<RemoteRequest, RemoteResponse> handle)
+        {
+            _handle = handle;
+            _pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            _loop = RunAsync();
+        }
+
+        public IReadOnlyList<RemoteRequest> Requests
+        {
+            get { lock (_requests) return _requests.ToList(); }
+        }
+
+        private async Task RunAsync()
+        {
+            var utf8 = new UTF8Encoding(false);
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    await _pipe.WaitForConnectionAsync(_cts.Token).ConfigureAwait(false);
+                    using var reader = new StreamReader(_pipe, utf8, detectEncodingFromByteOrderMarks: false, 4096,
+                        leaveOpen: true);
+                    string? line = await reader.ReadLineAsync(_cts.Token).ConfigureAwait(false);
+                    RemoteResponse response;
+                    if (string.IsNullOrWhiteSpace(line))
+                    {
+                        response = new RemoteResponse
+                        {
+                            Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "empty request",
+                        };
+                    }
+                    else
+                    {
+                        var request = RemoteProtocol.Deserialize<RemoteRequest>(line!)!;
+                        lock (_requests) _requests.Add(request);
+                        response = _handle(request);
+                    }
+                    byte[] payload = utf8.GetBytes(RemoteProtocol.Serialize(response) + "\n");
+                    await _pipe.WriteAsync(payload, _cts.Token).ConfigureAwait(false);
+                    await _pipe.FlushAsync(_cts.Token).ConfigureAwait(false);
+                    _pipe.WaitForPipeDrain();
+                    _pipe.Disconnect();
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                // Shutting down.
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _cts.Cancel();
+            try { _pipe.Dispose(); } catch (ObjectDisposedException) { }
+            try { _loop.Wait(2000); } catch (AggregateException) { }
+            _cts.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task GetHostsParsesOwnAndOtherRows()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call =>
+            {
+                Assert.Equal("GET", call.Method);
+                Assert.Equal("/Remote/Get/Hosts", call.Path);
+                Assert.Equal(Tok1, call.Token);
+                return JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(OwnHostJson(), OtherHostJson()),
+                    ["hideOwnHosts"] = true,
+                    ["isAdmin"] = true,
+                    ["server"] = RemoteDefaults.ServerHost,
+                    ["serverKey"] = RemoteDefaults.ServerKey,
+                });
+            },
+        };
+
+        var reply = await NewErp(handler, Tok1).GetHostsAsync();
+
+        Assert.True(reply.HideOwnHosts);
+        Assert.True(reply.IsAdmin);
+        Assert.Equal(RemoteDefaults.ServerHost, reply.Server);
+        Assert.Equal(RemoteDefaults.ServerKey, reply.ServerKey);
+        Assert.Equal(2, reply.Hosts.Count);
+
+        var own = reply.Hosts[0];
+        Assert.Equal(7, own.Id);
+        Assert.Equal(RustDeskId, own.RustDeskId);
+        Assert.Equal("bk12-pc", own.Name);
+        Assert.Equal("BK12-PC", own.ComputerName);
+        Assert.True(own.IsOwn);
+        Assert.True(own.IsWindows);
+        Assert.Equal("Windows", own.PlatformLabel);
+        Assert.True(own.RemoteEnabled);
+        Assert.True(own.CanControl);
+        Assert.True(own.Online);
+        Assert.Equal(new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc), own.LastSeenAt!.Value.ToUniversalTime());
+        Assert.Equal("Office PC", own.Note);
+        Assert.Equal(Password, own.Password);
+
+        var other = reply.Hosts[1];
+        Assert.Equal(12, other.Id);
+        Assert.False(other.IsOwn);
+        Assert.False(other.IsWindows);
+        Assert.Equal("Linux", other.PlatformLabel);
+        Assert.False(other.CanControl);
+        Assert.False(other.Online);
+        Assert.Null(other.LastSeenAt);
+        Assert.Equal("alice", other.OwnerUsername);
+    }
+
+    [Fact]
+    public async Task RegisterPostsMachineInfoAndParsesReply()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => JsonOk(RegisterBody(created: false, reassigned: true, hideOwnHosts: true)),
+        };
+
+        var reply = await NewErp(handler, Tok1).RegisterAsync(Machine, RustDeskId, "1.0.0.0");
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/Remote/Post/Register", call.Path);
+        Assert.Equal(Tok1, call.Token);
+        var body = JsonNode.Parse(call.Body)!.AsObject();
+        Assert.Equal(MachineId, (string?)body["machineId"]);
+        Assert.Equal(HardwareId, (string?)body["hardwareId"]);
+        Assert.Equal("BK12-PC", (string?)body["computerName"]);
+        Assert.Equal("windows", (string?)body["platform"]);
+        Assert.Equal(RustDeskId, (string?)body["rustDeskId"]);
+        Assert.Equal("1.0.0.0", (string?)body["version"]);
+
+        Assert.Equal(7, reply.HostId);
+        Assert.Equal("bk12-pc", reply.Name);
+        Assert.Equal(Password, reply.Password);
+        Assert.True(reply.HideOwnHosts);
+        Assert.True(reply.IsAdmin);
+        Assert.Equal("bob", reply.OwnerUsername);
+        Assert.Equal(RemoteDefaults.ServerHost, reply.Server);
+        Assert.Equal(RemoteDefaults.ServerKey, reply.ServerKey);
+        Assert.False(reply.Created);
+        Assert.True(reply.Reassigned);
+    }
+
+    [Fact]
+    public async Task ClientWithoutTokenIsNotSignedInAndSkipsNetwork()
+    {
+        var handler = new RoamTests.FakeErpHandler();
+        var client = NewErp(handler, null);
+
+        var ex = await Assert.ThrowsAsync<RemoteApiException>(() => client.GetHostsAsync());
+
+        Assert.Equal("not_signed_in", ex.Code);
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task ClientRenewsExpiredTokenAndRetriesWithTheSameBody()
+    {
+        int calls = 0;
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => ++calls == 1
+                ? Json(HttpStatusCode.Unauthorized, "")
+                : JsonOk(new JsonObject { ["hideOwnHosts"] = true }),
+        };
+        var renewed = new List<string>();
+        var client = NewErp(handler, Tok1, _ => Tok2, renewed);
+
+        var reply = await client.UpdatePreferencesAsync(true);
+
+        Assert.True(reply.HideOwnHosts);
+        Assert.Equal(new[] { Tok1 }, renewed);
+        Assert.Equal(2, handler.Calls.Count);
+        Assert.Equal(Tok1, handler.Calls[0].Token);
+        Assert.Equal(Tok2, handler.Calls[1].Token);
+        Assert.Equal("POST", handler.Calls[1].Method);
+        Assert.Equal("/Remote/Patch/Preferences", handler.Calls[1].Path);
+        Assert.Equal(handler.Calls[0].Body, handler.Calls[1].Body);
+        Assert.True((bool)JsonNode.Parse(handler.Calls[1].Body)!["hideOwnHosts"]!);
+    }
+
+    [Fact]
+    public async Task ClientReportsExpiredSessionWhenRenewalFails()
+    {
+        var handler = new RoamTests.FakeErpHandler { Respond = _ => Json(HttpStatusCode.Unauthorized, "") };
+        var client = NewErp(handler, Tok1, _ => null);
+
+        var ex = await Assert.ThrowsAsync<RemoteApiException>(() => client.GetHostsAsync());
+
+        Assert.Equal("unauthorized", ex.Code);
+        Assert.Single(handler.Calls);
+    }
+
+    [Fact]
+    public async Task ServerErrorStringBecomesRemoteApiException()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => Json(HttpStatusCode.BadRequest, "\"Host id already bound.\""),
+        };
+
+        var ex = await Assert.ThrowsAsync<RemoteApiException>(
+            () => NewErp(handler, Tok1).HeartbeatAsync(7, RustDeskId));
+
+        Assert.Equal("erp_400", ex.Code);
+        Assert.Equal("Host id already bound.", ex.Message);
+    }
+
+    [Fact]
+    public async Task HeartbeatPostsHostIdAndRustDeskId()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => JsonOk(new JsonObject
+            {
+                ["hostId"] = 7,
+                ["remoteEnabled"] = false,
+                ["canControl"] = false,
+                ["lastSeenAt"] = "2026-12-20T09:30:00Z",
+            }),
+        };
+
+        var reply = await NewErp(handler, Tok1).HeartbeatAsync(7, RustDeskId);
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/Remote/Post/Heartbeat", call.Path);
+        var body = JsonNode.Parse(call.Body)!.AsObject();
+        Assert.Equal(7, (int)body["hostId"]!);
+        Assert.Equal(RustDeskId, (string?)body["rustDeskId"]);
+        Assert.Equal(7, reply.HostId);
+        Assert.False(reply.RemoteEnabled);
+        Assert.False(reply.CanControl);
+        Assert.Equal(new DateTime(2026, 12, 20, 9, 30, 0, DateTimeKind.Utc), reply.LastSeenAt!.Value.ToUniversalTime());
+    }
+
+    [Fact]
+    public async Task UpdateHostSendsOnlyProvidedFieldsAndParsesRow()
+    {
+        JsonObject? sent = null;
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call =>
+            {
+                sent = JsonNode.Parse(call.Body)!.AsObject();
+                return JsonOk(new JsonObject
+                {
+                    ["id"] = 12,
+                    ["rustDeskId"] = "987654321",
+                    ["name"] = "Rename",
+                    ["computerName"] = "LAB-01",
+                    ["platform"] = "linux",
+                    ["ownerUserId"] = 3,
+                    ["ownerUsername"] = "alice",
+                    ["remoteEnabled"] = false,
+                    ["canControl"] = false,
+                    ["online"] = true,
+                    ["lastSeenAt"] = "2026-12-20T08:00:00Z",
+                    ["note"] = "Lab PC",
+                    ["password"] = "",
+                    ["isOwn"] = false,
+                });
+            },
+        };
+        var client = NewErp(handler, Tok1);
+
+        var row = await client.UpdateHostAsync(12, false, "Rename", "Lab PC");
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/Remote/Patch/Host", call.Path);
+        Assert.Equal(12, (int)sent!["id"]!);
+        Assert.False((bool)sent["remoteEnabled"]!);
+        Assert.Equal("Rename", (string?)sent["name"]);
+        Assert.Equal("Lab PC", (string?)sent["note"]);
+        Assert.Equal(12, row.Id);
+        Assert.Equal("Rename", row.Name);
+        Assert.False(row.IsWindows);
+        Assert.Equal("Linux", row.PlatformLabel);
+        Assert.False(row.RemoteEnabled);
+        Assert.False(row.CanControl);
+        Assert.True(row.Online);
+        Assert.Equal("Lab PC", row.Note);
+        Assert.False(row.IsOwn);
+
+        await client.UpdateHostAsync(12, null, null, null);
+
+        Assert.Equal(2, handler.Calls.Count);
+        var second = JsonNode.Parse(handler.Calls[1].Body)!.AsObject();
+        Assert.Equal(12, (int)second["id"]!);
+        Assert.False(second.ContainsKey("remoteEnabled"));
+        Assert.False(second.ContainsKey("name"));
+        Assert.False(second.ContainsKey("note"));
+    }
+
+    [Fact]
+    public async Task HostClientSendsCommandsAndParsesStatus()
+    {
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Ping => new RemoteResponse { Ok = true },
+            RemoteCommands.Status => StatusOk(RustDeskId),
+            _ => new RemoteResponse
+            {
+                Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected command",
+            },
+        });
+        var client = NewHostClient(pipe);
+
+        var ping = await client.PingAsync();
+        var status = await client.StatusAsync();
+
+        Assert.True(ping.Ok);
+        Assert.True(status.Ok);
+        Assert.NotNull(status.Status);
+        Assert.Equal(RustDeskId, status.Status!.RustDeskId);
+        Assert.Equal(RemoteDefaults.ServerHost, status.Status.Server);
+        Assert.Equal(new[] { RemoteCommands.Ping, RemoteCommands.Status },
+            server.Requests.Select(r => r.Command).ToArray());
+    }
+
+    [Fact]
+    public async Task HostClientSurfacesServiceErrorsAndTimeouts()
+    {
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, _ => new RemoteResponse
+        {
+            Ok = false, Code = RemoteErrorCodes.ServiceError, Error = "host exploded",
+        });
+        var reply = await NewHostClient(pipe).StatusAsync();
+        Assert.False(reply.Ok);
+        Assert.False(reply.Unavailable);
+        Assert.Equal(RemoteErrorCodes.ServiceError, reply.Code);
+        Assert.Equal("host exploded", reply.Message);
+
+        string missing = NewPipeName();
+        var absent = new RemoteHostClient(missing, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(1));
+        var unavailable = await absent.PingAsync();
+        Assert.True(unavailable.Unavailable);
+        Assert.Equal(RemoteErrorCodes.Unavailable, unavailable.Code);
+        Assert.NotEmpty(unavailable.Message);
+    }
+
+    [Fact]
+    public async Task ProvisionRegistersConfiguresHostAndWritesViewerConfig()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string configDir = Path.Combine(dir, "viewer-config");
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Post/Register"
+                ? JsonOk(RegisterBody())
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId),
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            bool? saved = null;
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), configDir, () => null, value => saved = value);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.True(result.Created);
+            Assert.False(result.Reassigned);
+            Assert.True(result.AutoNotify);
+            Assert.Equal(7, result.HostId);
+            Assert.Equal("bk12-pc", result.HostName);
+            Assert.Equal(RustDeskId, result.RustDeskId);
+            Assert.Equal("bob", result.OwnerUsername);
+            Assert.True(result.IsAdmin);
+            Assert.True(result.RemoteEnabled);
+            Assert.True(result.CanControl);
+            Assert.Equal(RemoteDefaults.ServerHost, result.Server);
+            Assert.Equal(RemoteDefaults.ServerKey, result.ServerKey);
+            Assert.False(result.HideOwnHosts);
+            Assert.Equal("This PC was registered as remote host bk12-pc.", result.Message);
+            Assert.False(saved);
+
+            var register = Assert.Single(handler.Calls);
+            Assert.Equal("POST", register.Method);
+            Assert.Equal("/Remote/Post/Register", register.Path);
+            Assert.Equal(Tok1, register.Token);
+            var body = JsonNode.Parse(register.Body)!.AsObject();
+            Assert.Equal(MachineId, (string?)body["machineId"]);
+            Assert.Equal(HardwareId, (string?)body["hardwareId"]);
+            Assert.Equal("BK12-PC", (string?)body["computerName"]);
+            Assert.Equal("windows", (string?)body["platform"]);
+            Assert.Equal(RustDeskId, (string?)body["rustDeskId"]);
+
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure },
+                server.Requests.Select(r => r.Command).ToArray());
+            var configure = server.Requests[1];
+            Assert.Equal(Password, configure.Password);
+            Assert.Equal(RemoteDefaults.ServerHost, configure.Server);
+            Assert.Equal(RemoteDefaults.ServerHost, configure.Relay);
+            Assert.Equal(RemoteDefaults.ServerKey, configure.Key);
+
+            string viewerOptions = File.ReadAllText(Path.Combine(configDir, RemotePaths.OptionsFileName));
+            Assert.Contains("custom-rendezvous-server = '203.0.113.10'", viewerOptions);
+            Assert.Contains("relay-server = '203.0.113.10'", viewerOptions);
+            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", viewerOptions);
+            Assert.DoesNotContain("approve-mode", viewerOptions);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionSkipsConfigureWhenHostAlreadyUsesTheSameConfig()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string stamp = RemoteSecrets.Stamp(Password, RemoteDefaults.ServerHost, RemoteDefaults.ServerHost,
+            RemoteDefaults.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => JsonOk(RegisterBody(created: false)),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), "", () => false, _ => { });
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.False(result.Created);
+            Assert.False(result.AutoNotify);
+            Assert.Equal("This PC is registered as remote host bk12-pc.", result.Message);
+            Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
+
+            // A different password produces a different stamp, so a stale host config is reconfigured.
+            Assert.NotEqual(stamp, RemoteSecrets.Stamp("OtherPassw0rd", RemoteDefaults.ServerHost,
+                RemoteDefaults.ServerHost, RemoteDefaults.ServerKey));
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionReplaysStoredHideOwnPreferenceToTheServer()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path switch
+            {
+                "/Remote/Post/Register" => JsonOk(RegisterBody(hideOwnHosts: false)),
+                "/Remote/Patch/Preferences" => JsonOk(new JsonObject { ["hideOwnHosts"] = true }),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            },
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true,
+                stamp: RemoteSecrets.Stamp(Password, RemoteDefaults.ServerHost, RemoteDefaults.ServerHost,
+                    RemoteDefaults.ServerKey)),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            bool? saved = null;
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), "", () => true, value => saved = value);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.True(result.HideOwnHosts);
+            // The stored preference already equals the replayed value, so nothing new is saved.
+            Assert.Null(saved);
+
+            var preference = Assert.Single(handler.Calls, c => c.Path == "/Remote/Patch/Preferences");
+            Assert.Equal("POST", preference.Method);
+            Assert.True((bool)JsonNode.Parse(preference.Body)!["hideOwnHosts"]!);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionReportsUnavailableWhenHostServiceIsNotRunning()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler();
+        var client = new RemoteHostClient(pipe, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(1));
+
+        var result = await RemoteHostProvisioner.ProvisionAsync(Machine, client, NewErp(handler, Tok1), "",
+            () => null, _ => { });
+
+        Assert.Equal(RemoteProvisionStatus.Unavailable, result.Status);
+        Assert.NotEmpty(result.Message);
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task ProvisionWaitsForHostIdAndReportsNotReady()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk("", configured: false),
+            RemoteCommands.GetId => StatusOk("", configured: false),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), "", () => null, _ => { });
+
+            Assert.Equal(RemoteProvisionStatus.NotReady, result.Status);
+            Assert.Equal("The remote host service is starting. Register this PC again in a moment.", result.Message);
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId },
+                server.Requests.Select(r => r.Command).ToArray());
+            Assert.Empty(handler.Calls);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionAsksHostForIdWhenStatusHasNoneYet()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => JsonOk(RegisterBody()),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(""),
+            RemoteCommands.GetId => StatusOk(RustDeskId),
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), "", () => null, _ => { });
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.Equal(RustDeskId, result.RustDeskId);
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId, RemoteCommands.Configure },
+                server.Requests.Select(r => r.Command).ToArray());
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionReportsSignInRequiredAndServerRejections()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true,
+                stamp: RemoteSecrets.Stamp(Password, RemoteDefaults.ServerHost, RemoteDefaults.ServerHost,
+                    RemoteDefaults.ServerKey)),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+
+        var unsignedHandler = new RoamTests.FakeErpHandler();
+        var unsigned = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+            NewErp(unsignedHandler, null), "", () => null, _ => { });
+        Assert.Equal(RemoteProvisionStatus.NotSignedIn, unsigned.Status);
+        Assert.Contains("Remember me", unsigned.Message);
+        Assert.Empty(unsignedHandler.Calls);
+
+        var rejectingHandler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => Json(HttpStatusCode.BadRequest, "\"This PC is bound to another user.\""),
+        };
+        var rejected = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+            NewErp(rejectingHandler, Tok1), "", () => null, _ => { });
+        Assert.Equal(RemoteProvisionStatus.Failed, rejected.Status);
+        Assert.Equal("This PC is bound to another user.", rejected.Message);
+    }
+
+    [Fact]
+    public async Task ProvisionerHeartbeatsAndTogglesHideOwn()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path switch
+            {
+                "/Remote/Post/Register" => JsonOk(RegisterBody(hideOwnHosts: false)),
+                "/Remote/Post/Heartbeat" => JsonOk(new JsonObject
+                {
+                    ["hostId"] = 7,
+                    ["remoteEnabled"] = true,
+                    ["canControl"] = true,
+                    ["lastSeenAt"] = "2026-12-20T08:00:00Z",
+                }),
+                "/Remote/Patch/Preferences" => JsonOk(new JsonObject
+                {
+                    ["hideOwnHosts"] = (bool)JsonNode.Parse(call.Body)!["hideOwnHosts"]!,
+                }),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            },
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId),
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            bool? local = null;
+            var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(handler, Tok1), () => Machine,
+                () => Path.Combine(dir, "config"), () => local, value => local = value);
+
+            var first = await provisioner.TryProvisionAsync(manual: true);
+            Assert.NotNull(first);
+            Assert.Equal(RemoteProvisionStatus.Registered, first!.Status);
+            Assert.Equal(7, provisioner.HostId);
+            Assert.Equal(RustDeskId, provisioner.RustDeskId);
+            Assert.False(local);
+
+            Assert.True(await provisioner.HeartbeatAsync());
+            var heartbeat = Assert.Single(handler.Calls, c => c.Path == "/Remote/Post/Heartbeat");
+            var hbBody = JsonNode.Parse(heartbeat.Body)!.AsObject();
+            Assert.Equal(7, (int)hbBody["hostId"]!);
+            Assert.Equal(RustDeskId, (string?)hbBody["rustDeskId"]);
+
+            var toggle = await provisioner.SetHideOwnAsync(true, manual: true);
+            Assert.True(toggle.Ok);
+            Assert.True(toggle.HideOwnHosts);
+            Assert.True(local);
+            Assert.Equal("Your hosts are now hidden from other ERP users.", toggle.Message);
+            Assert.True(provisioner.LastResult!.HideOwnHosts);
+            var pref = Assert.Single(handler.Calls, c => c.Path == "/Remote/Patch/Preferences");
+            Assert.True((bool)JsonNode.Parse(pref.Body)!["hideOwnHosts"]!);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public void ViewerExePrefersEnvironmentThenReportedThenNewestRuntime()
+    {
+        string dir = NewTempDir();
+        string? oldEnv = Environment.GetEnvironmentVariable(RemoteComponent.ViewerEnvVar);
+        try
+        {
+            string root = Path.Combine(dir, "runtime");
+            string oldDir = Path.Combine(root, "aaaaaaaaaaaaaaaa");
+            string newDir = Path.Combine(root, "bbbbbbbbbbbbbbbb");
+            string oldExe = Path.Combine(oldDir, RemotePaths.ViewerExeName);
+            string newExe = Path.Combine(newDir, RemotePaths.ViewerExeName);
+            Directory.CreateDirectory(oldDir);
+            Directory.CreateDirectory(newDir);
+            File.WriteAllText(oldExe, "old");
+            File.WriteAllText(newExe, "new");
+            Directory.SetLastWriteTimeUtc(oldDir, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            Directory.SetLastWriteTimeUtc(newDir, new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+
+            Environment.SetEnvironmentVariable(RemoteComponent.ViewerEnvVar, null);
+            Assert.Equal(newExe, RemoteComponent.ViewerExe(null, root));
+            Assert.Equal(oldExe, RemoteComponent.ViewerExe(oldExe, root));
+            Assert.Equal(newExe, RemoteComponent.ViewerExe(Path.Combine(dir, "missing", RemotePaths.ViewerExeName), root));
+            Assert.Equal("", RemoteComponent.ViewerExe(null, Path.Combine(dir, "absent")));
+
+            string envExe = Path.Combine(dir, "custom", RemotePaths.ViewerExeName);
+            Directory.CreateDirectory(Path.GetDirectoryName(envExe)!);
+            File.WriteAllText(envExe, "custom");
+            Environment.SetEnvironmentVariable(RemoteComponent.ViewerEnvVar, envExe);
+            Assert.Equal(envExe, RemoteComponent.ViewerExe(oldExe, root));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(RemoteComponent.ViewerEnvVar, oldEnv);
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public void RemoteTrayEntryIsHiddenWhenComponentIsNotInstalled()
+    {
+        using var lang = new EnglishScope();
+        AppModules.SetKeys(Array.Empty<string>());
+        try
+        {
+            RemoteComponent.SetInstalledForTests(false);
+            Assert.False(RemoteComponent.IsInstalled);
+            Assert.DoesNotContain(TrayIcon.WorkspaceItems(_ => { }), i => i.Module == ModuleKind.Remote);
+
+            RemoteComponent.SetInstalledForTests(true);
+            Assert.True(RemoteComponent.IsInstalled);
+            Assert.Equal("0.0.0.0", RemoteComponent.Version);
+            var item = Assert.Single(TrayIcon.WorkspaceItems(_ => { }), i => i.Module == ModuleKind.Remote);
+            Assert.Equal("REMOTE", item.Label);
+
+            // Turning the module off in settings hides it even while the component is installed.
+            AppModules.Save(new[] { AppModule.Remote });
+            Assert.DoesNotContain(TrayIcon.WorkspaceItems(_ => { }), i => i.Module == ModuleKind.Remote);
+        }
+        finally
+        {
+            AppModules.SetKeys(Array.Empty<string>());
+            RemoteComponent.SetInstalledForTests(null);
+        }
+    }
+
+    [Fact]
+    public void ConnectArgumentsUsePasswordForOwnHostsAndApprovalForOthers()
+    {
+        Assert.Equal(new[] { "--connect", RustDeskId, "--password", Password },
+            RemoteSessionHost.BuildConnectArguments(RustDeskId, Password, requestApproval: false));
+        Assert.Equal(new[] { "--connect", RustDeskId, "--password", Password },
+            RemoteSessionHost.BuildConnectArguments(RustDeskId, Password, requestApproval: true));
+        Assert.Equal(new[] { "--connect", RustDeskId, "--request-approval" },
+            RemoteSessionHost.BuildConnectArguments(RustDeskId, null, requestApproval: true));
+        Assert.Equal(new[] { "--connect", RustDeskId },
+            RemoteSessionHost.BuildConnectArguments(RustDeskId, "", requestApproval: false));
+    }
+
+    [Fact]
+    public void RustDeskIdValidation()
+    {
+        Assert.True(RemoteSessionHost.IsRustDeskId("123456"));
+        Assert.True(RemoteSessionHost.IsRustDeskId("123456789012345"));
+        Assert.False(RemoteSessionHost.IsRustDeskId("12345"));
+        Assert.False(RemoteSessionHost.IsRustDeskId("1234567890123456"));
+        Assert.False(RemoteSessionHost.IsRustDeskId("12345a"));
+        Assert.False(RemoteSessionHost.IsRustDeskId(""));
+        Assert.False(RemoteSessionHost.IsRustDeskId(null));
+    }
+
+    [Fact]
+    public void ConfigStampIsStableAndChangesWithEveryInput()
+    {
+        string server = RemoteDefaults.ServerHost;
+        string key = RemoteDefaults.ServerKey;
+        string stamp = RemoteSecrets.Stamp(Password, server, server, key);
+        Assert.Equal(16, stamp.Length);
+        Assert.Equal(stamp, RemoteSecrets.Stamp(Password, server, server, key));
+        Assert.NotEqual(stamp, RemoteSecrets.Stamp("OtherPassw0rd", server, server, key));
+        Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, "120.79.209.225", "120.79.209.225", key));
+        Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, server, "relay.example.com", key));
+        Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, server, server, "AAAAAAAAAAAAAAAAAAAAAA=="));
+    }
+}

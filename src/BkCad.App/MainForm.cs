@@ -18,6 +18,7 @@ using BkCad.App.Mail;
 using BkCad.App.Paint;
 using BkCad.App.Panels;
 using BkCad.App.Pdf;
+using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.ThreeD;
 using BkCad.App.Translate;
@@ -103,6 +104,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private string _mailTitle = "Mail";
     private bool _erpMode;
     private ErpWorkspace _erp = null!;
+    private bool _remoteMode;
+    private RemoteWorkspace _remote = null!;
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
 
@@ -216,6 +219,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_mail);
         _erp = new ErpWorkspace { Visible = false };
         Controls.Add(_erp);
+        _remote = new RemoteWorkspace { Visible = false };
+        _remote.StateChanged += () =>
+        {
+            if (_remoteMode) _title.Invalidate();
+        };
+        Controls.Add(_remote);
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -399,6 +408,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_threeDMode) SetThreeDMode(false);
         if (_mailMode) SetMailMode(false);
         if (_erpMode) SetErpMode(false);
+        if (_remoteMode) SetRemoteMode(false);
     }
 
     internal ModuleKind ActiveModule =>
@@ -406,6 +416,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         : _paintMode ? ModuleKind.Pic
         : _mailMode ? ModuleKind.Mail
         : _erpMode ? ModuleKind.Erp
+        : _remoteMode ? ModuleKind.Remote
         : _threeDMode ? ModuleKind.ThreeD
         : ModuleKind.TwoD;
 
@@ -419,6 +430,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             case ModuleKind.ThreeD: SetThreeDMode(true); break;
             case ModuleKind.Mail: SetMailMode(true); break;
             case ModuleKind.Erp: SetErpMode(true); break;
+            case ModuleKind.Remote: SetRemoteMode(true); break;
         }
     }
 
@@ -443,6 +455,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_threeDMode && !AppModules.IsEnabled(AppModule.ThreeD)) SetThreeDMode(false);
         if (_mailMode && !AppModules.IsEnabled(AppModule.Mail)) SetMailMode(false);
         if (_erpMode && !AppModules.IsEnabled(AppModule.Erp)) SetErpMode(false);
+        if (_remoteMode && (!AppModules.IsEnabled(AppModule.Remote) || !RemoteComponent.IsInstalled)) SetRemoteMode(false);
         _title.Invalidate();
     }
 
@@ -1139,6 +1152,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Text = "ERP - BkCad";
             return;
         }
+        if (_remoteMode)
+        {
+            _title.SetTitle("REMOTE", false);
+            Text = "REMOTE - BkCad";
+            return;
+        }
         if (_threeDMode)
         {
             _threeD?.SyncChrome();
@@ -1190,6 +1209,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public bool PaintMode => _paintMode;
     public bool MailMode => _mailMode;
     public bool ErpMode => _erpMode;
+    public bool RemoteMode => _remoteMode;
     public int WindowColorIndex { get; internal set; }
     bool ITitleHost.ShowWindowColor => AppWindows.Current is { WindowCount: > 1 };
     int ITitleHost.WindowColorIndex => WindowColorIndex;
@@ -1215,6 +1235,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _paintMode = false;
             _mailMode = false;
             _erpMode = false;
+            _remoteMode = false;
         }
         if (_threeDMode == threeD) return;
         _threeDMode = threeD;
@@ -1246,6 +1267,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _paintMode = false;
             _mailMode = false;
             _erpMode = false;
+            _remoteMode = false;
         }
         ArrangeChrome();
         if (pdf)
@@ -1274,6 +1296,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeDMode = false;
             _mailMode = false;
             _erpMode = false;
+            _remoteMode = false;
         }
         ArrangeChrome();
         if (paint)
@@ -1302,6 +1325,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeDMode = false;
             _paintMode = false;
             _erpMode = false;
+            _remoteMode = false;
         }
         ArrangeChrome();
         if (mail)
@@ -1330,6 +1354,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _threeDMode = false;
             _paintMode = false;
             _mailMode = false;
+            _remoteMode = false;
         }
         ArrangeChrome();
         if (erp)
@@ -1345,6 +1370,45 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _title.Invalidate();
         }
         _title.RefreshThreeD();
+    }
+
+    public void SetRemoteMode(bool remote)
+    {
+        if (remote && !RequireModule(AppModule.Remote)) return;
+        if (remote && !RemoteComponent.IsInstalled)
+        {
+            ShowToast(Loc.T("The remote component is not installed."), error: true);
+            return;
+        }
+        if (_remoteMode == remote) return;
+        _remoteMode = remote;
+        if (remote)
+        {
+            _pdfMode = false;
+            _threeDMode = false;
+            _paintMode = false;
+            _mailMode = false;
+            _erpMode = false;
+        }
+        ArrangeChrome();
+        if (remote)
+        {
+            _remote.Activate();
+            UpdateTitle();
+            AppLog.Info("Workspace: REMOTE");
+        }
+        else
+        {
+            UpdateTitle();
+            _canvas.Focus();
+            _title.Invalidate();
+        }
+        _title.RefreshThreeD();
+    }
+
+    internal void RefreshRemoteWorkspace()
+    {
+        if (_remoteMode) _remote.Reload();
     }
 
     private async Task CloseDocAsync(Doc doc)
@@ -1906,7 +1970,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetSetting, SetThemeMode, SetLanguage,
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
-            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog);
+            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
+            () => _remote.HideOwnHosts, hide => _ = _remote.SetHideOwnAsync(hide, manual: true));
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.SyncCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
@@ -2009,6 +2074,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _paint?.OnLanguageChanged();
         _mail?.OnLanguageChanged();
         _erp?.OnLanguageChanged();
+        _remote?.OnLanguageChanged();
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -2034,6 +2100,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _paint?.OnAppThemeChanged();
         _mail?.ApplyTheme(_themePref);
         _erp?.ApplyTheme(_themePref);
+        _remote?.ApplyTheme(_themePref);
         _title.RefreshThreeD();
         _canvas.Invalidate();
     }
@@ -2072,6 +2139,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         var w = ClientSize.Width;
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
+        _remote.Visible = false;
 
         if (_pdfMode)
         {
@@ -2146,6 +2214,22 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         }
         _erp.Visible = false;
+
+        if (_remoteMode)
+        {
+            var titleH = (int)Math.Ceiling(40 * s);
+            _title.Visible = true;
+            _ribbon.Visible = false;
+            _docBar.Visible = false;
+            _status.Visible = false;
+            _workspace.Visible = false;
+            _threeD?.Visible = false;
+            _title.SetBounds(0, 0, w, titleH);
+            _remote.Visible = true;
+            _remote.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+            _remote.BringToFront();
+            return;
+        }
 
         if (_threeDMode)
         {
@@ -2511,6 +2595,16 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
+        if (_remoteMode)
+        {
+            if (_remote.HandleKey(keyData)) return true;
+            var pk = keyData & Keys.KeyCode;
+            var pc = (keyData & Keys.Control) != 0;
+            var pa = (keyData & Keys.Alt) != 0;
+            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
+            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (_threeDMode)
         {
             if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
@@ -2850,6 +2944,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _erp.ShowNotice(text);
             return;
         }
+        if (_remoteMode)
+        {
+            _remote.ShowNotice(text);
+            return;
+        }
         Toast(text);
     }
 
@@ -2927,7 +3026,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void OpenSearch()
     {
-        if (_pdfMode || _paintMode || _mailMode || _erpMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode || _remoteMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();
@@ -2941,7 +3040,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>The title bar's help button (F1): help for the active workspace.</summary>
     public void ShowHelp()
     {
-        if (_pdfMode || _paintMode || _mailMode || _erpMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode || _remoteMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();

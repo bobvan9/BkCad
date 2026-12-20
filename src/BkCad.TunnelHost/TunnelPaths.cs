@@ -3,10 +3,12 @@ namespace BkCad.TunnelHost;
 internal sealed class TunnelPaths
 {
     public const string DataEnvVar = "BKCad_TUNNEL_DATA";
-    public const string ManagerServiceName = "BkCadTunnelManager";
+    public const string ManagerServiceName = "BKTunnelManager";
     public const string ManagerDisplayName = "BkCad WireGuard Tunnel Manager";
     public const string ManagerDescription = "Manages BkCad's built-in WireGuard tunnels for ERP devices.";
-    public const string TunnelServicePrefix = "WireGuardTunnel$";
+    public const string TunnelServicePrefix = "BKTunnel$";
+    public const string LegacyManagerServiceName = "BkCadTunnelManager";
+    public const string LegacyTunnelServicePrefix = "WireGuardTunnel$";
 
     public string DataRoot { get; }
 
