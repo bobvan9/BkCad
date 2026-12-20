@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.21":
+                return Loc.IsZh ? Zh_1_0_5_21 : En_1_0_5_21;
             case "1.0.5.20":
                 return Loc.IsZh ? Zh_1_0_5_20 : En_1_0_5_20;
             case "1.0.5.19":
@@ -77,6 +79,12 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_21 =
+        "• 修复安装或升级时在注册内置服务（如 “InstallTunnelService”）阶段报错 1721、安装回滚的问题：安装程序调用隧道引擎与远程协助引擎宿主程序时，改由 Windows Installer 解析已安装文件的完整路径（此前只写了相对路径，在部分电脑上无法启动程序）；同时修正了停止/卸载服务、清理引擎目录与版本登记等安装自定义操作的可执行文件路径。";
+
+    private const string En_1_0_5_21 =
+        "• Fixed error 1721 and rollback when installing or upgrading, reported at the step that registers the built-in services (such as InstallTunnelService): the installer now lets Windows Installer resolve the full path of the installed tunnel engine and remote assistance engine host executables instead of relying on a relative path that failed to start on some PCs; executable paths in the stop/uninstall service, engine folder cleanup and version marker custom actions are corrected as well.";
 
     private const string Zh_1_0_5_20 =
         "• 安装向导新增 WireGuard 冲突提示：在“自定义安装”（组件选择）页点击“下一步”（或维护模式点击“修复”）时，安装程序会先扫描本机；若发现安装隧道引擎时将停止并移除的外部 WireGuard 隧道服务（与本机 BkCad 隧道同名或 IP 网段重叠），会先列出这些服务并请求确认，可单击“返回上一步”取消勾选“内置 WireGuard 隧道引擎”或取消安装，确认后才会继续安装。只移除冲突的系统服务，不删除外部配置文件，也不卸载 WireGuard 客户端本身；静默安装不弹提示，仍按原方式在安装时处理冲突。\n" +

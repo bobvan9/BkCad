@@ -66,7 +66,7 @@
          Restart Manager "files in use" prompt. A WM_CLOSE would not exit the app: closing its last
          window only hides it to the tray, so terminate the process directly instead. -->
     <CustomAction Id="TerminateRunningBkCad" Directory="SystemFolder"
-                  ExeCommand="taskkill.exe /F /IM BkCad.App.exe" Execute="immediate" Return="ignore" />
+                  ExeCommand="[SystemFolder]taskkill.exe /F /IM BkCad.App.exe" Execute="immediate" Return="ignore" />
     <!-- An aborted install can leave a stale Config.Msi rollback folder on the install volume or
          the system drive whose permissions Windows Installer can no longer update; a later repair
          then fails with error 1926 ("could not set file security for ...Config.Msi\*.rbf").
@@ -74,10 +74,10 @@
          any leftover rollback store (taking ownership and resetting its ACL first) and let
          Windows Installer recreate a clean one. -->
     <CustomAction Id="CleanStaleConfigMsiInstall" Directory="SystemFolder"
-                  ExeCommand="cmd.exe /c for %p in (&quot;[INSTALLFOLDER]&quot;) do @if exist &quot;%~dp\Config.Msi&quot; (takeown /f &quot;%~dp\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%~dp\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%~dp\Config.Msi&quot;)"
+                  ExeCommand="[SystemFolder]cmd.exe /c for %p in (&quot;[INSTALLFOLDER]&quot;) do @if exist &quot;%~dp\Config.Msi&quot; (takeown /f &quot;%~dp\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%~dp\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%~dp\Config.Msi&quot;)"
                   Execute="immediate" Return="ignore" />
     <CustomAction Id="CleanStaleConfigMsiSystem" Directory="SystemFolder"
-                  ExeCommand="cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
+                  ExeCommand="[SystemFolder]cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
                   Execute="immediate" Return="ignore" />
       <!-- Built-in WireGuard tunnel engine: the host exe removes running external WireGuard tunnel
            services that use the same tunnel name or IP subnet as BkCad (BkCad-owned services and
@@ -89,23 +89,23 @@
            files and starts the new engine. Upgrades keep %ProgramData%\BkCad\WireGuard; a full
            uninstall or removing the TunnelEngine feature removes the engine folder and marker,
            and a full uninstall also removes the data directory. -->
-      <CustomAction Id="StopTunnelServicesBeforeInstall" Directory="INSTALLFOLDER"
-                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service --keep-config"
+      <CustomAction Id="StopTunnelServicesBeforeInstall" FileRef="TunnelEngineHostExeFile"
+                    ExeCommand="--uninstall-service --keep-config"
                     Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="InstallTunnelService" Directory="INSTALLFOLDER"
-                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --install-service"
+      <CustomAction Id="InstallTunnelService" FileRef="TunnelEngineHostExeFile"
+                    ExeCommand="--install-service"
                     Execute="deferred" Impersonate="no" Return="check" />
-      <CustomAction Id="UninstallTunnelServiceClean" Directory="INSTALLFOLDER"
-                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service"
+      <CustomAction Id="UninstallTunnelServiceClean" FileRef="TunnelEngineHostExeFile"
+                    ExeCommand="--uninstall-service"
                     Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="UninstallTunnelServiceForRemovedFeature" Directory="INSTALLFOLDER"
-                    ExeCommand="TunnelEngine\BkCad.TunnelHost.exe --uninstall-service --keep-config --forget-version"
+      <CustomAction Id="UninstallTunnelServiceForRemovedFeature" FileRef="TunnelEngineHostExeFile"
+                    ExeCommand="--uninstall-service --keep-config --forget-version"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="RemoveTunnelEngineFiles" Directory="INSTALLFOLDER"
-                    ExeCommand="cmd.exe /c rd /s /q TunnelEngine"
+                    ExeCommand="[SystemFolder]cmd.exe /c rd /s /q TunnelEngine"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="ClearTunnelEngineVersion" Directory="SystemFolder"
-                    ExeCommand="reg.exe delete &quot;HKLM\Software\BkCad&quot; /v TunnelEngineVersion /f /reg:64"
+                    ExeCommand="[SystemFolder]reg.exe delete &quot;HKLM\Software\BkCad&quot; /v TunnelEngineVersion /f /reg:64"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <!-- Built-in remote assistance engine (BkRemote, a rebranded RustDesk 1.5.5 runtime) runs
            as its own LocalSystem service BKRemoteHost and depends on BKTunnelManager. The feature
@@ -113,23 +113,23 @@
            tunnel engine. Its files, version marker and service follow the same independent
            versioning rules as the tunnel engine; host-only upgrades leave the service running. -->
       <CustomAction Id="RemoteRequiresTunnel" Error="安装远程协助引擎需要同时选择“内置 WireGuard 隧道引擎”。请勾选隧道引擎，或取消勾选远程协助引擎后重试。" />
-      <CustomAction Id="StopRemoteHostBeforeInstall" Directory="INSTALLFOLDER"
-                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service --keep-config"
+      <CustomAction Id="StopRemoteHostBeforeInstall" FileRef="RemoteEngineHostExeFile"
+                    ExeCommand="--uninstall-service --keep-config"
                     Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="InstallRemoteService" Directory="INSTALLFOLDER"
-                    ExeCommand="Remote\BkCad.RemoteHost.exe --install-service"
+      <CustomAction Id="InstallRemoteService" FileRef="RemoteEngineHostExeFile"
+                    ExeCommand="--install-service"
                     Execute="deferred" Impersonate="no" Return="check" />
-      <CustomAction Id="UninstallRemoteServiceClean" Directory="INSTALLFOLDER"
-                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service"
+      <CustomAction Id="UninstallRemoteServiceClean" FileRef="RemoteEngineHostExeFile"
+                    ExeCommand="--uninstall-service"
                     Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="UninstallRemoteServiceForRemovedFeature" Directory="INSTALLFOLDER"
-                    ExeCommand="Remote\BkCad.RemoteHost.exe --uninstall-service --keep-config --forget-version"
+      <CustomAction Id="UninstallRemoteServiceForRemovedFeature" FileRef="RemoteEngineHostExeFile"
+                    ExeCommand="--uninstall-service --keep-config --forget-version"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="RemoveRemoteFiles" Directory="INSTALLFOLDER"
-                    ExeCommand="cmd.exe /c rd /s /q Remote"
+                    ExeCommand="[SystemFolder]cmd.exe /c rd /s /q Remote"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <CustomAction Id="ClearRemoteEngineVersion" Directory="SystemFolder"
-                    ExeCommand="reg.exe delete &quot;HKLM\Software\BkCad&quot; /v RemoteEngineVersion /f /reg:64"
+                    ExeCommand="[SystemFolder]reg.exe delete &quot;HKLM\Software\BkCad&quot; /v RemoteEngineVersion /f /reg:64"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <!-- Managed custom action (SetupCa) invoked by the wizard before VerifyReady: lists the
            external WireGuard tunnel services that InstallTunnelService will stop and remove, so
