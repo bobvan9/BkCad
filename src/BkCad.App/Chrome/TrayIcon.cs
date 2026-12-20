@@ -346,7 +346,7 @@ internal sealed class TrayIcon : IDisposable
         var items = new List<MenuItem>();
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
             items.Add(new MenuItem { Label = Loc.T("Screenshot"), Icon = MenuIcon.FromName("screenshot"), Accent = ShotColor, Action = QuickTools.Screenshot });
-        var translateModule = AppModules.IsEnabled(AppModule.Translate);
+        var translateModule = AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed;
         if (translateModule && ScreenTranslator.Enabled)
             items.Add(new MenuItem { Label = Loc.T("Screen translate"), Icon = MenuIcon.FromName("languages"), Accent = TranslateColor, Shortcut = ScreenTranslateHotkey.Current.Format(), Action = translate });
         if (translateModule && TrayTools.IsEnabled(TrayTool.OnlineTranslate))

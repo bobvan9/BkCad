@@ -1,21 +1,24 @@
 // Self-provisioning of this PC's WireGuard device through the ERP account.
 // When an ERP user signs in on this PC (or the remembered session starts with
-// the app), the machine id (Windows MachineGuid), computer name and local
-// WireGuard tunnel names are sent to the ERP API. The server registers the PC
-// if unknown, reuses or adopts its existing device entry, and returns the
-// client configuration, which is saved as wireguard\<device>.conf under the
-// app data folder. Running again is idempotent: the file is only rewritten
-// when its content differs.
+// the app), the machine id (Windows MachineGuid), hardware fingerprint
+// (SMBIOS system UUID), computer name and local WireGuard tunnel names are
+// sent to the ERP API. The server registers the PC if unknown, reuses or adopts
+// its existing device entry (matching the hardware fingerprint after a Windows
+// reinstall keeps the old IP), and returns the client configuration, which is
+// saved as wireguard\<device>.conf under the app data folder. Running again is
+// idempotent: the file is only rewritten when its content differs.
 
 using System.Security;
 using System.Text;
 using BkCad.App.Chrome;
 using BkCad.Editor;
+using BkCad.Tunnel;
 using Microsoft.Win32;
 
 namespace BkCad.App.Erp;
 
-internal sealed record WireGuardMachineInfo(string MachineId, string ComputerName, IReadOnlyList<string> TunnelNames);
+internal sealed record WireGuardMachineInfo(
+    string MachineId, string HardwareId, string ComputerName, IReadOnlyList<string> TunnelNames);
 
 internal enum WireGuardProvisionStatus
 {
@@ -29,11 +32,13 @@ internal enum WireGuardProvisionStatus
 }
 
 internal sealed record WireGuardProvisionResult(
-    WireGuardProvisionStatus Status, string Message, int PeerId, string Name, string AllowedIp, string FilePath)
+    WireGuardProvisionStatus Status, string Message, int PeerId, string Name, string AllowedIp, string FilePath,
+    WireGuardTunnelApplyResult? Tunnel = null, string Gateway = "")
 {
     /// <summary>Automatic runs only surface a toast for results that changed something.</summary>
     public bool AutoNotify => Status is WireGuardProvisionStatus.Created or WireGuardProvisionStatus.Adopted
-        or WireGuardProvisionStatus.Updated;
+        or WireGuardProvisionStatus.Updated
+        || Tunnel is { Outcome: WireGuardTunnelOutcome.Connected or WireGuardTunnelOutcome.Failed };
 }
 
 internal static class WireGuardMachine
@@ -44,6 +49,7 @@ internal static class WireGuardMachine
 
     public static WireGuardMachineInfo Current() => new(
         MachineId(),
+        HardwareFingerprint.Current(),
         Clean(Environment.MachineName, 64),
         TunnelNames());
 
@@ -141,18 +147,23 @@ internal sealed class WireGuardProvisioner
     public const string FolderName = "wireguard";
 
     private static readonly UTF8Encoding Utf8NoBom = new(false);
-    private static readonly HashSet<string> ReservedNames = BuildReservedNames();
 
     private readonly ErpWireGuardClient _client;
+    private readonly IWireGuardTunnelController? _tunnel;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    internal WireGuardProvisioner() : this(ErpWireGuardClient.Shared)
+    internal WireGuardProvisioner() : this(ErpWireGuardClient.Shared, WireGuardTunnelController.Shared)
     {
     }
 
-    internal WireGuardProvisioner(ErpWireGuardClient client)
+    internal WireGuardProvisioner(ErpWireGuardClient client) : this(client, null)
+    {
+    }
+
+    internal WireGuardProvisioner(ErpWireGuardClient client, IWireGuardTunnelController? tunnel)
     {
         _client = client;
+        _tunnel = tunnel;
     }
 
     /// <summary>
@@ -182,7 +193,8 @@ internal sealed class WireGuardProvisioner
         WireGuardClientReply reply;
         try
         {
-            reply = await _client.ProvisionAsync(machine.MachineId, machine.ComputerName, machine.TunnelNames, ct)
+            reply = await _client.ProvisionAsync(machine.MachineId, machine.HardwareId, machine.ComputerName,
+                    machine.TunnelNames, ct)
                 .ConfigureAwait(false);
         }
         catch (WireGuardApiException ex) when (ex.Code is "not_signed_in" or "unauthorized")
@@ -204,7 +216,8 @@ internal sealed class WireGuardProvisioner
 
         if (reply.Config.Length > 0)
         {
-            string path = Path.Combine(dataDir, FolderName, SafeFileName(reply.Name, reply.PeerId) + ".conf");
+            string tunnelName = SafeFileName(reply.Name, reply.PeerId);
+            string path = Path.Combine(dataDir, FolderName, tunnelName + ".conf");
             bool written;
             try
             {
@@ -218,22 +231,24 @@ internal sealed class WireGuardProvisioner
                     reply.PeerId, reply.Name, reply.AllowedIp, "");
             }
 
+            WireGuardTunnelApplyResult? tunnel = await ApplyTunnelAsync(tunnelName, reply.Config, ct).ConfigureAwait(false);
+            string suffix = tunnel == null ? "" : " " + tunnel.Message;
             if (reply.Created)
             {
                 return new(WireGuardProvisionStatus.Created,
                     Loc.F("This PC is registered in ERP as WireGuard device {0} ({1}); the configuration was saved to {2}.",
-                        reply.Name, reply.AllowedIp, path),
-                    reply.PeerId, reply.Name, reply.AllowedIp, path);
+                        reply.Name, reply.AllowedIp, path) + suffix,
+                    reply.PeerId, reply.Name, reply.AllowedIp, path, tunnel, reply.Gateway);
             }
             if (written)
             {
                 return new(WireGuardProvisionStatus.Updated,
-                    Loc.F("WireGuard configuration for {0} ({1}) was saved to {2}.", reply.Name, reply.AllowedIp, path),
-                    reply.PeerId, reply.Name, reply.AllowedIp, path);
+                    Loc.F("WireGuard configuration for {0} ({1}) was saved to {2}.", reply.Name, reply.AllowedIp, path) + suffix,
+                    reply.PeerId, reply.Name, reply.AllowedIp, path, tunnel, reply.Gateway);
             }
             return new(WireGuardProvisionStatus.Unchanged,
-                Loc.F("WireGuard configuration for {0} ({1}) is up to date: {2}", reply.Name, reply.AllowedIp, path),
-                reply.PeerId, reply.Name, reply.AllowedIp, path);
+                Loc.F("WireGuard configuration for {0} ({1}) is up to date: {2}", reply.Name, reply.AllowedIp, path) + suffix,
+                reply.PeerId, reply.Name, reply.AllowedIp, path, tunnel, reply.Gateway);
         }
 
         if (reply.Adopted)
@@ -241,13 +256,32 @@ internal sealed class WireGuardProvisioner
             return new(WireGuardProvisionStatus.Adopted,
                 Loc.F("This PC was linked to the existing ERP WireGuard device {0} ({1}); no new configuration is needed.",
                     reply.Name, reply.AllowedIp),
-                reply.PeerId, reply.Name, reply.AllowedIp, "");
+                reply.PeerId, reply.Name, reply.AllowedIp, "", null, reply.Gateway);
         }
 
         return new(WireGuardProvisionStatus.ManagedExternally,
             Loc.F("This PC is linked to the ERP WireGuard device {0} ({1}), which keeps its own keys; no configuration file was generated.",
                 reply.Name, reply.AllowedIp),
-            reply.PeerId, reply.Name, reply.AllowedIp, "");
+            reply.PeerId, reply.Name, reply.AllowedIp, "", null, reply.Gateway);
+    }
+
+    private async Task<WireGuardTunnelApplyResult?> ApplyTunnelAsync(string tunnelName, string config, CancellationToken ct)
+    {
+        if (_tunnel == null) return null;
+        try
+        {
+            return await _tunnel.ApplyAsync(tunnelName, config, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(WireGuardTunnelOutcome.Failed, Loc.T("The BkCad tunnel connection was canceled."), tunnelName);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("WireGuard: tunnel connection failed.", ex);
+            return new(WireGuardTunnelOutcome.Failed,
+                Loc.F("Could not connect the BkCad WireGuard tunnel: {0}", ex.Message), tunnelName);
+        }
     }
 
     private static WireGuardProvisionResult Failed(string message) =>
@@ -269,24 +303,5 @@ internal sealed class WireGuardProvisioner
         return true;
     }
 
-    internal static string SafeFileName(string name, int peerId)
-    {
-        char[] invalid = Path.GetInvalidFileNameChars();
-        char[] chars = (name ?? "").Trim().Select(ch => invalid.Contains(ch) || char.IsControl(ch) ? '_' : ch).ToArray();
-        string text = new string(chars).Trim().TrimEnd('.');
-        if (text.Length > 80) text = text[..80].Trim();
-        if (text.Length == 0 || ReservedNames.Contains(text)) text = "peer-" + peerId;
-        return text;
-    }
-
-    private static HashSet<string> BuildReservedNames()
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "CON", "PRN", "AUX", "NUL" };
-        for (int i = 1; i <= 9; i++)
-        {
-            names.Add("COM" + i);
-            names.Add("LPT" + i);
-        }
-        return names;
-    }
+    internal static string SafeFileName(string name, int peerId) => TunnelName.FromDevice(name, peerId);
 }

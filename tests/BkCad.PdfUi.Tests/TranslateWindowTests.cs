@@ -77,6 +77,7 @@ public sealed class TranslateWindowTests
             Dir = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Dir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
+            TranslateAccess.Reset();
             RoamService.Shared.NotifyLocalChanged();
         }
 
@@ -84,6 +85,7 @@ public sealed class TranslateWindowTests
 
         public void Dispose()
         {
+            TranslateAccess.Reset();
             Environment.SetEnvironmentVariable("BKCad_DATA", _old);
             try { Directory.Delete(Dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -231,22 +233,13 @@ public sealed class TranslateWindowTests
                     Assert.Equal("Bearer tok-1", get.Authorization);
                     Assert.Equal("", get.Body);
 
-                    Assert.Equal(5, Entries(win).Count);
+                    Assert.Equal(2, Entries(win).Count);
                     var bing = Entry(win, "bing");
-                    var microsoft = Entry(win, "microsoft");
-                    var xfyun = Entry(win, "xfyun");
-                    var doubao = Entry(win, "doubao");
                     var custom = Entry(win, "custom");
+                    Assert.DoesNotContain(Entries(win), e =>
+                        Prop<string>(e, "EngineId") is "microsoft" or "xfyun" or "doubao");
 
                     Assert.True(CheckOf(bing).Checked);
-                    Assert.True(Prop<bool>(bing, "Available"));
-                    Assert.False(CheckOf(microsoft).Checked);
-                    Assert.False(Prop<bool>(microsoft, "Available"));
-                    Assert.Equal("Azure key missing", Prop<string>(microsoft, "Reason"));
-                    Assert.False(Prop<bool>(xfyun, "Available"));
-                    Assert.Equal(Loc.T("This translation engine is not available right now."), Prop<string>(xfyun, "Reason"));
-                    Assert.False(Prop<bool>(doubao, "Available"));
-                    Assert.True(Prop<bool>(custom, "Available"));
                     Assert.False(CheckOf(custom).Checked);
                     Assert.Equal("Custom Engine", CheckOf(custom).Text);
                     Assert.Equal("Custom Engine", Prop<Label>(custom, "Title").Text);
@@ -265,7 +258,7 @@ public sealed class TranslateWindowTests
 
                     Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
 
-                    // With nothing checked, fresh metadata falls back to the server default engine.
+                    // With nothing checked, fresh metadata falls back to the server default and drops engines no longer offered.
                     CheckOf(bing).Checked = false;
                     Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
                     var fallback = new TranslateEnginesPayload(
@@ -273,11 +266,11 @@ public sealed class TranslateWindowTests
                         [new TranslateEngineInfo("custom", "Custom Engine", true, "")],
                         []);
                     Call(win, "ApplyEngineMetadata", fallback);
+                    Assert.Single(Entries(win));
                     Assert.True(CheckOf(custom).Checked);
-                    Assert.False(CheckOf(bing).Checked);
-                    Assert.False(CheckOf(doubao).Checked);
                     Assert.True(CardOf(custom).Visible);
-                    Assert.False(CardOf(bing).Visible);
+                    var go = Field<RoundedButton>(win, "_go");
+                    Assert.True(go.Enabled);
                     Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
                 }
                 finally
@@ -452,7 +445,7 @@ public sealed class TranslateWindowTests
     }
 
     [Fact]
-    public async Task UnavailableEngine_ReportsReasonWithoutHttpAndTogglingAutoTranslates()
+    public async Task UnavailableEngine_IsNotOfferedAndTogglingAutoTranslates()
     {
         using var scope = new DataDirScope();
         var previousLang = Loc.Current;
@@ -479,7 +472,7 @@ public sealed class TranslateWindowTests
                         return Json(HttpStatusCode.OK, new JsonObject
                         {
                             ["translation"] = "T:" + (string?)body["text"],
-                            ["target"] = (string?)body["target"] ?? "en",
+                            ["target"] = "en",
                             ["engine"] = (string?)body["engine"],
                             ["engineName"] = (string?)body["engine"],
                         }.ToJsonString());
@@ -495,30 +488,24 @@ public sealed class TranslateWindowTests
                     win = CreateWindow(Client(handler));
                     ShowWindow(win);
                     await WaitForMetadataAsync(win);
+                    Assert.Equal(new[] { "bing", "custom" },
+                        Entries(win).Select(e => Prop<string>(e, "EngineId")).ToArray());
                     var bing = Entry(win, "bing");
-                    var microsoft = Entry(win, "microsoft");
-                    Assert.False(Prop<bool>(microsoft, "Available"));
+                    var custom = Entry(win, "custom");
+                    Assert.True(CheckOf(bing).Checked);
+                    Assert.False(CheckOf(custom).Checked);
 
                     CheckOf(bing).Checked = false;
-                    CheckOf(microsoft).Checked = true;
                     Field<TextBox>(win, "_input").Text = "Hello";
-                    await CallTask(win, "TranslateAllAsync");
+                    CheckOf(custom).Checked = true;
+                    await WaitUntilAsync(() => BoxOf(custom).Text == "T:Hello", "auto translation on engine check");
 
-                    Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
-                    Assert.True(Prop<bool>(microsoft, "Failed"));
-                    Assert.Equal("Azure key missing", BoxOf(microsoft).Text);
-                    Assert.True(Field<Label>(win, "_status").Text == Loc.T("Translation failed"));
-                    Assert.Equal(TranslateUi.ErrorColor, Field<Label>(win, "_status").ForeColor);
-
-                    // Checking an available engine with text present translates it immediately.
-                    CheckOf(bing).Checked = true;
-                    await WaitUntilAsync(() => BoxOf(bing).Text == "T:Hello", "auto translation on engine check");
                     var post = Assert.Single(handler.Calls, c => c.Path == "/Translate/Post/Translate");
-                    Assert.Equal("bing", (string?)JsonNode.Parse(post.Body)!["engine"]);
-                    Assert.False(Prop<bool>(bing, "Failed"));
-                    Assert.True(CopyOf(bing).Enabled);
-                    Assert.Equal(Loc.F("{0} engines failed", 1), Field<Label>(win, "_status").Text);
-                    Assert.Equal(TranslateUi.ErrorColor, Field<Label>(win, "_status").ForeColor);
+                    Assert.Equal("custom", (string?)JsonNode.Parse(post.Body)!["engine"]);
+                    Assert.False(Prop<bool>(custom, "Failed"));
+                    Assert.True(CopyOf(custom).Enabled);
+                    Assert.Equal(Loc.F("Translated to {0}", Loc.T("English")), Field<Label>(win, "_status").Text);
+                    Assert.Equal(TranslateUi.OkColor, Field<Label>(win, "_status").ForeColor);
                     Assert.True(Field<RoundedButton>(win, "_go").Enabled);
                 }
                 finally
@@ -780,6 +767,13 @@ public sealed class TranslateWindowTests
                 try
                 {
                     Loc.Set(Lang.En);
+                    TranslateAccess.Adopt(new TranslateEnginesPayload(
+                        "bing",
+                        [
+                            new TranslateEngineInfo("bing", "Bing", true, ""),
+                            new TranslateEngineInfo("microsoft", "Microsoft", true, ""),
+                        ],
+                        []));
                     ScreenTranslator.SetEnabled(true);
                     ScreenTranslateHotkey.CommitEdit(ScreenTranslateHotkey.Default);
                     TranslateWindowHotkey.CommitEdit(TranslateWindowHotkey.Default);
@@ -810,9 +804,9 @@ public sealed class TranslateWindowTests
 
                     Assert.True(translateOn.Checked);
                     Assert.Equal(33, target.Items.Count);
-                    Assert.Equal(4, engine.Items.Count);
+                    Assert.Equal(2, engine.Items.Count);
                     Assert.Equal(TranslateProtocol.AutoTarget, Dlg.SelectedValue<string>(target));
-                    Assert.Equal(TranslateSettings.DefaultEngine, Dlg.SelectedValue<string>(engine));
+                    Assert.Equal("bing", Dlg.SelectedValue<string>(engine));
                     Assert.Equal("10", font.Text);
                     Assert.Equal(ScreenTranslateHotkey.Default, shot.Gesture);
                     Assert.Equal(TranslateWindowHotkey.Default, windowKey.Gesture);
@@ -850,6 +844,7 @@ public sealed class TranslateWindowTests
                 }
                 finally
                 {
+                    TranslateAccess.Reset();
                     ScreenTranslator.SetEnabled(true);
                     ScreenTranslateHotkey.CommitEdit(ScreenTranslateHotkey.Default);
                     TranslateWindowHotkey.CommitEdit(TranslateWindowHotkey.Default);
@@ -859,6 +854,478 @@ public sealed class TranslateWindowTests
         }
         finally
         {
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Metadata_WhenAccountRefused_ShowsMessageDisablesGoAndOffersNoEngines()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                    ? Json(HttpStatusCode.Forbidden,
+                        """{"error":{"code":"translate_disabled","message":"该账号未开通翻译服务，请联系管理员在「翻译服务管理」中开通。"}}""")
+                    : new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    var message = Field<Label>(win, "_engineMessage");
+                    Assert.Equal(Loc.T("Loading engines..."), message.Text);
+                    Assert.Empty(Entries(win));
+                    Assert.False(Field<RoundedButton>(win, "_go").Enabled);
+
+                    ShowWindow(win);
+                    await WaitUntilAsync(() => TranslateAccess.IsBlocked && message.Visible, "refused account message");
+
+                    Assert.Empty(Entries(win));
+                    Assert.True(TranslateAccess.IsBlocked);
+                    Assert.True(message.Visible);
+                    Assert.Equal(TranslateAccess.DisabledMessage, message.Text);
+                    Assert.Equal(TranslateUi.ErrorColor, message.ForeColor);
+                    Assert.False(Field<RoundedButton>(win, "_go").Enabled);
+                    var status = Field<Label>(win, "_status");
+                    Assert.Equal(TranslateAccess.DisabledMessage, status.Text);
+                    Assert.Equal(TranslateUi.ErrorColor, status.ForeColor);
+                    Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
+    public async Task Metadata_WhenNoEngineIsAssigned_ShowsAdminMessage()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                    ? Json(HttpStatusCode.OK, """
+                        {"default":"bing","engines":[
+                          {"id":"bing","name":"Bing","available":false,"reason":"not assigned"}
+                        ],"targets":[]}
+                        """)
+                    : new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    ShowWindow(win);
+                    var message = Field<Label>(win, "_engineMessage");
+                    var expected = Loc.T("No translation engine is assigned to this account. Contact your administrator.");
+                    await WaitUntilAsync(() =>
+                        TranslateAccess.State == TranslateAccessState.Enabled && message.Text == expected, "no-engine message");
+
+                    Assert.Empty(Entries(win));
+                    Assert.True(message.Visible);
+                    Assert.Equal(TranslateUi.ErrorColor, message.ForeColor);
+                    Assert.False(Field<RoundedButton>(win, "_go").Enabled);
+                    Assert.DoesNotContain(handler.Calls, c => c.Path == "/Translate/Post/Translate");
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
+    public async Task Metadata_WhenLoadFails_ShowsErrorAndOffersNoBuiltInEngines()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                    ? new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                    : new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    ShowWindow(win);
+                    var message = Field<Label>(win, "_engineMessage");
+                    var expected = Loc.F("The translation service returned HTTP {0}.", 500);
+                    await WaitUntilAsync(() => message.Text == expected, "metadata failure message");
+
+                    Assert.Empty(Entries(win));
+                    Assert.True(message.Visible);
+                    Assert.Equal(TranslateUi.ErrorColor, message.ForeColor);
+                    Assert.False(Field<RoundedButton>(win, "_go").Enabled);
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
+    public async Task ShowWindow_IsIgnoredWhileAccountIsRefused()
+    {
+        using var scope = new DataDirScope();
+        await UiHost.RunAsync(async () =>
+        {
+            TranslateAccess.NoteException(new TranslateApiException("translate_disabled", "off"));
+            OnlineTranslateWindow.ShowWindow();
+            await Task.CompletedTask;
+            var instance = typeof(OnlineTranslateWindow).GetField("_instance", Any)!.GetValue(null);
+            Assert.Null(instance);
+            Assert.True(TranslateAccess.IsBlocked);
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    private static SettingsDialog CreateSettingsDialog(Action<string>? notice = null)
+    {
+        var actions = new SettingsDialogActions(
+            (_, _) => { },
+            _ => { },
+            _ => { },
+            () => new ThreeDSettings(),
+            _ => { },
+            _ => { },
+            new MailAccountBook(),
+            new MailStorageSettings(),
+            new MailPreferences(),
+            _ => { },
+            _ => { });
+        var ctor = typeof(SettingsDialog).GetConstructors(Any).Single();
+        var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
+        if (notice != null)
+            typeof(SettingsDialog).GetField("_translateNotice", Any)!.SetValue(dialog, notice);
+        return dialog;
+    }
+
+    [Fact]
+    public async Task SettingsDialog_ShownRefreshRefusesAccountAndUnchecksTranslateBoxes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousLang = Loc.Current;
+        var oldFactory = TranslateAccess.ClientFactory;
+        Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        var handler = new RecordingHandler
+        {
+            Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                ? Json(HttpStatusCode.Forbidden,
+                    """{"error":{"code":"translate_disabled","message":"off"}}""")
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        try
+        {
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    Loc.Set(Lang.En);
+                    TranslateAccess.Reset();
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    ScreenTranslator.SetEnabled(true);
+                    TranslateAccess.ClientFactory = () => Client(handler);
+
+                    using var dialog = CreateSettingsDialog();
+                    var translateOn = Field<CheckBox>(dialog, "_translateOn");
+                    var onlineOn = Field<CheckBox>(dialog, "_onlineTranslateOn");
+                    var hint = Field<Label>(dialog, "_translateEngineHint");
+                    var engine = Field<ComboBox>(dialog, "_translateEngine");
+                    Assert.True(translateOn.Checked);
+                    Assert.True(onlineOn.Checked);
+
+                    await CallTask(dialog, "RefreshAccessAsync");
+
+                    Assert.True(TranslateAccess.IsBlocked);
+                    Assert.False(translateOn.Checked);
+                    Assert.False(onlineOn.Checked);
+                    Assert.Equal(TranslateAccess.DisabledMessage, hint.Text);
+                    Assert.Equal(ThemeManager.Active.Danger, hint.ForeColor);
+                    var only = Assert.Single(engine.Items.Cast<ComboOption>());
+                    Assert.Equal("", only.Value);
+                    Assert.Equal("No translation engine available", only.ToString());
+                    Assert.Equal("", Dlg.SelectedValue<string>(engine));
+                }
+                finally
+                {
+                    TranslateAccess.Reset();
+                    TranslateAccess.ClientFactory = oldFactory;
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    ScreenTranslator.SetEnabled(true);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void SettingsDialog_TogglingTranslateChecksServerAndRevertsWhenRefused()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousLang = Loc.Current;
+        var oldFactory = TranslateAccess.ClientFactory;
+        Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        var handler = new RecordingHandler
+        {
+            Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                ? Json(HttpStatusCode.Forbidden,
+                    """{"error":{"code":"translate_disabled","message":"该账号未开通翻译服务，请联系管理员在「翻译服务管理」中开通。"}}""")
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        try
+        {
+            UiHost.Run(() =>
+            {
+                try
+                {
+                    Loc.Set(Lang.En);
+                    TranslateAccess.Reset();
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    TrayTools.SetEnabled(TrayTool.OnlineTranslate, false);
+                    ScreenTranslator.SetEnabled(false);
+                    TranslateAccess.ClientFactory = () => Client(handler);
+
+                    var notices = new List<string>();
+                    using var dialog = CreateSettingsDialog(m => notices.Add(m));
+                    var translateOn = Field<CheckBox>(dialog, "_translateOn");
+                    var onlineOn = Field<CheckBox>(dialog, "_onlineTranslateOn");
+                    var hint = Field<Label>(dialog, "_translateEngineHint");
+                    var engine = Field<ComboBox>(dialog, "_translateEngine");
+                    Assert.False(translateOn.Checked);
+                    Assert.False(onlineOn.Checked);
+                    Assert.Equal(Loc.T("Automatic (first enabled engine)"), engine.Items[0]!.ToString());
+
+                    translateOn.Checked = true;
+                    Assert.Single(handler.Calls);
+                    Assert.Equal("/Translate/Get/Engines", handler.Calls[0].Path);
+                    Assert.False(translateOn.Checked);
+                    Assert.Equal(new[] { TranslateAccess.DisabledMessage }, notices);
+                    Assert.Equal(TranslateAccess.DisabledMessage, hint.Text);
+                    Assert.Equal(ThemeManager.Active.Danger, hint.ForeColor);
+                    var only = Assert.Single(engine.Items.Cast<ComboOption>());
+                    Assert.Equal("No translation engine available", only.ToString());
+                    Assert.Equal(Cursors.Default, dialog.Cursor);
+
+                    onlineOn.Checked = true;
+                    Assert.Equal(2, handler.Calls.Count);
+                    Assert.False(onlineOn.Checked);
+                    Assert.Equal(new[] { TranslateAccess.DisabledMessage, TranslateAccess.DisabledMessage }, notices);
+
+                    // Even if a checked box slips through while the account is blocked, OK refuses to apply.
+                    typeof(SettingsDialog).GetField("_suppressAccessCheck", Any)!.SetValue(dialog, true);
+                    translateOn.Checked = true;
+                    typeof(SettingsDialog).GetField("_suppressAccessCheck", Any)!.SetValue(dialog, false);
+                    Assert.False((bool)Call(dialog, "Apply")!);
+                    Assert.Equal(3, notices.Count);
+                }
+                finally
+                {
+                    TranslateAccess.Reset();
+                    TranslateAccess.ClientFactory = oldFactory;
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    ScreenTranslator.SetEnabled(true);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void SettingsDialog_TogglingTranslateWhenEnabledLoadsOnlyServerAvailableEngines()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousLang = Loc.Current;
+        var oldFactory = TranslateAccess.ClientFactory;
+        Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        var handler = new RecordingHandler
+        {
+            Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                ? Json(HttpStatusCode.OK, """
+                    {"default":"doubao","engines":[
+                      {"id":"bing","name":"Bing","available":true,"reason":""},
+                      {"id":"microsoft","name":"Microsoft","available":false,"reason":"Azure key missing"},
+                      {"id":"custom","name":"Custom Engine","available":true,"reason":""}
+                    ],"targets":[]}
+                    """)
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        try
+        {
+            UiHost.Run(() =>
+            {
+                try
+                {
+                    Loc.Set(Lang.En);
+                    TranslateAccess.Reset();
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    TrayTools.SetEnabled(TrayTool.OnlineTranslate, false);
+                    ScreenTranslator.SetEnabled(false);
+                    AppStore.SaveTranslateSettings(new TranslateSettings("microsoft", "auto", 10));
+                    TranslateAccess.ClientFactory = () => Client(handler);
+
+                    var notices = new List<string>();
+                    using var dialog = CreateSettingsDialog(m => notices.Add(m));
+                    var translateOn = Field<CheckBox>(dialog, "_translateOn");
+                    var onlineOn = Field<CheckBox>(dialog, "_onlineTranslateOn");
+                    var hint = Field<Label>(dialog, "_translateEngineHint");
+                    var engine = Field<ComboBox>(dialog, "_translateEngine");
+                    Assert.False(translateOn.Checked);
+                    Assert.False(onlineOn.Checked);
+                    Assert.Equal("microsoft", Dlg.SelectedValue<string>(engine));
+
+                    translateOn.Checked = true;
+                    Assert.True(translateOn.Checked);
+                    Assert.Empty(notices);
+                    Assert.Equal(
+                        Loc.T("Engines are assigned to your account by the server. Only the engines enabled for this account are listed."),
+                        hint.Text);
+                    Assert.Equal(ThemeManager.Active.FgMuted, hint.ForeColor);
+                    Assert.Equal(new[] { "bing", "custom" },
+                        engine.Items.Cast<ComboOption>().Select(o => (string?)o.Value).ToArray());
+                    Assert.Equal("bing", Dlg.SelectedValue<string>(engine));
+
+                    onlineOn.Checked = true;
+                    Assert.True(onlineOn.Checked);
+                    Assert.Empty(notices);
+                    Assert.Equal(2, handler.Calls.Count);
+                    Assert.All(handler.Calls, c => Assert.Equal("/Translate/Get/Engines", c.Path));
+                }
+                finally
+                {
+                    TranslateAccess.Reset();
+                    TranslateAccess.ClientFactory = oldFactory;
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    ScreenTranslator.SetEnabled(true);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void SettingsDialog_EnabledWithNoEnginesShowsHintAndShortPlaceholder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.Translate.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousLang = Loc.Current;
+        var oldFactory = TranslateAccess.ClientFactory;
+        Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        var handler = new RecordingHandler
+        {
+            Respond = (call, _) => call.Path == "/Translate/Get/Engines"
+                ? Json(HttpStatusCode.OK, """
+                    {"default":"bing","engines":[
+                      {"id":"bing","name":"Bing","available":false,"reason":"not assigned"}
+                    ],"targets":[]}
+                    """)
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        try
+        {
+            UiHost.Run(() =>
+            {
+                try
+                {
+                    Loc.Set(Lang.En);
+                    TranslateAccess.Reset();
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    TrayTools.SetEnabled(TrayTool.OnlineTranslate, false);
+                    ScreenTranslator.SetEnabled(false);
+                    TranslateAccess.ClientFactory = () => Client(handler);
+
+                    var notices = new List<string>();
+                    using var dialog = CreateSettingsDialog(m => notices.Add(m));
+                    var translateOn = Field<CheckBox>(dialog, "_translateOn");
+                    var hint = Field<Label>(dialog, "_translateEngineHint");
+                    var engine = Field<ComboBox>(dialog, "_translateEngine");
+
+                    translateOn.Checked = true;
+
+                    Assert.True(translateOn.Checked);
+                    Assert.Empty(notices);
+                    Assert.Equal(
+                        Loc.T("No translation engine is assigned to this account. Contact your administrator."),
+                        hint.Text);
+                    Assert.Equal(ThemeManager.Active.Danger, hint.ForeColor);
+                    var only = Assert.Single(engine.Items.Cast<ComboOption>());
+                    Assert.Equal("", only.Value);
+                    Assert.Equal("No translation engine available", only.ToString());
+                    Assert.Equal("", Dlg.SelectedValue<string>(engine));
+                }
+                finally
+                {
+                    TranslateAccess.Reset();
+                    TranslateAccess.ClientFactory = oldFactory;
+                    TrayTools.SetKeys(Array.Empty<string>());
+                    ScreenTranslator.SetEnabled(true);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }

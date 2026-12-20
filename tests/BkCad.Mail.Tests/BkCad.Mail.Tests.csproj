@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BkCad.App\BkCad.App.csproj" />
+    <ProjectReference Include="..\..\src\BkCad.TunnelHost\BkCad.TunnelHost.csproj" />
   </ItemGroup>
 
 </Project>

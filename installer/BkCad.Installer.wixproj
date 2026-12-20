@@ -12,4 +12,11 @@
     <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
     <BindVariable Include="WixUILicenseRtf=$(MSBuildThisFileDirectory)license.rtf" />
   </ItemGroup>
+  <!-- The tunnel host ships next to the app and must be harvested into the same MSI; publish it
+       into the shared publish folder so the AppFiles wildcard picks up the exe and native DLLs. -->
+  <Target Name="PublishTunnelHost" BeforeTargets="BeforeBuild">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\src\BkCad.TunnelHost\BkCad.TunnelHost.csproj"
+             Targets="Restore;Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishDir=$(BkCadPublishDir)\" />
+  </Target>
 </Project>

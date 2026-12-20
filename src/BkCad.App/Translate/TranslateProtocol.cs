@@ -98,16 +98,16 @@ internal static class TranslateProtocol
 
 internal sealed record TranslateSettings(string Engine, string Target, int MinFontPt)
 {
-    public const string DefaultEngine = "doubao";
     public const int DefaultMinFontPt = 10;
     public const int MinFontPtLimit = 6;
     public const int MaxFontPtLimit = 72;
 
+    /// <summary>An empty engine means "let the server decide" until the engine catalog is fetched.</summary>
     public static TranslateSettings Default { get; } =
-        new(DefaultEngine, TranslateProtocol.AutoTarget, DefaultMinFontPt);
+        new("", TranslateProtocol.AutoTarget, DefaultMinFontPt);
 
     public TranslateSettings Normalized() => new(
-        string.IsNullOrWhiteSpace(Engine) ? DefaultEngine : Engine.Trim().ToLowerInvariant(),
+        string.IsNullOrWhiteSpace(Engine) ? "" : Engine.Trim().ToLowerInvariant(),
         TranslateProtocol.NormalizeTarget(Target),
         Math.Clamp(MinFontPt <= 0 ? DefaultMinFontPt : MinFontPt, MinFontPtLimit, MaxFontPtLimit));
 

@@ -690,6 +690,8 @@ public sealed partial class MainForm
         new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
         new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
         new() { Label = "Get WireGuard config for this PC", Icon = MenuIcon.FromName("shield"), Action = RunWireGuardProvisionAsync },
+        new() { Label = "Reconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("refresh"), Action = () => RunWireGuardTunnelAsync(connect: true) },
+        new() { Label = "Disconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("log-out"), Action = () => RunWireGuardTunnelAsync(connect: false) },
     };
 
     private void ShowOptions() => ShowSettingsDialog();

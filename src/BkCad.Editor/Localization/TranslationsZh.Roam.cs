@@ -14,6 +14,8 @@ public static partial class TranslationsZh
         m["Upload local config to cloud"] = "上传本机配置到云端";
         m["Download cloud config"] = "下载云端配置";
         m["Get WireGuard config for this PC"] = "获取本机 WireGuard 配置";
+        m["Reconnect BkCad WireGuard tunnel"] = "重新连接 BkCad 隧道";
+        m["Disconnect BkCad WireGuard tunnel"] = "断开 BkCad 隧道";
 
         // Options > General.
         m["Cloud sync"] = "云端同步";
@@ -52,6 +54,23 @@ public static partial class TranslationsZh
             "获取 WireGuard 配置失败，请检查网络后重试。";
         m["The ERP server returned HTTP {0}."] = "ERP 服务器返回了 HTTP {0}。";
         m["The ERP server returned an unexpected response."] = "ERP 服务器返回了无法识别的响应。";
+
+        // Built-in WireGuard tunnel notices.
+        m["BkCad built-in WireGuard tunnel {0} is connected."] = "BkCad 内置 WireGuard 隧道 {0} 已连接。";
+        m["BkCad built-in WireGuard tunnel {0} is already running."] = "BkCad 内置 WireGuard 隧道 {0} 已在运行。";
+        m["The existing WireGuard tunnel {0} on this PC already provides the connection; BkCad did not create a second tunnel."] =
+            "本机已有的 WireGuard 隧道 {0} 正在提供连接，BkCad 未重复建立隧道。";
+        m["The BkCad tunnel service is not available. Run the BkCad installer and select the built-in WireGuard tunnel engine (use Change for an existing installation, or reinstall BkCad)."] =
+            "BkCad 隧道服务不可用。请运行 BkCad 安装程序并勾选「内置 WireGuard 隧道引擎」（已安装时请选择「更改」，或重新安装 BkCad）。";
+        m["Could not connect the BkCad WireGuard tunnel: {0}"] = "连接 BkCad WireGuard 隧道失败：{0}";
+        m["Could not disconnect the BkCad WireGuard tunnel: {0}"] = "断开 BkCad WireGuard 隧道失败：{0}";
+        m["The BkCad tunnel connection was canceled."] = "已取消连接 BkCad 隧道。";
+        m["The BkCad tunnel operation failed. Try again."] = "BkCad 隧道操作失败，请重试。";
+        m["No BkCad WireGuard tunnel is running."] = "没有正在运行的 BkCad WireGuard 隧道。";
+        m["Disconnected {0} BkCad WireGuard tunnel(s)."] = "已断开 {0} 个 BkCad WireGuard 隧道。";
+        m["The WireGuard tunnel {0} is managed outside BkCad."] = "WireGuard 隧道 {0} 由 BkCad 之外的程序管理。";
+        m["No saved WireGuard configuration was found for this PC. Use \"Get WireGuard config for this PC\" first."] =
+            "未找到本机已保存的 WireGuard 配置，请先执行「获取本机 WireGuard 配置」。";
 
         // Start-up fallbacks.
         m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."] =

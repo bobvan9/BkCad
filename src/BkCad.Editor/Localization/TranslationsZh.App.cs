@@ -296,6 +296,17 @@ public static partial class TranslationsZh
         m["{0} engines failed"] = "{0} 个引擎翻译失败";
         m["Translation failed: {0}"] = "翻译失败：{0}";
         m["This translation engine is not available right now."] = "该翻译引擎当前不可用。";
+        m["This account has not enabled the translation service. Contact your administrator to enable it in Translation service management."] =
+            "该账号未开通翻译服务，请联系管理员在「翻译服务管理」中开通。";
+        m["Could not verify the translation service. Check the network connection and try again."] =
+            "无法确认翻译服务状态，请检查网络连接后重试。";
+        m["No translation engine is assigned to this account. Contact your administrator."] =
+            "该账号未分配可用的翻译引擎，请联系管理员。";
+        m["No translation engine available"] = "无可用翻译引擎";
+        m["Automatic (first enabled engine)"] = "自动（第一个已开启的引擎）";
+        m["Loading engines..."] = "正在加载引擎…";
+        m["Could not load the translation engines. Reopen the window to try again."] =
+            "无法加载翻译引擎，请关闭窗口后重试。";
         m["Copy failed: the clipboard is being used by another program."] = "复制失败：剪贴板正被其他程序占用。";
         m["Recognizing text on this PC…"] = "正在本机识别文字…";
         m["Sent. Waiting for {0}…"] = "已发送，等待 {0} 响应…";

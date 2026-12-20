@@ -8,6 +8,8 @@
     <Project Path="src/BkCad.ThreeD/BkCad.ThreeD.csproj" />
     <Project Path="src/BkCad.Rendering/BkCad.Rendering.csproj" />
     <Project Path="src/BkCad.Imaging/BkCad.Imaging.csproj" />
+    <Project Path="src/BkCad.Tunnel/BkCad.Tunnel.csproj" />
+    <Project Path="src/BkCad.TunnelHost/BkCad.TunnelHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BkCad.Imaging.Tests/BkCad.Imaging.Tests.csproj" />

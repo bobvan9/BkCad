@@ -44,6 +44,10 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly ComboBox _translateTarget, _translateEngine;
     private readonly TextBox _translateFont;
     private readonly CheckBox _translateOn;
+    private readonly CheckBox _onlineTranslateOn;
+    private readonly Label? _translateEngineHint;
+    private bool _suppressAccessCheck;
+    private Action<string>? _translateNotice;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
@@ -90,6 +94,7 @@ internal sealed class SettingsDialog : ShellDialog
         }
         var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
         _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
+        _onlineTranslateOn = Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate));
         var toolGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -106,7 +111,7 @@ internal sealed class SettingsDialog : ShellDialog
         {
             (TrayTool.Screenshot, Dlg.Check("Screenshot", TrayTools.IsEnabled(TrayTool.Screenshot))),
             (null, _translateOn),
-            (TrayTool.OnlineTranslate, Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate))),
+            (TrayTool.OnlineTranslate, _onlineTranslateOn),
             (TrayTool.Notepad, Dlg.Check("Notepad", TrayTools.IsEnabled(TrayTool.Notepad))),
             (TrayTool.Calculator, Dlg.Check("Calculator", TrayTools.IsEnabled(TrayTool.Calculator))),
         };
@@ -117,6 +122,8 @@ internal sealed class SettingsDialog : ShellDialog
             if (tool is { } key) _trayTools[key] = check;
             toolGrid.Controls.Add(check, i % 3, i / 3);
         }
+        _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
+        _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
         var syncCloud = Dlg.SmallButton("Sync cloud settings");
         syncCloud.Click += (_, _) =>
@@ -164,8 +171,8 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var language in TranslateProtocol.Languages)
             targetChoices.Add(new ComboOption(language.Code, language.Name));
         _translateTarget = Dlg.Combo(targetChoices, translate.Target, 260);
-        _translateEngine = Dlg.Combo(
-            TranslateEngines.Choices.Select(c => new ComboOption(c.Id, c.Label)), translate.Engine, 260);
+        _translateEngine = Dlg.Combo(Array.Empty<ComboOption>(), null, 260);
+        FillEngineChoices(translate.Engine);
         _translateFont = Dlg.Input(translate.MinFontPt.ToString(CultureInfo.InvariantCulture), 90);
 
         _shotHotkey = NewHotkeyBox(ScreenTranslateHotkey.Current, ScreenTranslateHotkey.Default);
@@ -178,8 +185,7 @@ internal sealed class SettingsDialog : ShellDialog
             Section("Translation defaults",
                 Dlg.Field("Default target language", _translateTarget,
                     "Auto translates Chinese into English and other languages into Chinese.", out var targetHint),
-                Dlg.Field("Default engine", _translateEngine,
-                    "Bing, Microsoft and Xfyun recognize text with the local OCR model and send only the text; Doubao sends the selected screenshot to its vision model. The translation window always sends text.", out var engineHint),
+                Dlg.Field("Default engine", _translateEngine, EngineHintKey, out _translateEngineHint),
                 Dlg.Field("Minimum font size (pt)", _translateFont,
                     "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out var fontHint)),
             Section("Global shortcuts",
@@ -188,7 +194,8 @@ internal sealed class SettingsDialog : ShellDialog
                 Dlg.Field("Translation window shortcut", HotkeyRow(_windowHotkey, resetWindow),
                     "Click the box and press a new key combination.", out _windowHotkeyHint),
                 WrapHint("Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on.", 360)));
-        foreach (var hint in new[] { targetHint, engineHint, fontHint }) LimitHint(hint, 360);
+        foreach (var hint in new[] { targetHint, _translateEngineHint, fontHint })
+            if (hint != null) LimitHint(hint, 360);
 
         // 2D: editor interaction and display settings.
         _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
@@ -412,6 +419,9 @@ internal sealed class SettingsDialog : ShellDialog
         return dlg.Outcome;
     }
 
+    private const string EngineHintKey =
+        "Engines are assigned to your account by the server. Only the engines enabled for this account are listed.";
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
@@ -419,6 +429,153 @@ internal sealed class SettingsDialog : ShellDialog
         TranslateWindowHotkey.BeginEdit();
         if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict(_shotHotkeyHint);
         if (!TranslateWindowHotkey.CurrentAvailable) ShowHotkeyConflict(_windowHotkeyHint);
+        _ = RefreshAccessAsync();
+    }
+
+    private async Task RefreshAccessAsync()
+    {
+        try
+        {
+            var result = await TranslateAccess.RefreshAsync();
+            if (IsDisposed) return;
+            ApplyAccessResult(result);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Options: translation access check failed.", ex);
+        }
+    }
+
+    private void ApplyAccessResult(TranslateAccessResult result)
+    {
+        if (result.State == TranslateAccessState.Disabled)
+        {
+            _suppressAccessCheck = true;
+            try
+            {
+                _translateOn.Checked = false;
+                _onlineTranslateOn.Checked = false;
+            }
+            finally
+            {
+                _suppressAccessCheck = false;
+            }
+            SetEngineHint(result.Message.Length > 0 ? result.Message : TranslateAccess.DisabledMessage, error: true);
+        }
+        else if (result.State == TranslateAccessState.Enabled)
+        {
+            if (TranslateAccess.AvailableEngines.Count == 0)
+                SetEngineHint(Loc.T("No translation engine is assigned to this account. Contact your administrator."), error: true);
+            else
+                ResetEngineHint();
+        }
+        if (result.State != TranslateAccessState.Unknown)
+            FillEngineChoices(AppStore.LoadTranslateSettings().Normalized().Engine);
+    }
+
+    private static List<ComboOption> BuildEngineChoices(string? preferred)
+    {
+        var available = TranslateAccess.AvailableEngines;
+        if (available.Count > 0)
+            return available.Select(e =>
+            {
+                var label = TranslateEngines.NameOf(e.Id, e.Name);
+                if (label.Length == 0) label = e.Id;
+                return new ComboOption(e.Id, label);
+            }).ToList();
+        if (TranslateAccess.IsBlocked || TranslateAccess.Payload != null)
+            return [new ComboOption("", "No translation engine available")];
+        var normalized = TranslateAccess.NormalizeEngineId(preferred);
+        if (normalized.Length > 0)
+        {
+            var known = TranslateEngines.NameOf(normalized);
+            return [new ComboOption(normalized, known.Length > 0 ? known : normalized)];
+        }
+        return [new ComboOption("", "Automatic (first enabled engine)")];
+    }
+
+    private void FillEngineChoices(string? preferred)
+    {
+        var current = Dlg.SelectedValue<string>(_translateEngine) ?? preferred ?? "";
+        var choices = BuildEngineChoices(current);
+        _translateEngine.BeginUpdate();
+        try
+        {
+            _translateEngine.Items.Clear();
+            foreach (var choice in choices) _translateEngine.Items.Add(choice);
+            ComboOption? match = null;
+            if (TranslateAccess.AvailableEngines.Count > 0)
+            {
+                var resolved = TranslateAccess.ResolveEngine(current);
+                match = choices.FirstOrDefault(c =>
+                    string.Equals(c.Value as string, resolved, StringComparison.OrdinalIgnoreCase));
+            }
+            match ??= choices.FirstOrDefault(c =>
+                string.Equals(c.Value as string, current, StringComparison.OrdinalIgnoreCase));
+            _translateEngine.SelectedItem = match ?? choices.FirstOrDefault();
+        }
+        finally
+        {
+            _translateEngine.EndUpdate();
+        }
+    }
+
+    private void OnTranslateToolToggled(CheckBox box)
+    {
+        if (_suppressAccessCheck || !box.Checked) return;
+        TranslateAccessResult result;
+        UseWaitCursor = true;
+        Cursor = Cursors.Wait;
+        try
+        {
+            result = TranslateAccess.RefreshSync(timeout: TranslateAccess.RequestTimeout);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            Cursor = Cursors.Default;
+        }
+        if (result.State == TranslateAccessState.Enabled)
+        {
+            if (TranslateAccess.AvailableEngines.Count == 0)
+                SetEngineHint(Loc.T("No translation engine is assigned to this account. Contact your administrator."), error: true);
+            else
+                ResetEngineHint();
+            FillEngineChoices(AppStore.LoadTranslateSettings().Normalized().Engine);
+            return;
+        }
+        _suppressAccessCheck = true;
+        try
+        {
+            box.Checked = false;
+        }
+        finally
+        {
+            _suppressAccessCheck = false;
+        }
+        var message = result.Message.Length > 0 ? result.Message : TranslateAccess.DisabledMessage;
+        SetEngineHint(message, error: true);
+        FillEngineChoices(AppStore.LoadTranslateSettings().Normalized().Engine);
+        NotifyTranslate(message);
+    }
+
+    private void SetEngineHint(string text, bool error)
+    {
+        if (_translateEngineHint == null) return;
+        _translateEngineHint.Text = text;
+        _translateEngineHint.ForeColor = error ? ThemeManager.Active.Danger : ThemeManager.Active.FgMuted;
+    }
+
+    private void ResetEngineHint() => SetEngineHint(Loc.T(EngineHintKey), error: false);
+
+    private void NotifyTranslate(string message)
+    {
+        if (_translateNotice != null)
+        {
+            _translateNotice(message);
+            return;
+        }
+        MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private static void ShowHotkeyConflict(Label? hint)
@@ -506,6 +663,11 @@ internal sealed class SettingsDialog : ShellDialog
         }
         var wasEnabled = ScreenTranslator.Enabled;
         var enable = _translateOn.Checked;
+        if ((enable || _onlineTranslateOn.Checked) && TranslateAccess.IsBlocked)
+        {
+            NotifyTranslate(TranslateAccess.DisabledMessage);
+            return false;
+        }
         var oldShot = ScreenTranslateHotkey.Current;
         if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
         if (!ScreenTranslateHotkey.CommitEdit(shotGesture))
@@ -522,7 +684,7 @@ internal sealed class SettingsDialog : ShellDialog
             return false;
         }
         var translateSettings = new TranslateSettings(
-            Dlg.SelectedValue<string>(_translateEngine) ?? TranslateSettings.DefaultEngine,
+            Dlg.SelectedValue<string>(_translateEngine) ?? "",
             Dlg.SelectedValue<string>(_translateTarget) ?? TranslateProtocol.AutoTarget,
             ReadMinFontPt(_translateFont.Text)).Normalized();
         AppStore.SaveTranslateSettings(translateSettings);

@@ -23,6 +23,7 @@ public sealed class ModuleTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
             RoamService.Shared.NotifyLocalChanged();
         }
@@ -33,6 +34,7 @@ public sealed class ModuleTests
         {
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldEnv);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -272,6 +274,65 @@ public sealed class ModuleTests
         Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
         ScreenTranslator.SetEnabled(true);
         Assert.Contains(Loc.T("Screen translate"), Labels());
+    }
+
+    [Fact]
+    public void RefusedAccountHidesTranslationEntriesAndTurnsOffScreenTranslate()
+    {
+        using var scope = new ModuleScope();
+        var oldLang = Loc.Current;
+        Loc.Set(Lang.En);
+        try
+        {
+            static List<string?> Labels() => TrayIcon.AccessoryItems(() => { }, () => { }).Select(i => i.Label).ToList();
+            ScreenTranslator.SetEnabled(true);
+            Assert.True(ScreenTranslator.Enabled);
+            Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+
+            TranslateAccess.NoteException(new TranslateApiException("translate_disabled", "off"));
+
+            Assert.True(TranslateAccess.IsBlocked);
+            Assert.False(ScreenTranslator.Enabled);
+            Assert.DoesNotContain(Loc.T("Screen translate"), Labels());
+            Assert.DoesNotContain(Loc.T("Online translation"), Labels());
+            Assert.Equal(new[]
+            {
+                Loc.T("Screenshot"), Loc.T("Notepad"), Loc.T("Calculator"),
+            }, Labels());
+            Assert.Equal(new[] { 4, 6, 7 }, ChooserColumns()[2]);
+
+            // Startup/loading while refused persists the feature off and refuses to turn it back on.
+            ScreenTranslator.Load();
+            Assert.False(AppStore.LoadTranslateEnabled());
+            Assert.False(ScreenTranslator.SetEnabled(true));
+            Assert.False(AppStore.LoadTranslateEnabled());
+            Assert.False(ScreenTranslator.Enabled);
+
+            Assert.True(TrayTools.SetEnabled(TrayTool.OnlineTranslate, false));
+            Assert.False(TrayTools.IsEnabled(TrayTool.OnlineTranslate));
+            Assert.False(TrayTools.SetEnabled(TrayTool.OnlineTranslate, false));
+            TrayTools.SetKeys(Array.Empty<string>());
+
+            // Once the account is checked again it stays off until the user turns it back on.
+            TranslateAccess.Reset();
+            Assert.True(TranslateAccess.IsAllowed);
+            Assert.False(ScreenTranslator.Enabled);
+            ScreenTranslator.Load();
+            Assert.False(AppStore.LoadTranslateEnabled());
+            Assert.Equal(new[]
+            {
+                Loc.T("Screenshot"), Loc.T("Online translation"), Loc.T("Notepad"), Loc.T("Calculator"),
+            }, Labels());
+            Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
+
+            ScreenTranslator.SetEnabled(true);
+            Assert.True(ScreenTranslator.Enabled);
+            Assert.Contains(Loc.T("Screen translate"), Labels());
+        }
+        finally
+        {
+            Loc.Set(oldLang);
+        }
     }
 
     [Fact]

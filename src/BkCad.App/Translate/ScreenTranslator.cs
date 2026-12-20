@@ -16,47 +16,75 @@ internal static class ScreenTranslator
     private static TranslateNoticeWindow? _notice;
     private static CancellationTokenSource? _requestCts;
 
-    /// <summary>The feature switch in Options > General (persisted in translate.txt).</summary>
-    public static bool Enabled => _enabled;
+    /// <summary>The feature switch in Options > General (persisted in translate.txt); always off while the account is refused.</summary>
+    public static bool Enabled => _enabled && TranslateAccess.IsAllowed;
 
     // The translate module switch in Options > General turns everything off
     // regardless of the feature switch above.
     private static bool ModuleOn => AppModules.IsEnabled(AppModule.Translate);
 
-    /// <summary>Reads the saved switch state and applies it to the global shortcuts.</summary>
-    public static void Load()
+    private static void ApplyHotkeys()
     {
-        _enabled = AppStore.LoadTranslateEnabled();
-        var active = _enabled && ModuleOn;
+        var active = Enabled && ModuleOn;
         ScreenTranslateHotkey.SetEnabled(active);
         TranslateWindowHotkey.SetEnabled(active);
     }
 
+    /// <summary>Reads the saved switch state and applies it to the global shortcuts.</summary>
+    public static void Load()
+    {
+        var saved = AppStore.LoadTranslateEnabled();
+        if (!TranslateAccess.IsAllowed && saved)
+        {
+            saved = false;
+            AppStore.SaveTranslateEnabled(false);
+        }
+        _enabled = saved;
+        ApplyHotkeys();
+    }
+
     /// <summary>
     /// Turns the feature on or off. When turning it on, returns false if the
-    /// screenshot shortcut could not be registered (another application owns it).
+    /// account has no translation service or the screenshot shortcut could not
+    /// be registered (another application owns it).
     /// </summary>
     public static bool SetEnabled(bool enabled)
     {
+        if (enabled && TranslateAccess.IsBlocked)
+        {
+            _enabled = false;
+            AppStore.SaveTranslateEnabled(false);
+            ApplyHotkeys();
+            return false;
+        }
         _enabled = enabled;
         AppStore.SaveTranslateEnabled(enabled);
-        var active = enabled && ModuleOn;
-        ScreenTranslateHotkey.SetEnabled(active);
-        TranslateWindowHotkey.SetEnabled(active);
-        return !active || (ScreenTranslateHotkey.CurrentAvailable && TranslateWindowHotkey.CurrentAvailable);
+        ApplyHotkeys();
+        return !(Enabled && ModuleOn) || (ScreenTranslateHotkey.CurrentAvailable && TranslateWindowHotkey.CurrentAvailable);
+    }
+
+    /// <summary>Switches the feature off after the server refused the signed-in account.</summary>
+    public static void DisableForAccount()
+    {
+        if (_enabled)
+        {
+            _enabled = false;
+            AppStore.SaveTranslateEnabled(false);
+        }
+        ApplyHotkeys();
     }
 
     /// <summary>Entry point from the global shortcut: only while the feature switch is on.</summary>
     public static void StartFromHotkey()
     {
-        if (!_enabled) return;
+        if (!Enabled) return;
         Start();
     }
 
     /// <summary>Entry point from the translation window shortcut: only while the feature switch is on.</summary>
     public static void OpenWindowFromHotkey()
     {
-        if (!_enabled) return;
+        if (!Enabled) return;
         OnlineTranslateWindow.ShowWindow();
     }
 
@@ -68,6 +96,12 @@ internal static class ScreenTranslator
     {
         if (!ModuleOn || _picking) return;
         CloseNotice();
+        if (TranslateAccess.IsBlocked)
+        {
+            AppLog.Warn("Screenshot translate: account has no translation service; showing notice.");
+            ShowNotice(TranslateAccess.DisabledMessage, error: true, anchor: null);
+            return;
+        }
         if (string.IsNullOrEmpty(RoamService.Shared.AccessToken))
         {
             AppLog.Warn("Screenshot translate: not signed in to ERP; showing notice.");
@@ -165,7 +199,34 @@ internal static class ScreenTranslator
     private static async Task TranslateCaptureAsync(ScreenCapture capture)
     {
         var region = capture.Region;
-        var settings = AppStore.LoadTranslateSettings();
+        var settings = AppStore.LoadTranslateSettings().Normalized();
+        if (TranslateAccess.Payload == null)
+        {
+            var access = await TranslateAccess.RefreshAsync();
+            if (access.State == TranslateAccessState.Disabled)
+            {
+                region?.Dispose();
+                ShowNotice(access.Message, error: true, anchor: capture.ScreenRect);
+                return;
+            }
+        }
+        var engine = settings.Engine;
+        var engineName = "";
+        if (TranslateAccess.Payload is { } payload)
+        {
+            var available = TranslateAccess.AvailableEngines;
+            if (available.Count == 0)
+            {
+                region?.Dispose();
+                ShowNotice(
+                    Loc.T("No translation engine is assigned to this account. Contact your administrator."),
+                    error: true, anchor: capture.ScreenRect);
+                return;
+            }
+            engine = TranslateAccess.ResolveEngine(settings.Engine, payload);
+            engineName = available.FirstOrDefault(e =>
+                string.Equals(e.Id, engine, StringComparison.OrdinalIgnoreCase))?.Name ?? "";
+        }
         TranslateOverlayWindow overlay;
         try
         {
@@ -177,7 +238,7 @@ internal static class ScreenTranslator
             throw;
         }
         _overlay = overlay;
-        overlay.SetWaitingService(TranslateEngines.ShortNameOf(settings.Engine));
+        overlay.SetWaitingService(TranslateEngines.ShortNameOf(engine, engineName));
         var cts = new CancellationTokenSource();
         _requestCts?.Cancel();
         _requestCts = cts;
@@ -193,7 +254,7 @@ internal static class ScreenTranslator
         try
         {
             var blocks = await ScreenshotTranslateClient.TranslateAsync(
-                region, settings.Engine, settings.Target, cts.Token,
+                region, engine, settings.Target, cts.Token,
                 phase => overlay.PostProgress(phase));
             if (overlay.IsClosed || cts.IsCancellationRequested) return;
             var single = TranslateLayout.SingleBlock(blocks, region.Size);
@@ -211,6 +272,7 @@ internal static class ScreenTranslator
         }
         catch (Exception ex)
         {
+            if (ex is TranslateApiException api) TranslateAccess.NoteException(api);
             AppLog.Warn("Screenshot translate failed after the overlay opened.", ex);
             if (overlay.IsClosed) return;
             overlay.ShowError(ErrorText(ex));

@@ -3,7 +3,8 @@
 // engine and one result card per checked engine side by side. Translation
 // goes through the company BkErp service with the ERP workspace token; engine
 // keys stay on the server. Engine availability, names and target languages
-// come from GET /Translate/Get/Engines with the built-in list as fallback.
+// come from GET /Translate/Get/Engines; only engines the server marks
+// available for the signed-in account are offered, none are built in.
 
 using System.Globalization;
 using BkCad.App.Chrome;
@@ -50,6 +51,7 @@ internal sealed class OnlineTranslateWindow : Form
         Margin = new Padding(0),
     };
     private readonly Label _resultsHint;
+    private readonly Label _engineMessage;
     private readonly Label _status;
     private readonly RoundedButton _go;
     private readonly RoundedButton _close;
@@ -81,6 +83,7 @@ internal sealed class OnlineTranslateWindow : Form
             MinWidth = 84,
             Font = _bodyFont,
             Margin = new Padding(8, 0, 0, 0),
+            Enabled = false,
         };
         _close = new RoundedButton
         {
@@ -164,14 +167,18 @@ internal sealed class OnlineTranslateWindow : Form
         };
         _resultsHost.Controls.Add(_resultsHint);
 
-        var initialEngineId = _settings.Engine;
-        if (!TranslateEngines.Choices.Any(c => string.Equals(c.Id, initialEngineId, StringComparison.OrdinalIgnoreCase)))
-            initialEngineId = TranslateSettings.DefaultEngine;
-        foreach (var (id, _) in TranslateEngines.Choices)
+        _engineMessage = new Label
         {
-            AddEntry(id, TranslateEngines.ShortNameOf(id), TranslateEngines.CardTitleOf(id),
-                string.Equals(id, initialEngineId, StringComparison.OrdinalIgnoreCase));
-        }
+            Text = Loc.T("Loading engines..."),
+            AutoSize = true,
+            MaximumSize = new Size(520, 0),
+            Font = _bodyFont,
+            ForeColor = TranslateUi.HintColor,
+            BackColor = TranslateUi.WindowColor,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0),
+        };
+        _engineRow.Controls.Add(_engineMessage);
 
         var toolbar = new TableLayoutPanel
         {
@@ -262,7 +269,7 @@ internal sealed class OnlineTranslateWindow : Form
     /// <summary>Shows the single translate window, or brings it to the front.</summary>
     public static void ShowWindow()
     {
-        if (!AppModules.IsEnabled(AppModule.Translate)) return;
+        if (!AppModules.IsEnabled(AppModule.Translate) || !TranslateAccess.IsAllowed) return;
         if (_instance is { IsDisposed: false } existing)
         {
             if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
@@ -285,6 +292,12 @@ internal sealed class OnlineTranslateWindow : Form
     internal static void ReloadSettings()
     {
         if (_instance is { IsDisposed: false } existing) existing.ApplySettings();
+    }
+
+    /// <summary>Closes the window when the account loses access to translation.</summary>
+    internal static void CloseOpen()
+    {
+        if (_instance is { IsDisposed: false } existing) existing.Close();
     }
 
     protected override void OnShown(EventArgs e)
@@ -663,62 +676,111 @@ internal sealed class OnlineTranslateWindow : Form
         return items;
     }
 
+    private void RemoveEntry(EngineEntry entry)
+    {
+        CancelEntry(entry);
+        _engineRow.Controls.Remove(entry.Check);
+        _resultsHost.Controls.Remove(entry.Card);
+        _entries.Remove(entry);
+        entry.CopyTimer.Stop();
+        entry.CopyTimer.Dispose();
+        entry.Check.Dispose();
+        entry.Card.Dispose();
+    }
+
+    private void ClearEntries()
+    {
+        foreach (var entry in _entries.ToList()) RemoveEntry(entry);
+    }
+
+    private void ShowEngineMessage(string text, bool error)
+    {
+        _engineMessage.Text = text;
+        _engineMessage.ForeColor = error ? TranslateUi.ErrorColor : TranslateUi.HintColor;
+        _engineMessage.Visible = true;
+    }
+
     private async Task RefreshEnginesAsync()
     {
         var version = ++_metadataRequest;
         try
         {
-            var payload = await _client.GetEnginesAsync();
+            var result = await TranslateAccess.RefreshAsync(_client, TranslateAccess.RequestTimeout);
             if (IsDisposed || version != _metadataRequest) return;
-            ApplyEngineMetadata(payload);
+            if (result.State == TranslateAccessState.Disabled)
+            {
+                ClearEntries();
+                ShowEngineMessage(result.Message, error: true);
+                _go.Enabled = false;
+                SetStatus(result.Message, StatusKind.Error);
+                LayoutResults();
+                return;
+            }
+            if (result.State == TranslateAccessState.Enabled && result.Payload != null)
+            {
+                ApplyEngineMetadata(result.Payload);
+                return;
+            }
+            if (_entries.Count == 0) ShowEngineMessage(result.Message, error: true);
+            else _engineMessage.Visible = false;
+            RefreshOverallStatus();
         }
         catch (OperationCanceledException)
         {
         }
-        catch (TranslateApiException ex)
-        {
-            AppLog.Info($"Translate window: engine metadata unavailable ({ex.Code}); keeping the built-in list.");
-        }
         catch (Exception ex)
         {
-            AppLog.Warn("Translate window: engine metadata could not be loaded; keeping the built-in list.", ex);
+            AppLog.Warn("Translate window: engine metadata could not be loaded.", ex);
+            if (IsDisposed || version != _metadataRequest) return;
+            if (_entries.Count == 0)
+            {
+                ShowEngineMessage(Loc.T("Could not load the translation engines. Reopen the window to try again."), error: true);
+                RefreshOverallStatus();
+            }
         }
     }
 
     private void ApplyEngineMetadata(TranslateEnginesPayload payload)
     {
-        if (payload.Engines.Count > 0)
+        var offered = new List<TranslateEngineInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var info in payload.Engines)
         {
-            var offered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var info in payload.Engines)
-            {
-                if (string.IsNullOrWhiteSpace(info.Id)) continue;
-                var id = info.Id.Trim().ToLowerInvariant();
-                offered.Add(id);
-                var entry = _entries.FirstOrDefault(e => string.Equals(e.EngineId, id, StringComparison.OrdinalIgnoreCase));
-                if (entry == null)
-                {
-                    entry = AddEntry(id, TranslateEngines.ShortNameOf(id, info.Name), TranslateEngines.CardTitleOf(id, info.Name),
-                        false, info.Name);
-                }
-                entry.ServerName = info.Name;
-                entry.Available = info.Available;
-                entry.Reason = info.Reason;
-                entry.Check.Text = TranslateEngines.ShortNameOf(entry.EngineId, entry.ServerName);
-                entry.Title.Text = TranslateEngines.CardTitleOf(entry.EngineId, entry.ServerName);
-            }
+            if (!info.Available) continue;
+            var id = TranslateAccess.NormalizeEngineId(info.Id);
+            if (id.Length == 0 || !seen.Add(id)) continue;
+            offered.Add(info with { Id = id });
+        }
 
-            foreach (var entry in _entries)
-            {
-                if (offered.Contains(entry.EngineId)) continue;
-                entry.Available = false;
-                entry.Reason = Loc.T("This translation engine is not available right now.");
-            }
+        foreach (var entry in _entries.ToList())
+        {
+            if (offered.Any(i => string.Equals(i.Id, entry.EngineId, StringComparison.OrdinalIgnoreCase))) continue;
+            RemoveEntry(entry);
+        }
 
+        foreach (var info in offered)
+        {
+            var entry = _entries.FirstOrDefault(e => string.Equals(e.EngineId, info.Id, StringComparison.OrdinalIgnoreCase));
+            if (entry == null)
+            {
+                entry = AddEntry(info.Id, TranslateEngines.ShortNameOf(info.Id, info.Name),
+                    TranslateEngines.CardTitleOf(info.Id, info.Name), false, info.Name);
+            }
+            entry.ServerName = info.Name;
+            entry.Check.Text = TranslateEngines.ShortNameOf(entry.EngineId, entry.ServerName);
+            entry.Title.Text = TranslateEngines.CardTitleOf(entry.EngineId, entry.ServerName);
+        }
+
+        if (_entries.Count == 0)
+        {
+            ShowEngineMessage(Loc.T("No translation engine is assigned to this account. Contact your administrator."), error: true);
+        }
+        else
+        {
+            _engineMessage.Visible = false;
             if (!_entries.Any(e => e.Check.Checked))
             {
-                var fallbackId = string.IsNullOrWhiteSpace(payload.Default)
-                    ? _settings.Engine : payload.Default.Trim().ToLowerInvariant();
+                var fallbackId = TranslateAccess.ResolveEngine(_settings.Engine, payload);
                 var fallback = _entries.FirstOrDefault(e =>
                     string.Equals(e.EngineId, fallbackId, StringComparison.OrdinalIgnoreCase));
                 if (fallback != null) SelectOnlyEngine(fallback);
@@ -735,6 +797,9 @@ internal sealed class OnlineTranslateWindow : Form
                 code = TranslateProtocol.AutoTarget;
             _target.SetItems(items, code);
         }
+
+        LayoutResults();
+        RefreshOverallStatus();
     }
 
     private void ApplySettings()
@@ -849,7 +914,7 @@ internal sealed class OnlineTranslateWindow : Form
         var cards = _entries.Where(e => e.Check.Checked).Select(e => e.Card).ToList();
         var width = _resultsHost.ClientSize.Width;
         var height = _resultsHost.ClientSize.Height;
-        _resultsHint.Visible = cards.Count == 0;
+        _resultsHint.Visible = cards.Count == 0 && _entries.Count > 0;
         if (cards.Count == 0)
         {
             _resultsHint.Bounds = new Rectangle(0, 0, Math.Max(1, width), Math.Max(1, height));
@@ -945,21 +1010,6 @@ internal sealed class OnlineTranslateWindow : Form
         ShowHint(entry, Loc.T("Translating..."), TranslateUi.HintColor);
         RefreshOverallStatus();
 
-        if (!entry.Available)
-        {
-            ShowEntryError(entry, string.IsNullOrWhiteSpace(entry.Reason)
-                ? Loc.T("This translation engine is not available right now.")
-                : entry.Reason);
-            if (ReferenceEquals(entry.Pending, cts))
-            {
-                entry.Pending = null;
-                entry.Running = false;
-            }
-            cts.Dispose();
-            RefreshOverallStatus();
-            return;
-        }
-
         try
         {
             var outcome = await _client.TranslateAsync(text, entry.EngineId, target, cts.Token);
@@ -983,6 +1033,7 @@ internal sealed class OnlineTranslateWindow : Form
         }
         catch (TranslateApiException ex)
         {
+            TranslateAccess.NoteException(ex);
             if (ReferenceEquals(entry.Pending, cts)) ShowEntryError(entry, ex.Message);
         }
         catch (Exception ex)
@@ -1005,6 +1056,7 @@ internal sealed class OnlineTranslateWindow : Form
 
     private void RefreshOverallStatus()
     {
+        if (IsDisposed) return;
         var active = _entries.Where(e => e.Check.Checked).ToList();
         var running = active.Count(e => e.Running);
         if (running > 0)
@@ -1014,10 +1066,10 @@ internal sealed class OnlineTranslateWindow : Form
             return;
         }
 
-        _go.Enabled = true;
+        _go.Enabled = _entries.Count > 0;
         if (active.Count == 0)
         {
-            SetStatus("", StatusKind.Hint);
+            if (!_engineMessage.Visible) SetStatus("", StatusKind.Hint);
             return;
         }
 
@@ -1072,8 +1124,6 @@ internal sealed class OnlineTranslateWindow : Form
 
         public string EngineId { get; }
         public string ServerName { get; set; }
-        public bool Available { get; set; } = true;
-        public string Reason { get; set; } = "";
         public CheckBox Check { get; }
         public CardPanel Card { get; }
         public Label Title { get; }

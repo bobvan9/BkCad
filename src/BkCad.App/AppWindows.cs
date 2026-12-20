@@ -18,9 +18,12 @@ internal sealed class AppWindows : IDisposable
     private readonly System.Windows.Application _app;
     private readonly Control _marshal;
     private readonly TrayIcon _tray;
+    private readonly WireGuardConnectionMonitor _wgMonitor;
     private readonly List<MainForm> _forms = new();
     private MainForm? _lastActive;
     private StartupChooserForm? _chooser;
+    private CancellationTokenSource? _wgWatchCts;
+    private Task? _wgWatchTask;
     private bool _hintShown;
     private bool _exiting;
     private bool _disposed;
@@ -40,11 +43,20 @@ internal sealed class AppWindows : IDisposable
         // listener and the roaming service marshal onto the UI thread through it.
         _marshal = new Control();
         _ = _marshal.Handle;
+        _wgMonitor = new WireGuardConnectionMonitor(
+            WireGuardTunnelController.Shared,
+            ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
         _tray = new TrayIcon(ShowLast, ShowWorkspace, ExitAll, WindowList, ActiveModule);
         AppModules.Changed += OnModulesChanged;
+        TranslateAccess.Changed += OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
-        if (RoamService.Shared.Connected) _ = AutoProvisionWireGuardAsync();
+        if (RoamService.Shared.Connected)
+        {
+            StartWireGuardMonitor();
+            _ = AutoProvisionWireGuardAsync();
+            _ = RefreshTranslateAccessAsync();
+        }
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -335,12 +347,20 @@ internal sealed class AppWindows : IDisposable
     {
         RunOnUi(() =>
         {
+            TranslateAccess.Reset();
+            ScreenTranslator.Load();
             var text = active
                 ? Loc.F("Configuration roaming is on for {0}.", username)
                 : Loc.T("Configuration roaming is off.");
             RoamTarget()?.NotifyRoam(text);
+            if (active) StartWireGuardMonitor();
+            else StopWireGuardMonitor();
         });
-        if (active) _ = AutoProvisionWireGuardAsync();
+        if (active)
+        {
+            _ = AutoProvisionWireGuardAsync();
+            _ = RefreshTranslateAccessAsync();
+        }
     }
 
     private async Task AutoProvisionWireGuardAsync()
@@ -355,8 +375,63 @@ internal sealed class AppWindows : IDisposable
             AppLog.Warn("WireGuard: automatic provisioning failed.", ex);
             return;
         }
+        if (result is not null) _wgMonitor.Observe(result);
         if (result is not { AutoNotify: true } || _disposed) return;
         RunOnUi(() => RoamTarget()?.NotifyRoam(result.Message));
+    }
+
+    /// <summary>Manual provisioning/reconnect keeps the connection monitor aligned with the new result.</summary>
+    internal void ObserveManualWireGuardProvision(WireGuardProvisionResult? result)
+    {
+        if (result is null) return;
+        _wgMonitor.Resume();
+        _wgMonitor.Observe(result);
+    }
+
+    /// <summary>An explicit disconnect pauses auto-repair until a manual fetch or reconnect.</summary>
+    internal void SetWireGuardManualPause(bool paused)
+    {
+        if (paused) _wgMonitor.Pause();
+        else _wgMonitor.Resume();
+    }
+
+    private void StartWireGuardMonitor()
+    {
+        if (_disposed || _wgWatchTask is { IsCompleted: false }) return;
+        var cts = new CancellationTokenSource();
+        _wgWatchCts = cts;
+        _wgWatchTask = RunWireGuardMonitorAsync(cts.Token);
+    }
+
+    private void StopWireGuardMonitor()
+    {
+        CancellationTokenSource? cts = _wgWatchCts;
+        _wgWatchCts = null;
+        _wgWatchTask = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private async Task RunWireGuardMonitorAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(WireGuardConnectionMonitor.DefaultProbeInterval, ct).ConfigureAwait(false);
+                WireGuardProvisionResult? result = await _wgMonitor.TickAsync(DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+                if (result is not { AutoNotify: true } || _disposed) continue;
+                RunOnUi(() => RoamTarget()?.NotifyRoam(result.Message));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("WireGuard: connection monitor stopped.", ex);
+        }
     }
 
     private void OnRoamApplied(RoamApplyResult applied) => RunOnUi(() => ApplyRoamedConfig(applied));
@@ -382,6 +457,7 @@ internal sealed class AppWindows : IDisposable
         if (applied.WindowHotkey) TranslateWindowHotkey.Reload();
         if (applied.Hotkey || applied.Translate || applied.WindowHotkey) ScreenTranslator.Load();
         if (applied.TranslateSettings || applied.Translate) OnlineTranslateWindow.ReloadSettings();
+        if (TranslateAccess.IsBlocked) DisableTranslationFeatures();
         RoamTarget()?.NotifyRoam(Loc.T("Configuration restored from the cloud."));
     }
 
@@ -391,11 +467,50 @@ internal sealed class AppWindows : IDisposable
         ScreenTranslator.Load();
     }
 
+    private void OnTranslateAccessChanged()
+    {
+        try
+        {
+            _marshal.BeginInvoke(ApplyTranslateAccess);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            // The window manager is shutting down.
+        }
+    }
+
+    private void ApplyTranslateAccess()
+    {
+        if (_disposed || !TranslateAccess.IsBlocked) return;
+        DisableTranslationFeatures();
+    }
+
+    private async Task RefreshTranslateAccessAsync()
+    {
+        try
+        {
+            await TranslateAccess.RefreshAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Translate: startup access check failed.", ex);
+        }
+    }
+
+    private void DisableTranslationFeatures()
+    {
+        ScreenTranslator.DisableForAccount();
+        TrayTools.SetEnabled(TrayTool.OnlineTranslate, false);
+        OnlineTranslateWindow.CloseOpen();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        StopWireGuardMonitor();
         AppModules.Changed -= OnModulesChanged;
+        TranslateAccess.Changed -= OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
         RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;

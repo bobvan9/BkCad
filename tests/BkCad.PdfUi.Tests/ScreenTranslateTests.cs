@@ -304,7 +304,6 @@ public sealed class ScreenTranslateTests
         Assert.Equal(Loc.T("Doubao (Volcano Ark)"), TranslateEngines.NameOf("doubao"));
         Assert.Equal("Custom", TranslateEngines.NameOf("custom", "Custom"));
         Assert.Equal("", TranslateEngines.NameOf("custom"));
-        Assert.Equal(new[] { "bing", "microsoft", "xfyun", "doubao" }, TranslateEngines.Choices.Select(c => c.Id).ToArray());
     }
 
     [Fact]

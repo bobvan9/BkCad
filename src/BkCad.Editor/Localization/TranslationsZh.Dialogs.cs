@@ -84,8 +84,8 @@ public static partial class TranslationsZh
         m["Default target language"] = "默认翻译语言";
         m["Auto translates Chinese into English and other languages into Chinese."] = "自动：中文译为英文，其他语言译为中文。";
         m["Default engine"] = "默认引擎";
-        m["Bing, Microsoft and Xfyun recognize text with the local OCR model and send only the text; Doubao sends the selected screenshot to its vision model. The translation window always sends text."] =
-            "必应、微软和讯飞先用本机 OCR 模型识别文字，只发送文字；豆包把框选的截图发给视觉模型。翻译窗口始终只发送文字。";
+        m["Engines are assigned to your account by the server. Only the engines enabled for this account are listed."] =
+            "引擎由服务端按账号分配，此处只列出本账号已开启的翻译引擎。";
         m["Minimum font size (pt)"] = "最小字号 (pt)";
         m["Overlay text grows to fill the selected area and shrinks to this size before scrolling."] =
             "选区译文会放大到铺满选区，缩至此字号后仍放不下才出现滚动条。";

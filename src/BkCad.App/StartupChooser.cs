@@ -6,6 +6,7 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using WColor = System.Windows.Media.Color;
 using WGradientStop = System.Windows.Media.GradientStop;
@@ -130,6 +131,7 @@ internal sealed class StartupChooserForm : Form
             ApplySize();
             Invalidate();
         };
+        TranslateAccess.Changed += OnTranslateAccessChanged;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -154,8 +156,44 @@ internal sealed class StartupChooserForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        TranslateAccess.Changed -= OnTranslateAccessChanged;
         _updateCancel.Cancel();
         base.OnFormClosed(e);
+    }
+
+    private void OnTranslateAccessChanged()
+    {
+        if (IsDisposed) return;
+        try
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)ApplyAccessChange);
+                return;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+        ApplyAccessChange();
+    }
+
+    private void ApplyAccessChange()
+    {
+        if (IsDisposed) return;
+        var order = Columns().SelectMany(column => column).ToList();
+        if (!order.Contains(_focus))
+        {
+            _focus = 3;
+            _keyboardFocus = false;
+        }
+        if (_hover >= 0 && !order.Contains(_hover))
+        {
+            _hover = -1;
+            Cursor = Cursors.Default;
+        }
+        Invalidate();
     }
 
     private void ApplySize()
@@ -178,7 +216,7 @@ internal sealed class StartupChooserForm : Form
         mid.Add(1);
         if (AppModules.IsEnabled(AppModule.Pic)) mid.Add(2);
         var right = new List<int> { 4 };
-        if (AppModules.IsEnabled(AppModule.Translate)) right.Add(5);
+        if (AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed) right.Add(5);
         right.Add(6);
         right.Add(7);
         return new[] { left.ToArray(), mid.ToArray(), right.ToArray() };
@@ -774,7 +812,7 @@ internal sealed class StartupChooserForm : Form
     {
         0 => AppModules.IsEnabled(AppModule.Pdf),
         2 => AppModules.IsEnabled(AppModule.Pic),
-        5 => AppModules.IsEnabled(AppModule.Translate),
+        5 => AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed,
         8 => AppModules.IsEnabled(AppModule.Mail),
         9 => AppModules.IsEnabled(AppModule.Erp),
         _ => true,

@@ -2893,7 +2893,36 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             result = null;
         }
         if (IsDisposed) return;
+        if (result is not null) AppWindows.Current?.ObserveManualWireGuardProvision(result);
         NotifyRoam(result?.Message ?? Loc.T("WireGuard provisioning failed. Check the network and try again."));
+    }
+
+    /// <summary>Manual reconnect/disconnect of the built-in tunnel from every workspace's Tools menu.</summary>
+    internal async void RunWireGuardTunnelAsync(bool connect)
+    {
+        string message;
+        try
+        {
+            if (connect)
+            {
+                var saved = WireGuardSavedConfig.Latest();
+                message = saved == null
+                    ? Loc.T("No saved WireGuard configuration was found for this PC. Use \"Get WireGuard config for this PC\" first.")
+                    : (await WireGuardTunnelController.Shared.ApplyAsync(saved.Value.Name, saved.Value.Config)).Message;
+            }
+            else
+            {
+                message = (await WireGuardTunnelController.Shared.DisconnectAllAsync()).Message;
+            }
+            AppWindows.Current?.SetWireGuardManualPause(!connect);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Manual WireGuard tunnel action failed.", ex);
+            message = Loc.T("The BkCad tunnel operation failed. Try again.");
+        }
+        if (IsDisposed) return;
+        NotifyRoam(message);
     }
 
     public void OpenSearch()

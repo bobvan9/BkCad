@@ -52,14 +52,6 @@ internal sealed record TranslateEnginesPayload(
 /// <summary>The text translation engines the server offers; the names match the service settings page.</summary>
 internal static class TranslateEngines
 {
-    public static readonly (string Id, string Label)[] Choices =
-    [
-        ("bing", "Bing Translate (free)"),
-        ("microsoft", "Microsoft Translate (Azure)"),
-        ("xfyun", "Xfyun Translate (new)"),
-        ("doubao", "Doubao (Volcano Ark)"),
-    ];
-
     /// <summary>Localized engine name for an engine id; the server-supplied name when the id is unknown.</summary>
     public static string NameOf(string engine, string serverName = "") => engine switch
     {

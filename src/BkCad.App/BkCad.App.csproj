@@ -8,6 +8,7 @@
     <ProjectReference Include="..\BkCad.Io\BkCad.Io.csproj" />
     <ProjectReference Include="..\BkCad.Imaging\BkCad.Imaging.csproj" />
     <ProjectReference Include="..\BkCad.ThreeD\BkCad.ThreeD.csproj" />
+    <ProjectReference Include="..\BkCad.Tunnel\BkCad.Tunnel.csproj" />
   </ItemGroup>
 
   <ItemGroup>

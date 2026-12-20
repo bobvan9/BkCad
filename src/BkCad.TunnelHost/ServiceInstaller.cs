@@ -1,0 +1,212 @@
+using System.IO.Pipes;
+using System.Security;
+using System.Security.AccessControl;
+using System.Text;
+using BkCad.Tunnel;
+
+namespace BkCad.TunnelHost;
+
+internal static class ServiceInstaller
+{
+    private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+    public static bool TryEnsureSecureDirectory(TunnelPaths paths, Action<string> log)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.DataRoot);
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm(DataRootSddl);
+            new DirectoryInfo(paths.DataRoot).SetAccessControl(security);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
+        {
+            log($"could not secure {paths.DataRoot}: {ex.Message}");
+            return false;
+        }
+    }
+
+    public static int Install(Action<string> log)
+    {
+        var paths = TunnelPaths.Default();
+        try
+        {
+            TryEnsureSecureDirectory(paths, log);
+            Directory.CreateDirectory(paths.ConfigsDir);
+            Directory.CreateDirectory(paths.LogsDir);
+            string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.TunnelHost.exe");
+            using var scm = new WindowsScm();
+            RemoveManagerService(scm, log);
+            scm.Create(new ServiceSpec(
+                TunnelPaths.ManagerServiceName,
+                TunnelPaths.ManagerDisplayName,
+                TunnelPaths.ManagerDescription,
+                CommandLine.Quote(exe) + " --manager-service",
+                ServiceStates.AutoStart,
+                Array.Empty<string>()));
+            scm.Start(TunnelPaths.ManagerServiceName, TimeSpan.FromSeconds(20));
+            if (!WaitForManager(log))
+            {
+                log("BkCad tunnel manager service started but did not answer on its pipe.");
+                return 1;
+            }
+            log("BkCad tunnel manager service installed.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log("Install failed: " + ex.Message);
+            return 1;
+        }
+    }
+
+    public static int Uninstall(bool keepConfig, Action<string> log)
+    {
+        var paths = TunnelPaths.Default();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int failures = 0;
+        try
+        {
+            using var scm = new WindowsScm();
+            try
+            {
+                RemoveManagerService(scm, log);
+            }
+            catch (Exception ex)
+            {
+                log("Manager service removal failed: " + ex.Message);
+                failures++;
+            }
+
+            CollectTunnelNames(paths, names);
+            foreach (string tunnelName in names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+            {
+                string serviceName = paths.ServiceName(tunnelName);
+                try
+                {
+                    ServiceRecord? record = scm.Query(serviceName);
+                    if (record == null) continue;
+                    if (!TunnelOwnership.IsOwned(tunnelName, record.ImagePath, paths))
+                    {
+                        log($"Leaving external tunnel service {serviceName} in place.");
+                        continue;
+                    }
+                    if (record.State != TunnelStates.Stopped)
+                        scm.Stop(serviceName, TimeSpan.FromSeconds(20));
+                    scm.Delete(serviceName);
+                    log($"Removed tunnel service {serviceName}.");
+                }
+                catch (Exception ex) when (ex is ScmException or IOException or UnauthorizedAccessException)
+                {
+                    log($"Could not remove {serviceName}: {ex.Message}");
+                    failures++;
+                }
+            }
+
+            if (!keepConfig)
+            {
+                try
+                {
+                    if (Directory.Exists(paths.DataRoot))
+                    {
+                        Directory.Delete(paths.DataRoot, recursive: true);
+                        log("Removed BkCad tunnel data and configurations.");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    log("Could not remove tunnel data: " + ex.Message);
+                    failures++;
+                }
+            }
+            else
+            {
+                log("Kept BkCad tunnel configurations for the next installation.");
+            }
+            return failures == 0 ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            log("Uninstall failed: " + ex.Message);
+            return 1;
+        }
+    }
+
+    private static void RemoveManagerService(WindowsScm scm, Action<string> log)
+    {
+        const string name = TunnelPaths.ManagerServiceName;
+        var record = scm.Query(name);
+        if (record == null) return;
+        if (record.State != TunnelStates.Stopped)
+        {
+            try { scm.Stop(name, TimeSpan.FromSeconds(15)); }
+            catch (ScmException ex) { log("Stopping manager service: " + ex.Message); }
+        }
+        scm.Delete(name);
+        for (int i = 0; i < 50 && scm.Query(name) != null; i++)
+            Thread.Sleep(100);
+    }
+
+    private static void CollectTunnelNames(TunnelPaths paths, HashSet<string> names)
+    {
+        const string prefix = TunnelPaths.TunnelServicePrefix;
+        try
+        {
+            using var services = Microsoft.Win32.RegistryKey
+                .OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)
+                .OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
+            if (services != null)
+            {
+                foreach (string sub in services.GetSubKeyNames())
+                {
+                    if (!sub.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    string name = sub[prefix.Length..];
+                    if (TunnelName.IsValid(name)) names.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
+        {
+        }
+        try
+        {
+            if (Directory.Exists(paths.ConfigsDir))
+            {
+                foreach (string file in Directory.EnumerateFiles(paths.ConfigsDir, "*.conf"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    if (TunnelName.IsValid(name)) names.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static bool WaitForManager(Action<string> log)
+    {
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            try
+            {
+                using var pipe = new NamedPipeClientStream(".", TunnelProtocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                pipe.Connect(500);
+                byte[] request = Encoding.UTF8.GetBytes(
+                    TunnelProtocol.Serialize(new TunnelRequest { Command = TunnelCommands.Ping }) + "\n");
+                pipe.Write(request, 0, request.Length);
+                pipe.Flush();
+                using var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
+                string? line = reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+                TunnelResponse? response = line == null ? null : TunnelProtocol.Deserialize<TunnelResponse>(line);
+                if (response is { Ok: true }) return true;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
+            {
+            }
+            Thread.Sleep(100);
+        }
+        return false;
+    }
+}

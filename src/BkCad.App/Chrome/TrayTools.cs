@@ -73,6 +73,15 @@ internal static class TrayTools
         _disabled = next;
     }
 
+    /// <summary>Flips one tool's switch and persists the list; returns false when nothing changed.</summary>
+    public static bool SetEnabled(TrayTool tool, bool enabled)
+    {
+        var changed = enabled ? _disabled.Remove(tool) : _disabled.Add(tool);
+        if (!changed) return false;
+        AppStore.SaveDisabledTrayTools(Order.Where(_disabled.Contains).Select(Key).ToList());
+        return true;
+    }
+
     /// <summary>Adopts a list of keys from the cloud payload.</summary>
     public static void SetKeys(IEnumerable<string> keys) => _disabled = FromKeys(keys);
 

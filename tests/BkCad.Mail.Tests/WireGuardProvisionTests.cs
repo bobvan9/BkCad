@@ -1,8 +1,10 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App.Erp;
 using BkCad.Editor;
+using BkCad.Tunnel;
 
 namespace BkCad.Mail.Tests;
 
@@ -12,6 +14,7 @@ public sealed class WireGuardProvisionTests
     private const string Tok1 = "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbb.cccccccccc";
     private const string Tok2 = "dddddddddddddddddddd.eeeeeeeeee.ffffffffff";
     private const string Guid1 = "ebe020c3-9447-4403-aabd-6965912aaede";
+    private const string Hw1 = "smbios-78e89c9c89b4951aaa14047c167aed71";
 
     private static readonly string[] Tunnels = ["hanxi.bk12-pc", "other-tunnel"];
 
@@ -41,6 +44,7 @@ public sealed class WireGuardProvisionTests
             ["created"] = created,
             ["adopted"] = adopted,
             ["config"] = config,
+            ["gateway"] = "10.1.1.1",
         }.ToJsonString());
 
     private static ErpWireGuardClient NewClient(
@@ -53,7 +57,7 @@ public sealed class WireGuardProvisionTests
                 return Task.FromResult(renew?.Invoke(rejected));
             });
 
-    private static WireGuardMachineInfo Machine => new(Guid1, "bk12-pc", Tunnels);
+    private static WireGuardMachineInfo Machine => new(Guid1, Hw1, "bk12-pc", Tunnels);
 
     private static string NewTempDir()
     {
@@ -73,7 +77,7 @@ public sealed class WireGuardProvisionTests
         var handler = new RoamTests.FakeErpHandler { Respond = _ => Reply(21, "bk12-pc", "10.1.1.15", true, false, SampleConfig) };
         var client = NewClient(handler, Tok1);
 
-        var reply = await client.ProvisionAsync(Guid1, "bk12-pc", Tunnels);
+        var reply = await client.ProvisionAsync(Guid1, Hw1, "bk12-pc", Tunnels);
 
         var call = Assert.Single(handler.Calls);
         Assert.Equal("POST", call.Method);
@@ -81,6 +85,7 @@ public sealed class WireGuardProvisionTests
         Assert.Equal(Tok1, call.Token);
         var body = JsonNode.Parse(call.Body)!.AsObject();
         Assert.Equal(Guid1, (string?)body["machineId"]);
+        Assert.Equal(Hw1, (string?)body["hardwareId"]);
         Assert.Equal("bk12-pc", (string?)body["computerName"]);
         Assert.Equal(new[] { "hanxi.bk12-pc", "other-tunnel" },
             body["tunnelNames"]!.AsArray().Select(n => (string?)n).ToArray());
@@ -90,6 +95,7 @@ public sealed class WireGuardProvisionTests
         Assert.True(reply.Created);
         Assert.False(reply.Adopted);
         Assert.Equal(SampleConfig, reply.Config);
+        Assert.Equal("10.1.1.1", reply.Gateway);
     }
 
     [Fact]
@@ -98,7 +104,7 @@ public sealed class WireGuardProvisionTests
         var handler = new RoamTests.FakeErpHandler();
         var client = NewClient(handler, null);
 
-        var ex = await Assert.ThrowsAsync<WireGuardApiException>(() => client.ProvisionAsync(Guid1, "bk12-pc", Tunnels));
+        var ex = await Assert.ThrowsAsync<WireGuardApiException>(() => client.ProvisionAsync(Guid1, Hw1, "bk12-pc", Tunnels));
 
         Assert.Equal("not_signed_in", ex.Code);
         Assert.Empty(handler.Calls);
@@ -117,7 +123,7 @@ public sealed class WireGuardProvisionTests
         var renewedFrom = new List<string>();
         var client = NewClient(handler, Tok1, _ => Tok2, renewedFrom);
 
-        var reply = await client.ProvisionAsync(Guid1, "bk12-pc", Tunnels);
+        var reply = await client.ProvisionAsync(Guid1, Hw1, "bk12-pc", Tunnels);
 
         Assert.Equal(3, reply.PeerId);
         Assert.Equal(new[] { Tok1 }, renewedFrom);
@@ -135,7 +141,7 @@ public sealed class WireGuardProvisionTests
         };
         var client = NewClient(handler, Tok1);
 
-        var ex = await Assert.ThrowsAsync<WireGuardApiException>(() => client.ProvisionAsync(Guid1, "bk12-pc", Tunnels));
+        var ex = await Assert.ThrowsAsync<WireGuardApiException>(() => client.ProvisionAsync(Guid1, Hw1, "bk12-pc", Tunnels));
 
         Assert.Equal("erp_400", ex.Code);
         Assert.Equal("本机对应的 WireGuard 设备已被管理员禁用，请联系管理员。", ex.Message);
@@ -153,6 +159,7 @@ public sealed class WireGuardProvisionTests
             var first = await provisioner.ProvisionAsync(Machine, dir);
             string expectedPath = Path.Combine(dir, "wireguard", "bk12-pc.conf");
             Assert.Equal(WireGuardProvisionStatus.Created, first.Status);
+            Assert.Null(first.Tunnel);
             Assert.True(first.AutoNotify);
             Assert.Equal(21, first.PeerId);
             Assert.Equal("10.1.1.15", first.AllowedIp);
@@ -294,13 +301,92 @@ public sealed class WireGuardProvisionTests
     public void ConfigFileNameIsSanitized()
     {
         Assert.Equal("bk12-pc", WireGuardProvisioner.SafeFileName("bk12-pc", 7));
-        Assert.Equal("bk_12_01", WireGuardProvisioner.SafeFileName("bk/12:01", 7));
+        Assert.Equal("bk-12-01", WireGuardProvisioner.SafeFileName("bk/12:01", 7));
         Assert.Equal("peer-7", WireGuardProvisioner.SafeFileName("", 7));
         Assert.Equal("peer-7", WireGuardProvisioner.SafeFileName("  .  ", 7));
         Assert.Equal("peer-7", WireGuardProvisioner.SafeFileName("CON", 7));
         Assert.Equal("peer-7", WireGuardProvisioner.SafeFileName("nul", 7));
         Assert.Equal("a", WireGuardProvisioner.SafeFileName("a. ", 7));
-        Assert.Equal(80, WireGuardProvisioner.SafeFileName(new string('x', 120), 7).Length);
+        Assert.Equal(32, WireGuardProvisioner.SafeFileName(new string('x', 120), 7).Length);
+        Assert.True(BkCad.Tunnel.TunnelName.IsValid(WireGuardProvisioner.SafeFileName("bk/12:01", 7)));
+    }
+
+    [Fact]
+    public void HardwareFingerprintReadsSmbiosSystemUuid()
+    {
+        byte[] uuid = Convert.FromHexString("9C9CE878B4891A95AA14047C167AED71");
+        byte[] raw = RawSmbios(
+            SmbiosStructure(0, [], "Vendor", "BIOS"),
+            SmbiosStructure(1, Type1Body(uuid), "Mfg", "Product", "1.0", "Serial"),
+            SmbiosStructure(127, []));
+
+        Assert.Equal(Hw1, HardwareFingerprint.Parse(raw));
+    }
+
+    [Fact]
+    public void HardwareFingerprintRejectsPlaceholderOrMalformedTables()
+    {
+        byte[] uuid = Convert.FromHexString("9C9CE878B4891A95AA14047C167AED71");
+        Assert.Equal("", HardwareFingerprint.Parse([]));
+        Assert.Equal("", HardwareFingerprint.Parse(RawSmbios(SmbiosStructure(0, []))));
+        Assert.Equal("", HardwareFingerprint.Parse(RawSmbios(SmbiosStructure(1, Type1Body(new byte[16])))));
+        Assert.Equal("", HardwareFingerprint.Parse(RawSmbios(SmbiosStructure(1, Type1Body(Enumerable.Repeat((byte)0xFF, 16).ToArray())))));
+        // System Information too short to hold a UUID.
+        Assert.Equal("", HardwareFingerprint.Parse(RawSmbios(SmbiosStructure(1, new byte[19]))));
+
+        // Declared table length exceeds the buffer.
+        byte[] truncated = RawSmbios(SmbiosStructure(1, Type1Body(uuid)));
+        BinaryPrimitives.WriteInt32LittleEndian(truncated.AsSpan(4, 4), truncated.Length);
+        Assert.Equal("", HardwareFingerprint.Parse(truncated));
+
+        // String set of an earlier structure is missing the double-NUL terminator.
+        byte[] badStrings = [0, 4, 0, 0, (byte)'A', 0, (byte)'B'];
+        byte[] rawBad = new byte[8 + badStrings.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(rawBad.AsSpan(4, 4), badStrings.Length);
+        badStrings.CopyTo(rawBad, 8);
+        Assert.Equal("", HardwareFingerprint.Parse(rawBad));
+    }
+
+    private static byte[] RawSmbios(params byte[][] structures)
+    {
+        int length = structures.Sum(s => s.Length);
+        var raw = new byte[8 + length];
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(4, 4), length);
+        int offset = 8;
+        foreach (byte[] structure in structures)
+        {
+            structure.CopyTo(raw, offset);
+            offset += structure.Length;
+        }
+        return raw;
+    }
+
+    private static byte[] SmbiosStructure(byte type, byte[] body, params string[] strings)
+    {
+        var bytes = new List<byte> { type, (byte)(4 + body.Length), 0, 0 };
+        bytes.AddRange(body);
+        if (strings.Length == 0)
+        {
+            bytes.Add(0);
+            bytes.Add(0);
+        }
+        else
+        {
+            foreach (string text in strings)
+            {
+                bytes.AddRange(Encoding.ASCII.GetBytes(text));
+                bytes.Add(0);
+            }
+            bytes.Add(0);
+        }
+        return bytes.ToArray();
+    }
+
+    private static byte[] Type1Body(byte[] uuid)
+    {
+        var body = new byte[20];
+        uuid.CopyTo(body, 4);
+        return body;
     }
 
     [Fact]
@@ -310,6 +396,12 @@ public sealed class WireGuardProvisionTests
 
         Assert.True(WireGuardMachine.IsValidId(info.MachineId), $"Invalid machine id: {info.MachineId}");
         Assert.Equal(info.MachineId.ToLowerInvariant(), info.MachineId);
+        if (info.HardwareId.Length > 0)
+        {
+            Assert.True(info.HardwareId.StartsWith("smbios-", StringComparison.Ordinal), $"Unexpected hardware id: {info.HardwareId}");
+            Assert.True(WireGuardMachine.IsValidId(info.HardwareId), $"Invalid hardware id: {info.HardwareId}");
+            Assert.Equal(info.HardwareId.ToLowerInvariant(), info.HardwareId);
+        }
         Assert.Equal(Environment.MachineName, info.ComputerName);
         Assert.NotNull(info.TunnelNames);
         foreach (string name in info.TunnelNames)
@@ -326,5 +418,133 @@ public sealed class WireGuardProvisionTests
             TranslationsZh.Map["WireGuard configuration for {0} ({1}) is up to date: {2}"]);
         Assert.Equal("无法连接 ERP 服务器获取 WireGuard 配置，请检查网络后重试。",
             TranslationsZh.Map["Could not reach the ERP server to get the WireGuard configuration. Check the network and try again."]);
+        Assert.Equal("重新连接 BkCad 隧道", TranslationsZh.Map["Reconnect BkCad WireGuard tunnel"]);
+        Assert.Equal("断开 BkCad 隧道", TranslationsZh.Map["Disconnect BkCad WireGuard tunnel"]);
+        Assert.Equal("BkCad 内置 WireGuard 隧道 {0} 已连接。",
+            TranslationsZh.Map["BkCad built-in WireGuard tunnel {0} is connected."]);
+        Assert.Equal("连接 BkCad WireGuard 隧道失败：{0}",
+            TranslationsZh.Map["Could not connect the BkCad WireGuard tunnel: {0}"]);
+    }
+
+    private sealed class FakeTunnel : IWireGuardTunnelController
+    {
+        public List<(string Name, string Config)> Applied { get; } = new();
+        public WireGuardTunnelApplyResult Next { get; set; } = new(WireGuardTunnelOutcome.Connected, "built-in tunnel connected.");
+        public int Disconnects { get; private set; }
+
+        public Task<WireGuardTunnelApplyResult> ApplyAsync(string name, string config, CancellationToken ct = default)
+        {
+            Applied.Add((name, config));
+            return Task.FromResult(Next);
+        }
+
+        public Task<WireGuardTunnelDisconnectResult> DisconnectAllAsync(CancellationToken ct = default)
+        {
+            Disconnects++;
+            return Task.FromResult(new WireGuardTunnelDisconnectResult(true, true, "disconnected."));
+        }
+
+        public Task<TunnelStateDto?> GetStatusAsync(string name, CancellationToken ct = default) =>
+            Task.FromResult<TunnelStateDto?>(null);
+    }
+
+    [Fact]
+    public async Task ProvisionAppliesConfigToBuiltInTunnel()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var handler = new RoamTests.FakeErpHandler
+            {
+                Respond = _ => Reply(21, "bk/12:01", "10.1.1.15", true, false, SampleConfig),
+            };
+            var tunnel = new FakeTunnel();
+            var provisioner = new WireGuardProvisioner(NewClient(handler, Tok1), tunnel);
+
+            var result = await provisioner.ProvisionAsync(Machine, dir);
+
+            Assert.Equal(WireGuardProvisionStatus.Created, result.Status);
+            var applied = Assert.Single(tunnel.Applied);
+            Assert.Equal("bk-12-01", applied.Name);
+            Assert.Equal(SampleConfig, applied.Config);
+            Assert.Equal(Path.Combine(dir, "wireguard", "bk-12-01.conf"), result.FilePath);
+            Assert.NotNull(result.Tunnel);
+            Assert.Equal(WireGuardTunnelOutcome.Connected, result.Tunnel!.Outcome);
+            Assert.Contains("built-in tunnel connected.", result.Message);
+            Assert.True(result.AutoNotify);
+
+            handler.Respond = _ => Reply(21, "bk/12:01", "10.1.1.15", false, false, SampleConfig);
+            tunnel.Next = new(WireGuardTunnelOutcome.AlreadyConnected, "already running.");
+            var second = await provisioner.ProvisionAsync(Machine, dir);
+            Assert.Equal(WireGuardProvisionStatus.Unchanged, second.Status);
+            Assert.Equal(WireGuardTunnelOutcome.AlreadyConnected, second.Tunnel!.Outcome);
+            Assert.Contains("already running.", second.Message);
+            Assert.False(second.AutoNotify);
+            Assert.Equal(2, tunnel.Applied.Count);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public async Task UnchangedConfigStillNotifiesWhenTunnelConnects()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "wireguard"));
+            File.WriteAllText(Path.Combine(dir, "wireguard", "bk12-pc.conf"), SampleConfig);
+            var handler = new RoamTests.FakeErpHandler
+            {
+                Respond = _ => Reply(21, "bk12-pc", "10.1.1.15", false, false, SampleConfig),
+            };
+            var tunnel = new FakeTunnel { Next = new(WireGuardTunnelOutcome.Connected, "connected now.") };
+            var provisioner = new WireGuardProvisioner(NewClient(handler, Tok1), tunnel);
+
+            var result = await provisioner.ProvisionAsync(Machine, dir);
+
+            Assert.Equal(WireGuardProvisionStatus.Unchanged, result.Status);
+            Assert.True(result.AutoNotify);
+            Assert.Equal("bk12-pc", Assert.Single(tunnel.Applied).Name);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalOrUnavailableTunnelKeepsProvisioningResult()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var handler = new RoamTests.FakeErpHandler
+            {
+                Respond = _ => Reply(21, "bk12-pc", "10.1.1.15", true, false, SampleConfig),
+            };
+            var tunnel = new FakeTunnel { Next = new(WireGuardTunnelOutcome.External, "existing WireGuard tunnel is in use.") };
+            var provisioner = new WireGuardProvisioner(NewClient(handler, Tok1), tunnel);
+
+            var created = await provisioner.ProvisionAsync(Machine, dir);
+            Assert.Equal(WireGuardProvisionStatus.Created, created.Status);
+            Assert.Equal(WireGuardTunnelOutcome.External, created.Tunnel!.Outcome);
+            Assert.Contains("existing WireGuard tunnel is in use.", created.Message);
+            Assert.True(created.AutoNotify);
+
+            handler.Respond = _ => Reply(21, "bk12-pc", "10.1.1.15", false, false, SampleConfig);
+            tunnel.Next = new(WireGuardTunnelOutcome.Unavailable, "tunnel service is unavailable.");
+            var unchanged = await provisioner.ProvisionAsync(Machine, dir);
+            Assert.Equal(WireGuardProvisionStatus.Unchanged, unchanged.Status);
+            Assert.Equal(WireGuardTunnelOutcome.Unavailable, unchanged.Tunnel!.Outcome);
+            Assert.Contains("tunnel service is unavailable.", unchanged.Message);
+            Assert.False(unchanged.AutoNotify);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
     }
 }

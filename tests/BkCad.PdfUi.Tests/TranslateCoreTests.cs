@@ -393,9 +393,9 @@ public sealed class TranslateCoreTests
     [Fact]
     public void TranslateSettings_DefaultsNormalizeAndCompare()
     {
-        Assert.Equal(new TranslateSettings("doubao", "auto", 10), TranslateSettings.Default);
+        Assert.Equal(new TranslateSettings("", "auto", 10), TranslateSettings.Default);
 
-        Assert.Equal(new TranslateSettings("doubao", "auto", 10),
+        Assert.Equal(new TranslateSettings("", "auto", 10),
             new TranslateSettings("   ", "xx", 0).Normalized());
         Assert.Equal(new TranslateSettings("bing", "ja", 72),
             new TranslateSettings(" BING ", "JA", 999).Normalized());
@@ -653,11 +653,11 @@ public sealed class TranslateCoreTests
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"),
             """{"engine":"","target":"zz","minFontPt":2}""");
-        Assert.Equal(new TranslateSettings("doubao", "auto", 6), AppStore.LoadTranslateSettings());
+        Assert.Equal(new TranslateSettings("", "auto", 6), AppStore.LoadTranslateSettings());
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"),
             """{"engine":5,"target":null,"minFontPt":12.6}""");
-        Assert.Equal(new TranslateSettings("doubao", "auto", 13), AppStore.LoadTranslateSettings());
+        Assert.Equal(new TranslateSettings("", "auto", 13), AppStore.LoadTranslateSettings());
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"), "[1,2]");
         Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());

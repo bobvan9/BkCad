@@ -26,7 +26,7 @@ internal sealed class WireGuardApiException : Exception
 }
 
 internal sealed record WireGuardClientReply(
-    int PeerId, string Name, string AllowedIp, bool Created, bool Adopted, string Config);
+    int PeerId, string Name, string AllowedIp, bool Created, bool Adopted, string Config, string Gateway = "");
 
 internal sealed class ErpWireGuardClient
 {
@@ -67,13 +67,15 @@ internal sealed class ErpWireGuardClient
 
     /// <summary>Registers or reuses this PC's ERP WireGuard device and returns its client configuration.</summary>
     public async Task<WireGuardClientReply> ProvisionAsync(
-        string machineId, string computerName, IReadOnlyList<string> tunnelNames, CancellationToken ct = default)
+        string machineId, string hardwareId, string computerName, IReadOnlyList<string> tunnelNames,
+        CancellationToken ct = default)
     {
         var tunnels = new JsonArray();
         foreach (var name in tunnelNames) tunnels.Add(name);
         var payload = new JsonObject
         {
             ["machineId"] = machineId,
+            ["hardwareId"] = hardwareId,
             ["computerName"] = computerName,
             ["tunnelNames"] = tunnels,
         }.ToJsonString();
@@ -164,7 +166,8 @@ internal sealed class ErpWireGuardClient
             Text(root, "allowedIp"),
             Flag(root, "created"),
             Flag(root, "adopted"),
-            Text(root, "config"));
+            Text(root, "config"),
+            Text(root, "gateway"));
     }
 
     private static string Text(JsonObject obj, string name) =>
