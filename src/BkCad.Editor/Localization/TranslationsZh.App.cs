@@ -173,13 +173,14 @@ public static partial class TranslationsZh
         m["Skip This Version"] = "跳过此版本";
         m["Later"] = "稍后";
         m["Download"] = "前往下载";
-        m["Open Download Page"] = "打开下载页面";
+        m["Update Now"] = "立即更新";
         m["Updated to BkCad {0}"] = "已更新到 BkCad {0}";
         m["Previous version: {0}"] = "之前版本：{0}";
         m["Thanks for updating."] = "感谢更新。";
         m["This update includes improvements and fixes."] = "本次更新包含多项改进与修复。";
         m["BkCad is up to date"] = "已是最新版本";
         m["Could not check for updates"] = "检查更新失败";
+        m["The update could not be installed"] = "无法安装更新";
         m["Check your network connection and try again."] = "请检查网络连接后重试。";
         m["The request timed out."] = "请求超时。";
         m["Update to {0}"] = "更新到 {0}";
@@ -189,6 +190,9 @@ public static partial class TranslationsZh
         m["The update could not be downloaded. Check your network connection and try again."] =
             "更新下载失败，请检查网络连接后重试。";
         m["The installer could not be started."] = "无法启动安装程序。";
+        m["Save your changes before updating BkCad."] = "当前有未保存的文档，请先保存后再更新 BkCad。";
+        m["An update is already in progress."] = "已有更新正在进行中，请稍候。";
+        m["The elevation prompt was declined."] = "已取消管理员授权，无法启动安装程序。";
 
         // Special property values (shown like AutoCAD's 随层/随块).
         m["ByLayer"] = "随层";

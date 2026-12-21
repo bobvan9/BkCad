@@ -17,6 +17,8 @@ internal enum AutoUpdatePhase
 
 internal sealed record AutoUpdateStatus(AutoUpdatePhase Phase, ReleaseInfo? Release, long Received = 0, long Total = 0);
 
+internal sealed record AutoUpdateAttempt(bool Updated, bool Postponed = false, bool Busy = false, string? Error = null);
+
 internal sealed class UpdateState
 {
     public string LastRunVersion = "";
@@ -135,9 +137,10 @@ internal static class UpdateService
 
     /// <summary>
     /// Checks for a newer release, downloads it and starts its installer without asking.
-    /// Runs on every process start and from the daily 03:00 timer. With the
-    /// BKUpdateService installed the service performs the update silently; the
-    /// in-process path remains as a fallback when the service is unavailable.
+    /// Runs on every process start, from the daily 03:00 timer and from the manual
+    /// "Update Now" action. With the BKUpdateService installed the service performs
+    /// the update silently; the in-process path remains as a fallback when the service
+    /// is unavailable.
     /// </summary>
     internal static async Task<bool> RunAutoUpdateAsync(
         string reason,
@@ -146,11 +149,29 @@ internal static class UpdateService
         CancellationToken ct = default,
         Func<bool>? installBlocked = null)
     {
+        var attempt = await RunUpdateAttemptAsync(reason, download, launch, ct, installBlocked).ConfigureAwait(false);
+        return attempt.Updated;
+    }
+
+    internal static Task<AutoUpdateAttempt> RunManualUpdateAsync(
+        Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
+        Func<string, Task>? launch = null,
+        CancellationToken ct = default,
+        Func<bool>? installBlocked = null) =>
+        RunUpdateAttemptAsync("manual", download, launch, ct, installBlocked);
+
+    private static async Task<AutoUpdateAttempt> RunUpdateAttemptAsync(
+        string reason,
+        Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download,
+        Func<string, Task>? launch,
+        CancellationToken ct,
+        Func<bool>? installBlocked)
+    {
         bool useService = download == null && launch == null;
         download ??= (release, progress, token) => DownloadInstallerAsync(release, progress, token);
         lock (AutoGate)
         {
-            if (_autoBusy) return false;
+            if (_autoBusy) return new AutoUpdateAttempt(false, Busy: true);
             _autoBusy = true;
         }
         try
@@ -161,7 +182,7 @@ internal static class UpdateService
                 {
                     AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                    return false;
+                    return new AutoUpdateAttempt(false, Postponed: true);
                 }
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
                 _serviceRelease = null;
@@ -184,32 +205,27 @@ internal static class UpdateService
                             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, serviceRelease, serviceRelease.AssetSize, serviceRelease.AssetSize));
                         AppLog.Info($"Automatic update ({reason}): update service started the silent installer for {serviceRelease.Version}.");
                         _ = ResetInstallingStatusLater(serviceRelease);
-                        return true;
+                        return new AutoUpdateAttempt(true);
                     }
                     if (!string.IsNullOrEmpty(outcome.Error))
+                    {
                         AppLog.Warn($"Automatic update ({reason}): update service reported: {outcome.Error}");
+                        SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                        return new AutoUpdateAttempt(false, Error: outcome.Error);
+                    }
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                    return false;
+                    return new AutoUpdateAttempt(false);
                 }
                 AppLog.Info($"Automatic update ({reason}): update service is not available; using the built-in updater.");
             }
             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
-            ReleaseInfo? release;
-            try
-            {
-                release = await CheckForUpdateAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn($"Automatic update check ({reason}) failed.", ex);
-                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
-            }
-            if (release == null)
+            var check = await CheckForUpdateCoreAsync().ConfigureAwait(false);
+            if (check.Release == null)
             {
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false, Error: check.Error);
             }
+            var release = check.Release;
             AppLog.Info($"Automatic update ({reason}): BkCad {release.Version} is available; downloading.");
             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Downloading, release, 0, release.AssetSize));
             string installer;
@@ -222,19 +238,19 @@ internal static class UpdateService
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false);
             }
             catch (Exception ex)
             {
                 AppLog.Warn($"Automatic update ({reason}): download failed; will retry on the next check.", ex);
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false, Error: ex.Message);
             }
             if (IsInstallBlocked(installBlocked))
             {
                 AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false, Postponed: true);
             }
             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, release, release.AssetSize, release.AssetSize));
             try
@@ -248,17 +264,17 @@ internal static class UpdateService
             {
                 AppLog.Warn($"Automatic update ({reason}): the elevation prompt was declined.");
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false, Error: Loc.T("The elevation prompt was declined."));
             }
             catch (Exception ex)
             {
                 AppLog.Warn($"Automatic update ({reason}): the installer could not be started.", ex);
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                return false;
+                return new AutoUpdateAttempt(false, Error: ex.Message);
             }
             AppLog.Info($"Automatic update ({reason}): installer started ({installer}).");
             _ = ResetInstallingStatusLater(release);
-            return true;
+            return new AutoUpdateAttempt(true);
         }
         finally
         {
@@ -425,18 +441,21 @@ internal static class UpdateService
     public static IReadOnlyList<UpdateSourceCandidate> DownloadSources(ReleaseInfo release) => UpdateFeed.DownloadSources(release);
 
     /// <summary>Checks for a newer release, records its version and notes, and returns it when it is newer.</summary>
-    public static async Task<ReleaseInfo?> CheckForUpdateAsync()
+    public static async Task<ReleaseInfo?> CheckForUpdateAsync() =>
+        (await CheckForUpdateCoreAsync().ConfigureAwait(false)).Release;
+
+    private static async Task<(ReleaseInfo? Release, string? Error)> CheckForUpdateCoreAsync()
     {
         ReleaseInfo release;
         try
         {
-            release = await FetchLatestAsync();
+            release = await FetchLatestAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // Offline or throttled: stay silent and retry on the next check.
             AppLog.Warn("Automatic update check failed.", ex);
-            return null;
+            return (null, ex.Message);
         }
         var newer = MutateState(state =>
         {
@@ -447,7 +466,7 @@ internal static class UpdateService
             state.LatestUrl = release.Url;
             return IsNewer(release.Version, AppInfo.VersionText);
         });
-        return newer ? release : null;
+        return (newer ? release : null, null);
     }
 
     public static Task<string> DownloadInstallerAsync(ReleaseInfo release, Action<UpdateProgress>? progress, CancellationToken ct) =>
@@ -524,7 +543,7 @@ internal static class UpdateService
                 state.LatestUrl = release.Url;
                 return IsNewer(release.Version, AppInfo.VersionText);
             });
-            if (newer) PromptAvailable(owner, release);
+            if (newer) await PromptAvailableAsync(owner, release);
             else Show(owner, UpdateDialog.UpToDate());
         }
         finally
@@ -533,17 +552,61 @@ internal static class UpdateService
         }
     }
 
-    private static void PromptAvailable(Form owner, ReleaseInfo release)
+    private static async Task PromptAvailableAsync(Form owner, ReleaseInfo release)
     {
-        using var dlg = UpdateDialog.Available(release);
-        if (Show(owner, dlg) && dlg.ResultValue == "download")
+        string? action;
+        using (var dlg = UpdateDialog.Available(release))
         {
-            if (!AppInfo.OpenUrl(release.Url)) AppInfo.OpenUrl(AppInfo.ReleasesUrl);
+            if (!Show(owner, dlg)) return;
+            action = dlg.ResultValue;
         }
-        else if (dlg.ResultValue == "skip")
+        if (action == "skip")
         {
             MutateState(state => state.SkippedVersion = release.Version);
+            return;
         }
+        if (action != "update") return;
+        if (IsInstallBlocked(null))
+        {
+            ShowSaveFirst(owner);
+            return;
+        }
+        AutoUpdateAttempt attempt;
+        try
+        {
+            attempt = await RunManualUpdateAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Manual update failed.", ex);
+            attempt = new AutoUpdateAttempt(false, Error: ex.Message);
+        }
+        if (owner.IsDisposed) return;
+        if (attempt.Updated) return;
+        if (attempt.Postponed)
+        {
+            ShowSaveFirst(owner);
+            return;
+        }
+        if (attempt.Busy)
+        {
+            MessageBox.Show(owner, Loc.T("An update is already in progress."), Loc.T("Software Update"),
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!string.IsNullOrEmpty(attempt.Error))
+        {
+            Show(owner, UpdateDialog.UpdateFailed(attempt.Error));
+            return;
+        }
+        Show(owner, UpdateDialog.UpToDate());
+    }
+
+    private static void ShowSaveFirst(Form owner)
+    {
+        if (owner.IsDisposed) return;
+        MessageBox.Show(owner, Loc.T("Save your changes before updating BkCad."), Loc.T("Software Update"),
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private static bool Show(Form owner, UpdateDialog dlg)

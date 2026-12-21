@@ -31,7 +31,7 @@ internal sealed class UpdateDialog : ThreeDFormDialog
             notes,
             new FootSpec("Skip This Version", "skip"),
             new FootSpec("Later", "later"),
-            new FootSpec("Open Download Page", "download", primary: true));
+            new FootSpec("Update Now", "update", primary: true));
     }
 
     public static UpdateDialog WhatsNew(string version, string previous, string notes)
@@ -54,6 +54,13 @@ internal sealed class UpdateDialog : ThreeDFormDialog
     public static UpdateDialog Failed(string detail) =>
         new(Loc.T("Software Update"),
             Loc.T("Could not check for updates"),
+            Loc.T("Check your network connection and try again."),
+            detail,
+            new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true));
+
+    public static UpdateDialog UpdateFailed(string detail) =>
+        new(Loc.T("Software Update"),
+            Loc.T("The update could not be installed"),
             Loc.T("Check your network connection and try again."),
             detail,
             new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true));

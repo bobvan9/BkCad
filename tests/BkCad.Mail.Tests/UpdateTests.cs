@@ -574,6 +574,109 @@ public sealed class UpdateTests
     }
 
     [Fact]
+    public async Task ManualUpdate_DownloadsAndLaunchesInstallerSilently()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var installer = Path.Combine(env.Dir, "BkCad-97.0.0.0-win-x64-setup.msi");
+        File.WriteAllText(installer, "installer");
+        var downloaded = false;
+        var launched = "";
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) =>
+            {
+                downloaded = true;
+                progress?.Invoke(new UpdateProgress(5, 10));
+                return Task.FromResult(installer);
+            },
+            launch: path =>
+            {
+                launched = path;
+                return Task.CompletedTask;
+            });
+
+        Assert.True(attempt.Updated);
+        Assert.False(attempt.Postponed);
+        Assert.False(attempt.Busy);
+        Assert.Null(attempt.Error);
+        Assert.True(downloaded);
+        Assert.Equal(installer, launched);
+        Assert.Equal("97.0.0.0", UpdateService.LoadState().LatestVersion);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_UnsavedWork_PostponesInstallerLaunch()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var launched = false;
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) => Task.FromResult("installer.msi"),
+            launch: path =>
+            {
+                launched = true;
+                return Task.CompletedTask;
+            },
+            installBlocked: () => true);
+
+        Assert.False(attempt.Updated);
+        Assert.True(attempt.Postponed);
+        Assert.Null(attempt.Error);
+        Assert.False(launched);
+        Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_DownloadFailure_ReportsError()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var launched = false;
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) => Task.FromException<string>(new IOException("download failed")),
+            launch: path =>
+            {
+                launched = true;
+                return Task.CompletedTask;
+            });
+
+        Assert.False(attempt.Updated);
+        Assert.False(attempt.Postponed);
+        Assert.Equal("download failed", attempt.Error);
+        Assert.False(launched);
+        Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_CheckFailure_ReportsError()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.NotFound());
+        var downloaded = false;
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) =>
+            {
+                downloaded = true;
+                return Task.FromResult("installer.msi");
+            },
+            launch: path => Task.CompletedTask);
+
+        Assert.False(attempt.Updated);
+        Assert.False(attempt.Postponed);
+        Assert.False(string.IsNullOrEmpty(attempt.Error));
+        Assert.False(downloaded);
+        Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
     public async Task CheckForUpdate_UpToDateOrFailed_ReturnsNull()
     {
         using var server = new MiniHttpServer();
