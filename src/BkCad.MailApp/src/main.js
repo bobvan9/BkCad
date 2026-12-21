@@ -12,7 +12,7 @@ import { MAIL_DIR } from './lib/mailbox.js';
 import { createDraftStore } from './lib/drafts.js';
 import { createSettings } from './lib/settings.js';
 import { hostPrefs, createHostSettings, readLegacySettings } from './lib/hostprefs.js';
-import { hostAvailable, request } from './lib/host.js';
+import { hostAvailable, request, uploadBytes } from './lib/host.js';
 import { memoryStorage } from './lib/readstate.js';
 import { createEmptyMailbox } from './lib/empty.js';
 import { createSampleDataPopulator } from './lib/demo.js';
@@ -205,6 +205,44 @@ function startEmpty() {
   });
 }
 
+/**
+ * Save one attachment to wherever the user picks in the desktop host's save
+ * dialog. The bytes go up the same chunked channel as fs.write; the host
+ * shows the dialog once it has them and writes the file.
+ */
+async function saveAttachmentAs(blob, name) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const token = await uploadBytes('attachment.save', bytes);
+  return request('attachment.save-end', { token, name });
+}
+
+/**
+ * Save every attachment of a message into one folder picked in the host's
+ * folder dialog. One dialog for the batch; files already in the folder are
+ * kept (the host adds " (1)" style suffixes), and a file that fails does not
+ * stop the rest.
+ */
+async function saveAllAttachmentsAs(files) {
+  const picked = await request('attachment.folder-pick');
+  if (!picked || picked.cancelled) return { cancelled: true };
+  let saved = 0;
+  let failed = 0;
+  let error = '';
+  for (const file of files) {
+    try {
+      const bytes = new Uint8Array(await file.blob.arrayBuffer());
+      const token = await uploadBytes('attachment.save', bytes);
+      const result = await request('attachment.save-end', { token, name: file.name, folder: picked.ticket });
+      if (result?.saved) saved++;
+      else { failed++; error = error || (result?.error || ''); }
+    } catch (e) {
+      failed++;
+      error = error || e?.message || String(e);
+    }
+  }
+  return { saved, failed, folder: picked.name || picked.folder || '', error };
+}
+
 async function start() {
   demoSession = null;
   mailApp = null;
@@ -350,6 +388,10 @@ async function start() {
     saveToPuter: puter.ui?.showSaveFilePicker
       ? (blob, name) => puter.ui.showSaveFilePicker(blob, name)
       : null,
+    // On the desktop the host's own save dialog writes the bytes anywhere on
+    // the computer: one file at a time, or a whole message into one folder.
+    saveAttachmentAs: hostAvailable() ? saveAttachmentAs : null,
+    saveAllAttachmentsAs: hostAvailable() ? saveAllAttachmentsAs : null,
     onSignOut: canSignOut() ? signOut : null,
     onSessionChanged: sessionChanged,
   });

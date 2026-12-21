@@ -49,6 +49,10 @@ internal sealed class MailWorkspace : Panel
     private readonly object _uiLock = new();
     private readonly object _downloadsLock = new();
     private readonly HashSet<string> _reservedDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _attachmentSaveGate = new(1, 1);
+    private string _attachmentFolderTicket = "";
+    private string _attachmentFolderPath = "";
+    private string _lastAttachmentSaveDir = "";
     private readonly List<(string Name, string? Folder)> _pendingCommands = new();
     private MailAccountBook _accounts = new();
     private MailStorageSettings _storageSettings = new();
@@ -691,6 +695,40 @@ internal sealed class MailWorkspace : Panel
                     var bytes = UploadEnd(ReadString(p, "token"));
                     await RequireSession().SendAsync(bytes, CancellationToken.None).ConfigureAwait(true);
                     ReplyOk(idRaw, new Dictionary<string, object?> { ["ok"] = true });
+                    break;
+                }
+                case "attachment.folder-pick":
+                {
+                    // A modal dialog must not run inside WebMessageReceived itself.
+                    await Task.Yield();
+                    ReplyOk(idRaw, await PickAttachmentFolderAsync().ConfigureAwait(true));
+                    break;
+                }
+                case "attachment.save-begin":
+                {
+                    ReplyOk(idRaw, new Dictionary<string, object?> { ["token"] = UploadBegin(ReadLong(p, "size")) });
+                    break;
+                }
+                case "attachment.save-chunk":
+                {
+                    UploadChunk(ReadString(p, "token"), ReadLong(p, "offset"), ReadString(p, "data"));
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "attachment.save-cancel":
+                {
+                    _uploads.TryRemove(ReadString(p, "token"), out _);
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "attachment.save-end":
+                {
+                    var bytes = UploadEnd(ReadString(p, "token"));
+                    var name = ReadStringOrNull(p, "name");
+                    var folder = ReadStringOrNull(p, "folder");
+                    // The save dialog is modal; it must not run inside WebMessageReceived itself.
+                    await Task.Yield();
+                    ReplyOk(idRaw, await SaveAttachmentAsync(bytes, name, folder).ConfigureAwait(true));
                     break;
                 }
                 case "mail.sync":
@@ -1563,6 +1601,178 @@ internal sealed class MailWorkspace : Panel
         if (!_uploads.TryRemove(token, out var up))
             throw new MailBackendException(Loc.T("The upload is no longer active."), "not_found");
         return up.Size == up.Buffer.Length ? up.Buffer : up.Buffer[..up.Size];
+    }
+
+    // Saving attachments ------------------------------------------------------
+
+    /// <summary>
+    /// "Save as": with no folder ticket the user picks the name and folder in
+    /// the system save dialog; with one (from "Save all as") the file lands
+    /// beside the others in the folder already chosen. Answers {saved, name,
+    /// dir}, or {cancelled} when the dialog was dismissed.
+    /// </summary>
+    private async Task<Dictionary<string, object?>> SaveAttachmentAsync(byte[] bytes, string? suggestedName, string? folderTicket)
+    {
+        await _attachmentSaveGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            return string.IsNullOrEmpty(folderTicket)
+                ? await SaveAttachmentWithDialogAsync(bytes, suggestedName).ConfigureAwait(true)
+                : await SaveAttachmentIntoFolderAsync(folderTicket, bytes, suggestedName).ConfigureAwait(true);
+        }
+        finally
+        {
+            _attachmentSaveGate.Release();
+        }
+    }
+
+    private async Task<Dictionary<string, object?>> SaveAttachmentWithDialogAsync(byte[] bytes, string? suggestedName)
+    {
+        var name = MailAttachmentDownloads.SanitizeFileName(suggestedName);
+        using var dlg = new SaveFileDialog
+        {
+            Title = Loc.T("Save attachment"),
+            Filter = MailAttachmentDownloads.DialogFilter(name, Loc.T("All files (*.*)|*.*")),
+            FileName = name,
+            DefaultExt = Path.GetExtension(name).TrimStart('.'),
+            AddExtension = true,
+            OverwritePrompt = true,
+            InitialDirectory = AttachmentSaveStartDir(),
+        };
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
+            return new Dictionary<string, object?> { ["cancelled"] = true };
+        var target = dlg.FileName;
+        await WriteAttachmentFileAsync(target, bytes, name).ConfigureAwait(true);
+        var dir = Path.GetDirectoryName(target) ?? "";
+        if (dir.Length > 0) _lastAttachmentSaveDir = dir;
+        return new Dictionary<string, object?>
+        {
+            ["saved"] = true,
+            ["name"] = Path.GetFileName(target),
+            ["dir"] = dir,
+        };
+    }
+
+    private async Task<Dictionary<string, object?>> SaveAttachmentIntoFolderAsync(string ticket, byte[] bytes, string? suggestedName)
+    {
+        if (_attachmentFolderTicket.Length == 0 || !string.Equals(ticket, _attachmentFolderTicket, StringComparison.Ordinal))
+            throw new MailBackendException(Loc.T("The save folder is no longer available."));
+        var folder = _attachmentFolderPath;
+        // Resolved per file so two attachments with the same name in one batch
+        // (or files already in the folder) get " (1)" style suffixes.
+        if (!MailAttachmentDownloads.TryResolve(folder, suggestedName, out var target))
+            throw new MailBackendException(Loc.F("Could not use the folder: {0}", folder));
+        await WriteAttachmentFileAsync(target, bytes, suggestedName).ConfigureAwait(true);
+        _lastAttachmentSaveDir = folder;
+        return new Dictionary<string, object?>
+        {
+            ["saved"] = true,
+            ["name"] = Path.GetFileName(target),
+            ["dir"] = folder,
+        };
+    }
+
+    /// <summary>
+    /// "Save all as": one folder picked in the system folder dialog. The ticket
+    /// it hands back lets each file of the message be saved into that folder
+    /// without another dialog; picking a new folder (or dismissing the dialog)
+    /// retires the old ticket.
+    /// </summary>
+    private async Task<Dictionary<string, object?>> PickAttachmentFolderAsync()
+    {
+        await _attachmentSaveGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            using var folder = new FolderBrowserDialog
+            {
+                Description = Loc.T("Choose the folder to save all attachments"),
+                UseDescriptionForTitle = true,
+                SelectedPath = AttachmentSaveStartDir(),
+            };
+            if (folder.ShowDialog(FindForm()) != DialogResult.OK || string.IsNullOrWhiteSpace(folder.SelectedPath))
+            {
+                _attachmentFolderTicket = "";
+                _attachmentFolderPath = "";
+                return new Dictionary<string, object?> { ["cancelled"] = true };
+            }
+            string dir;
+            try
+            {
+                dir = MailStorageLayout.NormalizeFolder(folder.SelectedPath);
+                Directory.CreateDirectory(dir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException)
+            {
+                throw new MailBackendException(Loc.F("Could not use the folder: {0}", ex.Message));
+            }
+            _attachmentFolderTicket = Guid.NewGuid().ToString("N");
+            _attachmentFolderPath = dir;
+            _lastAttachmentSaveDir = dir;
+            var trimmed = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var leaf = Path.GetFileName(trimmed);
+            return new Dictionary<string, object?>
+            {
+                ["ticket"] = _attachmentFolderTicket,
+                ["folder"] = dir,
+                ["name"] = leaf.Length > 0 ? leaf : dir,
+            };
+        }
+        finally
+        {
+            _attachmentSaveGate.Release();
+        }
+    }
+
+    /// <summary>Where the save dialogs start: the folder last saved into, the configured attachment folder, else Downloads.</summary>
+    private string AttachmentSaveStartDir()
+    {
+        if (_lastAttachmentSaveDir.Length > 0 && Directory.Exists(_lastAttachmentSaveDir))
+            return _lastAttachmentSaveDir;
+        var configured = (_preferences.AttachmentFolder ?? "").Trim();
+        if (configured.Length > 0)
+        {
+            try
+            {
+                var dir = MailStorageLayout.NormalizeFolder(configured);
+                if (Directory.Exists(dir)) return dir;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException)
+            {
+                AppLog.Warn($"Mail: attachment download folder '{configured}' is not valid.", ex);
+            }
+        }
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var downloads = profile.Length > 0 ? Path.Combine(profile, "Downloads") : "";
+        return downloads.Length > 0 && Directory.Exists(downloads) ? downloads : "";
+    }
+
+    /// <summary>
+    /// Writes through a temporary file beside the target and moves it into
+    /// place, so a failed write leaves neither a half file nor a destroyed old one.
+    /// </summary>
+    private static async Task WriteAttachmentFileAsync(string target, byte[] bytes, string? name)
+    {
+        var dir = Path.GetDirectoryName(target) ?? "";
+        var temp = Path.Combine(dir, "." + Path.GetFileName(target) + "." + Guid.NewGuid().ToString("N") + ".part");
+        try
+        {
+            await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(true);
+            File.Move(temp, target, overwrite: true);
+            AppLog.Info($"Mail: saved attachment to {target}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or NotSupportedException or ArgumentException or System.Security.SecurityException)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"Mail: temporary attachment file could not be removed: {temp}", cleanup);
+            }
+            AppLog.Warn($"Mail: attachment '{name}' could not be saved to '{target}'.", ex);
+            throw new MailBackendException(Loc.F("Could not write the file: {0}", ex.Message));
+        }
     }
 
     // JSON helpers -----------------------------------------------------------

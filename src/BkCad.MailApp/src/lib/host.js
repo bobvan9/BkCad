@@ -63,3 +63,28 @@ export function notify(type, payload = {}) {
   listen();
   webview().postMessage({ type, ...payload });
 }
+
+const UPLOAD_CHUNK = 256 * 1024;
+
+const bytesToBase64 = (bytes) => {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+};
+
+/** Upload bytes in chunks the host can accept without one huge message. */
+export async function uploadBytes(kind, bytes) {
+  const { token } = await request(`${kind}-begin`, { size: bytes.length });
+  try {
+    for (let offset = 0; offset < bytes.length; offset += UPLOAD_CHUNK) {
+      const piece = bytes.subarray(offset, offset + UPLOAD_CHUNK);
+      await request(`${kind}-chunk`, { token, offset, data: bytesToBase64(piece) });
+    }
+  } catch (error) {
+    request(`${kind}-cancel`, { token }).catch(() => {});
+    throw error;
+  }
+  return token;
+}

@@ -812,7 +812,8 @@ export function renderApp(root, ctx) {
 
   // With sending available the tonal pill is Compose, and
   // refreshing lives in the list toolbar; without it the pill stays a refresh
-  // button.
+  // button. The BkCad desktop host puts both on its ribbon, so there the pill
+  // is left out rather than repeating them under the search bar.
   // A listing that another part of the app has just changed is reloaded if it
   // is on screen, and otherwise left for the next visit to the folder.
   const invalidate = (box) => {
@@ -848,7 +849,7 @@ export function renderApp(root, ctx) {
   // On a phone the pill is in the drawer, and choosing it is done with the
   // drawer: left open, it was still there behind the dialog, and still there
   // covering the list when the dialog closed.
-  const composeBtn = ctx.onCompose && el('button.side-compose', {
+  const composeBtn = ctx.onCompose && !managed && el('button.side-compose', {
     type: 'button', title: 'Compose a new message',
     onclick: () => {
       if (mobile()) setNavOpen(false);
@@ -974,7 +975,7 @@ export function renderApp(root, ctx) {
   let navSep = customNavs.length ? el('div.nav-sep', { 'aria-hidden': 'true' }) : null;
 
   const sidebar = el('nav.sidebar', { 'aria-label': 'Folders' },
-    composeBtn || refreshBtn,
+    ctx.onCompose ? composeBtn : refreshBtn,
     builtInNavs.map((n) => n.item),
     navSep,
     customNavs.map((n) => n.item),
@@ -3457,6 +3458,79 @@ export function renderApp(root, ctx) {
     toast(tf('Saved {x} to your Puter files.', saved?.name || name), { iconName: 'cloudUpload' });
   };
 
+  /**
+   * Save an attachment to a place the user picks in the desktop host's save
+   * dialog. The host owns the dialog and the write; a dismissed dialog comes
+   * back as `cancelled`, which is not a failure worth reporting.
+   */
+  const saveAttachmentAs = async (attachment) => {
+    const name = safeFilename(attachment.filename);
+    let blob;
+    try {
+      blob = new Blob([attachment.bytes()], { type: attachment.type });
+    } catch {
+      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+      return;
+    }
+    let saved;
+    try {
+      saved = await ctx.saveAttachmentAs(blob, name);
+    } catch (e) {
+      toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+      return;
+    }
+    if (!saved || saved.cancelled) return;
+    toast(tf('Saved {x}.', saved.name || name), { iconName: 'save' });
+  };
+
+  const describeAttachments = (count) => (count === 1
+    ? tf('{x} attachment', count)
+    : tf('{x} attachments', count));
+
+  /**
+   * Save every attachment of the open message into one folder picked in the
+   * desktop host's folder dialog: one dialog and one pass for the whole
+   * message instead of a dialog (or a download) per file. Existing files are
+   * left alone; the host adds " (1)" style suffixes.
+   */
+  const saveAllAttachmentsAs = async (attachments, button) => {
+    if (!ctx.saveAllAttachmentsAs) return;
+    const files = [];
+    for (const a of attachments) {
+      try {
+        files.push({ blob: new Blob([a.bytes()], { type: a.type }), name: safeFilename(a.filename) });
+      } catch {
+        toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+        return;
+      }
+    }
+    if (button) button.disabled = true;
+    let result;
+    try {
+      result = await ctx.saveAllAttachmentsAs(files);
+    } catch (e) {
+      toast(tf('Could not save the attachments: {x}', e?.message ?? e), { iconName: 'alert' });
+      return;
+    } finally {
+      if (button) button.disabled = false;
+    }
+    if (!result || result.cancelled) return;
+    const folder = result.folder || '';
+    const saved = Number(result.saved) || 0;
+    const failed = Number(result.failed) || 0;
+    if (!saved) {
+      toast(tf('Could not save {x}: {x}', describeAttachments(saved + failed || attachments.length),
+        result.error || t('The desktop request failed.')), { iconName: 'alert' });
+      return;
+    }
+    if (failed) {
+      toast(tf('Saved {x} to {x}. {x} could not be saved.',
+        describeAttachments(saved), folder, describeAttachments(failed)), { iconName: 'alert' });
+      return;
+    }
+    toast(tf('Saved {x} to {x}.', describeAttachments(saved), folder), { iconName: 'save' });
+  };
+
   const downloadBlob = (blob, name) => {
     const url = URL.createObjectURL(blob);
     const a = el('a', { href: url, download: name });
@@ -3511,6 +3585,9 @@ export function renderApp(root, ctx) {
         ctx.saveToPuter && el('button.btn', {
           type: 'button', onclick: () => saveAttachment(attachment),
         }, el('span.btn-icon', { html: icon('cloudUpload', 15) }), 'Save to Puter'),
+        ctx.saveAttachmentAs && el('button.btn', {
+          type: 'button', onclick: () => saveAttachmentAs(attachment),
+        }, el('span.btn-icon', { html: icon('save', 15) }), 'Save as…'),
         el('button.btn.btn-primary', {
           type: 'button', onclick: () => downloadAttachment(attachment),
         }, el('span.btn-icon', { html: icon('download', 15) }), 'Download'),
@@ -4018,37 +4095,60 @@ export function renderApp(root, ctx) {
         invites.map((event) => calendarCard(event, downloadAttachment)),
         attachments.length > 0 && el('div.msg-attachments', {
           role: 'group',
-          'aria-label': tf(attachments.length === 1 ? '{x} attachment' : '{x} attachments', attachments.length),
-        }, attachments.map((a) => {
-          // Shown and downloaded under the same defused name, so what the reader
-          // reads is what lands in their downloads folder.
-          const name = safeFilename(a.filename);
-          // An image opens in place, with the download inside the preview;
-          // everything else downloads, which is all there is to do with it.
-          const preview = previewable(a);
-          const download = el('button.attachment', {
-            type: 'button',
-            title: preview ? tf('Preview {x}', name) : tf('Download {x}', name),
-            onclick: () => (preview ? previewAttachment(a) : downloadAttachment(a)),
-          },
-            el('span.attachment-icon', { html: icon(preview ? 'image' : 'paperclip', 14) }),
-            el('span.attachment-name', {}, raw(name)),
-            el('span.attachment-size', {}, formatSize(a.size)),
-            el('span.attachment-dl', { html: icon(preview ? 'eye' : 'download', 14) }),
-          );
-          // The other place a file can go inside a cloud OS: the user's own
-          // Puter files, the way the compose dialog can attach from them.
-          if (!ctx.saveToPuter) return download;
-          return el('span.attachment-group', {},
-            download,
-            el('button.attachment-save', {
-              type: 'button', html: icon('cloudUpload', 15),
-              title: tf('Save {x} to your Puter files', name),
-              'aria-label': tf('Save {x} to your Puter files', name),
-              onclick: () => saveAttachment(a),
-            }),
-          );
-        })),
+          'aria-label': describeAttachments(attachments.length),
+        }, [
+          ctx.saveAllAttachmentsAs && el('div.msg-attachments-head', {},
+            el('span.msg-attachments-title', {}, describeAttachments(attachments.length)),
+            el('button.btn.btn-small.msg-attachments-saveall', {
+              type: 'button',
+              onclick: (event) => saveAllAttachmentsAs(attachments, event.currentTarget),
+            }, el('span.btn-icon', { html: icon('save', 14) }), 'Save all as…'),
+          ),
+          ...attachments.map((a) => {
+            // Shown and downloaded under the same defused name, so what the reader
+            // reads is what lands in their downloads folder.
+            const name = safeFilename(a.filename);
+            // An image opens in place, with the download inside the preview;
+            // everything else downloads, which is all there is to do with it.
+            const preview = previewable(a);
+            const download = el('button.attachment', {
+              type: 'button',
+              title: preview ? tf('Preview {x}', name) : tf('Download {x}', name),
+              onclick: () => (preview ? previewAttachment(a) : downloadAttachment(a)),
+            },
+              el('span.attachment-icon', { html: icon(preview ? 'image' : 'paperclip', 14) }),
+              el('span.attachment-name', {}, raw(name)),
+              el('span.attachment-size', {}, formatSize(a.size)),
+              el('span.attachment-dl', { html: icon(preview ? 'eye' : 'download', 14) }),
+            );
+            const actions = [];
+            // The other place a file can go inside a cloud OS: the user's own
+            // Puter files, the way the compose dialog can attach from them.
+            if (ctx.saveToPuter) {
+              actions.push(el('button.attachment-action.attachment-save', {
+                type: 'button', html: icon('cloudUpload', 15),
+                title: tf('Save {x} to your Puter files', name),
+                'aria-label': tf('Save {x} to your Puter files', name),
+                onclick: () => saveAttachment(a),
+              }));
+            }
+            // On the desktop the file can go anywhere on the computer, not
+            // only into the download folder.
+            if (ctx.saveAttachmentAs) {
+              actions.push(el('button.attachment-action.attachment-save-as', {
+                type: 'button',
+                title: tf('Save {x} as…', name),
+                'aria-label': tf('Save {x} as…', name),
+                onclick: () => saveAttachmentAs(a),
+              },
+                el('span.attachment-action-icon', { html: icon('save', 14) }),
+                'Save as…',
+              ));
+            }
+            if (!actions.length) return download;
+            return el('span.attachment-group', {}, download, actions);
+          }),
+        ]),
         bodyPre,
         htmlWrap,
       ]);

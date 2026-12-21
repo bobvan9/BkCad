@@ -972,7 +972,6 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
-            new("COMPOSE", "pencil", "Compose", null, _mail.CanCompose, () => _mail.Execute("compose")),
             new("REFRESH", "refresh", "Refresh", null, true, () => _mail.Execute("refresh")),
             TitleQuick.Sep(),
             new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),

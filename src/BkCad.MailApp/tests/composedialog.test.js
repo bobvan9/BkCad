@@ -695,6 +695,35 @@ describe('attachments', () => {
     expect(document.activeElement).toBe(remove);
     modal.close(true);
   });
+
+  it('shows the attachment box just above the Send row, headed by the paperclip and total', async () => {
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail', prefill: null, drafts: draftStore(),
+    });
+    const footer = modal.panel.querySelector('.compose-footer');
+    const box = modal.panel.querySelector('.compose-attachments');
+    expect(box.hidden).toBe(true);
+    const one = heldFile('one.pdf');
+    drop(modal, [one.blob]);
+    await flush();
+    one.read(2048);
+    await flush();
+
+    expect(box.hidden).toBe(false);
+    // Outside the scrolling message area, directly above the footer that holds Send.
+    expect(box.parentElement.className).toBe('compose-form');
+    expect(modal.panel.querySelector('.compose-content .compose-attachments')).toBeNull();
+    expect(box.previousElementSibling.className).toBe('compose-content');
+    expect(box.nextElementSibling.className).toBe('compose-footer');
+    expect(footer.querySelector('.compose-actions')).not.toBe(null);
+    const head = box.querySelector('.compose-attachments-head');
+    expect(head).not.toBe(null);
+    expect(head.querySelector('.compose-attachments-icon svg')).not.toBe(null);
+    expect(head.querySelector('.attach-total').textContent).toBe('1 attachment · 2.0 KB');
+    expect(box.firstElementChild).toBe(head);
+    expect(box.querySelectorAll('.chip')).toHaveLength(1);
+    modal.close(true);
+  });
 });
 
 describe('recipient fields', () => {

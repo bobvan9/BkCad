@@ -74,6 +74,19 @@ public sealed class MailAttachmentDownloadsTests
     }
 
     [Fact]
+    public void SaveDialogFilterPutsTheAttachmentExtensionFirst()
+    {
+        const string all = "All files (*.*)|*.*";
+        Assert.Equal("PDF (*.pdf)|*.pdf|All files (*.*)|*.*", MailAttachmentDownloads.DialogFilter("Q3 report.pdf", all));
+        Assert.Equal("CSV (*.csv)|*.csv|All files (*.*)|*.*", MailAttachmentDownloads.DialogFilter("Q3-USAGE.CSV", all));
+        Assert.Equal(all, MailAttachmentDownloads.DialogFilter("README", all));
+        Assert.Equal(all, MailAttachmentDownloads.DialogFilter("", all));
+        Assert.Equal(all, MailAttachmentDownloads.DialogFilter(null, all));
+        Assert.Equal(all, MailAttachmentDownloads.DialogFilter("notes.p d f", all));
+        Assert.Equal(all, MailAttachmentDownloads.DialogFilter("a." + new string('x', 17), all));
+    }
+
+    [Fact]
     public void SanitizesDangerousNamesAndReservedDeviceNames()
     {
         Assert.Equal("attachment", MailAttachmentDownloads.SanitizeFileName(""));

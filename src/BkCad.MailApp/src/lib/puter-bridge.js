@@ -13,7 +13,7 @@
  * This module runs for its side effect and must be imported before anything
  * reads `window.puter`.
  */
-import { request, hostAvailable } from './host.js';
+import { request, hostAvailable, uploadBytes } from './host.js';
 import { t } from './i18n.js';
 
 const CHUNK = 256 * 1024;
@@ -24,14 +24,6 @@ const state = () => {
     globalThis.__bkcadMail = { account: null };
   }
   return globalThis.__bkcadMail;
-};
-
-const bytesToBase64 = (bytes) => {
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(text);
 };
 
 const base64ToBytes = (text) => {
@@ -48,21 +40,6 @@ const toBytes = async (data) => {
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   return new TextEncoder().encode(String(data ?? ''));
 };
-
-/** Upload bytes in chunks the host can accept without one huge message. */
-async function upload(kind, bytes) {
-  const { token } = await request(`${kind}-begin`, { size: bytes.length });
-  try {
-    for (let offset = 0; offset < bytes.length; offset += CHUNK) {
-      const piece = bytes.subarray(offset, offset + CHUNK);
-      await request(`${kind}-chunk`, { token, offset, data: bytesToBase64(piece) });
-    }
-  } catch (error) {
-    request(`${kind}-cancel`, { token }).catch(() => {});
-    throw error;
-  }
-  return token;
-}
 
 /** Read `count` bytes at `offset`, in pieces; the whole message when no count is given. */
 async function download(path, offset, count) {
@@ -106,7 +83,7 @@ const fs = {
   delete: (path) => request('fs.delete', { path }),
   async write(path, data, options = {}) {
     const bytes = await toBytes(data);
-    const token = await upload('fs.write', bytes);
+    const token = await uploadBytes('fs.write', bytes);
     return request('fs.write-end', {
       token,
       path,
@@ -175,7 +152,7 @@ const email = {
   async send(raw) {
     try {
       const bytes = await toBytes(raw);
-      const token = await upload('mail.send', bytes);
+      const token = await uploadBytes('mail.send', bytes);
       const result = await request('mail.send-end', { token });
       return result && typeof result === 'object' ? result : { ok: true };
     } catch (error) {

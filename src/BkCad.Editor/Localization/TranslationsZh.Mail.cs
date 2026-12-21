@@ -149,6 +149,13 @@ public static partial class TranslationsZh
         m["Choose the folder for downloaded attachments"] = "选择附件下载文件夹";
         m["The attachment download folder cannot be used. {0}"] = "无法使用附件下载文件夹。{0}";
 
+        // Saving attachments with the system save dialog.
+        m["Save attachment"] = "保存附件";
+        m["Choose the folder to save all attachments"] = "选择保存全部附件的文件夹";
+        m["The save folder is no longer available."] = "保存文件夹已失效，请重新选择。";
+        m["Could not write the file: {0}"] = "无法写入文件：{0}";
+        m["Could not use the folder: {0}"] = "无法使用文件夹：{0}";
+
         // Connection and request errors.
         m["The mail server did not accept the user name or password."] = "邮件服务器未接受用户名或密码。";
         m["The incoming (IMAP) server did not accept the user name or password."] = "收件服务器 (IMAP) 未接受用户名或密码。";

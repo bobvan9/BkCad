@@ -28,6 +28,11 @@
   --accent-wash: #d3e3fd;   /* selected nav item */
   --star: #f4b400;
   --danger: #d93025;
+  /* Attachment box in the compose dialog: a warm notice that stands out
+     without reading as the error red. */
+  --attach-wash: #fff3cc;
+  --attach-line: #e8a100;
+  --attach-ink: #7a4e00;
 
   --avatar-s: 42%;
   --avatar-l: 46%;
@@ -59,6 +64,9 @@
   --accent-wash: #004a77;
   --star: #fdd663;
   --danger: #f28b82;
+  --attach-wash: #3b2e10;
+  --attach-line: #fdd663;
+  --attach-ink: #fdd663;
 
   --avatar-s: 38%;
   --avatar-l: 42%;
@@ -85,6 +93,9 @@
     --accent-wash: #004a77;
     --star: #fdd663;
     --danger: #f28b82;
+    --attach-wash: #3b2e10;
+    --attach-line: #fdd663;
+    --attach-ink: #fdd663;
 
     --avatar-s: 38%;
     --avatar-l: 42%;

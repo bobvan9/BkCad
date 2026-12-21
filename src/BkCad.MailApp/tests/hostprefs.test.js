@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
+import { createEmptyMailbox } from '../src/lib/empty.js';
+import { createDraftStore } from '../src/lib/drafts.js';
 import { createHostSettings, readLegacySettings } from '../src/lib/hostprefs.js';
 import { memoryStorage } from '../src/lib/readstate.js';
 
@@ -120,6 +122,21 @@ describe('the mail app under host preferences', () => {
     await app.applyPreferences({ density: 'default' });
     expect(frame().classList.contains('density-compact')).toBe(false);
     expect(rows()).toHaveLength(14);
+  });
+
+  it('leaves the sidebar without a Compose/Refresh pill, since the host ribbon carries both', async () => {
+    const { fs, mailPath, objectsPath } = createEmptyMailbox();
+    renderApp(root, {
+      fs, mailPath, objectsPath, sample: true, account: { username: '' },
+      drafts: createDraftStore('local', memoryStorage()),
+      settings: createHostSettings({}),
+      onCompose: () => {},
+    });
+    await settle();
+    expect(root.querySelector('.side-compose')).toBeNull();
+    expect(root.querySelector('.side-refresh')).toBeNull();
+    const sidebar = root.querySelector('.sidebar');
+    expect(sidebar.querySelector('.nav-item .nav-label').textContent).toBe('Inbox');
   });
 
   it('keeps the gear and localStorage behavior when no host preferences are supplied', async () => {

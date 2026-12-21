@@ -48,6 +48,7 @@ internal sealed class MailRibbon
         });
 
         var message = new RibbonBarPanel { Title = "Message" };
+        message.Items.Add(Big("compose", "pencil", "Compose", () => _ws.Execute("compose"), () => !_ws.CanCompose));
         message.Items.Add(Big("reply", "reply", "Reply", () => _ws.Execute("reply"), () => !_ws.CanReply));
         message.Items.Add(Big("reply-all", "reply-all", "Reply all", () => _ws.Execute("replyAll"), () => !_ws.CanReplyAll));
         message.Items.Add(Big("forward", "forward", "Forward", () => _ws.Execute("forward"), () => !_ws.CanForward));

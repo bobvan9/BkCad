@@ -55,6 +55,20 @@ internal static class MailAttachmentDownloads
         return true;
     }
 
+    /// <summary>
+    /// Save dialog filter for an attachment: its own extension first, all files
+    /// after. A name without a plain extension offers the all-files entry only.
+    /// </summary>
+    public static string DialogFilter(string? fileName, string allFiles)
+    {
+        var extension = Path.GetExtension(fileName ?? "").TrimStart('.');
+        if (extension.Length is 0 or > 16) return allFiles;
+        foreach (var ch in extension)
+            if (!char.IsAsciiLetterOrDigit(ch)) return allFiles;
+        var lower = extension.ToLowerInvariant();
+        return $"{extension.ToUpperInvariant()} (*.{lower})|*.{lower}|{allFiles}";
+    }
+
     internal static string SanitizeFileName(string? name)
     {
         var raw = (name ?? "").Trim();

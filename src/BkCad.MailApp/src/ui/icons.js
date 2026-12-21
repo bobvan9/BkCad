@@ -5,7 +5,7 @@ import {
   EllipsisVertical, Eye, FileCode, FileDown, Folder, Image, Inbox, Info,
   Italic, List, ListOrdered, LogOut, Mail, Forward, MailOpen, Menu, Link, Maximize2, AlignLeft, Highlighter,
   Monitor, Moon, Minus, Paperclip, Pencil, Printer, RefreshCw, RemoveFormatting, Reply,
-  ReplyAll, Rows2, Rows3, Search, Send, Settings, Shield, ShieldCheck, Signature, Star,
+  ReplyAll, Rows2, Rows3, Save, Search, Send, Settings, Shield, ShieldCheck, Signature, Star,
   Strikethrough, Sun, TextQuote, Trash2, Type, Underline, Undo2, User, Users, X,
 } from 'lucide';
 
@@ -66,6 +66,7 @@ const ICONS = {
   forward: Forward,
   rows2: Rows2,
   rows3: Rows3,
+  save: Save,
   search: Search,
   send: Send,
   settings: Settings,

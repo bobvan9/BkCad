@@ -998,13 +998,18 @@ export function openCompose({
     },
   });
 
-  // What the list adds up to, kept as one node at the end of it rather than
-  // rebuilt: everything above it is addressed by position.
+  // The box's heading -- a paperclip and the running total -- kept as one node
+  // at the start of the list rather than rebuilt: the chips after it are
+  // addressed by position.
   const attachTotal = el('p.attach-total');
+  const attachHead = el('div.compose-attachments-head', {},
+    el('span.compose-attachments-icon', { html: icon('paperclip', 15) }),
+    attachTotal,
+  );
 
   const attachList = el('div.compose-attachments', {
     role: 'group', 'aria-label': 'Attachments', hidden: true,
-  }, attachTotal);
+  }, attachHead);
 
   /**
    * One node per file, built once and repainted as its read lands.
@@ -1064,13 +1069,14 @@ export function openCompose({
     attachments.forEach((item, index) => {
       const node = item.node ?? attachChip(item);
       item.paint();
-      const at = attachList.children[index];
-      if (at !== node) attachList.insertBefore(node, at ?? attachTotal);
+      // Slot 0 is the heading; the chips follow it.
+      const at = attachList.children[index + 1];
+      if (at !== node) attachList.insertBefore(node, at ?? null);
     });
-    // Whatever is left between the last chip and the running total is a file
-    // that has been taken off the message.
+    // Whatever is left after the last chip is a file that has been taken off
+    // the message.
     while (attachList.children.length > attachments.length + 1) {
-      attachList.children[attachments.length].remove();
+      attachList.children[attachments.length + 1].remove();
     }
 
     const total = attachments.reduce((sum, a) => sum + (a.bytes?.length ?? 0), 0);
@@ -1284,9 +1290,11 @@ export function openCompose({
       ),
       to.row, cc.row, subject.row,
       editor.root,
-      draftNote,
-      attachList,
     ),
+    // Outside the scroll area, right above the footer: the attachment box
+    // stays in sight next to Send whatever part of a long message is showing.
+    draftNote,
+    attachList,
     // Outside the scroll area so neither the message nor its focus ring can
     // slide underneath the controls. Errors retain their own full-width row.
     el('div.compose-footer', {},
