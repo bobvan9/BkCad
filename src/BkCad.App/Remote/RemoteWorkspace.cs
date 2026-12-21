@@ -26,8 +26,8 @@ internal sealed class RemoteWorkspace : Panel
     private List<RemoteNasAddressDto> _nasAddresses = new();
     private readonly HashSet<int> _visibilityBusy = new();
     private bool _isAdmin;
-    private string _server = RemoteDefaults.ServerHost;
-    private string _serverKey = RemoteDefaults.ServerKey;
+    private string _server = "";
+    private string _serverKey = "";
     private string _localRustDeskId = "";
     private bool _loading;
     private bool _nasLoading = true;
@@ -157,8 +157,8 @@ internal sealed class RemoteWorkspace : Panel
                 if (localId.Length > 0) _localRustDeskId = localId;
                 _hosts = reply.Hosts.ToList();
                 _isAdmin = reply.IsAdmin;
-                if (RemoteSecrets.IsValidServer(reply.Server)) _server = reply.Server.Trim();
-                if (RemoteSecrets.IsValidKey(reply.ServerKey)) _serverKey = reply.ServerKey.Trim();
+                _server = RemoteSecrets.IsValidServer(reply.Server) ? reply.Server.Trim() : "";
+                _serverKey = RemoteSecrets.IsValidKey(reply.ServerKey) ? reply.ServerKey.Trim() : "";
                 _loading = false;
                 _error = "";
                 _list.SetHosts(_hosts, _isAdmin, _localRustDeskId);

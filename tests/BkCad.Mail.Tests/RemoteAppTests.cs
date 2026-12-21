@@ -130,8 +130,8 @@ public sealed class RemoteAppTests
         ["password"] = password,
         ["isAdmin"] = true,
         ["ownerUsername"] = "bob",
-        ["server"] = RemoteDefaults.ServerHost,
-        ["serverKey"] = RemoteDefaults.ServerKey,
+        ["server"] = TestRemoteConfig.Server,
+        ["serverKey"] = TestRemoteConfig.ServerKey,
         ["created"] = created,
         ["reassigned"] = reassigned,
     };
@@ -145,7 +145,7 @@ public sealed class RemoteAppTests
             State = "running",
             Ready = true,
             RustDeskId = rustDeskId,
-            Server = RemoteDefaults.ServerHost,
+            Server = TestRemoteConfig.Server,
             Configured = configured,
             ConfigStamp = stamp,
             ServerRunning = true,
@@ -239,8 +239,8 @@ public sealed class RemoteAppTests
                 {
                     ["hosts"] = new JsonArray(OwnHostJson(), OtherHostJson()),
                     ["isAdmin"] = true,
-                    ["server"] = RemoteDefaults.ServerHost,
-                    ["serverKey"] = RemoteDefaults.ServerKey,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
                 });
             },
         };
@@ -248,8 +248,8 @@ public sealed class RemoteAppTests
         var reply = await NewErp(handler, Tok1).GetHostsAsync();
 
         Assert.True(reply.IsAdmin);
-        Assert.Equal(RemoteDefaults.ServerHost, reply.Server);
-        Assert.Equal(RemoteDefaults.ServerKey, reply.ServerKey);
+        Assert.Equal(TestRemoteConfig.Server, reply.Server);
+        Assert.Equal(TestRemoteConfig.ServerKey, reply.ServerKey);
         Assert.Equal(2, reply.Hosts.Count);
 
         var own = reply.Hosts[0];
@@ -306,8 +306,8 @@ public sealed class RemoteAppTests
         Assert.Equal(Password, reply.Password);
         Assert.True(reply.IsAdmin);
         Assert.Equal("bob", reply.OwnerUsername);
-        Assert.Equal(RemoteDefaults.ServerHost, reply.Server);
-        Assert.Equal(RemoteDefaults.ServerKey, reply.ServerKey);
+        Assert.Equal(TestRemoteConfig.Server, reply.Server);
+        Assert.Equal(TestRemoteConfig.ServerKey, reply.ServerKey);
         Assert.False(reply.Created);
         Assert.True(reply.Reassigned);
     }
@@ -514,7 +514,7 @@ public sealed class RemoteAppTests
         Assert.True(status.Ok);
         Assert.NotNull(status.Status);
         Assert.Equal(RustDeskId, status.Status!.RustDeskId);
-        Assert.Equal(RemoteDefaults.ServerHost, status.Status.Server);
+        Assert.Equal(TestRemoteConfig.Server, status.Status.Server);
         Assert.Equal(new[] { RemoteCommands.Ping, RemoteCommands.Status },
             server.Requests.Select(r => r.Command).ToArray());
     }
@@ -707,8 +707,8 @@ public sealed class RemoteAppTests
             Assert.True(result.IsAdmin);
             Assert.True(result.RemoteEnabled);
             Assert.True(result.CanControl);
-            Assert.Equal(RemoteDefaults.ServerHost, result.Server);
-            Assert.Equal(RemoteDefaults.ServerKey, result.ServerKey);
+            Assert.Equal(TestRemoteConfig.Server, result.Server);
+            Assert.Equal(TestRemoteConfig.ServerKey, result.ServerKey);
             Assert.Equal("This PC was registered as remote host bk12-pc.", result.Message);
 
             var register = Assert.Single(handler.Calls);
@@ -726,14 +726,14 @@ public sealed class RemoteAppTests
                 server.Requests.Select(r => r.Command).ToArray());
             var configure = server.Requests[1];
             Assert.Equal(Password, configure.Password);
-            Assert.Equal(RemoteDefaults.ServerHost, configure.Server);
-            Assert.Equal(RemoteDefaults.ServerHost, configure.Relay);
-            Assert.Equal(RemoteDefaults.ServerKey, configure.Key);
+            Assert.Equal(TestRemoteConfig.Server, configure.Server);
+            Assert.Equal(TestRemoteConfig.Server, configure.Relay);
+            Assert.Equal(TestRemoteConfig.ServerKey, configure.Key);
 
             string viewerOptions = File.ReadAllText(Path.Combine(configDir, RemotePaths.OptionsFileName));
             Assert.Contains("custom-rendezvous-server = '203.0.113.10'", viewerOptions);
             Assert.Contains("relay-server = '203.0.113.10'", viewerOptions);
-            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", viewerOptions);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", viewerOptions);
             Assert.DoesNotContain("approve-mode", viewerOptions);
         }
         finally { DeleteTempDir(dir); }
@@ -745,8 +745,8 @@ public sealed class RemoteAppTests
         using var lang = new EnglishScope();
         string dir = NewTempDir();
         string pipe = NewPipeName();
-        string stamp = RemoteSecrets.Stamp(Password, RemoteDefaults.ServerHost, RemoteDefaults.ServerHost,
-            RemoteDefaults.ServerKey);
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
         var handler = new RoamTests.FakeErpHandler
         {
             Respond = _ => JsonOk(RegisterBody(created: false)),
@@ -768,8 +768,8 @@ public sealed class RemoteAppTests
             Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
 
             // A different password produces a different stamp, so a stale host config is reconfigured.
-            Assert.NotEqual(stamp, RemoteSecrets.Stamp("OtherPassw0rd", RemoteDefaults.ServerHost,
-                RemoteDefaults.ServerHost, RemoteDefaults.ServerKey));
+            Assert.NotEqual(stamp, RemoteSecrets.Stamp("OtherPassw0rd", TestRemoteConfig.Server,
+                TestRemoteConfig.Server, TestRemoteConfig.ServerKey));
         }
         finally { DeleteTempDir(dir); }
     }
@@ -798,8 +798,8 @@ public sealed class RemoteAppTests
         var handler = new RoamTests.FakeErpHandler();
         using var server = new FakePipeHost(pipe, request => request.Command switch
         {
-            RemoteCommands.Status => StatusOk("", configured: false),
-            RemoteCommands.GetId => StatusOk("", configured: false),
+            RemoteCommands.Status => StatusOk("", configured: true),
+            RemoteCommands.GetId => StatusOk("", configured: true),
             _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
         });
         try
@@ -812,6 +812,117 @@ public sealed class RemoteAppTests
             Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId },
                 server.Requests.Select(r => r.Command).ToArray());
             Assert.Empty(handler.Calls);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionBootstrapsUnconfiguredHostFromApiServerSettings()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string configDir = Path.Combine(dir, "viewer-config");
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path switch
+            {
+                "/Remote/Get/Hosts" => JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(),
+                    ["isAdmin"] = false,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
+                }),
+                "/Remote/Post/Register" => JsonOk(RegisterBody()),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            },
+        };
+        int configures = 0;
+        RemoteResponse OnConfigure()
+        {
+            configures++;
+            return StatusOk("", configured: true);
+        }
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk("", configured: false),
+            RemoteCommands.GetId => configures == 0 ? StatusOk("") : StatusOk(RustDeskId, configured: true),
+            RemoteCommands.Configure => OnConfigure(),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), configDir);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.Equal(RustDeskId, result.RustDeskId);
+            Assert.Equal(TestRemoteConfig.Server, result.Server);
+            Assert.Equal(TestRemoteConfig.ServerKey, result.ServerKey);
+            Assert.Equal(new[] { "/Remote/Get/Hosts", "/Remote/Post/Register" },
+                handler.Calls.Select(c => c.Path).ToArray());
+            Assert.Equal(new[]
+                {
+                    RemoteCommands.Status, RemoteCommands.GetId, RemoteCommands.Configure,
+                    RemoteCommands.GetId, RemoteCommands.Configure,
+                },
+                server.Requests.Select(r => r.Command).ToArray());
+
+            var bootstrap = server.Requests[2];
+            Assert.True(RemoteSecrets.IsValidPassword(bootstrap.Password));
+            Assert.NotEqual(Password, bootstrap.Password);
+            Assert.Equal(TestRemoteConfig.Server, bootstrap.Server);
+            Assert.Equal(TestRemoteConfig.Server, bootstrap.Relay);
+            Assert.Equal(TestRemoteConfig.ServerKey, bootstrap.Key);
+
+            var configure = server.Requests[4];
+            Assert.Equal(Password, configure.Password);
+            Assert.Equal(TestRemoteConfig.Server, configure.Server);
+            Assert.Equal(TestRemoteConfig.Server, configure.Relay);
+            Assert.Equal(TestRemoteConfig.ServerKey, configure.Key);
+
+            string viewerOptions = File.ReadAllText(Path.Combine(configDir, RemotePaths.OptionsFileName));
+            Assert.Contains("custom-rendezvous-server = '" + TestRemoteConfig.Server + "'", viewerOptions);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", viewerOptions);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionFailsWhenErpOmitsRemoteServerSettings()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Get/Hosts"
+                ? JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(),
+                    ["isAdmin"] = false,
+                    ["server"] = "",
+                    ["serverKey"] = "",
+                })
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk("", configured: false),
+            RemoteCommands.GetId => StatusOk(""),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), "");
+
+            Assert.Equal(RemoteProvisionStatus.Failed, result.Status);
+            Assert.Equal("The ERP server did not return remote server settings.", result.Message);
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId },
+                server.Requests.Select(r => r.Command).ToArray());
+            Assert.Equal(new[] { "/Remote/Get/Hosts" }, handler.Calls.Select(c => c.Path).ToArray());
         }
         finally { DeleteTempDir(dir); }
     }
@@ -854,8 +965,8 @@ public sealed class RemoteAppTests
         using var server = new FakePipeHost(pipe, request => request.Command switch
         {
             RemoteCommands.Status => StatusOk(RustDeskId, configured: true,
-                stamp: RemoteSecrets.Stamp(Password, RemoteDefaults.ServerHost, RemoteDefaults.ServerHost,
-                    RemoteDefaults.ServerKey)),
+                stamp: RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+                    TestRemoteConfig.ServerKey)),
             _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
         });
 
@@ -1305,13 +1416,13 @@ public sealed class RemoteAppTests
     [Fact]
     public void ConfigStampIsStableAndChangesWithEveryInput()
     {
-        string server = RemoteDefaults.ServerHost;
-        string key = RemoteDefaults.ServerKey;
+        string server = TestRemoteConfig.Server;
+        string key = TestRemoteConfig.ServerKey;
         string stamp = RemoteSecrets.Stamp(Password, server, server, key);
         Assert.Equal(16, stamp.Length);
         Assert.Equal(stamp, RemoteSecrets.Stamp(Password, server, server, key));
         Assert.NotEqual(stamp, RemoteSecrets.Stamp("OtherPassw0rd", server, server, key));
-        Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, "120.79.209.225", "120.79.209.225", key));
+        Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, "203.0.113.11", "203.0.113.11", key));
         Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, server, "relay.example.com", key));
         Assert.NotEqual(stamp, RemoteSecrets.Stamp(Password, server, server, "AAAAAAAAAAAAAAAAAAAAAA=="));
     }

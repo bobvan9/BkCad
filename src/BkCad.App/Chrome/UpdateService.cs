@@ -10,7 +10,8 @@ namespace BkCad.App.Chrome;
 
 internal sealed record ReleaseInfo(
     string Version, string Tag, string Name, string Notes, string Url,
-    string AssetName = "", string AssetUrl = "", long AssetSize = 0, string AssetDigest = "");
+    string AssetName = "", string AssetUrl = "", long AssetSize = 0, string AssetDigest = "",
+    string IntranetShare = "");
 
 internal enum UpdateSource
 {
@@ -205,8 +206,25 @@ internal static class UpdateService
                 assetDigest = Str(pick, "digest");
             }
         }
+        var share = Str(o, "intranet_share");
+        if (share.Length == 0) share = Str(o, "intranetShare");
         return new ReleaseInfo(version.ToString(4), tag, Str(o, "name"), notes, url,
-            assetName, assetUrl, assetSize, assetDigest);
+            assetName, assetUrl, assetSize, assetDigest, CleanShare(share));
+    }
+
+    private static string CleanShare(string value)
+    {
+        var t = value.Trim();
+        if (!t.StartsWith(@"\\", StringComparison.Ordinal) || t.StartsWith(@"\\\", StringComparison.Ordinal))
+            return "";
+        var parts = t[2..].Split('\\');
+        if (parts.Length < 2) return "";
+        foreach (var part in parts)
+        {
+            if (part.Length == 0 || part is "." or "..") return "";
+            if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return "";
+        }
+        return t;
     }
 
     /// <summary>The installer file name of a release, derived from the version when the feed lists no asset.</summary>
@@ -223,12 +241,12 @@ internal static class UpdateService
         var github = release.AssetUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)
             ? release.AssetUrl
             : $"{AppInfo.RepoUrl}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(file)}";
-        return new[]
-        {
-            new UpdateSourceCandidate(UpdateSource.Intranet, Path.Combine(AppInfo.IntranetShare, file)),
-            new UpdateSourceCandidate(UpdateSource.Server, AppInfo.MirrorBase + Uri.EscapeDataString(file)),
-            new UpdateSourceCandidate(UpdateSource.GitHub, github),
-        };
+        var sources = new List<UpdateSourceCandidate>();
+        if (release.IntranetShare.Length > 0)
+            sources.Add(new UpdateSourceCandidate(UpdateSource.Intranet, Path.Combine(release.IntranetShare, file)));
+        sources.Add(new UpdateSourceCandidate(UpdateSource.Server, AppInfo.MirrorBase + Uri.EscapeDataString(file)));
+        sources.Add(new UpdateSourceCandidate(UpdateSource.GitHub, github));
+        return sources;
     }
 
     /// <summary>Checks for a newer release for the start page and records the daily-check state.</summary>

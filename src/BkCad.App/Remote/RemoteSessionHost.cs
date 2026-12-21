@@ -63,8 +63,10 @@ internal sealed class RemoteSessionHost
             return new RemoteConnectResult(false,
                 Loc.T("The BkRemote program is not installed. Reinstall the BkCad remote component."));
 
-        string server = RemoteSecrets.IsValidServer(request.Server) ? request.Server.Trim() : RemoteDefaults.ServerHost;
-        string key = RemoteSecrets.IsValidKey(request.ServerKey) ? request.ServerKey.Trim() : RemoteDefaults.ServerKey;
+        if (!RemoteSecrets.IsValidServer(request.Server) || !RemoteSecrets.IsValidKey(request.ServerKey))
+            return new RemoteConnectResult(false, Loc.T("The ERP server did not return remote server settings."));
+        string server = request.Server.Trim();
+        string key = request.ServerKey.Trim();
         try
         {
             BkRemoteConfig.ApplyViewerConfig(RemotePaths.UserConfigDir(), server, null, key);

@@ -269,6 +269,58 @@ internal sealed class RemoteHostProvisioner
                 rustDeskId = (status.RustDeskId ?? "").Trim();
             }
         }
+
+        string bootstrapServer = "";
+        string bootstrapKey = "";
+        if (!RemoteSessionHost.IsRustDeskId(rustDeskId) && !status.Configured)
+        {
+            RemoteHostsReply hostsReply;
+            try
+            {
+                hostsReply = await erp.GetHostsAsync(ct).ConfigureAwait(false);
+            }
+            catch (RemoteApiException ex)
+            {
+                if (ex.Code is "not_signed_in" or "unauthorized")
+                    return new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
+                        RustDeskId: rustDeskId, Server: status.Server);
+                AppLog.Warn("Remote: could not load remote server settings: " + ex.Message);
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
+                    RustDeskId: rustDeskId, Server: status.Server);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                AppLog.Warn("Remote: could not reach the ERP server for remote server settings.", ex);
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
+                    RustDeskId: rustDeskId, Server: status.Server);
+            }
+            bootstrapServer = RemoteSecrets.IsValidServer(hostsReply.Server) ? hostsReply.Server.Trim() : "";
+            bootstrapKey = RemoteSecrets.IsValidKey(hostsReply.ServerKey) ? hostsReply.ServerKey.Trim() : "";
+            if (bootstrapServer.Length == 0 || bootstrapKey.Length == 0)
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                    Loc.T("The ERP server did not return remote server settings."),
+                    RustDeskId: rustDeskId, Server: status.Server);
+
+            var bootstrap = await host.ConfigureAsync(
+                RemoteSecrets.GeneratePassword(), bootstrapServer, bootstrapServer, bootstrapKey, ct).ConfigureAwait(false);
+            if (!bootstrap.Ok)
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, bootstrap.Message,
+                    RustDeskId: rustDeskId, Server: bootstrapServer, ServerKey: bootstrapKey);
+            if (bootstrap.Status != null)
+            {
+                status = bootstrap.Status;
+                rustDeskId = (status.RustDeskId ?? "").Trim();
+            }
+            if (!RemoteSessionHost.IsRustDeskId(rustDeskId))
+            {
+                var idReply = await host.GetIdAsync(ct).ConfigureAwait(false);
+                if (idReply.Ok && idReply.Status != null)
+                {
+                    status = idReply.Status;
+                    rustDeskId = (status.RustDeskId ?? "").Trim();
+                }
+            }
+        }
         if (!RemoteSessionHost.IsRustDeskId(rustDeskId))
             return new RemoteProvisionResult(RemoteProvisionStatus.NotReady,
                 Loc.T("The remote host service is starting. Register this PC again in a moment."),
@@ -301,9 +353,15 @@ internal sealed class RemoteHostProvisioner
                 RustDeskId: rustDeskId, Server: status.Server);
 
         string server = RemoteSecrets.IsValidServer(reply.Server) ? reply.Server.Trim()
-            : RemoteSecrets.IsValidServer(status.Server) ? status.Server!.Trim()
-            : RemoteDefaults.ServerHost;
-        string key = RemoteSecrets.IsValidKey(reply.ServerKey) ? reply.ServerKey.Trim() : RemoteDefaults.ServerKey;
+            : bootstrapServer.Length > 0 ? bootstrapServer
+            : RemoteSecrets.IsValidServer(status.Server) ? status.Server.Trim()
+            : "";
+        string key = RemoteSecrets.IsValidKey(reply.ServerKey) ? reply.ServerKey.Trim()
+            : bootstrapKey;
+        if (server.Length == 0 || key.Length == 0)
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return remote server settings."),
+                RustDeskId: rustDeskId, Server: server);
 
         string stamp = RemoteSecrets.Stamp(reply.Password, server, server, key);
         if (!status.Configured || !string.Equals(status.ConfigStamp, stamp, StringComparison.Ordinal))

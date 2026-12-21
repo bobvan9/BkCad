@@ -97,6 +97,7 @@ public static partial class TranslationsZh
         m["The remote host service is starting. Register this PC again in a moment."] =
             "远程主机服务正在启动，请稍后重新注册此电脑。";
         m["The ERP server did not return a valid remote host password."] = "ERP 服务器未返回有效的远程主机密码。";
+        m["The ERP server did not return remote server settings."] = "ERP 服务器未返回远程服务器配置。";
         m["This PC was registered as remote host {0}."] = "此电脑已注册为远程主机 {0}。";
         m["This PC was linked to your ERP account as remote host {0}."] =
             "此电脑已关联到你的 ERP 账号，远程主机名为 {0}。";

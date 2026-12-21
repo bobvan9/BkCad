@@ -10,11 +10,16 @@ internal sealed class RemoteHostState
 {
     public string Password { get; set; } = "";
     public string Salt { get; set; } = "";
-    public string Server { get; set; } = RemoteDefaults.ServerHost;
-    public string Relay { get; set; } = RemoteDefaults.ServerHost;
-    public string Key { get; set; } = RemoteDefaults.ServerKey;
+    public string Server { get; set; } = "";
+    public string Relay { get; set; } = "";
+    public string Key { get; set; } = "";
 
     public bool HasPassword => Password.Length > 0;
+
+    public bool HasServerConfig =>
+        RemoteSecrets.IsValidServer(Server) &&
+        RemoteSecrets.IsValidServer(Relay) &&
+        RemoteSecrets.IsValidKey(Key);
 }
 
 internal static class RemoteHostStateStore
@@ -30,9 +35,9 @@ internal static class RemoteHostStateStore
             RemoteHostState? state = JsonSerializer.Deserialize<RemoteHostState>(
                 File.ReadAllText(path, Encoding.UTF8), RemoteProtocol.Json);
             if (state == null) return new RemoteHostState();
-            if (!RemoteSecrets.IsValidServer(state.Server)) state.Server = RemoteDefaults.ServerHost;
+            if (!RemoteSecrets.IsValidServer(state.Server)) state.Server = "";
             if (!RemoteSecrets.IsValidServer(state.Relay)) state.Relay = state.Server;
-            if (!RemoteSecrets.IsValidKey(state.Key)) state.Key = RemoteDefaults.ServerKey;
+            if (!RemoteSecrets.IsValidKey(state.Key)) state.Key = "";
             if (!RemoteSecrets.IsValidPassword(state.Password)) state.Password = "";
             return state;
         }

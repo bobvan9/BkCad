@@ -31,7 +31,7 @@ public class RemoteEngineTests
             File.WriteAllText(Path.Combine(dir, "BkRemote2.toml"),
                 "rendezvous_server = 'old:21116'\nnat_type = 1\n[options]\napprove-mode = 'password'\nkeep-me = 'yes'\n");
             var first = BkRemoteConfig.ApplyHostConfig(dir, "Passw0rdTest", null,
-                "203.0.113.10", "relay.example.com", RemoteDefaults.ServerKey);
+                "203.0.113.10", "relay.example.com", TestRemoteConfig.ServerKey);
             Assert.True(first.ConfigChanged);
             Assert.True(first.OptionsChanged);
             Assert.Equal(RemoteSecrets.SaltLength, first.Salt.Length);
@@ -43,7 +43,7 @@ public class RemoteEngineTests
             Assert.Contains("rendezvous_server = '203.0.113.10:21116'", options);
             Assert.Contains("custom-rendezvous-server = '203.0.113.10'", options);
             Assert.Contains("relay-server = 'relay.example.com'", options);
-            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", options);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", options);
             Assert.Contains("approve-mode = 'both'", options);
             Assert.Contains("verification-method = 'use-permanent-password'", options);
             Assert.Contains("allow-hide-cm = 'N'", options);
@@ -53,7 +53,7 @@ public class RemoteEngineTests
             Assert.Contains("keep-me = 'yes'", options);
 
             var second = BkRemoteConfig.ApplyHostConfig(dir, "Passw0rdTest", first.Salt,
-                "203.0.113.10", "relay.example.com", RemoteDefaults.ServerKey);
+                "203.0.113.10", "relay.example.com", TestRemoteConfig.ServerKey);
             Assert.False(second.ConfigChanged);
             Assert.False(second.OptionsChanged);
             Assert.Equal(first.Salt, second.Salt);
@@ -67,17 +67,17 @@ public class RemoteEngineTests
         string dir = TempDir();
         try
         {
-            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
             string options = File.ReadAllText(Path.Combine(dir, "BkRemote2.toml"));
             Assert.Contains("custom-rendezvous-server = '203.0.113.10'", options);
             Assert.Contains("relay-server = '203.0.113.10'", options);
-            Assert.Contains("key = '" + RemoteDefaults.ServerKey + "'", options);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", options);
             Assert.DoesNotContain("approve-mode", options);
             Assert.DoesNotContain("disable-change-id", options);
             string local = File.ReadAllText(Path.Combine(dir, RemotePaths.LocalConfigFileName));
             Assert.Contains("enable-open-new-connections-in-tabs = 'N'", local);
-            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
-            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, RemoteDefaults.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, TestRemoteConfig.ServerKey));
         }
         finally { Cleanup(dir); }
     }
@@ -91,7 +91,7 @@ public class RemoteEngineTests
             string localPath = Path.Combine(dir, RemotePaths.LocalConfigFileName);
             File.WriteAllText(localPath,
                 "remote_id = '123456789'\n[options]\nenable-open-new-connections-in-tabs = 'Y'\nother = 'keep'\n[ui_flutter]\nwindow = 'value'\n");
-            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
             string local = File.ReadAllText(localPath);
             Assert.Contains("remote_id = '123456789'", local);
             Assert.Contains("enable-open-new-connections-in-tabs = 'N'", local);
@@ -100,7 +100,7 @@ public class RemoteEngineTests
             Assert.Contains("window = 'value'", local);
             Assert.DoesNotContain("rendezvous_server", local);
             Assert.DoesNotContain("custom-rendezvous-server", local);
-            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
         }
         finally { Cleanup(dir); }
     }
@@ -133,7 +133,7 @@ public class RemoteEngineTests
             File.WriteAllText(defaultPath,
                 "[options]\nview_style = 'original'\nscroll_style = 'scrollauto'\nkeep = 'yes'\n");
 
-            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
 
             string peer = File.ReadAllText(peerPath);
             Assert.Contains("view_style = 'adaptive'", peer);
@@ -160,11 +160,11 @@ public class RemoteEngineTests
             Assert.DoesNotContain("view_style = 'original'", defaults);
             Assert.DoesNotContain("scroll_style = 'scrollauto'", defaults);
 
-            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
-            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, RemoteDefaults.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, TestRemoteConfig.ServerKey));
 
             string newConfigDir = Path.Combine(dir, "fresh");
-            Assert.True(BkRemoteConfig.ApplyViewerConfig(newConfigDir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(newConfigDir, "203.0.113.10", null, TestRemoteConfig.ServerKey));
             string freshDefaults = File.ReadAllText(Path.Combine(newConfigDir, RemotePaths.DefaultConfigFileName));
             Assert.Contains("view_style = 'adaptive'", freshDefaults);
             Assert.Contains("scroll_style = 'scrollbar'", freshDefaults);
@@ -184,7 +184,7 @@ public class RemoteEngineTests
         Assert.False(RemoteSecrets.IsValidPassword("bad password"));
         Assert.True(RemoteSecrets.IsValidServer("203.0.113.10:21116"));
         Assert.False(RemoteSecrets.IsValidServer("http://bad"));
-        Assert.True(RemoteSecrets.IsValidKey(RemoteDefaults.ServerKey));
+        Assert.True(RemoteSecrets.IsValidKey(TestRemoteConfig.ServerKey));
         var response = new RemoteResponse { Ok = true, Status = new RemoteStatusDto { RustDeskId = "123456789", Ready = true } };
         string json = RemoteProtocol.Serialize(response);
         RemoteResponse? parsed = RemoteProtocol.Deserialize<RemoteResponse>(json);
@@ -300,8 +300,21 @@ public class RemoteEngineTests
         public string? ReadId(string exePath, string workingDir) => NextId;
     }
 
+    private static async Task<RemoteResponse?> SendRequestAsync(
+        string pipeName, RemoteRequest request, CancellationToken ct)
+    {
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(4000, ct);
+        byte[] payload = Encoding.UTF8.GetBytes(RemoteProtocol.Serialize(request) + "\n");
+        await pipe.WriteAsync(payload, ct);
+        await pipe.FlushAsync(ct);
+        using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+        string? line = await reader.ReadLineAsync(ct);
+        return line == null ? null : RemoteProtocol.Deserialize<RemoteResponse>(line);
+    }
+
     [Fact]
-    public async Task SupervisorExtractsConfiguresAndRestarts()
+    public async Task SupervisorStaysIdleUntilConfiguredThenRestarts()
     {
         string dir = TempDir();
         try
@@ -311,35 +324,55 @@ public class RemoteEngineTests
             var fake = new FakeLauncher();
             var supervisor = new RemoteHostSupervisor(paths, zip, _ => { }, fake);
             supervisor.Start();
-            RemoteStatusDto? ready = null;
+            RemoteStatusDto? idle = null;
             for (int i = 0; i < 100; i++)
             {
-                ready = supervisor.Snapshot();
-                if (ready.Ready) break;
+                idle = supervisor.Snapshot();
+                if (idle.State == "unconfigured") break;
                 await Task.Delay(100);
             }
-            Assert.NotNull(ready);
-            Assert.True(ready!.Ready);
-            Assert.Equal("123456789", ready.RustDeskId);
-            Assert.Equal(1, fake.Launches);
-            Assert.True(File.Exists(paths.StateFile));
-            Assert.True(File.Exists(paths.SystemConfigFile));
+            Assert.NotNull(idle);
+            Assert.Equal("unconfigured", idle!.State);
+            Assert.False(idle.Configured);
+            Assert.False(idle.Ready);
+            Assert.Equal("", idle.Server);
+            Assert.Equal(0, fake.Launches);
+            Assert.False(File.Exists(paths.SystemConfigFile));
 
-            fake.NextId = "987654321";
             RemoteStatusDto configured = supervisor.Configure(new RemoteRequest
             {
                 Command = RemoteCommands.Configure,
                 Password = "NewPassw0rd1",
-                Server = "203.0.113.10",
-                Key = RemoteDefaults.ServerKey,
+                Server = TestRemoteConfig.Server,
+                Key = TestRemoteConfig.ServerKey,
+            });
+            Assert.True(configured.Configured);
+            Assert.True(configured.ServerRunning);
+            Assert.Equal(1, fake.Launches);
+            Assert.True(File.Exists(paths.StateFile));
+            Assert.True(File.Exists(paths.SystemConfigFile));
+            Assert.Contains("password = 'NewPassw0rd1'", File.ReadAllText(paths.SystemConfigFile));
+
+            RemoteStatusDto refreshed = supervisor.RefreshId();
+            Assert.True(refreshed.Ready);
+            Assert.Equal("123456789", refreshed.RustDeskId);
+            Assert.Equal(TestRemoteConfig.Server, refreshed.Server);
+
+            fake.NextId = "987654321";
+            configured = supervisor.Configure(new RemoteRequest
+            {
+                Command = RemoteCommands.Configure,
+                Password = "ChangedPassw0rd2",
+                Server = TestRemoteConfig.Server,
+                Key = TestRemoteConfig.ServerKey,
             });
             Assert.True(configured.ServerRunning);
             Assert.Equal(2, fake.Launches);
             Assert.True(fake.Processes[0].Killed);
             Assert.False(fake.Processes[1].Killed);
-            Assert.Contains("password = 'NewPassw0rd1'", File.ReadAllText(paths.SystemConfigFile));
+            Assert.Contains("password = 'ChangedPassw0rd2'", File.ReadAllText(paths.SystemConfigFile));
 
-            RemoteStatusDto refreshed = supervisor.RefreshId();
+            refreshed = supervisor.RefreshId();
             Assert.Equal("987654321", refreshed.RustDeskId);
 
             await supervisor.StopAsync();
@@ -349,7 +382,7 @@ public class RemoteEngineTests
     }
 
     [Fact]
-    public async Task PipeDispatchAcceptsCamelCaseGetIdCommand()
+    public async Task PipeDispatchConfiguresThenAcceptsCamelCaseGetIdCommand()
     {
         string dir = TempDir();
         using var cts = new CancellationTokenSource();
@@ -365,18 +398,20 @@ public class RemoteEngineTests
             server = new RemoteHostServer(supervisor, _ => { }, pipeName);
             run = server.RunAsync(cts.Token);
 
-            RemoteResponse? response;
-            using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+            RemoteResponse? configured = await SendRequestAsync(pipeName, new RemoteRequest
             {
-                await pipe.ConnectAsync(4000, cts.Token);
-                byte[] payload = Encoding.UTF8.GetBytes(
-                    RemoteProtocol.Serialize(new RemoteRequest { Command = RemoteCommands.GetId }) + "\n");
-                await pipe.WriteAsync(payload, cts.Token);
-                await pipe.FlushAsync(cts.Token);
-                using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
-                string? line = await reader.ReadLineAsync(cts.Token);
-                response = line == null ? null : RemoteProtocol.Deserialize<RemoteResponse>(line);
-            }
+                Command = RemoteCommands.Configure,
+                Password = "PipePassw0rd1",
+                Server = TestRemoteConfig.Server,
+                Key = TestRemoteConfig.ServerKey,
+            }, cts.Token);
+            Assert.NotNull(configured);
+            Assert.True(configured!.Ok);
+            Assert.True(configured.Status!.Configured);
+            Assert.Equal(1, fake.Launches);
+
+            RemoteResponse? response = await SendRequestAsync(pipeName,
+                new RemoteRequest { Command = RemoteCommands.GetId }, cts.Token);
 
             Assert.NotNull(response);
             Assert.True(response!.Ok);

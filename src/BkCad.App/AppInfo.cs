@@ -14,8 +14,6 @@ internal static class AppInfo
     // Company-reachable mirror of the GitHub release feed (same JSON shape); tried first.
     public const string MirrorBase = "https://app.bkerp.cn/bkcad/";
     public const string MirrorReleaseApi = MirrorBase + "latest.json";
-    // Office share holding the current installer; tried first when downloading an update.
-    public const string IntranetShare = @"\\files.example.test\Software\BkCad";
 
     public static Version Normalize(Version? v) =>
         v == null

@@ -165,7 +165,7 @@ public sealed class UpdateTests
     }
 
     private static string FeedJson(string tag, string? assetName = null, string? assetUrl = null,
-        long assetSize = 0, string? digest = null)
+        long assetSize = 0, string? digest = null, string? intranetShare = null)
     {
         var o = new JsonObject
         {
@@ -174,6 +174,7 @@ public sealed class UpdateTests
             ["body"] = "Release notes for " + tag,
             ["html_url"] = "https://app.bkerp.cn/bkcad/",
         };
+        if (intranetShare != null) o["intranet_share"] = intranetShare;
         if (assetName != null)
         {
             var asset = new JsonObject
@@ -199,6 +200,7 @@ public sealed class UpdateTests
             ["name"] = "BkCad 1.2.3.4",
             ["body"] = "line 1\r\nline 2",
             ["html_url"] = "https://example.test/releases/v1.2.3.4",
+            ["intranet_share"] = @"\\files.example.test\Software\BkCad",
             ["assets"] = new JsonArray(
                 new JsonObject
                 {
@@ -231,6 +233,7 @@ public sealed class UpdateTests
         Assert.Equal("https://github.com/bobvan9/BkCad/releases/download/v1.2.3.4/BkCad-1.2.3.4-win-x64-setup.msi", release.AssetUrl);
         Assert.Equal(payload.Length, release.AssetSize);
         Assert.Equal(digest, release.AssetDigest);
+        Assert.Equal(@"\\files.example.test\Software\BkCad", release.IntranetShare);
     }
 
     [Fact]
@@ -241,14 +244,38 @@ public sealed class UpdateTests
         Assert.Equal("", release.AssetName);
         Assert.Equal("", release.AssetUrl);
         Assert.Equal(0, release.AssetSize);
+        Assert.Equal("", release.IntranetShare);
         Assert.Equal("BkCad-1.2.3.4-win-x64-setup.msi", UpdateService.SetupFileName(release));
     }
 
     [Fact]
-    public void DownloadSources_PreferredOrderIsIntranetThenServerThenGitHub()
+    public void ParseRelease_CleansAndRejectsInvalidIntranetShare()
+    {
+        var accepted = UpdateService.ParseRelease(FeedJson("v1.2.3.4",
+            intranetShare: @"  \\files.example.test\Software\BkCad  "));
+        Assert.Equal(@"\\files.example.test\Software\BkCad", accepted.IntranetShare);
+
+        foreach (var invalid in new[]
+                 {
+                     "relative\\share",
+                     @"\\files.example.test",
+                     @"\\files.example.test\",
+                     @"\\files.example.test\..\BkCad",
+                     @"\\files.example.test\Software\..",
+                     @"\\files.example.test\Soft ware?",
+                     @"ftp://files.example.test/BkCad",
+                 })
+        {
+            var rejected = UpdateService.ParseRelease(FeedJson("v1.2.3.4", intranetShare: invalid));
+            Assert.Equal("", rejected.IntranetShare);
+        }
+    }
+
+    [Fact]
+    public void DownloadSources_UsesFeedIntranetShareThenServerThenGitHub()
     {
         var release = new ReleaseInfo("1.2.3.4", "v1.2.3.4", "BkCad 1.2.3.4", "", "https://app.bkerp.cn/bkcad/",
-            "BkCad-1.2.3.4-win-x64-setup.msi", "", 100, "");
+            "BkCad-1.2.3.4-win-x64-setup.msi", "", 100, "", @"\\files.example.test\Software\BkCad");
 
         var sources = UpdateService.DownloadSources(release);
 
@@ -269,14 +296,17 @@ public sealed class UpdateTests
 
         var sources = UpdateService.DownloadSources(release);
 
-        Assert.Equal(assetUrl, sources[2].Location);
-        Assert.Equal(@"\\files.example.test\Software\BkCad\BkCad-9.0.0.0-win-x64-setup.msi", sources[0].Location);
-        Assert.Equal("https://app.bkerp.cn/bkcad/BkCad-9.0.0.0-win-x64-setup.msi", sources[1].Location);
+        Assert.Equal(2, sources.Count);
+        Assert.Equal(UpdateSource.Server, sources[0].Source);
+        Assert.Equal("https://app.bkerp.cn/bkcad/BkCad-9.0.0.0-win-x64-setup.msi", sources[0].Location);
+        Assert.Equal(UpdateSource.GitHub, sources[1].Source);
+        Assert.Equal(assetUrl, sources[1].Location);
+        Assert.DoesNotContain(sources, s => s.Source == UpdateSource.Intranet);
 
         var nonGitHubAsset = new ReleaseInfo("9.0.0.0", "v9.0.0.0", "", "", "", "BkCad-9.0.0.0-win-x64-setup.msi",
             "https://mirror.example.test/BkCad-9.0.0.0-win-x64-setup.msi", 0, "");
         Assert.Equal("https://github.com/bobvan9/BkCad/releases/download/v9.0.0.0/BkCad-9.0.0.0-win-x64-setup.msi",
-            UpdateService.DownloadSources(nonGitHubAsset)[2].Location);
+            UpdateService.DownloadSources(nonGitHubAsset)[1].Location);
     }
 
     [Fact]

@@ -5,8 +5,6 @@ namespace BkCad.Remote;
 
 public static class RemoteDefaults
 {
-    public const string ServerHost = "203.0.113.10";
-    public const string ServerKey = "dGVzdC1rZXktZm9yLWJrY2FkLXRlc3RzLTEyMzQ1Njc4OTA=";
     public const int RendezvousPort = 21116;
     public const string TunnelManagerServiceName = "BKTunnelManager";
     public const string RegistryKeyPath = @"Software\BkCad";

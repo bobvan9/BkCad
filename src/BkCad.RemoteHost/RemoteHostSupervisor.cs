@@ -244,6 +244,14 @@ internal sealed class RemoteHostSupervisor
                 _viewerExe = Path.Combine(_runtimeDir, RemotePaths.ViewerExeName);
                 _runtimeReady = true;
             }
+            if (!_state.HasServerConfig)
+            {
+                _configReady = false;
+                _stateText = "unconfigured";
+                _detail = "Waiting for remote server configuration.";
+                _lastInitError = "";
+                return;
+            }
             TryApplyConfigLocked();
             _lastInitError = "";
         }
