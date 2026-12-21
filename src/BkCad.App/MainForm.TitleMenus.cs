@@ -987,7 +987,7 @@ public sealed partial class MainForm
         {
             new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _erp.Reload() },
             new() { Label = "ERP home", Icon = MenuIcon.FromName("home"), Action = () => _erp.GoHome() },
-            new() { Label = "Open in browser", Icon = MenuIcon.FromName("arrow-up-right"), Action = () => _erp.OpenExternal() },
+            new() { Label = "Open in browser", Icon = MenuIcon.FromName("globe"), Action = () => _erp.OpenExternal() },
         }),
         ("Tools", () =>
         {
@@ -1012,7 +1012,7 @@ public sealed partial class MainForm
             new("REFRESH", "refresh", "Refresh", "F5", true, () => _erp.Reload()),
             new("HOME", "home", "ERP home", null, true, () => _erp.GoHome()),
             TitleQuick.Sep(),
-            new("BROWSER", "arrow-up-right", "Open in browser", null, true, () => _erp.OpenExternal()),
+            new("BROWSER", "globe", "Open in browser", null, true, () => _erp.OpenExternal()),
         };
         return items;
     }

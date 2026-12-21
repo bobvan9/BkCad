@@ -37,6 +37,7 @@ public sealed class IconRenderingTests
 
     [Theory]
     [InlineData("hash")]
+    [InlineData("globe")]
     [InlineData("share")]
     [InlineData("calculator")]
     [InlineData("monitor")]
