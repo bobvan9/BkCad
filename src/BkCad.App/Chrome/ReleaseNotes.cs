@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.3":
+                return Loc.IsZh ? Zh_1_0_6_3 : En_1_0_6_3;
             case "1.0.6.2":
                 return Loc.IsZh ? Zh_1_0_6_2 : En_1_0_6_2;
             case "1.0.6.1":
@@ -92,14 +94,27 @@ internal static class ReleaseNotes
         }
     }
 
+    private const string Zh_1_0_6_3 =
+        "• 设置界面全面改版：各工作区共用的“选项”对话框改为卡片式分组布局，分类更清楚、留白更舒适；“选项 → 通用”新增“随系统自动启动”，登录 Windows 后自动启动 BkCad（写入当前用户启动项，可在任务管理器或系统设置中查看）；启动页右下角新增设置齿轮，可在进入工作区前直接打开选项。\n" +
+        "• “选项”新增 ERP 页：可让 ERP 工作区主题跟随 BkCad 的浅色 / 深色外观（默认浅色使用“简约灰”、深色使用“星空黑”），并可分别改选其它 ERP 主题或关闭跟随；只在 BkCad 的 ERP 工作区当前页面生效，不会修改 ERP 账号个人主题，也不影响浏览器中打开的 ERP。\n" +
+        "• 自动更新改由随安装包安装的 BKUpdateService 服务静默执行（LocalSystem，msiexec /qn /norestart）：启动时、每天凌晨 03:00 的自动更新以及“检查更新...”中的“立即更新”都不再弹出 UAC 或安装界面（存在未保存文档时提示先保存）；服务未安装时仍回退到原来的应用内下载与管理员安装。更新检查按完整四段版本号比较。\n" +
+        "• 深色模式最上方的系统标题栏现在会同步切换为深色（主窗口、提示对话框与颜色选择器），不再保留浅灰色边框。\n" +
+        "• 修复选项对话框中按百分比分列的表格在部分窗口宽度下排版错位的问题，并微调启动页右下角设置齿轮与版本号的位置。";
+
+    private const string En_1_0_6_3 =
+        "• Redesigned Options dialog: the shared Options window uses card-style sections across all workspaces for clearer grouping and spacing; Options > General gains Start with Windows to launch BkCad after signing in (written to the current user's startup entry and visible in Task Manager / Settings); the start page gains a settings gear in the bottom-right corner to open Options before entering a workspace.\n" +
+        "• New ERP page in Options: the ERP workspace can follow BkCad's light/dark appearance (light defaults to Minimal grey, dark to Starry black), with any ERP theme selectable for each mode or follow turned off; it applies to the current page inside BkCad's ERP workspace only and never changes the ERP account theme or what a browser sees.\n" +
+        "• Automatic updates are now installed silently by the bundled BKUpdateService Windows service (LocalSystem, msiexec /qn /norestart): startup, the daily 03:00 update and Update Now under Check for updates... no longer show a UAC prompt or installer UI (unsaved documents ask you to save first); when the service is not installed BkCad falls back to the in-app download and elevated installer. Update checks compare the full four-part version.\n" +
+        "• In dark mode the native Windows title bar at the very top now switches to dark as well (main window, prompt dialogs and colour picker) instead of keeping a light grey border.\n" +
+        "• Fixed misaligned percent-column tables in the Options dialog at some window widths, and fine-tuned the position of the start page settings gear and version line.";
+
     private const string Zh_1_0_6_2 =
         "• 远程协助主机列表支持逐台隐藏：每台自己的主机旁都有“隐藏 / 显示”按钮，可单独决定是否对其他 ERP 用户隐藏（隐藏后其他用户包括管理员都看不到这台主机，自己始终可见并显示“已对他人隐藏”标记）；“选项 → 通用”里原有的全局“对其他用户隐藏我的主机”开关已移除。\n" +
         "• 远程主机状态改为醒目的 online / offline 文字（在线绿色、离线灰色），离线主机不再提供连接；点击“注册此电脑”后无论成功、已注册还是失败都会弹出提示框。\n" +
         "• 主机卡片不再拉满整行，最大宽度收窄并靠左排列；NAS 文件夹快捷方式仍按窗口宽度平铺。\n" +
         "• NAS 文件夹快捷方式优先使用本机已有的 Windows 凭据打开，本机没有可用凭据或连接失败时再向 ERP 获取当前账号同步到 NAS 的凭据自动登录（旧版服务端不支持该接口时仍直接打开）。\n" +
         "• 首次启动的主窗口默认大小调整为主屏宽度的 75%、高度的 87.5%，仅当算出的尺寸小于最小窗口（900×600）时才最大化。\n" +
-        "• 邮件写信窗口新增右键菜单：粘贴、清空正文、清空附件、存为草稿；ERP 工作区的“在浏览器中打开”按钮改用地球图标。\n" +
-        "• 自动更新改由随安装包安装的 BKUpdateService 服务静默执行（LocalSystem，msiexec /qn /norestart），启动时、每天凌晨 03:00 的自动更新以及“检查更新...”中的“立即更新”都不再弹出 UAC 或安装界面（存在未保存文档时提示先保存）；服务未安装时仍回退到原来的应用内下载与管理员安装。";
+        "• 邮件写信窗口新增右键菜单：粘贴、清空正文、清空附件、存为草稿；ERP 工作区的“在浏览器中打开”按钮改用地球图标。";
 
     private const string En_1_0_6_2 =
         "• Remote assistance hosts can be hidden individually: every host of your own now has its own Hide / Show button (hidden hosts disappear for other ERP users, including admins, while you always see them with a Hidden from others marker); the global Hide my hosts from other users option under Options > General is removed.\n" +
@@ -107,8 +122,7 @@ internal static class ReleaseNotes
         "• Host cards no longer stretch across the whole window: they are capped at a narrower width and left-aligned, while NAS folder shortcuts still fill the window.\n" +
         "• NAS folder shortcuts now try existing Windows credentials first and fall back to the signed-in ERP account's NAS-synced credentials to connect automatically when none are available or the first attempt fails (older servers still open the folder directly).\n" +
         "• On first launch the main window now opens at 75% of the primary screen width and 87.5% of its height, and is maximized only when that falls below the 900×600 minimum.\n" +
-        "• Mail Compose gains a right-click menu: Paste, Clear body, Clear attachments and Save as draft; the ERP workspace's Open in browser button now uses a globe icon.\n" +
-        "• Automatic updates are now installed silently by the bundled BKUpdateService Windows service (LocalSystem, msiexec /qn /norestart), so the startup and daily 03:00 updates as well as Update Now under Check for updates... no longer show a UAC prompt or installer UI (unsaved documents ask you to save first); when the service is not installed BkCad falls back to the in-app download and elevated installer.";
+        "• Mail Compose gains a right-click menu: Paste, Clear body, Clear attachments and Save as draft; the ERP workspace's Open in browser button now uses a globe icon.";
 
     private const string Zh_1_0_6_1 =
         "• REMOTE 工作区新增“NAS 文件夹”快捷方式区：按当前 ERP 账号权限列出可访问的 NAS 文件夹，点击后直接以 SMB 在文件资源管理器中打开；打开前按本机 IP 自动选择服务器配置的 NAS 访问地址（公司网段使用局域网地址，其它网络使用 WireGuard 地址），访问失败时给出提示并可重试。\n" +
