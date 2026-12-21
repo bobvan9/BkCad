@@ -19,6 +19,7 @@ public sealed class RemotePaths
     public const string DataEnvVar = "BKCad_REMOTE_DATA";
     public const string ConfigEnvVar = "BKCad_REMOTE_CONFIG";
     public const string UserConfigEnvVar = "BKCad_REMOTE_USER_CONFIG";
+    public const string RuntimeEnvVar = "BKCad_REMOTE_RUNTIME";
     public const string ServiceName = "BKRemoteHost";
     public const string ServiceDisplayName = "BkCad Remote Host";
     public const string ServiceDescription = "BkCad built-in remote assistance host (BkRemote).";
@@ -32,15 +33,21 @@ public sealed class RemotePaths
     public const string PeersDirName = "peers";
 
     public string DataRoot { get; }
-    public string RuntimeRoot => Path.Combine(DataRoot, "runtime");
+    public string RuntimeRoot { get; }
     public string LogsDir => Path.Combine(DataRoot, "logs");
     public string StateFile => Path.Combine(DataRoot, "state.json");
     public string SystemConfigDir { get; }
 
     public RemotePaths(string dataRoot, string systemConfigDir)
+        : this(dataRoot, systemConfigDir, null)
+    {
+    }
+
+    public RemotePaths(string dataRoot, string systemConfigDir, string? runtimeRoot)
     {
         DataRoot = dataRoot;
         SystemConfigDir = systemConfigDir;
+        RuntimeRoot = string.IsNullOrWhiteSpace(runtimeRoot) ? Path.Combine(dataRoot, "runtime") : runtimeRoot!;
     }
 
     public static RemotePaths Default()
@@ -55,7 +62,22 @@ public sealed class RemotePaths
             ? overriddenConfig
             : Path.Combine(systemRoot, "ServiceProfiles", "LocalService", "AppData", "Roaming",
                 "BkRemote", "config");
-        return new RemotePaths(root, configDir);
+        string runtimeRoot = Environment.GetEnvironmentVariable(RuntimeEnvVar) is { Length: > 0 } overriddenRuntime
+            ? overriddenRuntime
+            : DefaultRuntimeRoot();
+        return new RemotePaths(root, configDir, runtimeRoot);
+    }
+
+    // The extracted runtime lives next to the engine under the install folder
+    // (<Install>\Remote\runtime) instead of under ProgramData, so upgrading or
+    // uninstalling through the MSI covers it and it stays out of system data
+    // folders. The engine runs from <Install>\Remote; the app runs from <Install>.
+    private static string DefaultRuntimeRoot()
+    {
+        string baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.Equals(Path.GetFileName(baseDir), "Remote", StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(baseDir, "runtime");
+        return Path.Combine(baseDir, "Remote", "runtime");
     }
 
     public string RuntimeDir(string archiveHash) => Path.Combine(RuntimeRoot, archiveHash[..16].ToLowerInvariant());

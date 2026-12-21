@@ -146,6 +146,13 @@
       <Property Id="BKREMOTEMIGRATIONFIXED" Secure="yes" />
       <CustomAction Id="RestoreDefaultRemoteFeature" BinaryRef="BkSetupCa" DllEntry="RestoreDefaultRemoteFeature"
                     Execute="immediate" Return="check" />
+      <!-- Managed cleanup of leftovers from older installers (legacy ProgIDs/associations,
+           unused culture folders, WebView2 XML docs, pre-folder engine files and the old
+           ProgramData remote runtime). Runs after InstallFinalize so the old product has been
+           removed, old services are stopped and the new runtime already lives next to the
+           engine; user data (WireGuard configs, remote state/logs, settings) is kept. -->
+      <CustomAction Id="CleanLegacyLeftovers" BinaryRef="BkSetupCa" DllEntry="CleanLegacyLeftovers"
+                    Execute="immediate" Return="ignore" />
       <InstallUISequence>
         <Custom Action="RestoreDefaultRemoteFeature" After="MigrateFeatureStates"
                 Condition="WIX_UPGRADE_DETECTED AND NOT Preselected" />
@@ -182,6 +189,7 @@
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
         <Custom Action="ClearTunnelEngineVersion" After="RemoveTunnelEngineFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
+        <Custom Action="CleanLegacyLeftovers" After="InstallFinalize" />
       </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -251,20 +259,14 @@
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STEP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\step.ico&quot;,0" />
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STEP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
 
-      <RegistryValue Root="HKLM" Key="Software\Classes\.stp\OpenWithProgids" Name="BkCad.STP" Type="string" Value="" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP" Type="string" Value="BkCad STEP 模型" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\step.ico&quot;,0" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.STP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stp\OpenWithProgids" Name="BkCad.STEP" Type="string" Value="" />
 
-      <RegistryValue Root="HKLM" Key="Software\Classes\.igs\OpenWithProgids" Name="BkCad.IGS" Type="string" Value="" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS" Type="string" Value="BkCad IGES 模型" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\iges.ico&quot;,0" />
-      <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGS\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
-
-      <RegistryValue Root="HKLM" Key="Software\Classes\.iges\OpenWithProgids" Name="BkCad.IGES" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.igs\OpenWithProgids" Name="BkCad.IGES" Type="string" Value="" />
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES" Type="string" Value="BkCad IGES 模型" />
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\iges.ico&quot;,0" />
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.IGES\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]BkCad.App.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.iges\OpenWithProgids" Name="BkCad.IGES" Type="string" Value="" />
 
       <RegistryValue Root="HKLM" Key="Software\Classes\.sldprt\OpenWithProgids" Name="BkCad.SLDPRT" Type="string" Value="" />
       <RegistryValue Root="HKLM" Key="Software\Classes\BkCad.SLDPRT" Type="string" Value="BkCad SolidWorks 零件" />
@@ -295,8 +297,8 @@
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".dxf" Type="string" Value="BkCad.DXF" />
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".cad" Type="string" Value="BkCad.CAD" />
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".step" Type="string" Value="BkCad.STEP" />
-      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stp" Type="string" Value="BkCad.STP" />
-      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".igs" Type="string" Value="BkCad.IGS" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".stp" Type="string" Value="BkCad.STEP" />
+      <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".igs" Type="string" Value="BkCad.IGES" />
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".iges" Type="string" Value="BkCad.IGES" />
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".sldprt" Type="string" Value="BkCad.SLDPRT" />
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".x_t" Type="string" Value="BkCad.XT" />
@@ -327,26 +329,8 @@
   </Package>
 
   <Fragment>
-    <ComponentGroup Id="AppFiles">
-      <Files Directory="INSTALLFOLDER" Include="$(var.BkCadPublishDir)\**">
-        <!-- The engine is packaged separately and independently versioned; legacy root engine files
-             from older publish layouts are excluded as well. -->
-        <Exclude Files="$(var.BkCadPublishDir)\TunnelEngine\**" />
-        <Exclude Files="$(var.BkCadPublishDir)\Remote\**" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.exe" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.dll" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.deps.json" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.TunnelHost.runtimeconfig.json" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.exe" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.dll" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.deps.json" />
-        <Exclude Files="$(var.BkCadPublishDir)\BkCad.RemoteHost.runtimeconfig.json" />
-        <Exclude Files="$(var.BkCadPublishDir)\tunnel.dll" />
-        <Exclude Files="$(var.BkCadPublishDir)\wireguard.dll" />
-        <Exclude Files="$(var.BkCadPublishDir)\third-party\wireguard\**" />
-      </Files>
-      <Files Directory="IconsFolder" Include="icons\*.ico" />
-    </ComponentGroup>
+    <!-- AppFiles is generated by GenerateAppFiles.ps1: one component per directory of the
+         publish output (plus the icons folder and the generated directory tree). -->
     <ComponentGroup Id="TunnelFiles">
       <ComponentRef Id="TunnelEngineHostExe" />
       <ComponentRef Id="TunnelEngineWireGuardDll" />

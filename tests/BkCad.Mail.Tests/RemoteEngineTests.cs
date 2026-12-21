@@ -222,6 +222,52 @@ public class RemoteEngineTests
         finally { Cleanup(dir); }
     }
 
+    [Fact]
+    public void RuntimeCanLiveOutsideDataRoot()
+    {
+        string dir = TempDir();
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            string dataRoot = Path.Combine(dir, "data");
+            string customRoot = Path.Combine(dir, "install", "Remote", "runtime");
+            var defaultPaths = new RemotePaths(dataRoot, Path.Combine(dir, "config"));
+            Assert.Equal(Path.Combine(dataRoot, "runtime"), defaultPaths.RuntimeRoot);
+            var relocated = new RemotePaths(dataRoot, Path.Combine(dir, "config"), customRoot);
+            Assert.Equal(customRoot, relocated.RuntimeRoot);
+            string extracted = RuntimeArchive.EnsureExtracted(relocated, zip, _ => { });
+            Assert.StartsWith(customRoot, extracted, StringComparison.OrdinalIgnoreCase);
+            Assert.True(RuntimeArchive.IsReady(extracted, RuntimeArchive.Sha256File(zip)));
+            Assert.False(Directory.Exists(Path.Combine(dataRoot, "runtime")));
+            Assert.Equal(extracted, RuntimeArchive.FindReadyRuntime(relocated, zip));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void DefaultPathsHonorRuntimeOverride()
+    {
+        string dir = TempDir();
+        string? oldData = Environment.GetEnvironmentVariable(RemotePaths.DataEnvVar);
+        string? oldRuntime = Environment.GetEnvironmentVariable(RemotePaths.RuntimeEnvVar);
+        try
+        {
+            string data = Path.Combine(dir, "data");
+            string runtime = Path.Combine(dir, "install", "Remote", "runtime");
+            Environment.SetEnvironmentVariable(RemotePaths.DataEnvVar, data);
+            Environment.SetEnvironmentVariable(RemotePaths.RuntimeEnvVar, runtime);
+            var paths = RemotePaths.Default();
+            Assert.Equal(data, paths.DataRoot);
+            Assert.Equal(runtime, paths.RuntimeRoot);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(RemotePaths.DataEnvVar, oldData);
+            Environment.SetEnvironmentVariable(RemotePaths.RuntimeEnvVar, oldRuntime);
+            Cleanup(dir);
+        }
+    }
+
     private sealed class FakeProcess : IRemoteProcess
     {
         public int Id => 4242;

@@ -2,7 +2,7 @@
   <Import Project="..\src\BkCad.TunnelHost\TunnelEngineVersion.props" />
   <Import Project="..\src\BkCad.RemoteHost\RemoteEngineVersion.props" />
   <PropertyGroup>
-    <BkCadVersion>1.0.5.24</BkCadVersion>
+    <BkCadVersion>1.0.6.0</BkCadVersion>
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
     <TunnelEnginePublishDir>$(BkCadPublishDir)\TunnelEngine</TunnelEnginePublishDir>
     <RemoteEnginePublishDir>$(BkCadPublishDir)\Remote</RemoteEnginePublishDir>
@@ -18,6 +18,17 @@
     <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
     <BindVariable Include="WixUILicenseRtf=$(MSBuildThisFileDirectory)license.rtf" />
   </ItemGroup>
+  <!-- App files are grouped into one MSI component per directory (generated WiX fragment).
+       WiX's <Files> element would create one component per file, and Windows Installer stores
+       two registry items for every component under Installer\UserData\...\Components, which
+       bloated the registry footprint to thousands of entries. Generate the fragment after the
+       engine hosts have been published and before the package is compiled. -->
+  <Target Name="GenerateAppFiles" BeforeTargets="BeforeBuild">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)GenerateAppFiles.ps1&quot; -PublishDir &quot;$(BkCadPublishDir)&quot; -Output &quot;$(IntermediateOutputPath)AppFiles.generated.wxs&quot;" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)AppFiles.generated.wxs" />
+    </ItemGroup>
+  </Target>
   <!-- The tunnel engine is an independently versioned component shipped in its own subfolder.
        Publish it as a single-file self-contained host so its runtime never overlaps with the app's
        files and can stay running untouched when an app-only upgrade keeps the same engine version. -->

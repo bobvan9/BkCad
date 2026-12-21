@@ -39,7 +39,36 @@ internal static class RemoteComponent
         string env = (Environment.GetEnvironmentVariable(ViewerEnvVar) ?? "").Trim();
         if (env.Length > 0 && File.Exists(env)) return env;
         if (!string.IsNullOrWhiteSpace(preferred) && File.Exists(preferred)) return preferred!;
-        string root = dataRootOverride ?? RemotePaths.Default().RuntimeRoot;
+        foreach (string root in ViewerRoots(dataRootOverride))
+        {
+            string found = FindViewerIn(root);
+            if (found.Length > 0) return found;
+        }
+        return "";
+    }
+
+    private static IEnumerable<string> ViewerRoots(string? dataRootOverride)
+    {
+        if (!string.IsNullOrWhiteSpace(dataRootOverride))
+        {
+            yield return dataRootOverride!;
+            yield break;
+        }
+        string defaultRoot = RemotePaths.Default().RuntimeRoot;
+        yield return defaultRoot;
+        // The app may be running outside the install folder (for example a developer build);
+        // fall back to the runtime under the installed location recorded by the MSI.
+        string? installDir = InstallDir();
+        if (!string.IsNullOrEmpty(installDir))
+        {
+            string installedRoot = Path.Combine(installDir!, "Remote", "runtime");
+            if (!string.Equals(Path.GetFullPath(installedRoot), Path.GetFullPath(defaultRoot), StringComparison.OrdinalIgnoreCase))
+                yield return installedRoot;
+        }
+    }
+
+    private static string FindViewerIn(string root)
+    {
         try
         {
             if (!Directory.Exists(root)) return "";
@@ -62,6 +91,21 @@ internal static class RemoteComponent
         {
             AppLog.Warn("Remote: could not look up the BkRemote viewer executable.", ex);
             return "";
+        }
+    }
+
+    private static string? InstallDir()
+    {
+        try
+        {
+            using var key = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+                .OpenSubKey(RemoteDefaults.RegistryKeyPath);
+            string dir = (key?.GetValue("InstallDir") as string) ?? "";
+            return dir.Trim();
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return null;
         }
     }
 

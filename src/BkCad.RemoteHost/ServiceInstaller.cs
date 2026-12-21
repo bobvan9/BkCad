@@ -9,7 +9,6 @@ namespace BkCad.RemoteHost;
 internal static class ServiceInstaller
 {
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    private const string RuntimeSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 
     public static bool TryEnsureSecureDirectory(RemotePaths paths, Action<string> log)
     {
@@ -30,17 +29,16 @@ internal static class ServiceInstaller
 
     public static bool TryEnsureRuntimeDirectory(RemotePaths paths, Action<string> log)
     {
+        // The runtime root is <Install>\Remote\runtime and inherits the Program Files ACL
+        // (Users read/execute, SYSTEM and Administrators full control) from the MSI-installed folder.
         try
         {
             Directory.CreateDirectory(paths.RuntimeRoot);
-            var security = new DirectorySecurity();
-            security.SetSecurityDescriptorSddlForm(RuntimeSddl);
-            new DirectoryInfo(paths.RuntimeRoot).SetAccessControl(security);
             return true;
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or IOException)
         {
-            log($"could not set runtime permissions on {paths.RuntimeRoot}: {ex.Message}");
+            log($"could not create runtime directory {paths.RuntimeRoot}: {ex.Message}");
             return false;
         }
     }
@@ -63,6 +61,7 @@ internal static class ServiceInstaller
                 return 1;
             }
             RuntimeArchive.EnsureExtracted(paths, zip, log);
+            RemoveLegacyRuntime(paths, log);
             RemoveExisting(scm, log);
             bool created = false;
             try
@@ -128,6 +127,7 @@ internal static class ServiceInstaller
             }
             else
             {
+                RemoveLegacyRuntime(paths, log);
                 log("Kept BkCad remote host configuration for the next installation.");
             }
             if (!keepConfig || forgetVersion)
@@ -139,6 +139,18 @@ internal static class ServiceInstaller
             log("Uninstall failed: " + ex.Message);
             return 1;
         }
+    }
+
+    // Older engine versions extracted the runtime to %ProgramData%\BkCad\Remote\runtime;
+    // delete it after the runtime has moved next to the engine in the install folder.
+    private static void RemoveLegacyRuntime(RemotePaths paths, Action<string> log)
+    {
+        string legacy = Path.Combine(paths.DataRoot, "runtime");
+        if (string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(legacy)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(paths.RuntimeRoot)),
+                StringComparison.OrdinalIgnoreCase))
+            return;
+        DeleteDirectory(legacy, "legacy remote host runtime", log);
     }
 
     private static void RemoveExisting(WindowsScm scm, Action<string> log)

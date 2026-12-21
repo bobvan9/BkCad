@@ -65,14 +65,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Resources\bkcad.ico</ApplicationIcon>
-    <Version>1.0.5.24</Version>
-    <AssemblyVersion>1.0.5.24</AssemblyVersion>
-    <FileVersion>1.0.5.24</FileVersion>
-    <InformationalVersion>1.0.5.24</InformationalVersion>
+    <Version>1.0.6.0</Version>
+    <AssemblyVersion>1.0.6.0</AssemblyVersion>
+    <FileVersion>1.0.6.0</FileVersion>
+    <InformationalVersion>1.0.6.0</InformationalVersion>
     <Product>BkCad</Product>
     <AssemblyTitle>BkCad</AssemblyTitle>
     <Company>BkCad contributors</Company>
     <Copyright>Copyright © 2026 BkCad contributors</Copyright>
+    <!-- Ship only the Chinese satellite resources; the UI is Simplified Chinese and the
+         other ten culture folders would add 130+ unused files to the install folder. -->
+    <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
+    <!-- NuGet XML documentation files are not needed at run time. -->
+    <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
   </PropertyGroup>
 
 </Project>
