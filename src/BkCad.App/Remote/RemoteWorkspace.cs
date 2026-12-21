@@ -37,6 +37,8 @@ internal sealed class RemoteWorkspace : Panel
     private bool _registering;
     private bool _refreshing;
     private bool _refreshAgain;
+    private bool _openingNas;
+    private bool _nasCredentialUnsupported;
 
     public RemoteWorkspace()
     {
@@ -221,21 +223,65 @@ internal sealed class RemoteWorkspace : Panel
 
     private void OpenNasFolder(RemoteNasFolderDto folder)
     {
-        if (IsDisposed) return;
-        string host = RemoteNasRouting.SelectHost(_nasAddresses, RemoteNasNetwork.LocalIPv4Addresses());
-        if (host.Length == 0)
+        if (IsDisposed || _openingNas) return;
+        _ = OpenNasFolderAsync(folder);
+    }
+
+    private async Task OpenNasFolderAsync(RemoteNasFolderDto folder)
+    {
+        _openingNas = true;
+        try
         {
-            ShowNotice(Loc.T("No usable NAS access address is configured. Contact the administrator."));
-            return;
+            string host = RemoteNasRouting.SelectHost(_nasAddresses, RemoteNasNetwork.LocalIPv4Addresses());
+            if (host.Length == 0)
+            {
+                ShowNotice(Loc.T("No usable NAS access address is configured. Contact the administrator."));
+                return;
+            }
+            string? unc = RemoteNasRouting.BuildUncPath(host, folder.Path);
+            if (unc == null)
+            {
+                ShowNotice(Loc.T("This NAS folder shortcut is invalid."));
+                return;
+            }
+
+            RemoteNasCredentialDto? credential = null;
+            if (!_nasCredentialUnsupported)
+            {
+                try
+                {
+                    credential = await ErpRemoteClient.Shared.GetNasCredentialAsync().ConfigureAwait(true);
+                }
+                catch (RemoteApiException ex) when (ex.Code is "http_404" or "erp_404")
+                {
+                    _nasCredentialUnsupported = true;
+                    AppLog.Warn("Remote: the ERP server does not offer NAS credentials; using existing Windows credentials.");
+                }
+                catch (RemoteApiException ex)
+                {
+                    if (!IsDisposed) ShowNotice(ex.Message);
+                    return;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+                {
+                    if (!IsDisposed) ShowNotice(Loc.T("Could not reach the ERP server. Check the network and try again."));
+                    AppLog.Warn("Remote: could not load NAS credentials.", ex);
+                    return;
+                }
+            }
+            if (IsDisposed) return;
+            var (opened, error) = await Task.Run(() =>
+            {
+                bool ok = _nasOpener.TryOpen(unc, credential, out string message);
+                return (ok, message);
+            }).ConfigureAwait(true);
+            if (!IsDisposed && !opened)
+                ShowNotice(Loc.F("Could not open the NAS folder: {0}", error));
         }
-        string? unc = RemoteNasRouting.BuildUncPath(host, folder.Path);
-        if (unc == null)
+        finally
         {
-            ShowNotice(Loc.T("This NAS folder shortcut is invalid."));
-            return;
+            _openingNas = false;
         }
-        if (!_nasOpener.TryOpen(unc, out string error))
-            ShowNotice(Loc.F("Could not open the NAS folder: {0}", error));
     }
 
     public void ToggleHideOwn() => _ = SetHideOwnAsync(!_hideOwnHosts, manual: true);

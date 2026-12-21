@@ -1041,6 +1041,124 @@ public sealed class RemoteAppTests
     }
 
     [Fact]
+    public async Task GetNasCredentialParsesAccountAndRejectsIncompleteReplies()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call =>
+            {
+                Assert.Equal("GET", call.Method);
+                Assert.Equal("/Remote/Get/NasCredential", call.Path);
+                Assert.Equal(Tok1, call.Token);
+                return JsonOk(new JsonObject
+                {
+                    ["username"] = "  Bob ",
+                    ["password"] = " P@ss word ",
+                });
+            },
+        };
+
+        var credential = await NewErp(handler, Tok1).GetNasCredentialAsync();
+        Assert.Equal("bob", credential.Username);
+        Assert.Equal(" P@ss word ", credential.Password);
+
+        foreach (var body in new[]
+                 {
+                     new JsonObject { ["username"] = "", ["password"] = "secret" },
+                     new JsonObject { ["username"] = "bob", ["password"] = "" },
+                     new JsonObject { ["username"] = "bad user", ["password"] = "secret" },
+                 })
+        {
+            var invalid = new RoamTests.FakeErpHandler { Respond = _ => JsonOk(body) };
+            var ex = await Assert.ThrowsAsync<RemoteApiException>(
+                () => NewErp(invalid, Tok1).GetNasCredentialAsync());
+            Assert.Equal("bad_response", ex.Code);
+        }
+    }
+
+    [Fact]
+    public void NasShareRootReducesUncPathToTheShare()
+    {
+        Assert.Equal(@"\\192.0.2.9\bob", RemoteNasRouting.BuildShareRoot(@"\\192.0.2.9\bob"));
+        Assert.Equal(@"\\192.0.2.9\public",
+            RemoteNasRouting.BuildShareRoot(@"\\192.0.2.9\public\财务部\docs"));
+        Assert.Null(RemoteNasRouting.BuildShareRoot(@"192.0.2.9\bob"));
+        Assert.Null(RemoteNasRouting.BuildShareRoot(@"\\192.0.2.9"));
+        Assert.Null(RemoteNasRouting.BuildShareRoot(@"\\bad host\bob"));
+        Assert.Null(RemoteNasRouting.BuildShareRoot(@"\\192.0.2.9\"));
+        Assert.Null(RemoteNasRouting.BuildShareRoot(@"\\192.0.2.9\..\bob"));
+    }
+
+    [Fact]
+    public void NasOpenerConnectsWithErpCredentialsBeforeOpening()
+    {
+        string? connectedRoot = null, connectedUser = null, connectedPassword = null;
+        string? opened = null;
+        var opener = new RemoteNasOpener(
+            path => opened = path,
+            (root, user, password) =>
+            {
+                connectedRoot = root;
+                connectedUser = user;
+                connectedPassword = password;
+                return RemoteNasConnection.ErrorSuccess;
+            });
+
+        Assert.True(opener.TryOpen(@"\\192.0.2.9\public\财务部",
+            new RemoteNasCredentialDto("bob", " P@ss word "), out string error));
+        Assert.Equal("", error);
+        Assert.Equal(@"\\192.0.2.9\public", connectedRoot);
+        Assert.Equal("bob", connectedUser);
+        Assert.Equal(" P@ss word ", connectedPassword);
+        Assert.Equal(@"\\192.0.2.9\public\财务部", opened);
+    }
+
+    [Fact]
+    public void NasOpenerTreatsExistingConnectionsAsUsableButReportsAccessFailures()
+    {
+        foreach (int existing in new[] { RemoteNasConnection.ErrorAlreadyAssigned,
+                     RemoteNasConnection.ErrorSessionCredentialConflict })
+        {
+            bool opened = false;
+            var opener = new RemoteNasOpener(_ => opened = true, (_, _, _) => existing);
+            Assert.True(opener.TryOpen(@"\\192.0.2.9\bob",
+                new RemoteNasCredentialDto("bob", "secret"), out string loopError));
+            Assert.Equal("", loopError);
+            Assert.True(opened);
+        }
+
+        bool failedOpen = false;
+        var failing = new RemoteNasOpener(_ => failedOpen = true, (_, _, _) => 1326);
+        Assert.False(failing.TryOpen(@"\\192.0.2.9\bob",
+            new RemoteNasCredentialDto("bob", "bad-secret"), out string error));
+        Assert.False(failedOpen);
+        Assert.NotEmpty(error);
+        Assert.DoesNotContain("bad-secret", error);
+
+        bool untouchedOpen = false;
+        var untouched = new RemoteNasOpener(_ => untouchedOpen = true, (_, _, _) => 0);
+        Assert.True(untouched.TryOpen(@"\\192.0.2.9\bob", out _));
+        Assert.True(untouchedOpen);
+    }
+
+    [Fact]
+    public void NasCredentialMessagesAreLocalized()
+    {
+        foreach (string key in new[]
+                 {
+                     "The ERP server did not return valid NAS credentials.",
+                     "The NAS denied this ERP account access to the folder.",
+                     "The NAS did not accept the ERP account user name or password. If you changed your ERP password recently, ask the administrator to sync it to the NAS.",
+                     "The NAS cannot be reached. Check the network or VPN connection and try again.",
+                     "Windows could not connect to the NAS: {0}",
+                 })
+        {
+            Assert.True(TranslationsZh.Map.TryGetValue(key, out string? zh), key);
+            Assert.False(string.IsNullOrWhiteSpace(zh), key);
+        }
+    }
+
+    [Fact]
     public void NasHostSelectionUsesPrefixRulesThenConfiguredFallback()
     {
         RemoteNasAddressDto[] addresses =

@@ -51,6 +51,8 @@ internal sealed record RemoteNasFolderDto(string Name, string Path);
 
 internal sealed record RemoteNasAddressDto(string LocalPrefix, string Host);
 
+internal sealed record RemoteNasCredentialDto(string Username, string Password);
+
 internal sealed record RemoteNasReply(
     IReadOnlyList<RemoteNasFolderDto> Folders, IReadOnlyList<RemoteNasAddressDto> Addresses);
 
@@ -122,6 +124,9 @@ internal sealed class ErpRemoteClient
 
     public Task<RemoteNasReply> GetNasAsync(CancellationToken ct = default) =>
         SendAsync(HttpMethod.Get, "/Remote/Get/Nas", null, ParseNas, ct);
+
+    public Task<RemoteNasCredentialDto> GetNasCredentialAsync(CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Get, "/Remote/Get/NasCredential", null, ParseNasCredential, ct);
 
     public Task<RemotePreferenceReply> UpdatePreferencesAsync(bool hideOwnHosts, CancellationToken ct = default)
     {
@@ -304,6 +309,18 @@ internal sealed class ErpRemoteClient
             }
         }
         return new RemoteNasReply(folders, addresses);
+    }
+
+    private static RemoteNasCredentialDto ParseNasCredential(JsonObject root)
+    {
+        string username = Text(root, "username").Trim().ToLowerInvariant();
+        string password = Text(root, "password");
+        if (username.Length == 0 || password.Length == 0 ||
+            username.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        {
+            throw new RemoteApiException("bad_response", Loc.T("The ERP server did not return valid NAS credentials."));
+        }
+        return new RemoteNasCredentialDto(username, password);
     }
 
     private static string Text(JsonObject obj, string name) =>

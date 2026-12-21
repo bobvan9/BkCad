@@ -67,6 +67,13 @@ public static partial class TranslationsZh
         m["No usable NAS access address is configured. Contact the administrator."] = "未配置可用的 NAS 访问地址，请联系管理员。";
         m["This NAS folder shortcut is invalid."] = "此 NAS 文件夹快捷方式无效。";
         m["Could not open the NAS folder: {0}"] = "无法打开 NAS 文件夹：{0}";
+        m["The ERP server did not return valid NAS credentials."] = "ERP 服务器未返回有效的 NAS 凭据。";
+        m["The NAS denied this ERP account access to the folder."] = "NAS 拒绝了此 ERP 账号访问该文件夹。";
+        m["The NAS did not accept the ERP account user name or password. If you changed your ERP password recently, ask the administrator to sync it to the NAS."] =
+            "NAS 未接受该 ERP 账号的用户名或密码。如果最近修改过 ERP 密码，请联系管理员同步到 NAS。";
+        m["The NAS cannot be reached. Check the network or VPN connection and try again."] =
+            "无法连接 NAS，请检查网络或 VPN 连接后重试。";
+        m["Windows could not connect to the NAS: {0}"] = "Windows 无法连接到 NAS：{0}";
 
         // Edit host dialog.
         m["Edit remote host"] = "编辑远程主机";
