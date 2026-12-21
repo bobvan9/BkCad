@@ -974,7 +974,7 @@ public sealed class RemoteAppTests
         var unsigned = await RemoteHostProvisioner.ProvisionAsync(Machine, NewHostClient(pipe),
             NewErp(unsignedHandler, null), "");
         Assert.Equal(RemoteProvisionStatus.NotSignedIn, unsigned.Status);
-        Assert.Contains("Remember me", unsigned.Message);
+        Assert.Contains(Loc.T("Sign in to the ERP workspace first to use remote assistance."), unsigned.Message);
         Assert.Empty(unsignedHandler.Calls);
 
         var rejectingHandler = new RoamTests.FakeErpHandler

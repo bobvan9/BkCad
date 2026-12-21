@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
+using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -77,6 +78,7 @@ public sealed class TranslateWindowTests
             Directory.CreateDirectory(Dir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             TranslateAccess.Reset();
+            RoamService.Shared.SetSessionForTests("alice", "test-token");
         }
 
         public string Dir { get; }
@@ -84,6 +86,7 @@ public sealed class TranslateWindowTests
         public void Dispose()
         {
             TranslateAccess.Reset();
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", _old);
             try { Directory.Delete(Dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -838,6 +841,108 @@ public sealed class TranslateWindowTests
         }
     }
 
+    [Fact]
+    public async Task TogglingEnginesWhileTranslating_ExpandsWindowAndRoundedClipTogether()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            const string metadata = """
+                {"default":"microsoft","engines":[
+                  {"id":"microsoft","name":"Microsoft","available":true,"reason":""},
+                  {"id":"xfyun","name":"Xfyun","available":true,"reason":""},
+                  {"id":"doubao","name":"Doubao","available":true,"reason":""}
+                ],"targets":[{"code":"zh","name":"Chinese"},{"code":"en","name":"English"}]}
+                """;
+            AppStore.SaveTranslateSettings(new TranslateSettings("microsoft", "auto", 10));
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) =>
+                {
+                    if (call.Path == "/Translate/Get/Engines") return Json(HttpStatusCode.OK, metadata);
+                    if (call.Path == "/Translate/Post/Translate")
+                    {
+                        var body = JsonNode.Parse(call.Body)!.AsObject();
+                        var engine = (string?)body["engine"] ?? "";
+                        return Json(HttpStatusCode.OK, new JsonObject
+                        {
+                            ["translation"] = engine == "doubao" ? "notebook" : "Notebook",
+                            ["target"] = "en",
+                            ["engine"] = engine,
+                            ["engineName"] = engine,
+                        }.ToJsonString());
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                },
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    ShowWindow(win);
+                    await WaitUntilAsync(() => Entries(win).Count == 3, "engine metadata");
+
+                    Field<TextBox>(win, "_input").Text = "笔记本";
+                    await CallTask(win, "TranslateAllAsync");
+                    Assert.Equal("Notebook", BoxOf(Entry(win, "microsoft")).Text);
+
+                    var resizes = 0;
+                    win.Resize += (_, _) => resizes++;
+
+                    CheckOf(Entry(win, "xfyun")).Checked = true;
+                    await WaitUntilAsync(() => BoxOf(Entry(win, "xfyun")).Text == "Notebook", "xfyun result");
+                    CheckOf(Entry(win, "doubao")).Checked = true;
+                    await WaitUntilAsync(() => BoxOf(Entry(win, "doubao")).Text == "notebook", "doubao result");
+
+                    var area = Screen.FromControl(win).WorkingArea;
+                    var needed = 40 + 3 * 220 + 2 * 8;
+                    var expectedWidth = Math.Max(640, Math.Min(needed, area.Width));
+                    await WaitUntilAsync(() => win.ClientSize.Width == expectedWidth, "window width expansion");
+                    Assert.True(resizes > 0, "Form.Resize must fire when the window expands");
+
+                    var host = Field<Panel>(win, "_resultsHost");
+                    var cards = new[] { Entry(win, "microsoft"), Entry(win, "xfyun"), Entry(win, "doubao") }
+                        .Select(CardOf).ToList();
+                    await WaitUntilAsync(() =>
+                        cards.All(c => c.Visible && c.Bounds.Width == 220 && c.Bounds.Height == host.ClientSize.Height),
+                        "cards laid out across the expanded host");
+                    Assert.Equal(expectedWidth - 40, host.ClientSize.Width);
+                    for (var i = 0; i < cards.Count; i++)
+                    {
+                        Assert.Equal(i * 228, cards[i].Bounds.X);
+                        Assert.Equal(0, cards[i].Bounds.Y);
+                        Assert.True(cards[i].Bounds.Right <= host.ClientSize.Width);
+                    }
+
+                    // The rounded surface clip must cover the whole expanded window, not the old 640 width.
+                    var surface = (System.Windows.Forms.FormSurface)win.Content;
+                    var clip = Assert.IsType<System.Windows.Media.RectangleGeometry>(surface.Clip);
+                    Assert.InRange(surface.ActualWidth, expectedWidth - 0.5, expectedWidth + 0.5);
+                    Assert.InRange(clip.Bounds.X, -0.5, 0.5);
+                    Assert.InRange(clip.Bounds.Y, -0.5, 0.5);
+                    Assert.InRange(clip.Bounds.Width, expectedWidth - 1.0, expectedWidth + 1.0);
+                    Assert.InRange(clip.Bounds.Height, win.ClientSize.Height - 1.0, win.ClientSize.Height + 1.0);
+                    Assert.True(surface.CornerRadius > 0);
+                    Assert.Equal(surface.CornerRadius, clip.RadiusX);
+                    Assert.Equal(surface.CornerRadius, clip.RadiusY);
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
     private static void SelectCombo(ComboBox box, string value)
     {
         foreach (var item in box.Items.Cast<object>())
@@ -860,6 +965,7 @@ public sealed class TranslateWindowTests
         var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
         var previousLang = Loc.Current;
         Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+        RoamService.Shared.SetSessionForTests("alice", "test-token");
         try
         {
             UiHost.Run(() =>
@@ -954,6 +1060,7 @@ public sealed class TranslateWindowTests
         }
         finally
         {
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -1149,6 +1256,7 @@ public sealed class TranslateWindowTests
         var previousLang = Loc.Current;
         var oldFactory = TranslateAccess.ClientFactory;
         Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        RoamService.Shared.SetSessionForTests("alice", "test-token");
         var handler = new RecordingHandler
         {
             Respond = (call, _) => call.Path == "/Translate/Get/Engines"
@@ -1200,6 +1308,7 @@ public sealed class TranslateWindowTests
         finally
         {
             Loc.Set(previousLang);
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -1214,6 +1323,7 @@ public sealed class TranslateWindowTests
         var previousLang = Loc.Current;
         var oldFactory = TranslateAccess.ClientFactory;
         Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        RoamService.Shared.SetSessionForTests("alice", "test-token");
         var handler = new RecordingHandler
         {
             Respond = (call, _) => call.Path == "/Translate/Get/Engines"
@@ -1279,6 +1389,7 @@ public sealed class TranslateWindowTests
         finally
         {
             Loc.Set(previousLang);
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -1293,6 +1404,7 @@ public sealed class TranslateWindowTests
         var previousLang = Loc.Current;
         var oldFactory = TranslateAccess.ClientFactory;
         Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        RoamService.Shared.SetSessionForTests("alice", "test-token");
         var handler = new RecordingHandler
         {
             Respond = (call, _) => call.Path == "/Translate/Get/Engines"
@@ -1358,6 +1470,7 @@ public sealed class TranslateWindowTests
         finally
         {
             Loc.Set(previousLang);
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -1372,6 +1485,7 @@ public sealed class TranslateWindowTests
         var previousLang = Loc.Current;
         var oldFactory = TranslateAccess.ClientFactory;
         Environment.SetEnvironmentVariable("BKCad_DATA", root);
+        RoamService.Shared.SetSessionForTests("alice", "test-token");
         var handler = new RecordingHandler
         {
             Respond = (call, _) => call.Path == "/Translate/Get/Engines"
@@ -1426,6 +1540,7 @@ public sealed class TranslateWindowTests
         finally
         {
             Loc.Set(previousLang);
+            RoamService.Shared.ClearSessionForTests();
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }

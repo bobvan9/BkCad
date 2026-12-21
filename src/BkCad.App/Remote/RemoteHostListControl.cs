@@ -5,6 +5,7 @@
 
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Remote;
@@ -61,6 +62,7 @@ internal sealed class RemoteHostListControl : Control
     private bool _isAdmin;
     private bool _loading;
     private bool _nasLoading = true;
+    private bool _signedOut;
     private string _error = "";
     private string _nasError = "";
     private string _emptyText = "No remote hosts found.";
@@ -112,6 +114,16 @@ internal sealed class RemoteHostListControl : Control
         _hotRow = null;
         _hotPart = Part.None;
         _retryHot = false;
+        Invalidate();
+    }
+
+    public void SetSignedOut(bool signedOut)
+    {
+        _signedOut = signedOut;
+        _hotRow = null;
+        _hotPart = Part.None;
+        _retryHot = false;
+        _nasRetryHot = false;
         Invalidate();
     }
 
@@ -178,6 +190,12 @@ internal sealed class RemoteHostListControl : Control
 
         float bodyTop = HeaderH;
         float bodyH = Math.Max(0, h - bodyTop);
+        if (_signedOut)
+        {
+            ChromeStyle.Text(g, Loc.T(ErpSessionUi.SignInHintKey), ChromeStyle.Ui(13f), t.FgMuted,
+                new RectangleF(PadX, bodyTop, w - PadX * 2, bodyH), StringAlignment.Center, wrap: true);
+            return;
+        }
         if (_loading && _hosts.Count == 0)
         {
             ChromeStyle.Text(g, "Loading hosts...", ChromeStyle.Ui(13f), t.FgMuted,

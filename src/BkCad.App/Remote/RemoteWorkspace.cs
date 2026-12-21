@@ -4,6 +4,7 @@
 
 using System.Net.Http;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.Editor;
 using BkCad.Remote;
 using Timer = System.Windows.Forms.Timer;
@@ -39,6 +40,7 @@ internal sealed class RemoteWorkspace : Panel
     private bool _refreshAgain;
     private bool _openingNas;
     private bool _nasCredentialUnsupported;
+    private int _sessionEpoch;
 
     public RemoteWorkspace()
     {
@@ -80,7 +82,7 @@ internal sealed class RemoteWorkspace : Panel
         _refreshTimer = new Timer { Interval = 30000 };
         _refreshTimer.Tick += (_, _) =>
         {
-            if (Visible && !_registering) Reload();
+            if (Visible && !_registering && ErpSessionUi.Connected) Reload();
         };
 
         Controls.Add(_ribbon);
@@ -92,13 +94,14 @@ internal sealed class RemoteWorkspace : Panel
             if (Visible)
             {
                 LayoutChrome();
-                _refreshTimer.Start();
+                if (ErpSessionUi.Connected) _refreshTimer.Start();
             }
             else
             {
                 _refreshTimer.Stop();
             }
         };
+        _list.SetSignedOut(!ErpSessionUi.Connected);
         ApplyTheme(_theme);
         LayoutChrome();
     }
@@ -112,13 +115,77 @@ internal sealed class RemoteWorkspace : Panel
     public void Activate()
     {
         LayoutChrome();
-        _refreshTimer.Start();
-        Reload();
+        if (ErpSessionUi.Connected)
+        {
+            _refreshTimer.Start();
+            Reload();
+        }
+        else
+        {
+            ShowSignedOut();
+        }
         _list.Focus();
+    }
+
+    /// <summary>Called when the linked ERP session starts or ends.</summary>
+    public void OnErpSessionChanged()
+    {
+        if (IsDisposed) return;
+        _sessionEpoch++;
+        if (!ErpSessionUi.Connected)
+        {
+            ShowSignedOut();
+            return;
+        }
+        _hosts.Clear();
+        _nasFolders.Clear();
+        _nasAddresses.Clear();
+        _error = "";
+        _nasError = "";
+        _nasCredentialUnsupported = false;
+        _list.SetSignedOut(false);
+        _list.SetHosts(_hosts, false, _localRustDeskId);
+        _list.SetState(false, "");
+        _ribbon.RefreshState();
+        _ribbon.Invalidate();
+        _list.Invalidate();
+        if (Visible)
+        {
+            _refreshTimer.Start();
+            Reload();
+        }
+        StateChanged?.Invoke();
+    }
+
+    private void ShowSignedOut()
+    {
+        _refreshTimer.Stop();
+        _hosts.Clear();
+        _nasFolders.Clear();
+        _nasAddresses.Clear();
+        _isAdmin = false;
+        _server = "";
+        _serverKey = "";
+        _error = "";
+        _nasError = "";
+        _loading = false;
+        _nasLoading = false;
+        _list.SetHosts(_hosts, false, _localRustDeskId);
+        _list.SetNas(_nasFolders, false, "");
+        _list.SetSignedOut(true);
+        _ribbon.RefreshState();
+        _ribbon.Invalidate();
+        _list.Invalidate();
+        StateChanged?.Invoke();
     }
 
     public async void Reload()
     {
+        if (!ErpSessionUi.Connected)
+        {
+            ShowSignedOut();
+            return;
+        }
         if (_refreshing)
         {
             _refreshAgain = true;
@@ -131,7 +198,7 @@ internal sealed class RemoteWorkspace : Panel
             {
                 _refreshAgain = false;
                 await RefreshOnceAsync().ConfigureAwait(true);
-            } while (_refreshAgain && !IsDisposed && Visible);
+            } while (_refreshAgain && !IsDisposed && Visible && ErpSessionUi.Connected);
         }
         finally
         {
@@ -142,18 +209,30 @@ internal sealed class RemoteWorkspace : Panel
 
     private async Task RefreshOnceAsync()
     {
+        if (!ErpSessionUi.Connected)
+        {
+            ShowSignedOut();
+            return;
+        }
+        var epoch = _sessionEpoch;
         if (_hosts.Count == 0) _loading = true;
         _error = "";
+        _list.SetSignedOut(false);
         _list.SetState(_loading, "");
-        Task nasTask = RefreshNasAsync();
+        Task nasTask = RefreshNasAsync(epoch);
         try
         {
             try
             {
                 var reply = await ErpRemoteClient.Shared.GetHostsAsync().ConfigureAwait(true);
-                if (IsDisposed) return;
+                if (IsDisposed || epoch != _sessionEpoch) return;
+                if (!ErpSessionUi.Connected)
+                {
+                    ShowSignedOut();
+                    return;
+                }
                 string localId = await RemoteHostProvisioner.Shared.ResolveLocalRustDeskIdAsync().ConfigureAwait(true);
-                if (IsDisposed) return;
+                if (IsDisposed || epoch != _sessionEpoch) return;
                 if (localId.Length > 0) _localRustDeskId = localId;
                 _hosts = reply.Hosts.ToList();
                 _isAdmin = reply.IsAdmin;
@@ -167,7 +246,7 @@ internal sealed class RemoteWorkspace : Panel
             }
             catch (RemoteApiException ex)
             {
-                if (IsDisposed) return;
+                if (IsDisposed || epoch != _sessionEpoch) return;
                 _loading = false;
                 _error = ex.Message;
                 AppLog.Warn("Remote: could not load the host list: " + ex.Message);
@@ -175,7 +254,7 @@ internal sealed class RemoteWorkspace : Panel
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
-                if (IsDisposed) return;
+                if (IsDisposed || epoch != _sessionEpoch) return;
                 _loading = false;
                 _error = Loc.T("Could not reach the ERP server. Check the network and try again.");
                 AppLog.Warn("Remote: could not load the host list.", ex);
@@ -188,34 +267,36 @@ internal sealed class RemoteWorkspace : Panel
         }
     }
 
-    private async Task RefreshNasAsync()
+    private async Task RefreshNasAsync(int epoch)
     {
+        if (!ErpSessionUi.Connected) return;
         if (_nasFolders.Count == 0) _nasLoading = true;
         _list.SetNas(_nasFolders, _nasLoading, _nasError);
         try
         {
             var reply = await ErpRemoteClient.Shared.GetNasAsync().ConfigureAwait(true);
-            if (IsDisposed) return;
+            if (IsDisposed || epoch != _sessionEpoch) return;
+            if (!ErpSessionUi.Connected) return;
             _nasFolders = reply.Folders.ToList();
             _nasAddresses = reply.Addresses.ToList();
             _nasError = "";
         }
         catch (RemoteApiException ex)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || epoch != _sessionEpoch) return;
             _nasError = ex.Message;
             AppLog.Warn("Remote: could not load NAS folders: " + ex.Message);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || epoch != _sessionEpoch) return;
             _nasError = Loc.T("Could not reach the ERP server. Check the network and try again.");
             AppLog.Warn("Remote: could not load NAS folders.", ex);
         }
         finally
         {
             _nasLoading = false;
-            if (!IsDisposed) _list.SetNas(_nasFolders, _nasLoading, _nasError);
+            if (!IsDisposed && epoch == _sessionEpoch && !_list.IsDisposed) _list.SetNas(_nasFolders, _nasLoading, _nasError);
         }
     }
 
@@ -329,7 +410,11 @@ internal sealed class RemoteWorkspace : Panel
 
     public async void RegisterThisPc()
     {
-        if (_registering) return;
+        if (_registering || !ErpSessionUi.Connected)
+        {
+            _ribbon.RefreshState();
+            return;
+        }
         _registering = true;
         _ribbon.RefreshState();
         ShowNotice(Loc.T("Registering this PC..."));
@@ -345,7 +430,7 @@ internal sealed class RemoteWorkspace : Panel
             MessageBox.Show(FindForm(), RegistrationResultMessage(result), Loc.T("Register this PC"),
                 MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             if (IsDisposed) return;
-            if (ok) await RefreshOnceAsync().ConfigureAwait(true);
+            if (ok && ErpSessionUi.Connected) await RefreshOnceAsync().ConfigureAwait(true);
             StateChanged?.Invoke();
         }
         catch (Exception ex)
@@ -468,6 +553,7 @@ internal sealed class RemoteWorkspace : Panel
         AccessibleName = Loc.T("Remote assistance");
         _ribbon.AccessibleName = Loc.T("Remote assistance");
         _ribbon.SetTabs(RemoteRibbon.Build(this));
+        _ribbon.RefreshState();
         _list.AccessibleName = Loc.T("Remote hosts");
         _list.Invalidate();
         _ribbon.Invalidate();

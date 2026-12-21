@@ -1,7 +1,8 @@
 // ERP workspace: opens the company ERP web app in WebView2 like a browser tab.
-// When the user signs in there with "remember me" ticked, the web app reports
-// the session through the window.__bkcadErpSession bridge injected below; the
-// roaming service picks it up, so BkCad never asks for the ERP password itself.
+// The web app reports its session (remembered or process-only) and profile through
+// the window.__bkcadErpSession bridge injected below; the roaming service picks it
+// up, so BkCad never asks for the ERP password itself. A process-only session is
+// handed back to the page through window.__bkcadErpRestoreSession while BkCad runs.
 
 using System.Globalization;
 using System.Text.Json;
@@ -211,6 +212,8 @@ internal sealed class ErpWorkspace : Panel
         return $$"""
             (function () {
               var nonce = {{nonce}};
+              var pending = {};
+              var seq = 0;
               function post(type, extra) {
                 try {
                   if (!window.chrome || !window.chrome.webview) return;
@@ -219,11 +222,41 @@ internal sealed class ErpWorkspace : Panel
                   window.chrome.webview.postMessage(msg);
                 } catch (e) { }
               }
+              if (!window.__bkcadErpBridgeInstalled) {
+                window.__bkcadErpBridgeInstalled = true;
+                try {
+                  if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+                    window.chrome.webview.addEventListener("message", function (ev) {
+                      var msg = ev && ev.data;
+                      if (!msg || msg.type !== "bkcad.erp.hostSession" || msg.nonce !== nonce) return;
+                      var cb = pending[msg.id];
+                      if (!cb) return;
+                      delete pending[msg.id];
+                      try { cb(msg.session || null); } catch (e) { }
+                    });
+                  }
+                } catch (e) { }
+              }
               window.__bkcadErpSession = function (payload) {
                 if (!payload) return;
                 post("bkcad.erp.session", {
                   username: String(payload.username || ""),
-                  accessToken: String(payload.accessToken || "")
+                  accessToken: String(payload.accessToken || ""),
+                  remember: payload.remember !== false,
+                  profile: payload.profile || null
+                });
+              };
+              window.__bkcadErpRestoreSession = function () {
+                return new Promise(function (resolve) {
+                  try {
+                    if (!window.chrome || !window.chrome.webview) { resolve(null); return; }
+                    var id = ++seq;
+                    pending[id] = resolve;
+                    post("bkcad.erp.restoreRequest", { id: id });
+                    setTimeout(function () {
+                      if (pending[id]) { delete pending[id]; resolve(null); }
+                    }, 3000);
+                  } catch (e) { resolve(null); }
                 });
               };
               window.__bkcadErpClear = function () { post("bkcad.erp.clear"); };
@@ -326,13 +359,50 @@ internal sealed class ErpWorkspace : Panel
             {
                 var username = ReadString(root, "username");
                 var token = ReadString(root, "accessToken");
-                _ = Task.Run(() => RoamService.Shared.HandleErpSessionAsync(username, token));
+                var remember = !root.TryGetProperty("remember", out var rem) || rem.ValueKind != JsonValueKind.False;
+                string? profile = root.TryGetProperty("profile", out var profileEl) &&
+                                  profileEl.ValueKind == JsonValueKind.Object &&
+                                  profileEl.GetRawText().Length <= 65536
+                    ? profileEl.GetRawText()
+                    : null;
+                _ = Task.Run(() => RoamService.Shared.HandleErpSessionAsync(username, token, remember, profile));
                 _ = PushErpThemeAsync();
                 break;
             }
             case "bkcad.erp.clear":
                 _ = Task.Run(() => RoamService.Shared.HandleErpSessionClearedAsync());
                 break;
+            case "bkcad.erp.restoreRequest":
+                ReplyHostSession(root);
+                break;
+        }
+    }
+
+    private void ReplyHostSession(JsonElement root)
+    {
+        if (_webView.CoreWebView2 is not { } core) return;
+        if (!root.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.Number) return;
+        var session = RoamService.Shared.HostSession();
+        var reply = JsonSerializer.Serialize(new
+        {
+            type = "bkcad.erp.hostSession",
+            nonce = _bridgeNonce,
+            id = idEl.GetInt64(),
+            session = session == null ? null : new
+            {
+                username = session.Username,
+                accessToken = session.AccessToken,
+                remember = session.Remember,
+                profileJson = session.ProfileJson,
+            },
+        });
+        try
+        {
+            core.PostWebMessageAsJson(reply);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ERP: the desktop session could not be sent to the page.", ex);
         }
     }
 

@@ -47,7 +47,7 @@ internal sealed record RemoteProvisionResult(
 internal sealed class RemoteHostProvisioner
 {
     private static string SignInMessage =>
-        Loc.T("Sign in to ERP with \"Remember me\" to use remote assistance.");
+        Loc.T("Sign in to the ERP workspace first to use remote assistance.");
 
     private static string NetworkMessage =>
         Loc.T("Could not reach the ERP server for remote assistance. Check the network and try again.");

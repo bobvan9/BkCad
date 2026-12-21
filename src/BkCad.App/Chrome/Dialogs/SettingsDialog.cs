@@ -5,6 +5,7 @@ using System.Globalization;
 using BkCad.App.Erp;
 using BkCad.App.Mail;
 using BkCad.App.Remote;
+using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD.Model;
@@ -50,6 +51,12 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly Dictionary<ModuleKind, CheckBox> _doubleClickTargets = new();
     private bool _syncingDoubleClick;
     private readonly HotkeyBox _shotHotkey, _windowHotkey;
+    private readonly Button _downloadCloud, _uploadCloud;
+    private readonly Button _resetShotHotkey, _resetWindowHotkey;
+    private readonly Label? _syncHint;
+    private readonly List<Control> _translateGateControls = new();
+    private bool _sessionEventsHooked;
+    private bool _gateTipVisible;
     private readonly Label? _shotHotkeyHint, _windowHotkeyHint;
     private readonly ComboBox _translateTarget, _translateEngine;
     private readonly TextBox _translateFont;
@@ -117,7 +124,7 @@ internal sealed class SettingsDialog : ShellDialog
             moduleIndex++;
         }
         var moduleHint = SettingsUi.Hint("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", SettingsUi.CardInnerWidth);
-        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
+        _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.EnabledByUser);
         _onlineTranslateOn = Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate));
         var toolGrid = new TableLayoutPanel
         {
@@ -178,15 +185,17 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var (module, moduleCheck) in _modules)
             moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
         var doubleClickHint = SettingsUi.Hint("Choose one workspace to open on double-click; leave all unchecked to show the main window.", SettingsUi.CardInnerWidth);
-        var downloadCloud = Dlg.SmallButton("Download cloud settings");
-        downloadCloud.Click += (_, _) =>
+        _downloadCloud = Dlg.SmallButton("Download cloud settings");
+        _downloadCloud.Click += (_, _) =>
         {
+            if (!ErpSessionUi.Connected) return;
             Outcome = SettingsDialogOutcome.DownloadCloud;
             DialogResult = DialogResult.Cancel;
         };
-        var uploadCloud = Dlg.SmallButton("Upload local settings to cloud");
-        uploadCloud.Click += (_, _) =>
+        _uploadCloud = Dlg.SmallButton("Upload local settings to cloud");
+        _uploadCloud.Click += (_, _) =>
         {
+            if (!ErpSessionUi.Connected) return;
             if (!Apply()) return;
             Outcome = SettingsDialogOutcome.UploadCloud;
             DialogResult = DialogResult.Cancel;
@@ -199,9 +208,9 @@ internal sealed class SettingsDialog : ShellDialog
             WrapContents = false,
             Margin = new Padding(0),
         };
-        syncRow.Controls.Add(downloadCloud);
-        syncRow.Controls.Add(uploadCloud);
-        var syncHint = SettingsUi.Hint("Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.", SettingsUi.CardInnerWidth);
+        syncRow.Controls.Add(_downloadCloud);
+        syncRow.Controls.Add(_uploadCloud);
+        _syncHint = SettingsUi.Hint(CloudSyncHint, SettingsUi.CardInnerWidth);
         var pageGeneral = SettingsUi.Page(
             SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
             SettingsUi.Card("Language", langRow, langHint),
@@ -209,7 +218,7 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
             SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),
-            SettingsUi.Card("Cloud configuration", syncRow, syncHint));
+            SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -233,10 +242,10 @@ internal sealed class SettingsDialog : ShellDialog
         _translateFont = Dlg.Input(translate.MinFontPt.ToString(CultureInfo.InvariantCulture), 120);
 
         _shotHotkey = NewHotkeyBox(ScreenTranslateHotkey.Current, ScreenTranslateHotkey.Default);
-        var resetShot = NewHotkeyResetButton(_shotHotkey, ScreenTranslateHotkey.Default);
+        _resetShotHotkey = NewHotkeyResetButton(_shotHotkey, ScreenTranslateHotkey.Default);
         _shotHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_shotHotkeyHint);
         _windowHotkey = NewHotkeyBox(TranslateWindowHotkey.Current, TranslateWindowHotkey.Default);
-        var resetWindow = NewHotkeyResetButton(_windowHotkey, TranslateWindowHotkey.Default);
+        _resetWindowHotkey = NewHotkeyResetButton(_windowHotkey, TranslateWindowHotkey.Default);
         _windowHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_windowHotkeyHint);
         var pageTranslate = SettingsUi.Page(
             SettingsUi.PageHeader("Translate", "Screen translation defaults and global shortcuts."),
@@ -247,9 +256,9 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Field("Minimum font size (pt)", _translateFont,
                     "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out _, fill: false)),
             SettingsUi.Card("Global shortcuts",
-                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, resetShot),
+                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, _resetShotHotkey),
                     "Click the box and press a new key combination.", out _shotHotkeyHint),
-                SettingsUi.Field("Translation window shortcut", HotkeyRow(_windowHotkey, resetWindow),
+                SettingsUi.Field("Translation window shortcut", HotkeyRow(_windowHotkey, _resetWindowHotkey),
                     "Click the box and press a new key combination.", out _windowHotkeyHint),
                 SettingsUi.Hint("Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on.", SettingsUi.CardInnerWidth)));
 
@@ -350,6 +359,14 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("Email", "mail", pageEmail);
         _frame.AddPage("ERP", "globe", pageErp);
         Add(_frame);
+        _translateGateControls.AddRange(new Control[]
+        {
+            _translateOn, _onlineTranslateOn, _translateTarget, _translateEngine, _translateFont,
+            _shotHotkey, _windowHotkey, _resetShotHotkey, _resetWindowHotkey,
+        });
+        MouseMove += OnGateMouseMove;
+        MouseLeave += OnGateMouseLeave;
+        ApplySessionState();
 
         Action("Cancel", primary: false);
         Action("OK", primary: true, Apply);
@@ -425,25 +442,147 @@ internal sealed class SettingsDialog : ShellDialog
         return dlg.Outcome;
     }
 
+    private const string CloudSyncHint =
+        "Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.";
+
     private const string EngineHintKey =
         "Engines are assigned to your account by the server. Only the engines enabled for this account are listed.";
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (!_sessionEventsHooked)
+        {
+            RoamService.Shared.SessionChanged += OnRoamSessionChanged;
+            _sessionEventsHooked = true;
+        }
         ScreenTranslateHotkey.BeginEdit();
         TranslateWindowHotkey.BeginEdit();
-        if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict(_shotHotkeyHint);
-        if (!TranslateWindowHotkey.CurrentAvailable) ShowHotkeyConflict(_windowHotkeyHint);
-        _ = RefreshAccessAsync();
+        ApplySessionState();
+        if (ErpSessionUi.Connected)
+        {
+            if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict(_shotHotkeyHint);
+            if (!TranslateWindowHotkey.CurrentAvailable) ShowHotkeyConflict(_windowHotkeyHint);
+            _ = RefreshAccessAsync();
+        }
+    }
+
+    private void OnRoamSessionChanged(bool connected, string username)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)HandleSessionChanged);
+                return;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+        HandleSessionChanged();
+    }
+
+    private void HandleSessionChanged()
+    {
+        if (IsDisposed) return;
+        ApplySessionState();
+        if (ErpSessionUi.Connected) _ = RefreshAccessAsync();
+    }
+
+    private void ApplySessionState()
+    {
+        if (IsDisposed) return;
+        var connected = ErpSessionUi.Connected;
+        HideGateTip();
+        foreach (var control in _translateGateControls) control.Enabled = connected;
+        _downloadCloud.Enabled = connected;
+        _uploadCloud.Enabled = connected;
+        if (_syncHint != null)
+        {
+            _syncHint.Text = connected ? Loc.T(CloudSyncHint) : ErpSessionUi.RoamHint;
+            _syncHint.ForeColor = ThemeManager.Active.FgMuted;
+        }
+        if (connected)
+        {
+            ResetEngineHint();
+            FillEngineChoices(AppStore.LoadTranslateSettings().Normalized().Engine);
+        }
+        else
+        {
+            SetEngineHint(ErpSessionUi.TranslationHint, error: false);
+        }
+    }
+
+    private void OnGateMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (IsDisposed || ErpSessionUi.Connected)
+        {
+            HideGateTip();
+            return;
+        }
+        var screen = PointToScreen(e.Location);
+        var hit = GateControlAt(screen);
+        if (hit == null)
+        {
+            HideGateTip();
+            return;
+        }
+        ShowGateTip(hit, screen);
+    }
+
+    private void OnGateMouseLeave(object? sender, EventArgs e) => HideGateTip();
+
+    private void HideGateTip()
+    {
+        if (!_gateTipVisible) return;
+        _gateTipVisible = false;
+        Tooltips.Hide();
+    }
+
+    private Control? GateControlAt(Point screenPoint)
+    {
+        foreach (var control in _translateGateControls)
+            if (Hits(control, screenPoint)) return control;
+        if (Hits(_downloadCloud, screenPoint)) return _downloadCloud;
+        if (Hits(_uploadCloud, screenPoint)) return _uploadCloud;
+        return null;
+
+        // Disabled WPF controls never receive pointer events; hit-test their screen rectangles from the form.
+        static bool Hits(Control control, Point screenPoint) =>
+            control.Enabled is false && control.Visible && control.IsVisible &&
+            control.RectangleToScreen(control.ClientRectangle).Contains(screenPoint);
+    }
+
+    private void ShowGateTip(Control control, Point screenPoint)
+    {
+        if (IsDisposed || ErpSessionUi.Connected)
+        {
+            HideGateTip();
+            return;
+        }
+        var title = _translateGateControls.Contains(control)
+            ? control switch
+            {
+                Button or CheckBox => control.Text,
+                HotkeyBox => Loc.T("Shortcut"),
+                _ => Loc.T("Translation"),
+            }
+            : control.Text;
+        var hint = _translateGateControls.Contains(control) ? ErpSessionUi.TranslationHint : ErpSessionUi.RoamHint;
+        _gateTipVisible = true;
+        Tooltips.Hover(this, new TipSpec(title, hint), screenPoint);
     }
 
     private async Task RefreshAccessAsync()
     {
+        if (!ErpSessionUi.Connected) return;
         try
         {
             var result = await TranslateAccess.RefreshAsync();
-            if (IsDisposed) return;
+            if (IsDisposed || !ErpSessionUi.Connected) return;
             ApplyAccessResult(result);
         }
         catch (Exception ex)
@@ -454,6 +593,7 @@ internal sealed class SettingsDialog : ShellDialog
 
     private void ApplyAccessResult(TranslateAccessResult result)
     {
+        if (!ErpSessionUi.Connected) return;
         if (result.State == TranslateAccessState.Disabled)
         {
             _suppressAccessCheck = true;
@@ -529,6 +669,7 @@ internal sealed class SettingsDialog : ShellDialog
     private void OnTranslateToolToggled(CheckBox box)
     {
         if (_suppressAccessCheck || !box.Checked) return;
+        if (!ErpSessionUi.Connected) return;
         TranslateAccessResult result;
         UseWaitCursor = true;
         Cursor = Cursors.Wait;
@@ -604,8 +745,14 @@ internal sealed class SettingsDialog : ShellDialog
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (_sessionEventsHooked)
+        {
+            RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
+            _sessionEventsHooked = false;
+        }
         ScreenTranslateHotkey.EndEdit();
         TranslateWindowHotkey.EndEdit();
+        HideGateTip();
         base.OnFormClosed(e);
     }
 
@@ -653,26 +800,50 @@ internal sealed class SettingsDialog : ShellDialog
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
         if (mailPrefs == null) _mailPrefsPanel.ClearError();
 
-        var shotGesture = _shotHotkey.Gesture;
-        var windowGesture = _windowHotkey.Gesture;
-        if (!shotGesture.IsValid || !windowGesture.IsValid)
+        if (ErpSessionUi.Connected)
         {
-            MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
-        if (shotGesture == windowGesture)
-        {
-            MessageBox.Show(this, Loc.T("The two shortcuts must be different."),
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
-        var wasEnabled = ScreenTranslator.Enabled;
-        var enable = _translateOn.Checked;
-        if ((enable || _onlineTranslateOn.Checked) && TranslateAccess.IsBlocked)
-        {
-            NotifyTranslate(TranslateAccess.DisabledMessage);
-            return false;
+            var shotGesture = _shotHotkey.Gesture;
+            var windowGesture = _windowHotkey.Gesture;
+            if (!shotGesture.IsValid || !windowGesture.IsValid)
+            {
+                MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            if (shotGesture == windowGesture)
+            {
+                MessageBox.Show(this, Loc.T("The two shortcuts must be different."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            var wasEnabled = ScreenTranslator.Enabled;
+            var enable = _translateOn.Checked;
+            if ((enable || _onlineTranslateOn.Checked) && TranslateAccess.IsBlocked)
+            {
+                NotifyTranslate(TranslateAccess.DisabledMessage);
+                return false;
+            }
+            var oldShot = ScreenTranslateHotkey.Current;
+            if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
+            if (!ScreenTranslateHotkey.CommitEdit(shotGesture))
+            {
+                if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
+                ShowShortcutInUse();
+                return false;
+            }
+            if (!TranslateWindowHotkey.CommitEdit(windowGesture))
+            {
+                if (shotGesture != oldShot) ScreenTranslateHotkey.CommitEdit(oldShot);
+                if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
+                ShowShortcutInUse();
+                return false;
+            }
+            var translateSettings = new TranslateSettings(
+                Dlg.SelectedValue<string>(_translateEngine) ?? "",
+                Dlg.SelectedValue<string>(_translateTarget) ?? TranslateProtocol.AutoTarget,
+                ReadMinFontPt(_translateFont.Text)).Normalized();
+            AppStore.SaveTranslateSettings(translateSettings);
+            OnlineTranslateWindow.ReloadSettings();
         }
         if (_autoStart.Checked != _autoStartInitial)
         {
@@ -684,27 +855,6 @@ internal sealed class SettingsDialog : ShellDialog
                 return false;
             }
         }
-        var oldShot = ScreenTranslateHotkey.Current;
-        if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
-        if (!ScreenTranslateHotkey.CommitEdit(shotGesture))
-        {
-            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
-            ShowShortcutInUse();
-            return false;
-        }
-        if (!TranslateWindowHotkey.CommitEdit(windowGesture))
-        {
-            if (shotGesture != oldShot) ScreenTranslateHotkey.CommitEdit(oldShot);
-            if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
-            ShowShortcutInUse();
-            return false;
-        }
-        var translateSettings = new TranslateSettings(
-            Dlg.SelectedValue<string>(_translateEngine) ?? "",
-            Dlg.SelectedValue<string>(_translateTarget) ?? TranslateProtocol.AutoTarget,
-            ReadMinFontPt(_translateFont.Text)).Normalized();
-        AppStore.SaveTranslateSettings(translateSettings);
-        OnlineTranslateWindow.ReloadSettings();
 
         var disabledTrayTools = _trayTools.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         TrayTools.Save(disabledTrayTools);

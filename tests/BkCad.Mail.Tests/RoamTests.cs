@@ -1156,4 +1156,100 @@ public sealed class RoamTests
         Assert.Single(appliedResults);
         Assert.Equal("t6", RoamStateStore.Load().ServerUpdatedAt);
     }
+
+    [Fact]
+    public async Task NonRememberedSessionLivesOnlyInMemoryAcrossRoamOperations()
+    {
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
+
+        await service.HandleErpSessionAsync("Alice", Tok1, remember: false,
+            profileJson: "{\"id\":7,\"username\":\"Alice\"}");
+
+        Assert.True(service.Connected);
+        Assert.False(service.RememberMe);
+        Assert.Equal((true, "alice"), Assert.Single(sessions));
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        var host = service.HostSession();
+        Assert.NotNull(host);
+        Assert.Equal("alice", host!.Username);
+        Assert.Equal(Tok1, host.AccessToken);
+        Assert.False(host.Remember);
+        Assert.Equal(7, JsonNode.Parse(host.ProfileJson)!["id"]!.GetValue<int>());
+        Assert.False(NewService(handler).Connected);
+
+        // Download and upload update the memory watermark only.
+        var local = RoamPayload.Build();
+        handler.Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t1");
+        Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
+        Assert.Equal(RoamManualResult.Ok, await service.UploadNowAsync());
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        Assert.Equal("", RoamStateStore.Load().ServerUpdatedAt);
+
+        // Renewing keeps the refreshed token in memory only.
+        handler.Respond = c => c.Path == "/User/Post/RefreshToken"
+            ? Json(HttpStatusCode.OK, $"{{\"accessToken\":\"{Tok2}\",\"username\":\"alice\"}}")
+            : Json(HttpStatusCode.BadRequest, "{}");
+        Assert.Equal(Tok2, await service.RenewAccessTokenAsync(Tok1));
+        Assert.Equal(Tok2, service.AccessToken);
+        Assert.Equal(Tok2, service.HostSession()!.AccessToken);
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        Assert.False(NewService(handler).Connected);
+
+        // Expiry ends the session without leaving anything on disk.
+        handler.Respond = _ => Json(HttpStatusCode.BadRequest, "{}");
+        Assert.Null(await service.RenewAccessTokenAsync(Tok2));
+        Assert.False(service.Connected);
+        Assert.Null(service.HostSession());
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        Assert.Equal((false, "alice"), sessions[^1]);
+    }
+
+    [Fact]
+    public async Task SigningInWithoutRememberRemovesAStaleRememberedSession()
+    {
+        using var scope = new DataDirScope();
+        RoamStateStore.Save(new RoamState
+        {
+            Username = "alice", Token = Tok1, ServerUpdatedAt = "t1", LastHash = "H",
+        });
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+        Assert.True(service.Connected);
+        Assert.True(service.RememberMe);
+        Assert.True(File.Exists(RoamStateStore.FilePath));
+
+        await service.HandleErpSessionAsync("alice", Tok2, remember: false);
+
+        Assert.True(service.Connected);
+        Assert.False(service.RememberMe);
+        Assert.Equal(Tok2, service.AccessToken);
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        Assert.False(NewService(handler).Connected);
+
+        await service.HandleErpSessionClearedAsync();
+        Assert.False(service.Connected);
+        Assert.Null(service.HostSession());
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+    }
+
+    [Fact]
+    public async Task RememberedSessionStillPersistsAcrossRestart()
+    {
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler();
+        var service = NewService(handler);
+
+        await service.HandleErpSessionAsync("alice", Tok1, remember: true, profileJson: "{\"id\":7}");
+
+        Assert.True(File.Exists(RoamStateStore.FilePath));
+        var restarted = NewService(handler);
+        Assert.True(restarted.Connected);
+        Assert.True(restarted.RememberMe);
+        Assert.Equal("alice", restarted.Username);
+        Assert.Equal(Tok1, restarted.AccessToken);
+    }
 }

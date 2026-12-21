@@ -1,7 +1,10 @@
 using System.Reflection;
+using System.Windows.Threading;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
 using BkCad.App.Remote;
+using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
@@ -120,6 +123,7 @@ public sealed class SettingsDialogTests
             try
             {
                 Loc.Set(Lang.En);
+                RoamService.Shared.SetSessionForTests("alice", "test-token");
                 var calls = new List<string>();
                 var actions = new SettingsDialogActions(
                     (key, _) => calls.Add("setting:" + key),
@@ -155,11 +159,170 @@ public sealed class SettingsDialogTests
             }
             finally
             {
+                RoamService.Shared.ClearSessionForTests();
                 Loc.Set(previousLang);
                 Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
                 try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task SignedOutGatesErpFeaturesShowsHintsAndFollowsSessionChanges()
+    {
+        await UiHost.RunAsync(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            var oldFactory = TranslateAccess.ClientFactory;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            RoamService.Shared.ClearSessionForTests();
+            TranslateAccess.Reset();
+            TranslateAccess.ClientFactory = () => new ErpTranslateClient(
+                new HttpClient(new FailingHandler()), "https://erp.test/", () => "tok",
+                (_, _) => Task.FromResult<string?>(null));
+            Tooltips.Hide();
+            SettingsDialog? dialog = null;
+            try
+            {
+                Loc.Set(Lang.En);
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
+                dialog.StartPosition = FormStartPosition.Manual;
+                dialog.Location = new Point(40, 40);
+                dialog.Show();
+                PumpIdle();
+
+                var download = Field<Button>(dialog, "_downloadCloud");
+                var upload = Field<Button>(dialog, "_uploadCloud");
+                var gate = Field<List<Control>>(dialog, "_translateGateControls");
+                var syncHint = Field<Label>(dialog, "_syncHint");
+                var engineHint = Field<Label>(dialog, "_translateEngineHint");
+                var frame = Field<SettingsFrame>(dialog, "_frame");
+
+                Assert.False(download.Enabled);
+                Assert.False(upload.Enabled);
+                Assert.All(gate, control => Assert.False(control.Enabled));
+                Assert.Equal(ErpSessionUi.RoamHint, syncHint.Text);
+                Assert.Equal(ErpSessionUi.TranslationHint, engineHint.Text);
+                download.PerformClick();
+                upload.PerformClick();
+                Assert.Equal(SettingsDialogOutcome.None, dialog.Outcome);
+
+                RaiseMouseMove(dialog, download);
+                var cloudTip = GateTip();
+                Assert.NotNull(cloudTip);
+                Assert.Equal(download.Text, cloudTip!.Title);
+                Assert.Equal(ErpSessionUi.RoamHint, cloudTip.Desc);
+
+                RaiseMouseMove(dialog, null);
+                Assert.Null(GateTip());
+
+                var translateOn = Field<CheckBox>(dialog, "_translateOn");
+                Assert.True(translateOn.IsVisible, "the tray-menu toggle should be visible on the General page");
+                RaiseMouseMove(dialog, translateOn);
+                var translateTip = GateTip();
+                Assert.NotNull(translateTip);
+                Assert.Equal(translateOn.Text, translateTip!.Title);
+                Assert.Equal(ErpSessionUi.TranslationHint, translateTip.Desc);
+
+                RaiseMouseMove(dialog, null);
+                frame.Select(2);
+                PumpIdle();
+                var shotHotkey = Field<HotkeyBox>(dialog, "_shotHotkey");
+                Assert.True(shotHotkey.IsVisible, "the shortcut box should be visible on the Translate page");
+                RaiseMouseMove(dialog, shotHotkey);
+                var hotkeyTip = GateTip();
+                Assert.NotNull(hotkeyTip);
+                Assert.Equal(Loc.T("Shortcut"), hotkeyTip!.Title);
+                Assert.Equal(ErpSessionUi.TranslationHint, hotkeyTip.Desc);
+
+                await RoamService.Shared.HandleErpSessionAsync("alice",
+                    "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbb.cccccccccc", remember: false);
+                PumpIdle();
+                await Task.Delay(50);
+                PumpIdle();
+                Assert.True(download.Enabled);
+                Assert.True(upload.Enabled);
+                Assert.All(gate, control => Assert.True(control.Enabled));
+                Assert.Equal(Loc.T("Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons."),
+                    syncHint.Text);
+                Assert.Equal(Loc.T("Engines are assigned to your account by the server. Only the engines enabled for this account are listed."),
+                    engineHint.Text);
+
+                frame.Select(0);
+                PumpIdle();
+                Tooltips.Hide();
+                RaiseMouseMove(dialog, download);
+                Assert.Null(GateTip());
+
+                await RoamService.Shared.HandleErpSessionClearedAsync();
+                PumpIdle();
+                Assert.False(download.Enabled);
+                Assert.False(upload.Enabled);
+                Assert.All(gate, control => Assert.False(control.Enabled));
+                Assert.Equal(ErpSessionUi.RoamHint, syncHint.Text);
+                Assert.Equal(ErpSessionUi.TranslationHint, engineHint.Text);
+            }
+            finally
+            {
+                Tooltips.Hide();
+                if (dialog != null)
+                {
+                    if (!dialog.IsDisposed) dialog.Close();
+                    dialog.Dispose();
+                }
+                TranslateAccess.ClientFactory = oldFactory;
+                TranslateAccess.Reset();
+                RoamService.Shared.ClearSessionForTests();
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    private sealed class FailingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+    }
+
+    private static T Field<T>(SettingsDialog dialog, string name) =>
+        (T)typeof(SettingsDialog).GetField(name, AnyInstance)!.GetValue(dialog)!;
+
+    private static void RaiseMouseMove(Form dialog, Control? control)
+    {
+        MouseEventArgs args;
+        if (control == null)
+        {
+            args = new MouseEventArgs(MouseButtons.None, 1, 2, 2, 0);
+        }
+        else
+        {
+            var screen = control.PointToScreen(new Point(control.Width / 2, control.Height / 2));
+            var p = dialog.PointToClient(screen);
+            args = new MouseEventArgs(MouseButtons.None, 1, p.X, p.Y, 0);
+        }
+        var method = typeof(Form).GetMethod("RaiseMouseMove", AnyInstance)
+            ?? throw new MissingMethodException(nameof(Form), "RaiseMouseMove");
+        method.Invoke(dialog, new object[] { args });
+    }
+
+    private static TipSpec? GateTip() =>
+        (TipSpec?)typeof(Tooltips).GetField("_tip", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
+
+    private static void PumpIdle()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
     }
 
     [Fact]

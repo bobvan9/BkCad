@@ -2,8 +2,9 @@
 // downloads the cloud configuration only when asked to (the manual upload and
 // download actions). Nothing is pushed or pulled automatically: signing in,
 // starting the app and editing local settings never touch the cloud copy.
-// The session comes from the ERP workspace (the ERP web app reports it only
-// when "remember me" was chosen).
+// The session comes from the ERP workspace. "Remember me" sessions are saved to
+// disk; sessions without it stay in memory for the lifetime of this process and
+// are used to restore the ERP page's desktop session while the app is running.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,9 +21,13 @@ internal enum RoamManualResult
     Failed,
 }
 
+internal sealed record RoamHostSession(string Username, string AccessToken, bool Remember, string ProfileJson);
+
 internal sealed class RoamService
 {
     public static RoamService Shared { get; } = new();
+
+    private const int MaxProfileJsonLength = 65536;
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
 
@@ -30,6 +35,8 @@ internal sealed class RoamService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
     private RoamState _state;
+    private bool _remember;
+    private string _profileJson = "";
 
     /// <summary>Raised on a worker thread after a cloud configuration was written locally.</summary>
     public event Action<RoamApplyResult>? Applied;
@@ -45,6 +52,41 @@ internal sealed class RoamService
     {
         _client = client;
         _state = RoamStateStore.Load();
+        _remember = _state.Username.Length > 0 && _state.Token.Length > 0;
+    }
+
+    internal bool RememberMe
+    {
+        get { lock (_stateLock) return _remember; }
+    }
+
+    internal void SetSessionForTests(string username, string accessToken, bool remember = false, string profileJson = "")
+    {
+        lock (_stateLock)
+        {
+            _state = new RoamState { Username = username, Token = accessToken };
+            _remember = remember;
+            _profileJson = NormalizeProfile(profileJson);
+        }
+    }
+
+    internal void ClearSessionForTests()
+    {
+        lock (_stateLock)
+        {
+            _state = new RoamState();
+            _remember = false;
+            _profileJson = "";
+        }
+    }
+
+    internal RoamHostSession? HostSession()
+    {
+        lock (_stateLock)
+        {
+            if (_state.Username.Length == 0 || _state.Token.Length == 0) return null;
+            return new RoamHostSession(_state.Username, _state.Token, _remember, _profileJson);
+        }
     }
 
     private static HttpClient SharedHttpClient() => new(new SocketsHttpHandler
@@ -123,12 +165,14 @@ internal sealed class RoamService
 
     // ERP session ------------------------------------------------------------
 
-    /// <summary>Called when the ERP page reports a remembered session (username + access token).</summary>
-    public async Task HandleErpSessionAsync(string username, string accessToken, CancellationToken ct = default)
+    /// <summary>Called when the ERP page reports a signed-in session (username + access token).</summary>
+    public async Task HandleErpSessionAsync(string username, string accessToken, bool remember = true,
+        string? profileJson = null, CancellationToken ct = default)
     {
         username = (username ?? "").Trim().ToLowerInvariant();
         accessToken = (accessToken ?? "").Trim();
         if (!IsValidUsername(username) || !IsValidToken(accessToken)) return;
+        var profile = NormalizeProfile(profileJson);
 
         try
         {
@@ -146,7 +190,10 @@ internal sealed class RoamService
                     _state = new RoamState { Username = username, Token = accessToken };
                 else
                     _state.Token = accessToken;
-                RoamStateStore.Save(_state);
+                _remember = remember;
+                _profileJson = profile;
+                if (remember) RoamStateStore.Save(_state);
+                else RoamStateStore.Clear();
             }
             Raise(() => SessionChanged?.Invoke(true, username));
         }
@@ -160,7 +207,7 @@ internal sealed class RoamService
         }
     }
 
-    /// <summary>Called when the ERP page no longer has a remembered session (logout or unremembered sign-in).</summary>
+    /// <summary>Called when the ERP page no longer has a session (logout or expiry).</summary>
     public Task HandleErpSessionClearedAsync()
     {
         string username = "";
@@ -171,7 +218,10 @@ internal sealed class RoamService
             username = _state.Username;
             if (!wasConnected) return Task.CompletedTask;
             _state.Token = "";
-            RoamStateStore.Save(_state);
+            _profileJson = "";
+            if (_remember) RoamStateStore.Save(_state);
+            else RoamStateStore.Clear();
+            _remember = false;
         }
         Raise(() => SessionChanged?.Invoke(false, username));
         return Task.CompletedTask;
@@ -289,7 +339,7 @@ internal sealed class RoamService
             {
                 _state.ServerUpdatedAt = updatedAt;
                 _state.LastHash = localHash;
-                RoamStateStore.Save(_state);
+                if (_remember) RoamStateStore.Save(_state);
                 saved = true;
             }
         }
@@ -319,7 +369,7 @@ internal sealed class RoamService
             {
                 _state.ServerUpdatedAt = remote.UpdatedAt;
                 _state.LastHash = newHash;
-                RoamStateStore.Save(_state);
+                if (_remember) RoamStateStore.Save(_state);
             }
         }
         Raise(() => Applied?.Invoke(applied));
@@ -336,7 +386,10 @@ internal sealed class RoamService
             username = _state.Username;
             if (!wasConnected) return;
             _state.Token = "";
-            RoamStateStore.Save(_state);
+            _profileJson = "";
+            if (_remember) RoamStateStore.Save(_state);
+            else RoamStateStore.Clear();
+            _remember = false;
         }
         Raise(() => SessionChanged?.Invoke(false, username));
     }
@@ -363,7 +416,23 @@ internal sealed class RoamService
         {
             if (!string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase)) return;
             change(_state);
-            RoamStateStore.Save(_state);
+            if (_remember) RoamStateStore.Save(_state);
+        }
+    }
+
+    private static string NormalizeProfile(string? profileJson)
+    {
+        if (string.IsNullOrWhiteSpace(profileJson)) return "";
+        if (profileJson.Length > MaxProfileJsonLength) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(profileJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return "";
+            return doc.RootElement.GetRawText();
+        }
+        catch (JsonException)
+        {
+            return "";
         }
     }
 

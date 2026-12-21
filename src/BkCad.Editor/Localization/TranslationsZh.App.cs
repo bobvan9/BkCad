@@ -236,10 +236,6 @@ public static partial class TranslationsZh
         m["Microsoft Translate (Azure)"] = "微软翻译（Azure）";
         m["Xfyun Translate (new)"] = "讯飞机器翻译（新）";
         m["Doubao (Volcano Ark)"] = "豆包（火山方舟）";
-        m["Sign in to the ERP workspace with \"Remember me\" to use translation."] =
-            "请先在 ERP 工作区勾选「记住我」登录 ERP 账号后再使用翻译。";
-        m["The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."] =
-            "ERP 登录已失效，请在 ERP 工作区勾选「记住我」重新登录。";
         m["This ERP account cannot use translation."] = "当前 ERP 账号没有翻译权限。";
         m["The translation service returned HTTP {0}."] = "翻译服务返回 HTTP {0}。";
         m["The translation service returned an unexpected response."] = "翻译服务返回的数据无法识别。";

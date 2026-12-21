@@ -5,6 +5,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using BkCad.App.Remote;
+using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 
@@ -426,15 +427,28 @@ internal sealed class TrayIcon : IDisposable
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
             items.Add(new MenuItem { Label = Loc.T("Screenshot"), Icon = MenuIcon.FromName("screenshot"), Accent = ShotColor, Action = QuickTools.Screenshot });
         var translateModule = AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed;
-        if (translateModule && ScreenTranslator.Enabled)
-            items.Add(new MenuItem { Label = Loc.T("Screen translate"), Icon = MenuIcon.FromName("languages"), Accent = TranslateColor, Shortcut = ScreenTranslateHotkey.Current.Format(), Action = translate });
+        var connected = ErpSessionUi.Connected;
+        var translateHint = connected ? null : ErpSessionUi.TranslationHint;
+        if (translateModule && (connected ? ScreenTranslator.Enabled : ScreenTranslator.EnabledByUser))
+            items.Add(new MenuItem
+            {
+                Label = Loc.T("Screen translate"),
+                Icon = MenuIcon.FromName("languages"),
+                Accent = TranslateColor,
+                Shortcut = connected ? ScreenTranslateHotkey.Current.Format() : "",
+                Disabled = !connected,
+                Hint = translateHint,
+                Action = translate,
+            });
         if (translateModule && TrayTools.IsEnabled(TrayTool.OnlineTranslate))
             items.Add(new MenuItem
             {
                 Label = Loc.T("Online translation"),
                 Icon = MenuIcon.FromName("type"),
                 Accent = TranslateColor,
-                Shortcut = ScreenTranslator.Enabled ? TranslateWindowHotkey.Current.Format() : "",
+                Shortcut = connected && ScreenTranslator.Enabled ? TranslateWindowHotkey.Current.Format() : "",
+                Disabled = !connected,
+                Hint = translateHint,
                 Action = onlineTranslate,
             });
         if (TrayTools.IsEnabled(TrayTool.Notepad))

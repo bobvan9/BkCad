@@ -16,8 +16,11 @@ internal static class ScreenTranslator
     private static TranslateNoticeWindow? _notice;
     private static CancellationTokenSource? _requestCts;
 
-    /// <summary>The feature switch in Options > General (persisted in translate.txt); always off while the account is refused.</summary>
-    public static bool Enabled => _enabled && TranslateAccess.IsAllowed;
+    /// <summary>The feature switch in Options > General (persisted in translate.txt); off while signed out or refused.</summary>
+    public static bool Enabled => _enabled && TranslateAccess.IsAllowed && ErpSessionUi.Connected;
+
+    /// <summary>Whether the user left the feature switched on; stays true while signed out so the entry can show disabled.</summary>
+    internal static bool EnabledByUser => _enabled;
 
     // The translate module switch in Options > General turns everything off
     // regardless of the feature switch above.
@@ -34,7 +37,8 @@ internal static class ScreenTranslator
     public static void Load()
     {
         var saved = AppStore.LoadTranslateEnabled();
-        if (!TranslateAccess.IsAllowed && saved)
+        // Being signed out only suspends translation; the saved preference stays until the account is refused.
+        if (TranslateAccess.IsBlocked && saved)
         {
             saved = false;
             AppStore.SaveTranslateEnabled(false);
@@ -45,8 +49,8 @@ internal static class ScreenTranslator
 
     /// <summary>
     /// Turns the feature on or off. When turning it on, returns false if the
-    /// account has no translation service or the screenshot shortcut could not
-    /// be registered (another application owns it).
+    /// account has no translation service, no ERP session is linked or the
+    /// screenshot shortcut could not be registered (another application owns it).
     /// </summary>
     public static bool SetEnabled(bool enabled)
     {
@@ -54,6 +58,12 @@ internal static class ScreenTranslator
         {
             _enabled = false;
             AppStore.SaveTranslateEnabled(false);
+            ApplyHotkeys();
+            return false;
+        }
+        if (enabled && !ErpSessionUi.Connected)
+        {
+            _enabled = false;
             ApplyHotkeys();
             return false;
         }
@@ -102,10 +112,10 @@ internal static class ScreenTranslator
             ShowNotice(TranslateAccess.DisabledMessage, error: true, anchor: null);
             return;
         }
-        if (string.IsNullOrEmpty(RoamService.Shared.AccessToken))
+        if (!ErpSessionUi.Connected)
         {
             AppLog.Warn("Screenshot translate: not signed in to ERP; showing notice.");
-            ShowNotice(Loc.T("Sign in to the ERP workspace with \"Remember me\" to use translation."), error: true, anchor: null);
+            ShowNotice(ErpSessionUi.TranslationHint, error: true, anchor: null);
             return;
         }
         _picking = true;

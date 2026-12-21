@@ -27,7 +27,12 @@ public static partial class TranslationsZh
         // Roaming notices.
         m["Configuration uploaded to the cloud."] = "配置已上传到云端。";
         m["Configuration downloaded from the cloud."] = "已从云端下载配置。";
-        m["Sign in to ERP with \"Remember me\" to upload or download the configuration."] = "请先在 ERP 页面登录并勾选「记住我」后再上传或下载配置。";
+        m["Sign in to the ERP workspace first."] = "请先在 ERP 工作区登录。";
+        m["Sign in to the ERP workspace first to use translation."] = "请先在 ERP 工作区登录后再使用翻译。";
+        m["Sign in to the ERP workspace first to use remote assistance."] = "请先在 ERP 工作区登录后再使用远程协助。";
+        m["Sign in to the ERP workspace first to upload or download the configuration."] = "请先在 ERP 工作区登录后再上传或下载配置。";
+        m["Sign in to the ERP workspace first to receive this PC's WireGuard configuration."] = "请先在 ERP 工作区登录后再领取本机的 WireGuard 配置。";
+        m["The ERP sign-in has expired. Sign in again in the ERP workspace."] = "ERP 登录已失效，请在 ERP 工作区重新登录。";
         m["No configuration is saved in the cloud yet."] = "云端还没有保存的配置。";
         m["Could not upload or download the configuration. Check the network and try again."] = "上传或下载配置失败，请检查网络后重试。";
         m["Signed in to ERP as {0}."] = "已登录 ERP：{0}";
@@ -44,8 +49,6 @@ public static partial class TranslationsZh
             "已关联 ERP 中已有的 WireGuard 设备 {0}（{1}），无需新的配置。";
         m["This PC is linked to the ERP WireGuard device {0} ({1}), which keeps its own keys; no configuration file was generated."] =
             "本机已关联 ERP 中的 WireGuard 设备 {0}（{1}），该设备自行保管密钥，未生成配置文件。";
-        m["Sign in to ERP with \"Remember me\" to receive this PC's WireGuard configuration."] =
-            "请先在 ERP 工作区勾选「记住我」登录，以领取本机的 WireGuard 配置。";
         m["Could not reach the ERP server to get the WireGuard configuration. Check the network and try again."] =
             "无法连接 ERP 服务器获取 WireGuard 配置，请检查网络后重试。";
         m["Could not save the WireGuard configuration file to {0}."] =

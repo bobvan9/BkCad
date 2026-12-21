@@ -1394,6 +1394,11 @@ public class TextBox : TextBoxBase
         _ph.TextTrimming = TextTrimming.CharacterEllipsis;
         _ph.Visibility = WpfVisibility.Collapsed;
         Children.Add(_ph);
+        IsEnabledChanged += (_, _) =>
+        {
+            SyncVisuals();
+            InvalidateVisual();
+        };
         SyncVisuals();
     }
 
@@ -1782,7 +1787,7 @@ public class TextBox : TextBoxBase
         _secret.FontSize = WpfText.PxSize(font);
         _secret.FontWeight = tf.Weight;
         _secret.FontStyle = tf.Style;
-        var fg = ForeColor;
+        var fg = IsEnabled ? ForeColor : ThemeManager.Active.FgFaint;
         _edit.Foreground = WpfText.Brush(fg);
         _edit.CaretBrush = WpfText.Brush(fg);
         _secret.Foreground = WpfText.Brush(fg);

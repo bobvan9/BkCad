@@ -144,6 +144,7 @@ internal sealed class StartupChooserForm : Form
             Invalidate();
         };
         TranslateAccess.Changed += OnTranslateAccessChanged;
+        RoamService.Shared.SessionChanged += OnRoamSessionChanged;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -171,6 +172,7 @@ internal sealed class StartupChooserForm : Form
     {
         UpdateService.AutoStatusChanged -= OnAutoStatusChanged;
         TranslateAccess.Changed -= OnTranslateAccessChanged;
+        RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
         base.OnFormClosed(e);
     }
 
@@ -227,16 +229,19 @@ internal sealed class StartupChooserForm : Form
         ApplyAccessChange();
     }
 
+    private void OnRoamSessionChanged(bool _1, string _2) => OnTranslateAccessChanged();
+
     private void ApplyAccessChange()
     {
         if (IsDisposed) return;
+        Tooltips.Hide();
         var order = FocusOrder();
         if (!order.Contains(_focus))
         {
             _focus = 3;
             _keyboardFocus = false;
         }
-        if (_hover >= 0 && !order.Contains(_hover))
+        if (_hover >= 0 && (!order.Contains(_hover) || !Available(_hover)))
         {
             _hover = -1;
             Cursor = Cursors.Default;
@@ -269,7 +274,7 @@ internal sealed class StartupChooserForm : Form
         mid.Add(1);
         if (AppModules.IsEnabled(AppModule.Pic)) mid.Add(2);
         var right = new List<int> { 4 };
-        if (AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed) right.Add(5);
+        if (AppModules.IsEnabled(AppModule.Translate) && !TranslateAccess.IsBlocked) right.Add(5);
         right.Add(6);
         right.Add(7);
         return new[] { left.ToArray(), mid.ToArray(), right.ToArray() };
@@ -483,7 +488,7 @@ internal sealed class StartupChooserForm : Form
                 case 1: PaintButton(g, theme, slot.Rect, "New DWG", "file-plus", false, 1, DwgColor); break;
                 case 2: PaintButton(g, theme, slot.Rect, "New picture", "images", false, 2, PaintColor); break;
                 case 4: PaintToolButton(g, theme, slot.Rect, "Screenshot", "screenshot", 4, ShotColor); break;
-                case 5: PaintToolButton(g, theme, slot.Rect, "Screen translate", "languages", 5, TranslateColor); break;
+                case 5: PaintToolButton(g, theme, slot.Rect, "Screen translate", "languages", 5, TranslateColor, Available(5)); break;
                 case 6: PaintToolButton(g, theme, slot.Rect, "Notepad", "file-text", 6, NotepadColor); break;
                 case 7: PaintToolButton(g, theme, slot.Rect, "Calculator", "calculator", 7, CalculatorColor); break;
             }
@@ -662,11 +667,29 @@ internal sealed class StartupChooserForm : Form
             ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), radius + 2f, theme.Focus, 2);
     }
 
-    private void PaintToolButton(UiGraphics g, UiTheme theme, RectangleF box, string label, string icon, int idx, Color color)
+    private void PaintToolButton(UiGraphics g, UiTheme theme, RectangleF box, string label, string icon, int idx, Color color, bool enabled = true)
     {
-        var hot = _hover == idx;
-        var down = _pressed == idx;
+        var hot = enabled && _hover == idx;
+        var down = enabled && _pressed == idx;
         const float radius = 8f;
+        if (!enabled)
+        {
+            ChromeStyle.Fill(g, box, radius, Tint(color, theme, theme.IsDark ? 0.07f : 0.04f));
+            ChromeStyle.Stroke(g, box, radius, theme.Border, 1f);
+            var disabledFont = ChromeStyle.Ui(12, bold: true);
+            var disabledTextW = ChromeStyle.Measure(g, label, disabledFont).Width;
+            const float disabledBadge = 20f, disabledIcon = 12f, disabledGap = 7f;
+            var disabledTotal = disabledBadge + disabledGap + disabledTextW;
+            var disabledX = box.X + (box.Width - disabledTotal) / 2f;
+            var disabledBadgeBox = new RectangleF(disabledX, box.Y + (box.Height - disabledBadge) / 2f, disabledBadge, disabledBadge);
+            var faint = ChromeStyle.Mixed(theme.BgApp, theme.FgMuted, 0.30f);
+            ChromeStyle.Fill(g, disabledBadgeBox, 6f, ChromeStyle.Mixed(theme.BgApp, color, 0.14f));
+            ChromeStyle.Icon(g, icon, new RectangleF(disabledBadgeBox.X + (disabledBadge - disabledIcon) / 2f, disabledBadgeBox.Y + (disabledBadge - disabledIcon) / 2f, disabledIcon, disabledIcon), faint);
+            ChromeStyle.Text(g, label, disabledFont, faint, new RectangleF(disabledX + disabledBadge + disabledGap, box.Y, disabledTextW + 4f, box.Height));
+            if (_keyboardFocus && _focus == idx)
+                ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), radius + 2f, theme.Focus, 2);
+            return;
+        }
         var baseK = theme.IsDark ? 0.16f : 0.07f;
         var hoverK = theme.IsDark ? 0.28f : 0.16f;
         var downK = theme.IsDark ? 0.36f : 0.23f;
@@ -692,15 +715,22 @@ internal sealed class StartupChooserForm : Form
         base.OnMouseMove(e);
         var s = ChromeStyle.Scale(this);
         var idx = HitIndex(new PointF(e.X / s, e.Y / s));
-        if (idx == _hover) return;
-        _hover = idx;
-        Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
-        Invalidate();
+        if (idx != _hover)
+        {
+            _hover = idx;
+            Cursor = idx >= 0 && (idx != 5 || Available(5)) ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+        if (idx == 5 && !Available(5))
+            Tooltips.Hover(this, new TipSpec(Loc.T("Screen translate"), ErpSessionUi.TranslationHint), PointToScreen(e.Location));
+        else
+            Tooltips.Hide();
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        Tooltips.Hide();
         if (_hover == -1 && _pressed == -1) return;
         _hover = -1;
         _pressed = -1;
@@ -716,6 +746,7 @@ internal sealed class StartupChooserForm : Form
         _keyboardFocus = false;
         var s = ChromeStyle.Scale(this);
         var idx = HitIndex(new PointF(e.X / s, e.Y / s));
+        if (idx == 5 && !Available(5)) idx = -1;
         _pressed = idx;
         if (idx >= 0)
         {
@@ -847,7 +878,7 @@ internal sealed class StartupChooserForm : Form
     {
         0 => AppModules.IsEnabled(AppModule.Pdf),
         2 => AppModules.IsEnabled(AppModule.Pic),
-        5 => AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed,
+        5 => AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed && ErpSessionUi.Connected,
         8 => AppModules.IsEnabled(AppModule.Mail),
         9 => AppModules.IsEnabled(AppModule.Erp),
         RemoteIdx => AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled,
@@ -1149,7 +1180,7 @@ internal sealed class StartupChooserForm : Form
         var text = result switch
         {
             RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
-            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to upload or download the configuration."),
+            RoamManualResult.NotConnected => Loc.T("Sign in to the ERP workspace first to upload or download the configuration."),
             RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
             _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
         };

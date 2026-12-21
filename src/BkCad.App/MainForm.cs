@@ -1419,6 +1419,14 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_remoteMode) _remote.Reload();
     }
 
+    internal void OnErpSessionChanged()
+    {
+        if (IsDisposed) return;
+        _remote.OnErpSessionChanged();
+        _title.Invalidate();
+        _canvas.Invalidate();
+    }
+
     private async Task CloseDocAsync(Doc doc)
     {
         if (!_docs.Contains(doc)) return;
@@ -2971,6 +2979,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>Manual upload/download from the ERP Tools menu and Options &gt; General.</summary>
     internal async void RunRoamManualAsync(bool upload)
     {
+        if (!ErpSessionUi.Connected)
+        {
+            NotifyRoam(ErpSessionUi.RoamHint);
+            return;
+        }
         RoamManualResult result;
         try
         {
@@ -2985,7 +2998,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         var text = result switch
         {
             RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
-            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to upload or download the configuration."),
+            RoamManualResult.NotConnected => ErpSessionUi.RoamHint,
             RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
             _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
         };
@@ -2995,6 +3008,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>Manual "Get WireGuard config for this PC" from every workspace's Tools menu.</summary>
     internal async void RunWireGuardProvisionAsync()
     {
+        if (!ErpSessionUi.Connected)
+        {
+            NotifyRoam(ErpSessionUi.WireGuardHint);
+            return;
+        }
         WireGuardProvisionResult? result;
         try
         {

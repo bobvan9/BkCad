@@ -1,6 +1,8 @@
 // The REMOTE workspace ribbon: a shared RibbonBar with the Home page.
 
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
+using BkCad.Editor;
 
 namespace BkCad.App.Remote;
 
@@ -22,11 +24,20 @@ internal sealed class RemoteRibbon
     private RibbonBarTab HomeTab()
     {
         var hosts = new RibbonBarPanel { Title = "Hosts" };
-        hosts.Items.Add(Big("refresh", "refresh", "Refresh", () => _ws.Reload(),
-            tip: "Refresh hosts", desc: "Reload the host list from the ERP server."));
-        hosts.Items.Add(Big("register", "monitor", "Register this PC", () => _ws.RegisterThisPc(),
-            disabled: () => _ws.Busy,
-            desc: "Register this PC as a remote host under your ERP account."));
+        var refresh = Big("refresh", "refresh", "Refresh", () => _ws.Reload(),
+            disabled: () => _ws.Busy || !ErpSessionUi.Connected,
+            tip: "Refresh hosts", desc: "Reload the host list from the ERP server.");
+        refresh.DescOf = () => ErpSessionUi.Connected
+            ? Loc.T("Reload the host list from the ERP server.")
+            : ErpSessionUi.RemoteHint;
+        hosts.Items.Add(refresh);
+        var register = Big("register", "monitor", "Register this PC", () => _ws.RegisterThisPc(),
+            disabled: () => _ws.Busy || !ErpSessionUi.Connected,
+            desc: "Register this PC as a remote host under your ERP account.");
+        register.DescOf = () => ErpSessionUi.Connected
+            ? Loc.T("Register this PC as a remote host under your ERP account.")
+            : ErpSessionUi.RemoteHint;
+        hosts.Items.Add(register);
 
         return new RibbonBarTab
         {

@@ -27,6 +27,7 @@ public sealed class ModuleTests
             TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
+            RoamService.Shared.SetSessionForTests("alice", "test-token");
             ScreenTranslator.SetEnabled(true);
         }
 
@@ -39,6 +40,7 @@ public sealed class ModuleTests
             TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(null);
             TranslateAccess.Reset();
+            RoamService.Shared.ClearSessionForTests();
             ScreenTranslator.SetEnabled(true);
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldEnv);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }

@@ -5,6 +5,7 @@
 using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.App.Paint;
+using BkCad.App.Roam;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
@@ -686,14 +687,18 @@ public sealed partial class MainForm
         Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions,
     };
 
-    internal List<MenuItem> RoamConfigItems() => new()
+    internal List<MenuItem> RoamConfigItems()
     {
-        new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Action = () => RunRoamManualAsync(upload: true) },
-        new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Action = () => RunRoamManualAsync(upload: false) },
-        new() { Label = "Get WireGuard config for this PC", Icon = MenuIcon.FromName("shield"), Action = RunWireGuardProvisionAsync },
-        new() { Label = "Reconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("refresh"), Action = () => RunWireGuardTunnelAsync(connect: true) },
-        new() { Label = "Disconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("log-out"), Action = () => RunWireGuardTunnelAsync(connect: false) },
-    };
+        var connected = ErpSessionUi.Connected;
+        return new()
+        {
+            new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: true) },
+            new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: false) },
+            new() { Label = "Get WireGuard config for this PC", Icon = MenuIcon.FromName("shield"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.WireGuardHint, Action = RunWireGuardProvisionAsync },
+            new() { Label = "Reconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("refresh"), Action = () => RunWireGuardTunnelAsync(connect: true) },
+            new() { Label = "Disconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("log-out"), Action = () => RunWireGuardTunnelAsync(connect: false) },
+        };
+    }
 
     private void ShowOptions() => ShowSettingsDialog();
     void ITitleHost.ShowOptions() => ShowOptions();
@@ -1019,35 +1024,40 @@ public sealed partial class MainForm
 
     // REMOTE -----------------------------------------------------------------
 
-    private (string Label, Func<List<MenuItem>> Items)[] RemoteTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    private (string Label, Func<List<MenuItem>> Items)[] RemoteTitleMenus()
     {
-        ("File", () => new List<MenuItem>
+        return new (string, Func<List<MenuItem>>)[]
         {
-            new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _remote.Reload() },
-            new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Action = () => _remote.RegisterThisPc() },
-        }),
-        ("Tools", () =>
-        {
-            var items = RoamConfigItems();
-            items.Add(Sep());
-            items.Add(OptionsItem());
-            return items;
-        }),
-        ("Help", () =>
-        {
-            var items = new List<MenuItem>();
-            items.AddRange(AppHelpItems());
-            items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
-            return items;
-        }),
-    };
+            ("File", () => new List<MenuItem>
+            {
+                new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.Reload() },
+                new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RegisterThisPc() },
+            }),
+            ("Tools", () =>
+            {
+                var items = RoamConfigItems();
+                items.Add(Sep());
+                items.Add(OptionsItem());
+                return items;
+            }),
+            ("Help", () =>
+            {
+                var items = new List<MenuItem>();
+                items.AddRange(AppHelpItems());
+                items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
+                return items;
+            }),
+        };
+    }
 
     private List<TitleQuick> RemoteTitleQuick(float width)
     {
+        var connected = ErpSessionUi.Connected;
+        var hint = connected ? null : ErpSessionUi.RemoteHint;
         var items = new List<TitleQuick>
         {
-            new("REFRESH", "refresh", "Refresh", "F5", true, () => _remote.Reload()),
-            new("REGISTER", "monitor", "Register this PC", null, true, () => _remote.RegisterThisPc()),
+            new("REFRESH", "refresh", "Refresh", "F5", connected, () => _remote.Reload(), Desc: hint),
+            new("REGISTER", "monitor", "Register this PC", null, connected, () => _remote.RegisterThisPc(), Desc: hint),
         };
         return items;
     }

@@ -83,7 +83,7 @@ internal sealed class ErpWireGuardClient
         var token = _token();
         if (string.IsNullOrEmpty(token))
             throw new WireGuardApiException("not_signed_in",
-                Loc.T("Sign in to ERP with \"Remember me\" to receive this PC's WireGuard configuration."));
+                Loc.T("Sign in to the ERP workspace first to receive this PC's WireGuard configuration."));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
@@ -120,7 +120,7 @@ internal sealed class ErpWireGuardClient
 
     private static WireGuardApiException SessionExpired() =>
         new("unauthorized",
-            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."));
+            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace."));
 
     private static bool TryReadErrorMessage(string body, out string message)
     {

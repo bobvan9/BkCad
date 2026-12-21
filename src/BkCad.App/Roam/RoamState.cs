@@ -82,6 +82,18 @@ internal static class RoamStateStore
         }
     }
 
+    public static void Clear()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) File.Delete(FilePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Error("Roam: saved state could not be cleared.", ex);
+        }
+    }
+
     private static string Protect(string text)
     {
         if (text.Length == 0) return "";

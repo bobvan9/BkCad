@@ -414,6 +414,8 @@ internal sealed class AppWindows : IDisposable
         {
             TranslateAccess.Reset();
             ScreenTranslator.Load();
+            if (!active) OnlineTranslateWindow.CloseOpen();
+            foreach (var form in _forms.ToArray()) form.OnErpSessionChanged();
             var text = active
                 ? Loc.F("Signed in to ERP as {0}.", username)
                 : Loc.T("Signed out of ERP.");

@@ -200,7 +200,7 @@ internal sealed class WireGuardProvisioner
         catch (WireGuardApiException ex) when (ex.Code is "not_signed_in" or "unauthorized")
         {
             return new(WireGuardProvisionStatus.NotSignedIn,
-                Loc.T("Sign in to ERP with \"Remember me\" to receive this PC's WireGuard configuration."), 0, "", "", "");
+                Loc.T("Sign in to the ERP workspace first to receive this PC's WireGuard configuration."), 0, "", "", "");
         }
         catch (WireGuardApiException ex)
         {

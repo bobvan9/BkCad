@@ -106,10 +106,6 @@ public static partial class TranslationsZh
         m["This PC is registered as a remote host."] = "此电脑已注册为远程主机。";
         m["Could not register this PC as a remote host."] = "无法将此电脑注册为远程主机。";
         m["Could not register this PC as a remote host: {0}"] = "无法将此电脑注册为远程主机：{0}";
-        m["Sign in to ERP with \"Remember me\" to use remote assistance."] =
-            "请先在 ERP 中勾选「记住我」登录，然后使用远程协助。";
-        m["The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."] =
-            "ERP 登录已过期，请在 ERP 工作区中勾选「记住我」重新登录。";
         m["The ERP server returned HTTP {0}."] = "ERP 服务器返回了 HTTP {0}。";
         m["The ERP server returned an unexpected response."] = "ERP 服务器返回了无法识别的内容。";
         m["Could not reach the ERP server for remote assistance. Check the network and try again."] =

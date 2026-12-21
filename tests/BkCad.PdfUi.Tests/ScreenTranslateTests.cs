@@ -228,7 +228,7 @@ public sealed class ScreenTranslateTests
         var ex = await Assert.ThrowsAsync<TranslateApiException>(() => client.TranslateAsync("Hello"));
 
         Assert.Equal("unauthorized", ex.Code);
-        Assert.Equal(Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."), ex.Message);
+        Assert.Equal(Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace."), ex.Message);
         Assert.Single(handler.Calls);
     }
 
@@ -289,7 +289,7 @@ public sealed class ScreenTranslateTests
         var ex = await Assert.ThrowsAsync<TranslateApiException>(() => Client(handler, null).TranslateAsync("Hello"));
 
         Assert.Equal("not_signed_in", ex.Code);
-        Assert.Equal(Loc.T("Sign in to the ERP workspace with \"Remember me\" to use translation."), ex.Message);
+        Assert.Equal(Loc.T("Sign in to the ERP workspace first to use translation."), ex.Message);
         Assert.Empty(handler.Calls);
     }
 

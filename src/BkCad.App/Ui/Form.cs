@@ -29,6 +29,8 @@ using ContentAlignment = System.Drawing.ContentAlignment;
 internal sealed class FormSurface : Panel
 {
     private double _cornerRadius;
+    private WpfSize _clipSize;
+    private double _clipRadius;
 
     public Form OwnerForm { get; }
 
@@ -42,24 +44,30 @@ internal sealed class FormSurface : Panel
         {
             if (_cornerRadius == value) return;
             _cornerRadius = value;
-            UpdateCornerClip();
+            UpdateCornerClip(RenderSize);
         }
     }
 
-    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    // Tracks the arranged size directly: the size-changed notification arrives in a post-layout
+    // pass and can be skipped, which left the rounded clip at the old width after the window grew.
+    protected override WpfSize ArrangeOverride(WpfSize finalSize)
     {
-        base.OnRenderSizeChanged(sizeInfo);
-        if (_cornerRadius > 0) UpdateCornerClip();
+        var arranged = base.ArrangeOverride(finalSize);
+        UpdateCornerClip(finalSize);
+        return arranged;
     }
 
-    private void UpdateCornerClip()
+    private void UpdateCornerClip(WpfSize size)
     {
         if (_cornerRadius <= 0)
         {
-            Clip = null;
+            if (Clip != null) Clip = null;
             return;
         }
-        Clip = new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight), _cornerRadius, _cornerRadius);
+        if (Clip != null && _clipRadius == _cornerRadius && _clipSize == size) return;
+        _clipRadius = _cornerRadius;
+        _clipSize = size;
+        Clip = new RectangleGeometry(new Rect(0, 0, size.Width, size.Height), _cornerRadius, _cornerRadius);
     }
 
     // Unlike WPF controls, a WinForms panel never sizes its frame: the client area is fixed by

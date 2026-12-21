@@ -8,6 +8,7 @@
 
 using System.Globalization;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Translate;
@@ -269,7 +270,7 @@ internal sealed class OnlineTranslateWindow : Form
     /// <summary>Shows the single translate window, or brings it to the front.</summary>
     public static void ShowWindow()
     {
-        if (!AppModules.IsEnabled(AppModule.Translate) || !TranslateAccess.IsAllowed) return;
+        if (!AppModules.IsEnabled(AppModule.Translate) || !TranslateAccess.IsAllowed || !ErpSessionUi.Connected) return;
         if (_instance is { IsDisposed: false } existing)
         {
             if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;

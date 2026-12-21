@@ -656,7 +656,7 @@ internal sealed class RibbonBar : Control
             MenuPopup.ShowMenu(owner, items, new Rectangle(pt.X, pt.Y, 0, 0), theme: Theme());
         };
 
-        var tip = disabled ? null : BuildTip(item, label);
+        var tip = BuildTip(item, label);
         _target.Add(new Region
         {
             Rect = rect,
@@ -771,6 +771,13 @@ internal sealed class RibbonBar : Control
         return null;
     }
 
+    private static Region? HitAnyIn(List<Region> regions, PointF p)
+    {
+        for (var i = regions.Count - 1; i >= 0; i--)
+            if (regions[i].Rect.Contains(p)) return regions[i];
+        return null;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var s = ChromeStyle.Scale(this);
@@ -780,7 +787,8 @@ internal sealed class RibbonBar : Control
         _hover = hit;
         _hoverArrow = onArrow;
         if (changed) Invalidate();
-        if (hit?.Tip != null) Tooltips.Hover(this, hit.Tip, Cursor.Position);
+        var tip = hit != null ? hit.Tip : HitAnyIn(_regions, p) is { Disabled: true } any ? any.Tip : null;
+        if (tip != null) Tooltips.Hover(this, tip, Cursor.Position);
         else Tooltips.Hide();
         base.OnMouseMove(e);
     }
@@ -899,7 +907,8 @@ internal sealed class RibbonBar : Control
             _hoverArrow = onArrow;
             _flyout?.Invalidate();
         }
-        if (hit?.Tip != null && _flyout != null) Tooltips.Hover(_flyout, hit.Tip, Cursor.Position);
+        var tip = hit != null ? hit.Tip : HitAnyIn(_flyoutRegions, new PointF(p.X / s, p.Y / s)) is { Disabled: true } any ? any.Tip : null;
+        if (tip != null && _flyout != null) Tooltips.Hover(_flyout, tip, Cursor.Position);
         else Tooltips.Hide();
     }
 

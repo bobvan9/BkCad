@@ -243,7 +243,7 @@ internal sealed partial class TitleBarControl
             var tip = new TipSpec(q.Label, q.Desc, q.Keys);
             _regions.Add(new Region
             {
-                Rect = r, Tag = "qc:" + q.Id, Tip = enabled ? tip : null,
+                Rect = r, Tag = "qc:" + q.Id, Tip = tip,
                 Click = () => { if (q.Enabled) q.Click(); },
             });
             return bx + 28f + 1f;

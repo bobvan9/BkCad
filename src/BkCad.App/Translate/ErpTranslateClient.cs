@@ -173,7 +173,7 @@ internal sealed class ErpTranslateClient
         var token = _token();
         if (string.IsNullOrEmpty(token))
             throw new TranslateApiException("not_signed_in",
-                Loc.T("Sign in to the ERP workspace with \"Remember me\" to use translation."));
+                Loc.T("Sign in to the ERP workspace first to use translation."));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
@@ -213,7 +213,7 @@ internal sealed class ErpTranslateClient
 
     private static TranslateApiException SessionExpired() =>
         new("unauthorized",
-            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."));
+            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace."));
 
     private static bool TryReadError(string body, out string code, out string message)
     {

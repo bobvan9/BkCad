@@ -26,6 +26,16 @@ internal sealed class HotkeyBox : Control
         _defaultGesture = defaultGesture ?? ScreenTranslateHotkey.Default;
         TabStop = true;
         AccessibleName = Loc.T("Shortcut");
+        IsEnabledChanged += (_, _) =>
+        {
+            if (!Enabled)
+            {
+                _recording = false;
+                _warn = false;
+                _hot = false;
+            }
+            InvalidateVisual();
+        };
     }
 
     public event EventHandler? GestureChanged;
@@ -69,19 +79,26 @@ internal sealed class HotkeyBox : Control
         var w = (float)ActualWidth;
         var h = (float)ActualHeight;
         if (w <= 0 || h <= 0) return;
-        var fill = BackColor;
+        var disabled = !Enabled;
+        var fill = disabled ? t.BgApp : BackColor;
         if (fill.A == 0) fill = _recording ? t.BgActive : t.BgInput;
         using (var b = new SolidBrush(fill)) g.FillRectangle(b, 0, 0, w, h);
-        var border = _warn ? t.Danger : _recording ? t.Accent : _hot || Focused ? t.BorderStrong : t.Border;
+        var border = disabled ? t.Border : _warn ? t.Danger : _recording ? t.Accent : _hot || Focused ? t.BorderStrong : t.Border;
         using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0.5f, 0.5f, w - 1, h - 1);
-        var text = _recording ? (_warn ? "Include Ctrl, Alt or Win." : "Press a shortcut...") : _gesture.Format();
-        var color = _warn ? t.Danger : _recording ? t.FgMuted : ForeColor;
+        var text = !disabled && _recording ? (_warn ? "Include Ctrl, Alt or Win." : "Press a shortcut...") : _gesture.Format();
+        var color = disabled ? t.FgMuted : _warn ? t.Danger : _recording ? t.FgMuted : ForeColor;
         ChromeStyle.Text(g, text, Font, color, new RectangleF(8, 0, Math.Max(0, w - 14), h), ContentAlignment.MiddleLeft, false, true);
     }
 
     protected override void OnMouseEnter(EventArgs e)
     {
         base.OnMouseEnter(e);
+        if (!Enabled)
+        {
+            _hot = false;
+            Cursor = Cursors.Default;
+            return;
+        }
         _hot = true;
         Cursor = Cursors.Hand;
         InvalidateVisual();
@@ -98,7 +115,7 @@ internal sealed class HotkeyBox : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Left) BeginRecording();
+        if (e.Button == MouseButtons.Left && Enabled) BeginRecording();
     }
 
     protected override void OnLostFocus(EventArgs e)
@@ -110,7 +127,7 @@ internal sealed class HotkeyBox : Control
     protected override void OnKeyDown(WpfKeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled) return;
+        if (!Enabled || e.Handled) return;
         if (!_recording)
         {
             if (e.Key is WpfKey.Enter or WpfKey.Space)

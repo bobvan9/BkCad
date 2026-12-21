@@ -50,6 +50,8 @@ internal sealed class MenuItem
     public Action? Action;
     public List<MenuItem>? Submenu;
     public string? Title;
+    /// <summary>Hover text shown while the item is disabled (for example why it cannot be used).</summary>
+    public string? Hint;
 
     // Tray layout: a module tile in the workspace grid, a tinted icon badge and
     // hover wash for a row, or the destructive styling of Exit.
@@ -351,11 +353,17 @@ internal sealed class MenuPopup : Form
 
     private int HitTest(PointF p)
     {
+        var i = HitTestAny(p);
+        return i >= 0 && !_items[i].Disabled ? i : -1;
+    }
+
+    private int HitTestAny(PointF p)
+    {
         for (var i = 0; i < _items.Count; i++)
         {
             var it = _items[i];
             if (it.Separator || it.Header != null) continue;
-            if (ItemRect(i).Contains(p)) return it.Disabled ? -1 : i;
+            if (ItemRect(i).Contains(p)) return i;
         }
         return -1;
     }
@@ -599,12 +607,18 @@ internal sealed class MenuPopup : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var s = ChromeStyle.Scale(this);
-        var hit = HitTest(new PointF(e.X / s, e.Y / s));
+        var p = new PointF(e.X / s, e.Y / s);
+        var any = HitTestAny(p);
+        var hit = any >= 0 && !_items[any].Disabled ? any : -1;
         if (hit != _hot)
         {
             _hot = hit;
             Invalidate();
         }
+        if (any >= 0 && _items[any].Disabled && !string.IsNullOrEmpty(_items[any].Hint))
+            Tooltips.Hover(this, new TipSpec(_items[any].Label ?? "", _items[any].Hint), PointToScreen(e.Location));
+        else
+            Tooltips.Hide();
         base.OnMouseMove(e);
     }
 
@@ -612,7 +626,14 @@ internal sealed class MenuPopup : Form
     {
         _hot = -1;
         Invalidate();
+        Tooltips.Hide();
         base.OnMouseLeave(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        Tooltips.Hide();
+        base.OnFormClosed(e);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
