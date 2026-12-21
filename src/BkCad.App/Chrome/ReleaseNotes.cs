@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.2":
+                return Loc.IsZh ? Zh_1_0_6_2 : En_1_0_6_2;
             case "1.0.6.1":
                 return Loc.IsZh ? Zh_1_0_6_1 : En_1_0_6_1;
             case "1.0.6.0":
@@ -89,6 +91,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_2 =
+        "• 远程协助主机列表支持逐台隐藏：每台自己的主机旁都有“隐藏 / 显示”按钮，可单独决定是否对其他 ERP 用户隐藏（隐藏后其他用户包括管理员都看不到这台主机，自己始终可见并显示“已对他人隐藏”标记）；“选项 → 通用”里原有的全局“对其他用户隐藏我的主机”开关已移除。\n" +
+        "• 远程主机状态改为醒目的 online / offline 文字（在线绿色、离线灰色），离线主机不再提供连接；点击“注册此电脑”后无论成功、已注册还是失败都会弹出提示框。\n" +
+        "• 主机卡片不再拉满整行，最大宽度收窄并靠左排列；NAS 文件夹快捷方式仍按窗口宽度平铺。\n" +
+        "• NAS 文件夹快捷方式优先使用本机已有的 Windows 凭据打开，本机没有可用凭据或连接失败时再向 ERP 获取当前账号同步到 NAS 的凭据自动登录（旧版服务端不支持该接口时仍直接打开）。\n" +
+        "• 首次启动的主窗口默认大小调整为主屏宽度的 75%、高度的 87.5%，仅当算出的尺寸小于最小窗口（900×600）时才最大化。\n" +
+        "• 邮件写信窗口新增右键菜单：粘贴、清空正文、清空附件、存为草稿；ERP 工作区的“在浏览器中打开”按钮改用地球图标。";
+
+    private const string En_1_0_6_2 =
+        "• Remote assistance hosts can be hidden individually: every host of your own now has its own Hide / Show button (hidden hosts disappear for other ERP users, including admins, while you always see them with a Hidden from others marker); the global Hide my hosts from other users option under Options > General is removed.\n" +
+        "• Host status is now shown as bold online / offline text (green when online, grey when offline), and offline hosts can no longer be connected; Register this PC now shows a notice whether it succeeded, was already registered or failed.\n" +
+        "• Host cards no longer stretch across the whole window: they are capped at a narrower width and left-aligned, while NAS folder shortcuts still fill the window.\n" +
+        "• NAS folder shortcuts now try existing Windows credentials first and fall back to the signed-in ERP account's NAS-synced credentials to connect automatically when none are available or the first attempt fails (older servers still open the folder directly).\n" +
+        "• On first launch the main window now opens at 75% of the primary screen width and 87.5% of its height, and is maximized only when that falls below the 900×600 minimum.\n" +
+        "• Mail Compose gains a right-click menu: Paste, Clear body, Clear attachments and Save as draft; the ERP workspace's Open in browser button now uses a globe icon.";
 
     private const string Zh_1_0_6_1 =
         "• REMOTE 工作区新增“NAS 文件夹”快捷方式区：按当前 ERP 账号权限列出可访问的 NAS 文件夹，点击后直接以 SMB 在文件资源管理器中打开；打开前按本机 IP 自动选择服务器配置的 NAS 访问地址（公司网段使用局域网地址，其它网络使用 WireGuard 地址），访问失败时给出提示并可重试。\n" +
