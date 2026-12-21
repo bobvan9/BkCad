@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="UpdateEngineVersion.props" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>BkCad.UpdateHost</AssemblyName>
+    <RootNamespace>BkCad.UpdateHost</RootNamespace>
+    <Version>$(UpdateEngineVersion)</Version>
+    <AssemblyVersion>$(UpdateEngineVersion)</AssemblyVersion>
+    <FileVersion>$(UpdateEngineVersion)</FileVersion>
+    <InformationalVersion>$(UpdateEngineVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>BkCad</Product>
+    <AssemblyTitle>BkCad Update Host</AssemblyTitle>
+    <Company>BkCad contributors</Company>
+    <Copyright>Copyright © 2026 BkCad contributors</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BkCad.Update\BkCad.Update.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BkCad.Mail.Tests" />
+  </ItemGroup>
+
+</Project>

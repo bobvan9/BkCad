@@ -49,6 +49,14 @@
     <Property Id="INSTALLEDREMOTEENGINEVERSION" Value="0.0.0.0" Secure="yes" />
     <SetProperty Id="INSTALLEDREMOTEENGINEVERSION" Value="[REMOTEENGINEVERSIONFOUND]"
                  After="AppSearch" Sequence="both" Condition="REMOTEENGINEVERSIONFOUND" />
+    <!-- The BKUpdateService host has its own independent version marker. -->
+    <Property Id="UPDATEENGINEVERSIONFOUND" Secure="yes">
+      <RegistrySearch Id="UpdateEngineVersionFromRegistry" Root="HKLM" Key="Software\BkCad"
+                      Name="UpdateEngineVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="INSTALLEDUPDATEENGINEVERSION" Value="0.0.0.0" Secure="yes" />
+    <SetProperty Id="INSTALLEDUPDATEENGINEVERSION" Value="[UPDATEENGINEVERSIONFOUND]"
+                 After="AppSearch" Sequence="both" Condition="UPDATEENGINEVERSIONFOUND" />
 
     <!-- Default the install folder to the directory used by a previous installation. Versions up to
          1.0.0.7 did not record it in the registry, so fall back to the location of their BkCad.App.exe
@@ -131,6 +139,26 @@
       <CustomAction Id="ClearRemoteEngineVersion" Directory="SystemFolder"
                     ExeCommand="[SystemFolder]reg.exe delete &quot;HKLM\Software\BkCad&quot; /v RemoteEngineVersion /f /reg:64"
                     Execute="deferred" Impersonate="no" Return="ignore" />
+      <!-- Built-in update service BKUpdateService: a LocalSystem host in the Update subfolder
+           that performs silent msiexec /qn installs of newer releases verified against the
+           update feed, and handles the daily 03:00 check when the app is not running. Its files,
+           version marker and service follow the same independent versioning rules as the tunnel
+           and remote engines; host-only upgrades leave the running service in place. -->
+      <CustomAction Id="StopUpdateServiceBeforeInstall" FileRef="UpdateEngineHostExeFile"
+                    ExeCommand="--uninstall-service --keep-config"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="InstallUpdateService" FileRef="UpdateEngineHostExeFile"
+                    ExeCommand="--install-service"
+                    Execute="deferred" Impersonate="no" Return="check" />
+      <CustomAction Id="UninstallUpdateServiceClean" FileRef="UpdateEngineHostExeFile"
+                    ExeCommand="--uninstall-service"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="RemoveUpdateFiles" Directory="INSTALLFOLDER"
+                    ExeCommand="[SystemFolder]cmd.exe /c rd /s /q Update"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="ClearUpdateEngineVersion" Directory="SystemFolder"
+                    ExeCommand="[SystemFolder]reg.exe delete &quot;HKLM\Software\BkCad&quot; /v UpdateEngineVersion /f /reg:64"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
       <!-- Managed custom action (SetupCa) invoked by the wizard before VerifyReady: lists the
            external WireGuard tunnel services that InstallTunnelService will stop and remove, so
            the installer can show a confirmation page instead of silently removing them. Runs in
@@ -165,18 +193,24 @@
         <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
         <Custom Action="RemoteRequiresTunnel" After="CostFinalize"
                 Condition="&amp;Remote = 3 AND NOT (&amp;TunnelEngine = 3)" />
+        <Custom Action="StopUpdateServiceBeforeInstall" Before="StopRemoteHostBeforeInstall"
+                Condition="INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL)" />
         <Custom Action="StopRemoteHostBeforeInstall" Before="StopTunnelServicesBeforeInstall"
                 Condition="INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
         <Custom Action="StopTunnelServicesBeforeInstall" Before="InstallFiles"
                 Condition="&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)" />
         <Custom Action="InstallTunnelService" After="InstallFiles"
                 Condition="&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)" />
+        <Custom Action="InstallUpdateService" After="InstallFiles"
+                Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL" />
         <Custom Action="InstallRemoteService" After="InstallTunnelService"
                 Condition="&amp;Remote = 3 AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
         <Custom Action="UninstallRemoteServiceForRemovedFeature" Before="UninstallTunnelServiceForRemovedFeature"
                       Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2)" />
         <Custom Action="UninstallTunnelServiceForRemovedFeature" Before="RemoveFiles"
                       Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2)" />
+        <Custom Action="UninstallUpdateServiceClean" Before="UninstallRemoteServiceClean"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="UninstallRemoteServiceClean" Before="UninstallTunnelServiceClean"
                 Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="UninstallTunnelServiceClean" Before="RemoveFiles"
@@ -185,6 +219,10 @@
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
         <Custom Action="ClearRemoteEngineVersion" After="RemoveRemoteFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
+        <Custom Action="RemoveUpdateFiles" After="RemoveFiles"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+        <Custom Action="ClearUpdateEngineVersion" After="RemoveUpdateFiles"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="RemoveTunnelEngineFiles" After="RemoveFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
         <Custom Action="ClearTunnelEngineVersion" After="RemoveTunnelEngineFiles"
@@ -208,6 +246,7 @@
             <Directory Id="RemoteBkRemoteFolder" Name="bkremote" />
           </Directory>
         </Directory>
+        <Directory Id="UpdateFolder" Name="Update" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -309,6 +348,7 @@
     <Feature Id="Main" Title="BkCad" Description="BkCad 主程序及各工作区（PDF、图片、2D、3D、邮件、ERP）。"
              Display="expand" Level="1" AllowAbsent="no" AllowAdvertise="no" ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="UpdateFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="FileAssociations" />
@@ -345,6 +385,9 @@
       <ComponentRef Id="RemoteEngineAgpl" />
       <ComponentRef Id="RemoteEnginePatching" />
       <ComponentRef Id="RemoteEngineSha256" />
+    </ComponentGroup>
+    <ComponentGroup Id="UpdateFiles">
+      <ComponentRef Id="UpdateEngineHostExe" />
     </ComponentGroup>
   </Fragment>
 
@@ -406,6 +449,12 @@
       <Component Id="RemoteEngineSha256" Guid="{3F6E8A0C-5D7B-4C9E-A01F-4B2C3D4E5F05}" Permanent="yes"
                  Condition="(INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL">
         <File Id="RemoteEngineSha256File" Source="$(var.RemoteEnginePublishDir)\third-party\bkremote\BkRemoteRuntime.zip.sha256" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="UpdateFolder">
+      <Component Id="UpdateEngineHostExe" Guid="{D4A9B2E1-6F3C-4E8B-A7D5-1C2E3F4A5B07}" Permanent="yes"
+                 Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL">
+        <File Id="UpdateEngineHostExeFile" Source="$(var.UpdateEnginePublishDir)\BkCad.UpdateHost.exe" KeyPath="yes" />
       </Component>
     </DirectoryRef>
   </Fragment>

@@ -13,7 +13,6 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
     private RectangleF _logoRect, _nameRect, _verRect, _descRect, _gitRect, _noticesRect;
 
     public AboutAppDialog() : base(Loc.T("About BkCad"), wide: false,
-        new FootSpec("Check for updates...", "update"),
         new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
         ThreeDTheme.SyncChoice(ThemeManager.Mode);

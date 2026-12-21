@@ -1,5 +1,6 @@
 using BkCad.App.ThreeD;
 using BkCad.Editor;
+using BkCad.Update;
 
 namespace BkCad.App.Chrome;
 

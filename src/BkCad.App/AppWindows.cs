@@ -65,6 +65,7 @@ internal sealed class AppWindows : IDisposable
             _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
         }
+        UpdateService.StartAutoUpdater(HasUnsavedWork);
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -246,9 +247,7 @@ internal sealed class AppWindows : IDisposable
 
     private StartupChoice? PickStartup()
     {
-        // Updates are only offered from a cold start page: the installer ends
-        // every running BkCad window, so hidden/unsaved windows would be lost.
-        using var chooser = new StartupChooserForm(allowUpdate: _forms.Count == 0);
+        using var chooser = new StartupChooserForm();
         _chooser = chooser;
         StartupChoice? picked;
         try
@@ -387,6 +386,13 @@ internal sealed class AppWindows : IDisposable
     }
 
     /// <summary>Runs an action on the UI thread (called from roaming worker threads).</summary>
+    private bool HasUnsavedWork()
+    {
+        var unsaved = false;
+        RunOnUi(() => unsaved = _forms.Any(f => !f.IsDisposed && f.HasUnsavedWork));
+        return unsaved;
+    }
+
     private void RunOnUi(Action action)
     {
         try
@@ -646,6 +652,7 @@ internal sealed class AppWindows : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        UpdateService.StopAutoUpdater();
         StopWireGuardMonitor();
         StopRemoteWatch();
         AppModules.Changed -= OnModulesChanged;

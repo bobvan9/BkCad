@@ -1,28 +1,21 @@
 using System.Diagnostics;
 using System.Net.Http;
-using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
+using BkCad.Update;
 
 namespace BkCad.App.Chrome;
 
-internal sealed record ReleaseInfo(
-    string Version, string Tag, string Name, string Notes, string Url,
-    string AssetName = "", string AssetUrl = "", long AssetSize = 0, string AssetDigest = "",
-    string IntranetShare = "");
-
-internal enum UpdateSource
+internal enum AutoUpdatePhase
 {
-    Intranet,
-    Server,
-    GitHub,
+    Idle,
+    Checking,
+    Downloading,
+    Installing,
 }
 
-internal sealed record UpdateSourceCandidate(UpdateSource Source, string Location);
-
-internal sealed record UpdateProgress(long Received, long Total);
+internal sealed record AutoUpdateStatus(AutoUpdatePhase Phase, ReleaseInfo? Release, long Received = 0, long Total = 0);
 
 internal sealed class UpdateState
 {
@@ -36,43 +29,304 @@ internal sealed class UpdateState
 }
 
 /// <summary>
-/// Update checks against GitHub Releases (through the company mirror first) plus
-/// the post-update notice: the last version that ran is kept in update.json, so
-/// a version change shows what's new on the next launch, and one check a day
-/// prompts when a newer release exists.
+/// Update checks against the company mirror and GitHub Releases plus the
+/// post-update notice. The automatic updater checks on every app start and
+/// daily at 03:00 local time, downloading and launching a newer installer
+/// without asking; when the BKUpdateService Windows service is installed the
+/// request goes through its pipe so the MSI runs silently as LocalSystem
+/// without a UAC prompt. update.json keeps the last version that ran so a
+/// version change shows what's new on the next launch.
 /// </summary>
 internal static class UpdateService
 {
-    private const long CheckIntervalSeconds = 24 * 60 * 60;
-    private static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan IntranetProbeTimeout = TimeSpan.FromMilliseconds(800);
-    private static readonly HttpClient Http = CreateClient();
-    // Installers are large, so the download client has no overall timeout: the
-    // header and per-read stall timeouts below bound the wait instead.
-    private static readonly HttpClient DownloadHttp = CreateDownloadClient();
+    private static readonly TimeSpan AutoUpdateTimerInterval = TimeSpan.FromSeconds(30);
+    private static readonly HttpClient Http = UpdateFeed.CreateClient(AppInfo.VersionText);
+    private static readonly HttpClient DownloadHttp = UpdateFeed.CreateDownloadClient(AppInfo.VersionText);
+    private static readonly UpdateServiceClient ServiceClient = new();
     private static bool _startupDone;
     private static bool _manualBusy;
+    private static readonly object AutoGate = new();
+    private static AutoUpdateStatus _autoStatus = new(AutoUpdatePhase.Idle, null);
+    private static System.Threading.Timer? _autoTimer;
+    private static DateTime _nextDailyUpdate;
+    private static int _autoStarted;
+    private static bool _autoBusy;
+    private static Func<bool>? _installBlocked;
+    private static volatile ReleaseInfo? _serviceRelease;
 
-    private static HttpClient CreateClient()
+    public static event Action? AutoStatusChanged;
+
+    public static AutoUpdateStatus AutoStatus
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("BkCad/" + AppInfo.VersionText);
-        c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        return c;
+        get { lock (AutoGate) return _autoStatus; }
     }
 
-    private static HttpClient CreateDownloadClient()
+    /// <summary>Starts the process-wide automatic updater: once at startup, then daily at 03:00 local time.
+    /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work).</summary>
+    public static void StartAutoUpdater(Func<bool>? installBlocked = null)
     {
-        var c = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("BkCad/" + AppInfo.VersionText);
-        return c;
+        if (Interlocked.Exchange(ref _autoStarted, 1) != 0) return;
+        _installBlocked = installBlocked;
+        lock (AutoGate)
+            _nextDailyUpdate = NextDailyUpdate(DateTime.Now);
+        _autoTimer = new System.Threading.Timer(_ => AutoUpdateTick(), null, AutoUpdateTimerInterval, AutoUpdateTimerInterval);
+        _ = RunAutoUpdateAsync("startup");
+    }
+
+    public static void StopAutoUpdater()
+    {
+        if (Interlocked.Exchange(ref _autoStarted, 0) == 0) return;
+        _installBlocked = null;
+        _autoTimer?.Dispose();
+        _autoTimer = null;
+        bool changed;
+        lock (AutoGate)
+        {
+            changed = _autoStatus.Phase != AutoUpdatePhase.Idle;
+            _autoStatus = new AutoUpdateStatus(AutoUpdatePhase.Idle, null);
+        }
+        if (changed) RaiseAutoStatusChanged();
+    }
+
+    /// <summary>The next 03:00 local time strictly after <paramref name="now"/>.</summary>
+    internal static DateTime NextDailyUpdate(DateTime now) => UpdateSchedule.NextDaily(now);
+
+    private static void AutoUpdateTick()
+    {
+        var now = DateTime.Now;
+        bool due;
+        lock (AutoGate)
+        {
+            due = now >= _nextDailyUpdate;
+            if (due)
+            {
+                do
+                {
+                    _nextDailyUpdate = _nextDailyUpdate.AddDays(1);
+                } while (_nextDailyUpdate <= now);
+            }
+        }
+        if (due) _ = RunAutoUpdateAsync("daily");
+    }
+
+    private static void SetAutoStatus(AutoUpdateStatus status)
+    {
+        lock (AutoGate)
+            _autoStatus = status;
+        RaiseAutoStatusChanged();
+    }
+
+    private static void RaiseAutoStatusChanged()
+    {
+        var handlers = AutoStatusChanged;
+        if (handlers == null) return;
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Update status listener failed.", ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks for a newer release, downloads it and starts its installer without asking.
+    /// Runs on every process start and from the daily 03:00 timer. With the
+    /// BKUpdateService installed the service performs the update silently; the
+    /// in-process path remains as a fallback when the service is unavailable.
+    /// </summary>
+    internal static async Task<bool> RunAutoUpdateAsync(
+        string reason,
+        Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
+        Func<string, Task>? launch = null,
+        CancellationToken ct = default,
+        Func<bool>? installBlocked = null)
+    {
+        bool useService = download == null && launch == null;
+        download ??= (release, progress, token) => DownloadInstallerAsync(release, progress, token);
+        lock (AutoGate)
+        {
+            if (_autoBusy) return false;
+            _autoBusy = true;
+        }
+        try
+        {
+            if (useService)
+            {
+                if (IsInstallBlocked(installBlocked))
+                {
+                    AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
+                    SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                    return false;
+                }
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
+                _serviceRelease = null;
+                UpdateClientOutcome outcome;
+                try
+                {
+                    outcome = await ServiceClient.UpdateNowAsync(reason, OnServiceUpdateMessage, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"Automatic update ({reason}): update service request failed.", ex);
+                    outcome = UpdateClientOutcome.Unavailable;
+                }
+                if (outcome.Handled)
+                {
+                    if (outcome.Updated)
+                    {
+                        var serviceRelease = _serviceRelease ?? new ReleaseInfo(outcome.ReleaseVersion ?? "", "", "", "", "");
+                        if (AutoStatus.Phase != AutoUpdatePhase.Installing)
+                            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, serviceRelease, serviceRelease.AssetSize, serviceRelease.AssetSize));
+                        AppLog.Info($"Automatic update ({reason}): update service started the silent installer for {serviceRelease.Version}.");
+                        _ = ResetInstallingStatusLater(serviceRelease);
+                        return true;
+                    }
+                    if (!string.IsNullOrEmpty(outcome.Error))
+                        AppLog.Warn($"Automatic update ({reason}): update service reported: {outcome.Error}");
+                    SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                    return false;
+                }
+                AppLog.Info($"Automatic update ({reason}): update service is not available; using the built-in updater.");
+            }
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
+            ReleaseInfo? release;
+            try
+            {
+                release = await CheckForUpdateAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Automatic update check ({reason}) failed.", ex);
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            if (release == null)
+            {
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            AppLog.Info($"Automatic update ({reason}): BkCad {release.Version} is available; downloading.");
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Downloading, release, 0, release.AssetSize));
+            string installer;
+            try
+            {
+                installer = await download(release, progress =>
+                    SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Downloading, release, progress.Received, progress.Total)), ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Automatic update ({reason}): download failed; will retry on the next check.", ex);
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            if (IsInstallBlocked(installBlocked))
+            {
+                AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, release, release.AssetSize, release.AssetSize));
+            try
+            {
+                if (launch == null)
+                    await Task.Run(() => LaunchInstaller(installer), ct).ConfigureAwait(false);
+                else
+                    await launch(installer).ConfigureAwait(false);
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+            {
+                AppLog.Warn($"Automatic update ({reason}): the elevation prompt was declined.");
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Automatic update ({reason}): the installer could not be started.", ex);
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                return false;
+            }
+            AppLog.Info($"Automatic update ({reason}): installer started ({installer}).");
+            _ = ResetInstallingStatusLater(release);
+            return true;
+        }
+        finally
+        {
+            lock (AutoGate)
+                _autoBusy = false;
+        }
+    }
+
+    private static void OnServiceUpdateMessage(UpdateMessage message)
+    {
+        if (message.Type != UpdateMessageTypes.Status || string.IsNullOrEmpty(message.Phase)) return;
+        if (message.Phase == UpdatePhases.Checking)
+        {
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
+            return;
+        }
+        if (message.Phase == UpdatePhases.Downloading)
+        {
+            var release = ServiceRelease(message.ReleaseVersion ?? "", message.Total);
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Downloading, release, message.Received, release.AssetSize));
+            return;
+        }
+        if (message.Phase == UpdatePhases.Installing)
+        {
+            var release = ServiceRelease(message.ReleaseVersion ?? "", message.Total);
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, release, release.AssetSize, release.AssetSize));
+        }
+    }
+
+    private static ReleaseInfo ServiceRelease(string version, long size)
+    {
+        var current = _serviceRelease;
+        if (current != null && current.Version == version && (current.AssetSize != 0 || size == 0)) return current;
+        var release = new ReleaseInfo(version, version.Length > 0 ? "v" + version : "", "", "", "", AssetSize: size);
+        _serviceRelease = release;
+        return release;
+    }
+
+    private static bool IsInstallBlocked(Func<bool>? check)
+    {
+        try
+        {
+            return (check ?? _installBlocked)?.Invoke() == true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Automatic update: the unsaved-work check failed; postponing the install.", ex);
+            return true;
+        }
+    }
+
+    private static async Task ResetInstallingStatusLater(ReleaseInfo release)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        bool reset;
+        lock (AutoGate)
+        {
+            reset = _autoStatus.Phase == AutoUpdatePhase.Installing && ReferenceEquals(_autoStatus.Release, release);
+            if (reset) _autoStatus = new AutoUpdateStatus(AutoUpdatePhase.Idle, null);
+        }
+        if (reset) RaiseAutoStatusChanged();
     }
 
     private static string StatePath => Path.Combine(AppStore.Dir, "update.json");
 
-    public static UpdateState LoadState()
+    private static readonly object StateGate = new();
+
+    private static UpdateState LoadStateCore()
     {
         var s = new UpdateState();
         try
@@ -94,7 +348,7 @@ internal static class UpdateService
         return s;
     }
 
-    public static void SaveState(UpdateState s)
+    private static void SaveStateCore(UpdateState s)
     {
         var path = StatePath;
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -125,132 +379,53 @@ internal static class UpdateService
         }
     }
 
-    public static Version NormalizeVersion(string? text)
+    public static UpdateState LoadState()
     {
-        var zero = new Version(0, 0, 0, 0);
-        if (string.IsNullOrWhiteSpace(text)) return zero;
-        var t = text.Trim();
-        if (t.StartsWith("v", StringComparison.OrdinalIgnoreCase)) t = t[1..];
-        var end = 0;
-        while (end < t.Length && (char.IsDigit(t[end]) || t[end] == '.')) end++;
-        if (end == 0 || !Version.TryParse(t[..end], out var v)) return zero;
-        return AppInfo.Normalize(v);
+        lock (StateGate) return LoadStateCore();
     }
 
-    public static bool IsNewer(string candidate, string current) =>
-        NormalizeVersion(candidate).CompareTo(NormalizeVersion(current)) > 0;
-
-    public static bool SameVersion(string a, string b) =>
-        NormalizeVersion(a).CompareTo(NormalizeVersion(b)) == 0;
-
-    public static async Task<ReleaseInfo> FetchLatestAsync()
+    public static void SaveState(UpdateState s)
     {
-        if (Environment.GetEnvironmentVariable("BKCad_UPDATE_API") is { Length: > 0 } custom)
-            return await FetchFeedAsync(custom, Http.Timeout);
-        try
+        lock (StateGate) SaveStateCore(s);
+    }
+
+    private static T MutateState<T>(Func<UpdateState, T> mutate)
+    {
+        lock (StateGate)
         {
-            return await FetchFeedAsync(AppInfo.MirrorReleaseApi, MirrorTimeout);
+            var s = LoadStateCore();
+            var result = mutate(s);
+            SaveStateCore(s);
+            return result;
         }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Update mirror is unreachable; falling back to GitHub Releases.", ex);
-        }
-        return await FetchFeedAsync(AppInfo.LatestReleaseApi, Http.Timeout);
     }
 
-    private static async Task<ReleaseInfo> FetchFeedAsync(string url, TimeSpan timeout)
-    {
-        using var cts = new CancellationTokenSource(timeout);
-        using var resp = await Http.GetAsync(url, cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"GitHub returned {(int)resp.StatusCode} {resp.ReasonPhrase}.");
-        return ParseRelease(body);
-    }
-
-    public static ReleaseInfo ParseRelease(string json)
-    {
-        if (JsonNode.Parse(json) is not JsonObject o)
-            throw new InvalidOperationException("The update server returned an unexpected response.");
-        var tag = Str(o, "tag_name");
-        var version = NormalizeVersion(tag);
-        if (version == new Version(0, 0, 0, 0))
-            throw new InvalidOperationException("The latest release has no version number.");
-        var notes = Str(o, "body").Replace("\r\n", "\n").Trim();
-        var url = Str(o, "html_url");
-        if (url.Length == 0) url = AppInfo.ReleasesUrl;
-        var assetName = "";
-        var assetUrl = "";
-        var assetSize = 0L;
-        var assetDigest = "";
-        if (o["assets"] is JsonArray assets)
+    private static void MutateState(Action<UpdateState> mutate) =>
+        MutateState<object?>(s =>
         {
-            JsonObject? pick = null;
-            foreach (var node in assets)
-            {
-                if (node is not JsonObject asset) continue;
-                var name = Str(asset, "name");
-                if (!name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) continue;
-                if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase))
-                {
-                    pick = asset;
-                    break;
-                }
-                pick ??= asset;
-            }
-            if (pick != null)
-            {
-                assetName = Path.GetFileName(Str(pick, "name"));
-                assetUrl = Str(pick, "browser_download_url");
-                assetSize = Long(pick, "size");
-                assetDigest = Str(pick, "digest");
-            }
-        }
-        var share = Str(o, "intranet_share");
-        if (share.Length == 0) share = Str(o, "intranetShare");
-        return new ReleaseInfo(version.ToString(4), tag, Str(o, "name"), notes, url,
-            assetName, assetUrl, assetSize, assetDigest, CleanShare(share));
-    }
+            mutate(s);
+            return null;
+        });
 
-    private static string CleanShare(string value)
-    {
-        var t = value.Trim();
-        if (!t.StartsWith(@"\\", StringComparison.Ordinal) || t.StartsWith(@"\\\", StringComparison.Ordinal))
-            return "";
-        var parts = t[2..].Split('\\');
-        if (parts.Length < 2) return "";
-        foreach (var part in parts)
-        {
-            if (part.Length == 0 || part is "." or "..") return "";
-            if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return "";
-        }
-        return t;
-    }
+    public static Version NormalizeVersion(string? text) => UpdateVersions.NormalizeVersion(text);
+
+    public static bool IsNewer(string candidate, string current) => UpdateVersions.IsNewer(candidate, current);
+
+    public static bool SameVersion(string a, string b) => UpdateVersions.SameVersion(a, b);
+
+    public static Task<ReleaseInfo> FetchLatestAsync() =>
+        UpdateFeed.FetchLatestAsync(Http, (message, error) => AppLog.Warn(message, error));
+
+    public static ReleaseInfo ParseRelease(string json) => UpdateFeed.ParseRelease(json);
 
     /// <summary>The installer file name of a release, derived from the version when the feed lists no asset.</summary>
-    public static string SetupFileName(ReleaseInfo release) =>
-        release.AssetName.Length > 0
-            ? Path.GetFileName(release.AssetName)
-            : $"BkCad-{release.Version}-win-x64-setup.msi";
+    public static string SetupFileName(ReleaseInfo release) => UpdateFeed.SetupFileName(release);
 
     /// <summary>Download points in preference order: office share, company server, then GitHub.</summary>
-    public static IReadOnlyList<UpdateSourceCandidate> DownloadSources(ReleaseInfo release)
-    {
-        var file = SetupFileName(release);
-        var tag = release.Tag.Length > 0 ? release.Tag : "v" + release.Version;
-        var github = release.AssetUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)
-            ? release.AssetUrl
-            : $"{AppInfo.RepoUrl}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(file)}";
-        var sources = new List<UpdateSourceCandidate>();
-        if (release.IntranetShare.Length > 0)
-            sources.Add(new UpdateSourceCandidate(UpdateSource.Intranet, Path.Combine(release.IntranetShare, file)));
-        sources.Add(new UpdateSourceCandidate(UpdateSource.Server, AppInfo.MirrorBase + Uri.EscapeDataString(file)));
-        sources.Add(new UpdateSourceCandidate(UpdateSource.GitHub, github));
-        return sources;
-    }
+    public static IReadOnlyList<UpdateSourceCandidate> DownloadSources(ReleaseInfo release) => UpdateFeed.DownloadSources(release);
 
-    /// <summary>Checks for a newer release for the start page and records the daily-check state.</summary>
-    public static async Task<ReleaseInfo?> CheckStartPageAsync()
+    /// <summary>Checks for a newer release, records its version and notes, and returns it when it is newer.</summary>
+    public static async Task<ReleaseInfo?> CheckForUpdateAsync()
     {
         ReleaseInfo release;
         try
@@ -259,67 +434,33 @@ internal static class UpdateService
         }
         catch (Exception ex)
         {
-            // Offline or throttled: no update button, the workspace prompt keeps its own retry.
-            AppLog.Warn("Start page update check failed.", ex);
+            // Offline or throttled: stay silent and retry on the next check.
+            AppLog.Warn("Automatic update check failed.", ex);
             return null;
         }
-        var state = LoadState();
-        state.LastCheckUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        state.LatestVersion = release.Version;
-        state.LatestName = release.Name;
-        state.LatestNotes = release.Notes;
-        state.LatestUrl = release.Url;
-        SaveState(state);
-        return IsNewer(release.Version, AppInfo.VersionText) ? release : null;
+        var newer = MutateState(state =>
+        {
+            state.LastCheckUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            state.LatestVersion = release.Version;
+            state.LatestName = release.Name;
+            state.LatestNotes = release.Notes;
+            state.LatestUrl = release.Url;
+            return IsNewer(release.Version, AppInfo.VersionText);
+        });
+        return newer ? release : null;
     }
 
     public static Task<string> DownloadInstallerAsync(ReleaseInfo release, Action<UpdateProgress>? progress, CancellationToken ct) =>
         DownloadInstallerAsync(release, DownloadSources(release), progress, ct);
 
     /// <summary>Downloads the installer into the update cache, trying each source until one passes the size and digest checks.</summary>
-    public static async Task<string> DownloadInstallerAsync(ReleaseInfo release, IReadOnlyList<UpdateSourceCandidate> sources,
-        Action<UpdateProgress>? progress, CancellationToken ct)
-    {
-        var file = Path.GetFileName(SetupFileName(release));
-        var dir = Path.Combine(Path.GetTempPath(), "BkCad", "Updates");
-        Directory.CreateDirectory(dir);
-        var target = Path.Combine(dir, file);
-        if (release.AssetSize > 0 && File.Exists(target) && new FileInfo(target).Length == release.AssetSize)
-            return target;
-        var failures = new List<string>();
-        foreach (var source in sources)
-        {
-            ct.ThrowIfCancellationRequested();
-            var temp = target + ".part";
-            try
-            {
-                if (source.Source == UpdateSource.Intranet)
-                    await CopyFromLocalAsync(source.Location, temp, release.AssetSize, progress, ct);
-                else
-                    await CopyFromHttpAsync(source.Location, temp, release.AssetSize, progress, ct);
-                await Task.Run(() => VerifyInstaller(temp, release), ct);
-                var length = new FileInfo(temp).Length;
-                progress?.Invoke(new UpdateProgress(length, release.AssetSize > 0 ? release.AssetSize : length));
-                File.Move(temp, target, overwrite: true);
-                AppLog.Info($"Update {release.Version} downloaded from {source.Source} ({source.Location}).");
-                return target;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                TryDelete(temp);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                TryDelete(temp);
-                failures.Add($"{source.Source}: {ex.Message}");
-                AppLog.Warn($"Update download from {source.Source} failed; trying the next source.", ex);
-            }
-        }
-        throw new IOException("The update could not be downloaded. " + string.Join("; ", failures));
-    }
+    public static Task<string> DownloadInstallerAsync(ReleaseInfo release, IReadOnlyList<UpdateSourceCandidate> sources,
+        Action<UpdateProgress>? progress, CancellationToken ct) =>
+        UpdateFeed.DownloadInstallerAsync(DownloadHttp, release, sources, progress, ct,
+            Path.Combine(Path.GetTempPath(), "BkCad", "Updates"),
+            (message, error) => AppLog.Warn(message, error));
 
-    /// <summary>Starts the downloaded MSI elevated in the passive progress UI.</summary>
+    /// <summary>Starts the downloaded MSI elevated in the passive progress UI (fallback when the update service is not installed).</summary>
     public static void LaunchInstaller(string msiPath)
     {
         var msiexec = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
@@ -331,187 +472,26 @@ internal static class UpdateService
         Process.Start(psi)?.Dispose();
     }
 
-    private static async Task CopyFromLocalAsync(string path, string temp, long expectedSize,
-        Action<UpdateProgress>? progress, CancellationToken ct)
+    /// <summary>Runs once after the main window appears and shows the post-update notice.</summary>
+    public static Task OnStartupAsync(Form owner)
     {
-        if (IsUncPath(path))
-        {
-            if (!await ShareReachableAsync(path, ct))
-                throw new IOException("The intranet share is unreachable.");
-            // File metadata calls on a share block; keep them off the UI thread.
-            var length = await Task.Run(() =>
-            {
-                var info = new FileInfo(path);
-                return info.Exists ? info.Length : -1L;
-            }, ct);
-            if (length < 0)
-                throw new FileNotFoundException("The installer is not on the intranet share.", path);
-            if (expectedSize > 0 && length != expectedSize)
-                throw new IOException($"The installer on the intranet share is {length} bytes; expected {expectedSize}.");
-        }
-        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var total = expectedSize > 0 ? expectedSize : input.Length;
-        await using var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous);
-        await CopyWithProgressAsync(input, output, total, progress, ct);
-    }
-
-    private static async Task CopyFromHttpAsync(string url, string temp, long expectedSize,
-        Action<UpdateProgress>? progress, CancellationToken ct)
-    {
-        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        headerCts.CancelAfter(HeaderTimeout);
-        using var resp = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
-        // Headers arrived: let the body take as long as it needs; stalled reads are caught per read below.
-        headerCts.CancelAfter(Timeout.InfiniteTimeSpan);
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"The server returned {(int)resp.StatusCode} {resp.ReasonPhrase}.");
-        var contentLength = resp.Content.Headers.ContentLength ?? 0;
-        var total = expectedSize > 0 ? expectedSize : contentLength;
-        await using var input = await resp.Content.ReadAsStreamAsync(ct);
-        await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous))
-            await CopyWithProgressAsync(input, output, total, progress, ct);
-        var written = new FileInfo(temp).Length;
-        if (contentLength > 0 && written != contentLength)
-            throw new IOException($"The downloaded installer has {written} bytes; the server announced {contentLength}.");
-    }
-
-    private static async Task CopyWithProgressAsync(Stream input, Stream output, long total,
-        Action<UpdateProgress>? progress, CancellationToken ct)
-    {
-        var buffer = new byte[64 * 1024];
-        long received = 0;
-        long lastReported = -1;
-        var lastPercent = -1;
-        progress?.Invoke(new UpdateProgress(0, total));
-        while (true)
-        {
-            int n;
-            using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                stall.CancelAfter(StallTimeout);
-                try
-                {
-                    n = await input.ReadAsync(buffer.AsMemory(), stall.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw new IOException("The download stalled.");
-                }
-            }
-            if (n == 0) break;
-            await output.WriteAsync(buffer.AsMemory(0, n), ct);
-            received += n;
-            if (total > 0)
-            {
-                var percent = (int)Math.Min(100, received * 100 / total);
-                if (percent == lastPercent) continue;
-                lastPercent = percent;
-            }
-            else if (received - Math.Max(0, lastReported) < 512 * 1024)
-            {
-                continue;
-            }
-            lastReported = received;
-            progress?.Invoke(new UpdateProgress(received, total));
-        }
-    }
-
-    private static void VerifyInstaller(string path, ReleaseInfo release)
-    {
-        var length = new FileInfo(path).Length;
-        if (release.AssetSize > 0 && length != release.AssetSize)
-            throw new IOException($"The downloaded installer is {length} bytes; expected {release.AssetSize}.");
-        var digest = release.AssetDigest.Trim();
-        if (!digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) return;
-        var expected = digest["sha256:".Length..].Trim();
-        if (expected.Length != 64) return;
-        using var stream = File.OpenRead(path);
-        var actual = Convert.ToHexString(SHA256.HashData(stream));
-        if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("The downloaded installer does not match its SHA-256 digest.");
-    }
-
-    private static async Task<bool> ShareReachableAsync(string uncPath, CancellationToken ct)
-    {
-        var host = uncPath.TrimStart('\\').Split('\\', 2)[0];
-        if (host.Length == 0) return false;
-        try
-        {
-            using var client = new TcpClient();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(IntranetProbeTimeout);
-            await client.ConnectAsync(host, 445, timeout.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException or ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsUncPath(string path) => path.StartsWith(@"\\", StringComparison.Ordinal);
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AppLog.Warn($"Update: could not remove {path}.", ex);
-        }
-    }
-
-    /// <summary>Runs once after the main window appears: post-update notice, then the daily check.</summary>
-    public static async Task OnStartupAsync(Form owner)
-    {
-        if (_startupDone) return;
+        if (_startupDone) return Task.CompletedTask;
         _startupDone = true;
-        var state = LoadState();
         var current = AppInfo.VersionText;
-        var previous = state.LastRunVersion;
-        var upgraded = previous.Length > 0 && IsNewer(current, previous);
-        state.LastRunVersion = current;
-        SaveState(state);
+        var (previous, latestVersion, latestNotes, upgraded) = MutateState(state =>
+        {
+            var prev = state.LastRunVersion;
+            var upg = prev.Length > 0 && IsNewer(current, prev);
+            state.LastRunVersion = current;
+            return (prev, state.LatestVersion, state.LatestNotes, upg);
+        });
         if (upgraded)
         {
             var notes = ReleaseNotes.For(current);
-            if (notes.Length == 0 && SameVersion(state.LatestVersion, current)) notes = state.LatestNotes;
+            if (notes.Length == 0 && SameVersion(latestVersion, current)) notes = latestNotes;
             Show(owner, UpdateDialog.WhatsNew(current, previous, notes));
         }
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (now - state.LastCheckUtc < CheckIntervalSeconds) return;
-        ReleaseInfo release;
-        try
-        {
-            release = await FetchLatestAsync();
-        }
-        catch (Exception ex)
-        {
-            // Offline or throttled: stay silent to the user and try again on the next day's launch.
-            AppLog.Warn("Automatic update check failed; will retry on the next launch.", ex);
-            var retry = LoadState();
-            retry.LastRunVersion = current;
-            retry.LastCheckUtc = now;
-            SaveState(retry);
-            return;
-        }
-        var fresh = LoadState();
-        fresh.LastRunVersion = current;
-        fresh.LastCheckUtc = now;
-        fresh.LatestVersion = release.Version;
-        fresh.LatestName = release.Name;
-        fresh.LatestNotes = release.Notes;
-        fresh.LatestUrl = release.Url;
-        SaveState(fresh);
-        if (IsNewer(release.Version, current) && !SameVersion(fresh.SkippedVersion, release.Version))
-            PromptAvailable(owner, release);
+        return Task.CompletedTask;
     }
 
     /// <summary>The Help / app menu "Check for updates..." action.</summary>
@@ -535,14 +515,16 @@ internal static class UpdateService
             }
             if (owner.IsDisposed) return;
             owner.UseWaitCursor = false;
-            var state = LoadState();
-            state.LastCheckUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            state.LatestVersion = release.Version;
-            state.LatestName = release.Name;
-            state.LatestNotes = release.Notes;
-            state.LatestUrl = release.Url;
-            SaveState(state);
-            if (IsNewer(release.Version, AppInfo.VersionText)) PromptAvailable(owner, release);
+            var newer = MutateState(state =>
+            {
+                state.LastCheckUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                state.LatestVersion = release.Version;
+                state.LatestName = release.Name;
+                state.LatestNotes = release.Notes;
+                state.LatestUrl = release.Url;
+                return IsNewer(release.Version, AppInfo.VersionText);
+            });
+            if (newer) PromptAvailable(owner, release);
             else Show(owner, UpdateDialog.UpToDate());
         }
         finally
@@ -560,9 +542,7 @@ internal static class UpdateService
         }
         else if (dlg.ResultValue == "skip")
         {
-            var state = LoadState();
-            state.SkippedVersion = release.Version;
-            SaveState(state);
+            MutateState(state => state.SkippedVersion = release.Version);
         }
     }
 

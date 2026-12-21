@@ -148,6 +148,14 @@ public class Panel : Control
         contentB = Math.Max(contentB, Math.Max(sideH, usedTop + usedBottom + fillH));
         var pw = _wSet ? _w : contentR + pad.Horizontal;
         var ph = _hSet ? _h : contentB + pad.Vertical;
+        if (_autoScroll)
+        {
+            // A scrolling viewport must not report its content height as desired:
+            // WPF arranges oversized children at their desired size and clips them
+            // instead of keeping the slot, which leaves the scrollbar with no range.
+            if (!double.IsInfinity(availW)) pw = Math.Min(pw, availW);
+            if (!double.IsInfinity(availH)) ph = Math.Min(ph, availH);
+        }
         return ClampDesired(pw, ph);
     }
 

@@ -14,7 +14,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     private readonly Label _message;
     private readonly MailPreferences _initial;
 
-    public MailPreferencesPanel(MailPreferences preferences, int hintWidth = 380)
+    public MailPreferencesPanel(MailPreferences preferences, int hintWidth = 380, bool cards = false)
     {
         _initial = preferences.Clone().Normalized();
         ColumnCount = 1;
@@ -25,13 +25,21 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         Margin = new Padding(0);
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+        TableLayoutPanel Group(string title, params Control[] children) =>
+            cards ? SettingsUi.MailCard(title, children) : Dlg.Section(title, children);
+
+        TableLayoutPanel MakeField(string label, Control ctl, string? hint, out Label? hintLabel, bool fill = true) =>
+            cards
+                ? SettingsUi.StackedField(label, ctl, hint, out hintLabel, hintWidth, fill)
+                : Dlg.Field(label, ctl, hint, out hintLabel);
+
         _density = Dlg.Combo(new[]
         {
             new ComboOption("default", "Default"),
             new ComboOption("compact", "Compact"),
         }, _initial.Density, 180);
-        AddRow(Dlg.Section("Display",
-            Dlg.Field("Density", _density, "Compact rows fit more messages on screen.", out var densityHint)));
+        AddRow(Group("Display",
+            MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, fill: !cards)));
         densityHint!.MaximumSize = new Size(hintWidth, 0);
 
         var undoOptions = new List<ComboOption> { new(0, "No undo send") };
@@ -45,9 +53,9 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         _signature.AcceptsReturn = true;
         _signature.ScrollBars = ScrollBars.Vertical;
         _signature.Height = 72;
-        AddRow(Dlg.Section("Writing",
-            Dlg.Field("Undo send", _undoSend),
-            Dlg.Field("Signature", _signature,
+        AddRow(Group("Writing",
+            MakeField("Undo send", _undoSend, null, out _, fill: !cards),
+            MakeField("Signature", _signature,
                 "Added at the end of every new message, and above the quoted text in a reply. Leave it empty to sign nothing.",
                 out var signatureHint)));
         signatureHint!.MaximumSize = new Size(hintWidth, 0);
@@ -71,8 +79,8 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         _attachmentFolder.Dock = DockStyle.Fill;
         folderRow.Controls.Add(_attachmentFolder, 0, 0);
         folderRow.Controls.Add(browse, 1, 0);
-        AddRow(Dlg.Section("Attachments",
-            Dlg.Field("Attachment download folder", folderRow,
+        AddRow(Group("Attachments",
+            MakeField("Attachment download folder", folderRow,
                 "Downloaded attachments are saved to this folder first. Leave it empty to use the system Downloads folder.",
                 out var attachmentHint)));
         attachmentHint!.MaximumSize = new Size(hintWidth, 0);
@@ -80,7 +88,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         _message = new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(hintWidth + 160, 0),
+            MaximumSize = new Size(cards ? hintWidth : hintWidth + 160, 0),
             Margin = new Padding(0, 8, 0, 0),
             Visible = false,
         };

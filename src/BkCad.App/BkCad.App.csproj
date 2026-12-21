@@ -10,6 +10,7 @@
     <ProjectReference Include="..\BkCad.ThreeD\BkCad.ThreeD.csproj" />
     <ProjectReference Include="..\BkCad.Tunnel\BkCad.Tunnel.csproj" />
     <ProjectReference Include="..\BkCad.Remote\BkCad.Remote.csproj" />
+    <ProjectReference Include="..\BkCad.Update\BkCad.Update.csproj" />
   </ItemGroup>
 
   <ItemGroup>

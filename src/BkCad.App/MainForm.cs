@@ -676,7 +676,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     internal async Task<bool> ConfirmCloseAsync()
     {
         _discarded.Clear();
-        if ((_pdfs.AnyDirty || _paint.AnyDirty || _docs.Any(d => d.Drawing.Modified)) &&
+        if (HasUnsavedWork &&
             (!Visible || WindowState == FormWindowState.Minimized))
             RestoreFromTray();
         if (!await _pdfs.ConfirmAllForCloseAsync()) return false;
@@ -704,6 +704,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         FlushAutosave();
         return true;
     }
+
+    internal bool HasUnsavedWork => _pdfs.AnyDirty || _paint.AnyDirty || _docs.Any(d => d.Drawing.Modified);
 
     private bool _closePrompting;
 
@@ -1976,7 +1978,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetSetting, SetThemeMode, SetLanguage,
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
-            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog);
+            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
+            AutoStart.IsEnabled, AutoStart.SetEnabled);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
@@ -2826,7 +2829,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     {
         using var dlg = new AboutAppDialog();
         dlg.ShowDialog(this);
-        if (dlg.ResultValue == "update") _ = UpdateService.CheckNowAsync(this);
     }
 
     internal Task RunAppCommand(string method, object? args)

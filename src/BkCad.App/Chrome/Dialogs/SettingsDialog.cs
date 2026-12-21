@@ -1,5 +1,5 @@
-// Tabbed Options dialog shared by every workspace: General, Theme, Translate,
-// 2D, 3D and Email pages, each owning one group of settings.
+// Options dialog shared by every workspace: a navigation rail on the left and
+// General, Theme, Translate, 2D, 3D and Email pages on the right.
 
 using System.Globalization;
 using BkCad.App.Mail;
@@ -31,13 +31,17 @@ internal sealed record SettingsDialogActions(
     MailStorageSettings MailStorage,
     MailPreferences MailPreferences,
     Action<MailAccountsDialogResult> ApplyMail,
-    Action<MailPreferences> ApplyMailPreferences);
+    Action<MailPreferences> ApplyMailPreferences,
+    Func<bool>? GetAutoStart = null,
+    Func<bool, bool>? SetAutoStart = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
     private readonly SettingsDialogActions _actions;
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
+    private readonly CheckBox _autoStart;
+    private readonly bool _autoStartInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
     private readonly Dictionary<ModuleKind, CheckBox> _doubleClickTargets = new();
@@ -57,7 +61,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly CheckBox? _zoom;
     private readonly MailAccountsPanel _mailPanel;
     private readonly MailPreferencesPanel _mailPrefsPanel;
-    private readonly TabStrip _tabs;
+    private readonly SettingsFrame _frame;
     private readonly int _mailTabIndex;
 
     internal SettingsDialogOutcome Outcome { get; private set; }
@@ -66,14 +70,23 @@ internal sealed class SettingsDialog : ShellDialog
         : base("Options", 580)
     {
         _actions = actions;
+        var t = ThemeManager.Active;
+        BackColor = t.BgApp;
+        ForeColor = t.Fg;
 
-        // General: language and the feature-module switches.
+        // General: language, startup, feature modules, tray behavior and cloud sync.
         _langEn = Dlg.Radio("English", Loc.Current == Lang.En);
         _langZh = Dlg.Radio("简体中文", Loc.Current == Lang.Zh);
-        var langRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
+        var langRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
         langRow.Controls.Add(_langEn);
         langRow.Controls.Add(_langZh);
-        var langHint = Dlg.Label("Takes effect when you click OK.", muted: true);
+        var langHint = SettingsUi.Hint("Takes effect when you click OK.", SettingsUi.CardInnerWidth);
+
+        var autoStartInitial = actions.GetAutoStart?.Invoke() ?? AutoStart.IsEnabled();
+        _autoStart = Dlg.Check("Start with Windows", autoStartInitial);
+        _autoStartInitial = autoStartInitial;
+        var autoStartHint = SettingsUi.Hint("Launch BkCad automatically when you sign in to Windows.", SettingsUi.CardInnerWidth, 20);
+
         var moduleGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -97,7 +110,7 @@ internal sealed class SettingsDialog : ShellDialog
             moduleGrid.Controls.Add(check, moduleIndex % 3, moduleIndex / 3);
             moduleIndex++;
         }
-        var moduleHint = Dlg.Label("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", muted: true);
+        var moduleHint = SettingsUi.Hint("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", SettingsUi.CardInnerWidth);
         _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.Enabled);
         _onlineTranslateOn = Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate));
         var toolGrid = new TableLayoutPanel
@@ -129,7 +142,7 @@ internal sealed class SettingsDialog : ShellDialog
         }
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
-        var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
+        var toolHint = SettingsUi.Hint("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", SettingsUi.CardInnerWidth);
         var targetGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -158,7 +171,7 @@ internal sealed class SettingsDialog : ShellDialog
         }
         foreach (var (module, moduleCheck) in _modules)
             moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
-        var doubleClickHint = Dlg.Label("Choose one workspace to open on double-click; leave all unchecked to show the main window.", muted: true);
+        var doubleClickHint = SettingsUi.Hint("Choose one workspace to open on double-click; leave all unchecked to show the main window.", SettingsUi.CardInnerWidth);
         var downloadCloud = Dlg.SmallButton("Download cloud settings");
         downloadCloud.Click += (_, _) =>
         {
@@ -178,40 +191,40 @@ internal sealed class SettingsDialog : ShellDialog
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
             WrapContents = false,
-            Margin = new Padding(0, 2, 0, 0),
+            Margin = new Padding(0),
         };
         syncRow.Controls.Add(downloadCloud);
         syncRow.Controls.Add(uploadCloud);
-        var syncHint = Dlg.Label("Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.", muted: true);
-        syncHint.MaximumSize = new Size(540, 0);
-        var generalSections = new List<Control>
-        {
-            Section("Language", langRow, langHint),
-            Section("Modules", moduleGrid, moduleHint),
-            Section("Tray menu", toolGrid, toolHint),
-            Section("Double-click tray icon opens", targetGrid, doubleClickHint),
-            Section("Cloud configuration", syncRow, syncHint),
-        };
-        var pageGeneral = Page(generalSections.ToArray());
+        var syncHint = SettingsUi.Hint("Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.", SettingsUi.CardInnerWidth);
+        var pageGeneral = SettingsUi.Page(
+            SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
+            SettingsUi.Card("Language", langRow, langHint),
+            SettingsUi.Card("Startup", _autoStart, autoStartHint),
+            SettingsUi.Card("Modules", moduleGrid, moduleHint),
+            SettingsUi.Card("Tray menu", toolGrid, toolHint),
+            SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),
+            SettingsUi.Card("Cloud configuration", syncRow, syncHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
         _light = Dlg.Radio("Light", theme == BkCad.App.Chrome.ThemeMode.Light);
         _dark = Dlg.Radio("Dark", theme == BkCad.App.Chrome.ThemeMode.Dark);
-        var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
+        var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
-        var themeHint = Dlg.Label("System follows the device setting.", muted: true);
-        var pageTheme = Page(Section("Theme", themeRow, themeHint));
+        var themeHint = SettingsUi.Hint("System follows the device setting.", SettingsUi.CardInnerWidth);
+        var pageTheme = SettingsUi.Page(
+            SettingsUi.PageHeader("Theme", "Choose how the application window looks."),
+            SettingsUi.Card("Theme", themeRow, themeHint));
 
         // Translate: defaults, engines and the two global shortcuts.
         var translate = AppStore.LoadTranslateSettings().Normalized();
         var targetChoices = new List<ComboOption> { new(TranslateProtocol.AutoTarget, TranslateProtocol.AutoTargetKey) };
         foreach (var language in TranslateProtocol.Languages)
             targetChoices.Add(new ComboOption(language.Code, language.Name));
-        _translateTarget = Dlg.Combo(targetChoices, translate.Target, 260);
-        _translateEngine = Dlg.Combo(Array.Empty<ComboOption>(), null, 260);
+        _translateTarget = Dlg.Combo(targetChoices, translate.Target);
+        _translateEngine = Dlg.Combo(Array.Empty<ComboOption>(), null);
         FillEngineChoices(translate.Engine);
-        _translateFont = Dlg.Input(translate.MinFontPt.ToString(CultureInfo.InvariantCulture), 90);
+        _translateFont = Dlg.Input(translate.MinFontPt.ToString(CultureInfo.InvariantCulture), 120);
 
         _shotHotkey = NewHotkeyBox(ScreenTranslateHotkey.Current, ScreenTranslateHotkey.Default);
         var resetShot = NewHotkeyResetButton(_shotHotkey, ScreenTranslateHotkey.Default);
@@ -219,59 +232,63 @@ internal sealed class SettingsDialog : ShellDialog
         _windowHotkey = NewHotkeyBox(TranslateWindowHotkey.Current, TranslateWindowHotkey.Default);
         var resetWindow = NewHotkeyResetButton(_windowHotkey, TranslateWindowHotkey.Default);
         _windowHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_windowHotkeyHint);
-        var pageTranslate = Page(
-            Section("Translation defaults",
-                Dlg.Field("Default target language", _translateTarget,
-                    "Auto translates Chinese into English and other languages into Chinese.", out var targetHint),
-                Dlg.Field("Default engine", _translateEngine, EngineHintKey, out _translateEngineHint),
-                Dlg.Field("Minimum font size (pt)", _translateFont,
-                    "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out var fontHint)),
-            Section("Global shortcuts",
-                Dlg.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, resetShot),
+        var pageTranslate = SettingsUi.Page(
+            SettingsUi.PageHeader("Translate", "Screen translation defaults and global shortcuts."),
+            SettingsUi.Card("Translation defaults",
+                SettingsUi.Field("Default target language", _translateTarget,
+                    "Auto translates Chinese into English and other languages into Chinese.", out _),
+                SettingsUi.Field("Default engine", _translateEngine, EngineHintKey, out _translateEngineHint),
+                SettingsUi.Field("Minimum font size (pt)", _translateFont,
+                    "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out _, fill: false)),
+            SettingsUi.Card("Global shortcuts",
+                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, resetShot),
                     "Click the box and press a new key combination.", out _shotHotkeyHint),
-                Dlg.Field("Translation window shortcut", HotkeyRow(_windowHotkey, resetWindow),
+                SettingsUi.Field("Translation window shortcut", HotkeyRow(_windowHotkey, resetWindow),
                     "Click the box and press a new key combination.", out _windowHotkeyHint),
-                WrapHint("Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on.", 360)));
-        foreach (var hint in new[] { targetHint, _translateEngineHint, fontHint })
-            if (hint != null) LimitHint(hint, 360);
+                SettingsUi.Hint("Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on.", SettingsUi.CardInnerWidth)));
 
         // 2D: editor interaction and display settings.
         _trackpad = Dlg.Check("Two-finger scroll pans (pinch or Ctrl+scroll zooms)", s.TrackpadPan);
         _selPrev = Dlg.Check("Highlight objects under the cursor", s.SelPreview);
-        _grip = Dlg.Input(s.GripSize.ToString("0.####", CultureInfo.InvariantCulture), 90);
+        _grip = Dlg.Input(s.GripSize.ToString("0.####", CultureInfo.InvariantCulture), 120);
         _ucs = Dlg.Check("Show the coordinate system icon", s.ShowUcs);
         _cmd = Dlg.Check("Show the command line", s.ShowCmdLine);
         var openDrafting = Dlg.SmallButton("Drafting settings...");
         openDrafting.Click += (_, _) => _actions.OpenDrafting(this);
-        var draftingRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var draftingRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0) };
         draftingRow.Controls.Add(openDrafting);
-        var draftingHint = Dlg.Label("Object snap, snap and grid, polar tracking and dynamic input.", muted: true);
-        var page2D = Page(
-            Section("Interaction", _trackpad, _selPrev, Dlg.Field("Grip size (px)", _grip)),
-            Section("Display", _ucs, _cmd),
-            Section("Drafting aids", draftingRow, draftingHint));
+        var draftingHint = SettingsUi.Hint("Object snap, snap and grid, polar tracking and dynamic input.", SettingsUi.CardInnerWidth);
+        var page2D = SettingsUi.Page(
+            SettingsUi.PageHeader("2D", "Drawing editor interaction and display."),
+            SettingsUi.Card("Interaction",
+                _trackpad,
+                _selPrev,
+                SettingsUi.Field("Grip size (px)", _grip, null, out _, fill: false)),
+            SettingsUi.Card("Display", _ucs, _cmd),
+            SettingsUi.Card("Drafting aids", draftingRow, draftingHint));
 
         // 3D: default units, image quality and zoom direction.
         var threeD = actions.GetThreeD();
         _units = Dlg.Combo(
             Units.UNIT_SYSTEMS.Values.Select(u => new ComboOption(u.Id.ToString(), u.Label)),
-            threeD.DefaultUnits, 260);
+            threeD.DefaultUnits);
         _quality = Dlg.Combo(new[]
         {
             new ComboOption(0, "Fast (coarse tessellation)"),
             new ComboOption(1, "Normal"),
             new ComboOption(2, "Fine (smooth curves)"),
-        }, threeD.Quality, 260);
+        }, threeD.Quality);
         _zoom = Dlg.Check("Reverse mouse wheel zoom direction", threeD.InvertZoom);
-        var page3D = Page(Section("Display",
-            Dlg.Field("Default units", _units),
-            Dlg.Field("Image quality", _quality),
-            _zoom));
+        var page3D = SettingsUi.Page(
+            SettingsUi.PageHeader("3D", "Default units, image quality and zoom direction."),
+            SettingsUi.Card("Display",
+                SettingsUi.Field("Default units", _units, null, out _),
+                SettingsUi.Field("Image quality", _quality, null, out _),
+                _zoom));
 
         // Email: mailbox accounts and local storage beside the display and writing preferences.
-        const int emailHintWidth = 208;
-        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, emailHintWidth);
-        _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, emailHintWidth);
+        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, SettingsUi.MailCardInnerWidth, cards: true);
+        _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, SettingsUi.MailCardInnerWidth, cards: true);
         var mailColumns = new TableLayoutPanel
         {
             ColumnCount = 2,
@@ -280,26 +297,31 @@ internal sealed class SettingsDialog : ShellDialog
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
             Margin = new Padding(0),
-            Width = 780,
         };
         mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         mailColumns.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _mailPanel.Margin = new Padding(0, 0, 10, 0);
-        _mailPrefsPanel.Margin = new Padding(10, 0, 0, 0);
+        _mailPanel.Margin = new Padding(0, 0, 6, 0);
+        _mailPrefsPanel.Margin = new Padding(6, 0, 0, 0);
         mailColumns.Controls.Add(_mailPanel, 0, 0);
         mailColumns.Controls.Add(_mailPrefsPanel, 1, 0);
-        var pageEmail = Page(BuildMailDeletionNotice(), mailColumns);
+        var pageEmail = SettingsUi.Page(
+            SettingsUi.PageHeader("Email", "Mailbox accounts, local storage and writing preferences."),
+            SettingsUi.NoticeCard("shield", "Server mail is never deleted",
+                "BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
+            mailColumns);
 
-        _tabs = new TabStrip();
-        _tabs.AddTab("General", pageGeneral);
-        _tabs.AddTab("Theme", pageTheme);
-        _tabs.AddTab("Translate", pageTranslate);
-        _tabs.AddTab("2D", page2D);
-        _tabs.AddTab("3D", page3D);
-        _mailTabIndex = _tabs.TabCount;
-        _tabs.AddTab("Email", pageEmail);
-        Add(_tabs);
+        var workHeight = Screen.PrimaryScreen?.WorkingArea.Height ?? 900;
+        var frameHeight = Math.Clamp(workHeight - 190, 420, 680);
+        _frame = new SettingsFrame(SettingsUi.FrameWidth, frameHeight);
+        _frame.AddPage("General", "sliders", pageGeneral);
+        _frame.AddPage("Theme", "palette", pageTheme);
+        _frame.AddPage("Translate", "languages", pageTranslate);
+        _frame.AddPage("2D", "ruler", page2D);
+        _frame.AddPage("3D", "layers", page3D);
+        _mailTabIndex = _frame.TabCount;
+        _frame.AddPage("Email", "mail", pageEmail);
+        Add(_frame);
 
         Action("Cancel", primary: false);
         Action("OK", primary: true, Apply);
@@ -329,120 +351,6 @@ internal sealed class SettingsDialog : ShellDialog
             }
             box.Enabled = enabled;
         }
-    }
-
-    private static TableLayoutPanel Section(string title, params Control[] children)
-    {
-        var section = Dlg.Section(title, children);
-        section.Margin = new Padding(0, 0, 0, 8);
-        return section;
-    }
-
-    /// <summary>The standing rule for mail: nothing is ever deleted on the server.</summary>
-    private static Control BuildMailDeletionNotice()
-    {
-        var t = ThemeManager.Active;
-        var back = t.IsDark ? Color.FromArgb(0x3b, 0x31, 0x1d) : Color.FromArgb(0xff, 0xf5, 0xd9);
-        var accent = t.IsDark ? Color.FromArgb(0xd9, 0xa4, 0x41) : Color.FromArgb(0xc9, 0x86, 0x12);
-        var titleColor = t.IsDark ? Color.FromArgb(0xff, 0xd9, 0x8e) : Color.FromArgb(0x7a, 0x4a, 0x00);
-        var panel = new MailNoticePanel(back, accent)
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Padding = new Padding(16, 10, 14, 11),
-            Margin = new Padding(0, 0, 0, 10),
-        };
-        var layout = new TableLayoutPanel
-        {
-            ColumnCount = 1,
-            RowCount = 2,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0),
-            BackColor = back,
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var title = new Label
-        {
-            Text = Loc.T("Server mail is never deleted"),
-            AutoSize = true,
-            Font = Dlg.Font(bold: true, pt: 10f),
-            ForeColor = titleColor,
-            BackColor = back,
-            Margin = new Padding(0, 0, 0, 3),
-        };
-        var body = new Label
-        {
-            Text = Loc.T("BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
-            AutoSize = true,
-            MaximumSize = new Size(736, 0),
-            Font = Dlg.Font(),
-            ForeColor = t.Fg,
-            BackColor = back,
-            Margin = new Padding(0),
-        };
-        layout.Controls.Add(title, 0, 0);
-        layout.Controls.Add(body, 0, 1);
-        panel.Controls.Add(layout);
-        return panel;
-    }
-
-    private sealed class MailNoticePanel : Panel
-    {
-        private readonly Color _accent;
-
-        public MailNoticePanel(Color back, Color accent)
-        {
-            _accent = accent;
-            BackColor = back;
-        }
-
-        protected override void OnAfterPaint(UiGraphics g, PaintEventArgs args)
-        {
-            var w = (float)ActualWidth;
-            var h = (float)ActualHeight;
-            if (w <= 0 || h <= 0) return;
-            ChromeStyle.Fill(g, new RectangleF(0, 0, 4, h), 2, _accent);
-            ChromeStyle.Stroke(g, RectangleF.Inflate(new RectangleF(0, 0, w, h), -0.5f, -0.5f), 8, _accent, 1f);
-        }
-    }
-
-    private static TableLayoutPanel Page(params Control[] children)
-    {
-        var page = new TableLayoutPanel
-        {
-            ColumnCount = 1,
-            RowCount = 0,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0),
-        };
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var child in children)
-        {
-            child.Dock = DockStyle.Top;
-            page.RowCount++;
-            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            page.Controls.Add(child, 0, page.RowCount - 1);
-        }
-        return page;
-    }
-
-    private static Label WrapHint(string text, int width)
-    {
-        var label = Dlg.Label(text, muted: true);
-        label.MaximumSize = new Size(width, 0);
-        return label;
-    }
-
-    private static void LimitHint(Label? label, int width)
-    {
-        if (label != null) label.MaximumSize = new Size(width, 0);
     }
 
     private static HotkeyBox NewHotkeyBox(HotkeyGesture current, HotkeyGesture fallback) =>
@@ -695,7 +603,7 @@ internal sealed class SettingsDialog : ShellDialog
             {
                 _mailPrefsPanel.ClearError();
                 _mailPanel.ShowError(error);
-                _tabs.Select(_mailTabIndex);
+                _frame.Select(_mailTabIndex);
                 return false;
             }
             if (_mailPanel.HasChanges(result)) mail = result;
@@ -705,7 +613,7 @@ internal sealed class SettingsDialog : ShellDialog
         if (mailPrefsResult == null)
         {
             _mailPrefsPanel.ShowError(mailPrefsError);
-            _tabs.Select(_mailTabIndex);
+            _frame.Select(_mailTabIndex);
             return false;
         }
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
@@ -731,6 +639,16 @@ internal sealed class SettingsDialog : ShellDialog
         {
             NotifyTranslate(TranslateAccess.DisabledMessage);
             return false;
+        }
+        if (_autoStart.Checked != _autoStartInitial)
+        {
+            var setAutoStart = _actions.SetAutoStart ?? AutoStart.SetEnabled;
+            if (!setAutoStart(_autoStart.Checked))
+            {
+                MessageBox.Show(this, Loc.T("Could not change the Windows startup setting."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
         }
         var oldShot = ScreenTranslateHotkey.Current;
         if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);

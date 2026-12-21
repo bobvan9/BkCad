@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using BkCad.Update;
 
 namespace BkCad.App;
 
@@ -8,17 +9,14 @@ internal static class AppInfo
     public static Version Version { get; } = Normalize(Assembly.GetExecutingAssembly().GetName().Version);
     public static string VersionText { get; } = Version.ToString(4);
 
-    public const string RepoUrl = "https://github.com/bobvan9/BkCad";
-    public const string ReleasesUrl = RepoUrl + "/releases";
-    public const string LatestReleaseApi = "https://api.github.com/repos/bobvan9/BkCad/releases/latest";
+    public const string RepoUrl = UpdateFeedDefaults.RepoUrl;
+    public const string ReleasesUrl = UpdateFeedDefaults.ReleasesUrl;
+    public const string LatestReleaseApi = UpdateFeedDefaults.LatestReleaseApi;
     // Company-reachable mirror of the GitHub release feed (same JSON shape); tried first.
-    public const string MirrorBase = "https://app.bkerp.cn/bkcad/";
-    public const string MirrorReleaseApi = MirrorBase + "latest.json";
+    public const string MirrorBase = UpdateFeedDefaults.MirrorBase;
+    public const string MirrorReleaseApi = UpdateFeedDefaults.MirrorReleaseApi;
 
-    public static Version Normalize(Version? v) =>
-        v == null
-            ? new Version(0, 0, 0, 0)
-            : new Version(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build), Math.Max(0, v.Revision));
+    public static Version Normalize(Version? v) => UpdateVersions.Normalize(v);
 
     public static string NoticesPath => Path.Combine(AppContext.BaseDirectory, "licenses", "THIRD_PARTY_NOTICES.txt");
 

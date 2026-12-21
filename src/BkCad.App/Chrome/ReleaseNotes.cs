@@ -98,7 +98,8 @@ internal static class ReleaseNotes
         "• 主机卡片不再拉满整行，最大宽度收窄并靠左排列；NAS 文件夹快捷方式仍按窗口宽度平铺。\n" +
         "• NAS 文件夹快捷方式优先使用本机已有的 Windows 凭据打开，本机没有可用凭据或连接失败时再向 ERP 获取当前账号同步到 NAS 的凭据自动登录（旧版服务端不支持该接口时仍直接打开）。\n" +
         "• 首次启动的主窗口默认大小调整为主屏宽度的 75%、高度的 87.5%，仅当算出的尺寸小于最小窗口（900×600）时才最大化。\n" +
-        "• 邮件写信窗口新增右键菜单：粘贴、清空正文、清空附件、存为草稿；ERP 工作区的“在浏览器中打开”按钮改用地球图标。";
+        "• 邮件写信窗口新增右键菜单：粘贴、清空正文、清空附件、存为草稿；ERP 工作区的“在浏览器中打开”按钮改用地球图标。\n" +
+        "• 自动更新改由随安装包安装的 BKUpdateService 服务静默执行（LocalSystem，msiexec /qn /norestart），启动时和每天凌晨 03:00 的自动更新不再弹出 UAC 或安装界面；服务未安装时仍回退到原来的应用内下载与管理员安装。";
 
     private const string En_1_0_6_2 =
         "• Remote assistance hosts can be hidden individually: every host of your own now has its own Hide / Show button (hidden hosts disappear for other ERP users, including admins, while you always see them with a Hidden from others marker); the global Hide my hosts from other users option under Options > General is removed.\n" +
@@ -106,7 +107,8 @@ internal static class ReleaseNotes
         "• Host cards no longer stretch across the whole window: they are capped at a narrower width and left-aligned, while NAS folder shortcuts still fill the window.\n" +
         "• NAS folder shortcuts now try existing Windows credentials first and fall back to the signed-in ERP account's NAS-synced credentials to connect automatically when none are available or the first attempt fails (older servers still open the folder directly).\n" +
         "• On first launch the main window now opens at 75% of the primary screen width and 87.5% of its height, and is maximized only when that falls below the 900×600 minimum.\n" +
-        "• Mail Compose gains a right-click menu: Paste, Clear body, Clear attachments and Save as draft; the ERP workspace's Open in browser button now uses a globe icon.";
+        "• Mail Compose gains a right-click menu: Paste, Clear body, Clear attachments and Save as draft; the ERP workspace's Open in browser button now uses a globe icon.\n" +
+        "• Automatic updates are now installed silently by the bundled BKUpdateService Windows service (LocalSystem, msiexec /qn /norestart), so the startup and daily 03:00 updates no longer show a UAC prompt or installer UI; when the service is not installed BkCad falls back to the in-app download and elevated installer.";
 
     private const string Zh_1_0_6_1 =
         "• REMOTE 工作区新增“NAS 文件夹”快捷方式区：按当前 ERP 账号权限列出可访问的 NAS 文件夹，点击后直接以 SMB 在文件资源管理器中打开；打开前按本机 IP 自动选择服务器配置的 NAS 访问地址（公司网段使用局域网地址，其它网络使用 WireGuard 地址），访问失败时给出提示并可重试。\n" +

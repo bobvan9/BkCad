@@ -96,6 +96,16 @@ public static partial class TranslationsZh
             "两个快捷键都需包含 Ctrl、Alt 或 Win，启用翻译期间归翻译专用。";
         m["The two shortcuts must be different."] = "两个快捷键不能相同。";
         m["A shortcut needs Ctrl, Alt or Win plus another key."] = "快捷键需包含 Ctrl、Alt 或 Win 加另一个按键。";
+        m["Startup"] = "启动";
+        m["Start with Windows"] = "随系统自动启动";
+        m["Launch BkCad automatically when you sign in to Windows."] = "登录 Windows 后自动启动 BkCad。";
+        m["Could not change the Windows startup setting."] = "无法修改 Windows 启动项设置。";
+        m["Language, modules, startup and tray behavior."] = "语言、模块、启动与托盘行为。";
+        m["Choose how the application window looks."] = "选择应用窗口的外观。";
+        m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";
+        m["Drawing editor interaction and display."] = "二维绘图编辑器的交互与显示。";
+        m["Default units, image quality and zoom direction."] = "默认单位、图像质量与缩放方向。";
+        m["Mailbox accounts, local storage and writing preferences."] = "邮箱账号、本地存储与写信偏好。";
 
         // Options dialog pages.
         m["Modules"] = "模块";

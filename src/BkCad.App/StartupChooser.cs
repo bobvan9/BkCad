@@ -3,12 +3,18 @@
 // accessory tools (screenshot, screen translate, notepad, calculator) sit in
 // two vertical columns on the right.
 
-using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Security.Cryptography;
 using BkCad.App.Chrome;
+using BkCad.App.Mail;
 using BkCad.App.Remote;
+using BkCad.App.Roam;
+using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
+using BkCad.Update;
+using ThreeDSettings = BkCad.ThreeD.App.Settings;
 using WColor = System.Windows.Media.Color;
 using WGradientStop = System.Windows.Media.GradientStop;
 using WPoint = System.Windows.Point;
@@ -86,10 +92,10 @@ internal sealed class StartupChooserForm : Form
 
     private readonly record struct Slot(int Idx, RectangleF Rect);
 
-    // The update button sits apart from the three button columns (top right).
-    private const int UpdateIdx = 10;
+    // The update status pill sits apart from the three button columns (top right).
     private const int RemoteIdx = 11;
     private const int MinimizeIdx = 12;
+    private const int SettingsIdx = 13;
 
     private const float OpenHeight = 80f;
     private const float MinimizeHeight = OpenHeight;
@@ -98,18 +104,14 @@ internal sealed class StartupChooserForm : Form
     private enum UpdateStage
     {
         None,
-        Available,
         Downloading,
         Installing,
     }
 
-    private readonly bool _allowUpdate;
-    private readonly CancellationTokenSource _updateCancel = new();
     private UpdateStage _updateStage;
     private ReleaseInfo? _updateRelease;
     private long _updateReceived;
     private long _updateTotal;
-    private bool _updateBusy;
     private int _hover = -1;
     private int _pressed = -1;
     private int _focus = 3;
@@ -117,9 +119,8 @@ internal sealed class StartupChooserForm : Form
 
     public StartupChoice? Choice { get; private set; }
 
-    public StartupChooserForm(bool allowUpdate = true)
+    public StartupChooserForm()
     {
-        _allowUpdate = allowUpdate;
         Loc.Set(AppStore.LoadLanguage());
         ThemeManager.Set(AppStore.LoadTheme());
 
@@ -162,14 +163,50 @@ internal sealed class StartupChooserForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        if (_allowUpdate) _ = CheckUpdateAsync();
+        UpdateService.AutoStatusChanged += OnAutoStatusChanged;
+        ApplyAutoStatus();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        UpdateService.AutoStatusChanged -= OnAutoStatusChanged;
         TranslateAccess.Changed -= OnTranslateAccessChanged;
-        _updateCancel.Cancel();
         base.OnFormClosed(e);
+    }
+
+    private void OnAutoStatusChanged()
+    {
+        if (IsDisposed) return;
+        try
+        {
+            if (InvokeRequired) BeginInvoke((Action)ApplyAutoStatus);
+            else ApplyAutoStatus();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            // The chooser closed while the status was being dispatched.
+        }
+    }
+
+    private void ApplyAutoStatus()
+    {
+        if (IsDisposed) return;
+        var status = UpdateService.AutoStatus;
+        var stage = status.Phase switch
+        {
+            AutoUpdatePhase.Downloading => UpdateStage.Downloading,
+            AutoUpdatePhase.Installing => UpdateStage.Installing,
+            _ => UpdateStage.None,
+        };
+        var changed = stage != _updateStage
+            || status.Received != _updateReceived
+            || status.Total != _updateTotal
+            || !string.Equals(status.Release?.Version, _updateRelease?.Version, StringComparison.Ordinal);
+        _updateStage = stage;
+        _updateRelease = status.Release;
+        _updateReceived = status.Received;
+        _updateTotal = status.Total;
+        if (changed) Invalidate();
     }
 
     private void OnTranslateAccessChanged()
@@ -193,7 +230,7 @@ internal sealed class StartupChooserForm : Form
     private void ApplyAccessChange()
     {
         if (IsDisposed) return;
-        var order = Columns().SelectMany(column => column).ToList();
+        var order = FocusOrder();
         if (!order.Contains(_focus))
         {
             _focus = 3;
@@ -206,6 +243,10 @@ internal sealed class StartupChooserForm : Form
         }
         Invalidate();
     }
+
+    // Tab order: the buttons of the three columns, then the settings gear.
+    private static List<int> FocusOrder() =>
+        Columns().SelectMany(column => column).Append(SettingsIdx).ToList();
 
     private void ApplySize()
     {
@@ -301,31 +342,30 @@ internal sealed class StartupChooserForm : Form
 
     private List<Slot> LayoutNow() => BuildLayout(ClientSize.Width / ChromeStyle.Scale(this));
 
+    // Bottom-right gear: aligned with the right edge of the content, level with
+    // the version line.
+    private static RectangleF SettingsRect(float w, float h)
+    {
+        var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
+        var contentX = (w - contentW) / 2f;
+        return new RectangleF(contentX + contentW - 32f, h - 38f, 32f, 32f);
+    }
+
     private int HitIndex(PointF p)
     {
-        if (UpdateVisible && UpdateRect(ClientSize.Width / ChromeStyle.Scale(this)).Contains(p)) return UpdateIdx;
         foreach (var slot in LayoutNow())
             if (slot.Rect.Contains(p)) return slot.Idx;
+        var s = ChromeStyle.Scale(this);
+        if (SettingsRect(ClientSize.Width / s, ClientSize.Height / s).Contains(p)) return SettingsIdx;
         return -1;
     }
 
-    private bool UpdateVisible => _allowUpdate && _updateRelease != null && _updateStage != UpdateStage.None;
-
-    private async Task CheckUpdateAsync()
-    {
-        var release = await UpdateService.CheckStartPageAsync();
-        if (IsDisposed || release == null) return;
-        _updateRelease = release;
-        _updateStage = UpdateStage.Available;
-        Invalidate();
-    }
+    private bool UpdateVisible => _updateRelease != null && _updateStage != UpdateStage.None;
 
     private string UpdateLabel()
     {
         switch (_updateStage)
         {
-            case UpdateStage.Available:
-                return Loc.F("Update to {0}", _updateRelease?.Version ?? "");
             case UpdateStage.Downloading:
                 if (_updateTotal > 0)
                 {
@@ -350,7 +390,6 @@ internal sealed class StartupChooserForm : Form
         var textW = 0f;
         foreach (var text in new[]
                  {
-                     Loc.F("Update to {0}", _updateRelease?.Version ?? ""),
                      Loc.F("Downloading... {0}%", 100),
                      Loc.T("Downloading..."),
                      Loc.T("Installing..."),
@@ -361,85 +400,10 @@ internal sealed class StartupChooserForm : Form
         return new RectangleF(contentX + contentW - bw, 23f, bw, h);
     }
 
-    private void StartUpdate()
-    {
-        if (!UpdateVisible || _updateBusy || _updateStage != UpdateStage.Available || _updateRelease is not { } release) return;
-        _updateBusy = true;
-        _ = RunUpdateAsync(release);
-    }
-
-    private async Task RunUpdateAsync(ReleaseInfo release)
-    {
-        _updateStage = UpdateStage.Downloading;
-        _updateReceived = 0;
-        _updateTotal = release.AssetSize;
-        Invalidate();
-        string installer;
-        try
-        {
-            installer = await UpdateService.DownloadInstallerAsync(release, progress =>
-            {
-                if (IsDisposed) return;
-                _updateReceived = progress.Received;
-                if (progress.Total > 0) _updateTotal = progress.Total;
-                Invalidate();
-            }, _updateCancel.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Update download failed.", ex);
-            if (IsDisposed) return;
-            ResetUpdate();
-            MessageBox.Show(this, Loc.T("The update could not be downloaded. Check your network connection and try again."),
-                "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        if (IsDisposed) return;
-        _updateStage = UpdateStage.Installing;
-        Invalidate();
-        try
-        {
-            // ShellExecuteEx blocks while the elevation prompt is up; keep the window painting.
-            await Task.Run(() => UpdateService.LaunchInstaller(installer));
-        }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
-        {
-            // The elevation prompt was declined.
-            ResetUpdate();
-            return;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Update installer could not be started.", ex);
-            ResetUpdate();
-            MessageBox.Show(this, Loc.T("The installer could not be started."),
-                "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        // The installer terminates BkCad before installing; if this process is
-        // still alive well after that, the install did not proceed and the
-        // button becomes usable again.
-        await Task.Delay(TimeSpan.FromSeconds(30));
-        if (!IsDisposed && _updateStage == UpdateStage.Installing) ResetUpdate();
-    }
-
-    private void ResetUpdate()
-    {
-        _updateBusy = false;
-        _updateStage = UpdateStage.Available;
-        Invalidate();
-    }
-
     private void PaintUpdateButton(UiGraphics g, UiTheme theme, RectangleF box)
     {
         var label = UpdateLabel();
         if (label.Length == 0) return;
-        var hot = _hover == UpdateIdx;
-        var down = _pressed == UpdateIdx;
         const float radius = 10f, iconW = 15f, gap = 7f;
         var font = ChromeStyle.Ui(12.5f, bold: true);
         Color fg;
@@ -462,7 +426,7 @@ internal sealed class StartupChooserForm : Form
         }
         else
         {
-            var (from, to) = PrimaryGradient(theme, down ? 2 : hot ? 1 : 0);
+            var (from, to) = PrimaryGradient(theme, 0);
             ChromeStyle.Fill(g, new RectangleF(box.X + 2, box.Y + 3, box.Width - 4, box.Height - 2), radius,
                 Color.FromArgb(theme.IsDark ? 46 : 30, 31, 111, 235));
             using var fill = new LinearGradientBrush(box, from, to, 45f);
@@ -475,8 +439,6 @@ internal sealed class StartupChooserForm : Form
         var x = box.X + (box.Width - total) / 2f;
         ChromeStyle.Icon(g, "download", new RectangleF(x, box.Y + (box.Height - iconW) / 2f, iconW, iconW), fg);
         ChromeStyle.Text(g, label, font, fg, new RectangleF(x + iconW + gap, box.Y, tw + 4f, box.Height));
-        if (_keyboardFocus && _focus == UpdateIdx)
-            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2, 2), radius + 2f, theme.Focus, 2);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -530,8 +492,24 @@ internal sealed class StartupChooserForm : Form
         if (UpdateVisible)
             PaintUpdateButton(g, theme, UpdateRect(w));
 
+        PaintSettingsButton(g, theme, SettingsRect(w, h));
+
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
-            new RectangleF(contentX, h - 30, contentW, 16), StringAlignment.Far);
+            new RectangleF(contentX, h - 30, contentW - 40, 16), StringAlignment.Far);
+    }
+
+    private void PaintSettingsButton(UiGraphics g, UiTheme theme, RectangleF box)
+    {
+        var hot = _hover == SettingsIdx;
+        var down = _pressed == SettingsIdx;
+        if (down)
+            ChromeStyle.Fill(g, box, 8f, Color.FromArgb(theme.IsDark ? 72 : 44, theme.Fg.R, theme.Fg.G, theme.Fg.B));
+        else if (hot)
+            ChromeStyle.Fill(g, box, 8f, Color.FromArgb(theme.IsDark ? 44 : 24, theme.Fg.R, theme.Fg.G, theme.Fg.B));
+        var fg = hot || down ? theme.Fg : theme.FgMuted;
+        ChromeStyle.Icon(g, "settings", ChromeStyle.Center(box, 18f, 18f), fg);
+        if (_keyboardFocus && _focus == SettingsIdx)
+            ChromeStyle.Stroke(g, RectangleF.Inflate(box, 2f, 2f), 10f, theme.Focus, 2f);
     }
 
     // The two description lines name only the kinds whose module is on; with
@@ -813,12 +791,11 @@ internal sealed class StartupChooserForm : Form
     }
 
     // Visual order for Tab: the left column, then the New column, the tools,
-    // and the update button when it is showing.
+    // and the settings gear at the end.
     private void MoveFocus(int dir)
     {
         _keyboardFocus = true;
-        var order = Columns().SelectMany(column => column).ToList();
-        if (UpdateVisible) order.Add(UpdateIdx);
+        var order = FocusOrder();
         var pos = order.IndexOf(_focus);
         if (pos < 0) pos = 0;
         _focus = order[(pos + dir + order.Count) % order.Count];
@@ -829,6 +806,16 @@ internal sealed class StartupChooserForm : Form
     {
         _keyboardFocus = true;
         var cols = Columns();
+        if (_focus == SettingsIdx)
+        {
+            if (key is Keys.Left or Keys.Up)
+            {
+                var right = cols[^1];
+                _focus = right[^1];
+                Invalidate();
+            }
+            return;
+        }
         var col = 0;
         var row = 0;
         var found = false;
@@ -883,14 +870,19 @@ internal sealed class StartupChooserForm : Form
     {
         if (IsDisposed) return;
         if (!Available(idx)) return;
-        if (idx == UpdateIdx)
-        {
-            StartUpdate();
-            return;
-        }
         if (ButtonChoice(idx) is { } picked)
         {
             Finish(picked);
+            return;
+        }
+        if (idx == SettingsIdx)
+        {
+            _hover = -1;
+            _pressed = -1;
+            Cursor = Cursors.Default;
+            Invalidate();
+            OpenOptions();
+            if (!IsDisposed) RefreshAppearance();
             return;
         }
         if (idx is >= 4 and <= 7)
@@ -928,6 +920,241 @@ internal sealed class StartupChooserForm : Form
         Invalidate();
         MessageBox.Show(this, Loc.T("This file type is not supported by BkCad."), "BkCad",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    // The gear opens the full Options dialog straight from the start page, before
+    // any workspace (and its settings owner) exists. Settings are edited through
+    // the same stores the workspaces use, so the chosen workspace picks them up.
+    private void OpenOptions()
+    {
+        var settings = AppStore.LoadSettings();
+        var theme = AppStore.LoadTheme();
+        MailAccountBook book;
+        try
+        {
+            book = MailAccountStore.Load();
+        }
+        catch (MailAccountStoreException ex)
+        {
+            AppLog.Warn("Options: mailbox accounts could not be read; the list starts empty.", ex);
+            book = new MailAccountBook();
+        }
+        var storage = MailStorageSettingsStore.Load();
+        var prefs = MailPreferencesStore.Load();
+
+        void ApplySetting(string key, object value)
+        {
+            switch (key)
+            {
+                case "polarInc":
+                    settings.PolarInc = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "snapSpacing":
+                    settings.SnapSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "gridSpacing":
+                    settings.GridSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "pickbox":
+                    settings.Pickbox = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "aperture":
+                    settings.Aperture = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "gripSize":
+                    settings.GripSize = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    break;
+                case "osnapModes":
+                    settings.OsnapModes = ((IEnumerable<string>)value).ToList();
+                    break;
+                default:
+                {
+                    var b = Convert.ToBoolean(value);
+                    if (b && key == "ortho") settings.Polar = false;
+                    else if (b && key == "polar") settings.Ortho = false;
+                    switch (key)
+                    {
+                        case "grid": settings.Grid = b; break;
+                        case "snap": settings.Snap = b; break;
+                        case "ortho": settings.Ortho = b; break;
+                        case "polar": settings.Polar = b; break;
+                        case "osnap": settings.Osnap = b; break;
+                        case "otrack": settings.Otrack = b; break;
+                        case "dyn": settings.Dyn = b; break;
+                        case "lwDisplay": settings.LwDisplay = b; break;
+                        case "selPreview": settings.SelPreview = b; break;
+                        case "showUcs": settings.ShowUcs = b; break;
+                        case "showCmdLine": settings.ShowCmdLine = b; break;
+                        case "trackpadPan": settings.TrackpadPan = b; break;
+                    }
+                    break;
+                }
+            }
+            AppStore.SaveSettings(settings);
+        }
+
+        void SetTheme(ThemeMode mode)
+        {
+            AppStore.SaveTheme(mode);
+            ThemeManager.Set(mode);
+            RefreshAppearance();
+        }
+
+        void SetLanguage(Lang lang)
+        {
+            if (AppWindows.Current is { } windows)
+            {
+                windows.SetLanguage(lang);
+            }
+            else
+            {
+                AppStore.SaveLanguage(lang);
+                Loc.Set(lang);
+            }
+            RefreshAppearance();
+        }
+
+        ThreeDSettings GetThreeD()
+        {
+            ThreeDDesktop.Install();
+            return ThreeDWorkspace.LoadStoredSettings();
+        }
+
+        void SetThreeD(ThreeDSettings next)
+        {
+            ThreeDDesktop.Install();
+            ThreeDWorkspace.SaveStoredSettings(next);
+        }
+
+        void OpenDrafting(IWin32Window owner) => DraftingDialog.Show(owner, settings, ApplySetting);
+
+        async void ApplyMailAccounts(MailAccountsDialogResult result)
+        {
+            try
+            {
+                await ApplyMailSettingsAsync(result);
+            }
+            catch (Exception ex) when (ex is MailBackendException or IOException or UnauthorizedAccessException or CryptographicException)
+            {
+                AppLog.Error("Options: could not save the mailbox settings.", ex);
+                if (IsDisposed) return;
+                MessageBox.Show(this,
+                    ex is MailBackendException ? ex.Message : Loc.F("Could not save the mailbox settings: {0}", ex.Message),
+                    Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        void ApplyMailPreferences(MailPreferences next)
+        {
+            try
+            {
+                MailPreferencesStore.Save(next.Clone().Normalized());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Error("Options: could not save the mail preferences.", ex);
+                if (IsDisposed) return;
+                MessageBox.Show(this, Loc.F("Could not save the mail settings: {0}", ex.Message),
+                    Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        var actions = new SettingsDialogActions(
+            ApplySetting, SetTheme, SetLanguage,
+            GetThreeD, SetThreeD, OpenDrafting,
+            book, storage, prefs, ApplyMailAccounts, ApplyMailPreferences,
+            AutoStart.IsEnabled, AutoStart.SetEnabled);
+        var outcome = SettingsDialog.Show(this, settings, theme, actions);
+        if (outcome is SettingsDialogOutcome.DownloadCloud or SettingsDialogOutcome.UploadCloud)
+            _ = RunRoamFromOptionsAsync(outcome == SettingsDialogOutcome.UploadCloud);
+    }
+
+    private void RefreshAppearance()
+    {
+        var t = ThemeManager.Active;
+        BackColor = t.BgApp;
+        ForeColor = t.Fg;
+        if (IsHandleCreated) NativeTheme.TitleBar(Handle, t.IsDark);
+        ApplyAccessChange();
+    }
+
+    private static async Task ApplyMailSettingsAsync(MailAccountsDialogResult result)
+    {
+        var nextStorage = result.Storage.Normalized();
+        var oldStorage = MailStorageSettingsStore.Load();
+        var storageChanged = !oldStorage.SameAs(nextStorage);
+        var layoutChanged = storageChanged && !MailStorageLayout.For(oldStorage).SameAs(MailStorageLayout.For(nextStorage));
+        var nextBook = result.Book.Clone();
+        nextBook.Normalize();
+        try
+        {
+            MailAccountStore.Save(nextBook);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            throw new MailBackendException(Loc.F("Could not save the mailbox settings: {0}", ex.Message));
+        }
+        if (layoutChanged)
+        {
+            var from = MailStorageLayout.For(oldStorage);
+            var to = MailStorageLayout.For(nextStorage);
+            var migration = new MailMigrationResult(0, 0);
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    migration = await Task.Run(() => MailStorageMigration.Migrate(from, to)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Warn("Mail: storage migration attempt failed while saving Options.", ex);
+                    migration = new MailMigrationResult(0, 1);
+                }
+                if (migration.FailedFiles == 0) break;
+                if (attempt < 5) await Task.Delay(300 * (attempt + 1)).ConfigureAwait(false);
+            }
+            if (migration.FailedFiles > 0)
+            {
+                AppLog.Error($"Mail: storage migration failed; {migration.FailedFiles} file(s) could not be copied from {from.Root} to {to.Root}. The old folder stays in use.");
+                throw new MailBackendException(Loc.F("Could not move the mail data to the new folder: {0} file(s) could not be copied. The old folder is still in use.", migration.FailedFiles));
+            }
+        }
+        if (storageChanged)
+        {
+            try
+            {
+                MailStorageSettingsStore.Save(nextStorage);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new MailBackendException(Loc.F("Could not save the mail storage settings: {0}", ex.Message));
+            }
+        }
+    }
+
+    private async Task RunRoamFromOptionsAsync(bool upload)
+    {
+        RoamManualResult result;
+        try
+        {
+            result = upload ? await RoamService.Shared.UploadNowAsync() : await RoamService.Shared.DownloadNowAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Manual configuration sync from the start page failed.", ex);
+            result = RoamManualResult.Failed;
+        }
+        if (IsDisposed) return;
+        RefreshAppearance();
+        var text = result switch
+        {
+            RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
+            RoamManualResult.NotConnected => Loc.T("Sign in to ERP with \"Remember me\" to upload or download the configuration."),
+            RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
+            _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
+        };
+        MessageBox.Show(this, text, "BkCad", MessageBoxButtons.OK,
+            result == RoamManualResult.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     private string? PickFile(string title, string filter)
