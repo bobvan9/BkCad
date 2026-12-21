@@ -694,7 +694,23 @@ public static class Clipboard
     public static bool ContainsImage() =>
         Retry(() => System.Windows.Clipboard.ContainsImage());
 
-    public static Image? GetImage() => Retry(() =>
+    public static string[] GetFileDropList() => Retry(() =>
+    {
+        var data = System.Windows.Clipboard.GetDataObject();
+        if (data == null || !data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+            return Array.Empty<string>();
+        var value = data.GetData(System.Windows.DataFormats.FileDrop);
+        if (value is string[] files) return files;
+        if (value is System.Collections.Specialized.StringCollection list)
+        {
+            var paths = new string[list.Count];
+            list.CopyTo(paths, 0);
+            return paths;
+        }
+        return Array.Empty<string>();
+    });
+
+    public static byte[]? GetPngBytes() => Retry(() =>
     {
         var src = System.Windows.Clipboard.GetImage();
         if (src == null) return null;
@@ -702,10 +718,17 @@ public static class Clipboard
         enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(src));
         using var ms = new MemoryStream();
         enc.Save(ms);
-        ms.Position = 0;
-        using var tmp = Image.FromStream(ms);
-        return new Bitmap(tmp);
+        return ms.ToArray();
     });
+
+    public static Image? GetImage()
+    {
+        var bytes = GetPngBytes();
+        if (bytes == null) return null;
+        using var stream = new MemoryStream(bytes);
+        using var tmp = Image.FromStream(stream);
+        return new Bitmap(tmp);
+    }
 }
 
 public static class MessageBox

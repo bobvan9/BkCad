@@ -172,6 +172,9 @@ public static partial class TranslationsZh
         m["The upload data is damaged."] = "上传的数据已损坏。";
         m["The upload does not match its declared size."] = "上传的数据与声明的大小不符。";
         m["The upload is no longer active."] = "上传已失效。";
+        m["The clipboard item is no longer available."] = "剪贴板中的内容已失效，请重新复制。";
+        m["The file is no longer available."] = "文件已不可用。";
+        m["The file could not be read."] = "无法读取该文件。";
         m["The folder kept changing while it was being synchronized."] = "文件夹在同步期间不断发生变化。";
         m["The value to store is missing."] = "缺少要保存的值。";
         m["Unknown request."] = "未知请求。";

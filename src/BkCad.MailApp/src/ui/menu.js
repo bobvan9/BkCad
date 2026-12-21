@@ -23,6 +23,53 @@ const MARGIN = 8;
 // few items rather than a sliver.
 const MIN_HEIGHT = 120;
 let headerIds = 0;
+let activeContext = null;
+
+/**
+ * Fill `popup` with `entries`. `pick(item)` runs when an item is chosen --
+ * the menu has already been closed by then, so the click belongs to the action
+ * and not to the menu.
+ */
+const fill = (popup, entries, pick) => {
+  const itemNode = (item) => {
+    // `sub` is a second line under the label: why a setting is as it is.
+    const subId = item.sub ? `menu-sub-${++headerIds}` : null;
+    const node = el('button.menu-item', {
+      type: 'button',
+      role: item.checked === undefined ? 'menuitem'
+        : item.toggle ? 'menuitemcheckbox' : 'menuitemradio',
+      'aria-checked': item.checked === undefined ? null : String(item.checked),
+      'aria-describedby': subId,
+      onclick: () => pick(item),
+    },
+      item.iconHtml
+        ? el('span.menu-item-icon', { html: item.iconHtml })
+        : item.icon && el('span.menu-item-icon', { html: icon(item.icon, 16) }),
+      el('span.menu-item-label', {}, item.label, item.sub && el('span.menu-item-sub', { id: subId }, item.sub)),
+      item.checked && el('span.menu-item-check', { html: icon('check', 15) }),
+    );
+    if (item.danger) node.classList.add('danger');
+    return node;
+  };
+  // A caption names the items under it, up to the next separator or caption,
+  // as a group. Loose in the menu, the radios of Theme, Density and Undo send
+  // were one set of choices with three of them checked, and each caption was
+  // stray text between items.
+  let group = null;
+  for (const item of entries.filter(Boolean)) {
+    if (item.separator) {
+      group = null;
+      popup.append(el('div.menu-sep', { role: 'separator' }));
+    } else if (item.header) {
+      const id = `menu-header-${++headerIds}`;
+      group = el('div.menu-group', { role: 'group', 'aria-labelledby': id },
+        el('div.menu-header', { id, role: 'presentation' }, item.header));
+      popup.append(group);
+    } else {
+      (group ?? popup).append(itemNode(item));
+    }
+  }
+};
 
 /**
  * The box a menu can be seen in: the viewport, narrowed by every ancestor
@@ -131,44 +178,7 @@ export function attachMenu(button, buildItems, { align = 'end', beforeOpen = nul
       role: 'menu', 'data-align': align,
       'aria-label': button.getAttribute('aria-label') || button.textContent.trim() || null,
     });
-    const itemNode = (item) => {
-      // `sub` is a second line under the label: why a setting is as it is.
-      const subId = item.sub ? `menu-sub-${++headerIds}` : null;
-      const node = el('button.menu-item', {
-        type: 'button',
-        role: item.checked === undefined ? 'menuitem'
-          : item.toggle ? 'menuitemcheckbox' : 'menuitemradio',
-        'aria-checked': item.checked === undefined ? null : String(item.checked),
-        'aria-describedby': subId,
-        onclick: () => { close(); button.focus(); item.onSelect?.(); },
-      },
-        item.iconHtml
-          ? el('span.menu-item-icon', { html: item.iconHtml })
-          : item.icon && el('span.menu-item-icon', { html: icon(item.icon, 16) }),
-        el('span.menu-item-label', {}, item.label, item.sub && el('span.menu-item-sub', { id: subId }, item.sub)),
-        item.checked && el('span.menu-item-check', { html: icon('check', 15) }),
-      );
-      if (item.danger) node.classList.add('danger');
-      return node;
-    };
-    // A caption names the items under it, up to the next separator or
-    // caption, as a group. Loose in the menu, the radios of Theme, Density
-    // and Undo send were one set of choices with three of them checked, and
-    // each caption was stray text between items.
-    let group = null;
-    for (const item of buildItems().filter(Boolean)) {
-      if (item.separator) {
-        group = null;
-        popup.append(el('div.menu-sep', { role: 'separator' }));
-      } else if (item.header) {
-        const id = `menu-header-${++headerIds}`;
-        group = el('div.menu-group', { role: 'group', 'aria-labelledby': id },
-          el('div.menu-header', { id, role: 'presentation' }, item.header));
-        popup.append(group);
-      } else {
-        (group ?? popup).append(itemNode(item));
-      }
-    }
+    fill(popup, buildItems(), (item) => { close(); button.focus(); item.onSelect?.(); });
 
     // Focus that leaves the popup for somewhere else on the page -- by any
     // route other than Tab, which is answered above -- takes the menu with it.
@@ -199,4 +209,86 @@ export function attachMenu(button, buildItems, { align = 'end', beforeOpen = nul
     if (button.isConnected) open();
   });
   return { close };
+}
+
+/**
+ * A menu at a pointer, for a right-click on a surface with no trigger button.
+ * It is appended to `container` -- a modal's own root for something inside a
+ * dialog, so it shares that dialog's stacking layer -- and placed at fixed
+ * viewport coordinates, pulled back inside the window when the click was near
+ * an edge. Escape consumes itself so an open dialog behind it stays open, and
+ * Tab and any press outside close it. Returns `{ close }` so the owner can
+ * take it down with its dialog.
+ */
+export function openContextMenu(entries, {
+  x = 0, y = 0, container = document.body, label = '', onClose = null,
+} = {}) {
+  activeContext?.close();
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const popup = el('div.menu.context-menu', {
+    role: 'menu',
+    'aria-label': label || null,
+  });
+
+  let closed = false;
+  const restoreOpener = () => {
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    popup.remove();
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+    if (activeContext === menu) activeContext = null;
+    onClose?.();
+  };
+  const onOutside = (e) => {
+    if (!popup.contains(e.target)) close();
+  };
+  const items = () => [...popup.querySelectorAll('[role^="menuitem"]')];
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      restoreOpener();
+      return;
+    }
+    if (e.key === 'Tab') {
+      close();
+      restoreOpener();
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const list = items();
+    if (!list.length) return;
+    const current = list.indexOf(document.activeElement);
+    const next = e.key === 'Home' ? 0
+      : e.key === 'End' ? list.length - 1
+      : e.key === 'ArrowDown' ? (current + 1) % list.length
+      : (current - 1 + list.length) % list.length;
+    list[next]?.focus();
+  };
+
+  const menu = { close, popup };
+  activeContext = menu;
+  fill(popup, entries, (item) => { close(); item.onSelect?.(); });
+  container.append(popup);
+
+  // Measure it where it landed and pull it back inside the window: a
+  // right-click near the right or bottom edge must not open off screen.
+  const rect = popup.getBoundingClientRect();
+  const width = window.innerWidth || document.documentElement?.clientWidth || 0;
+  const height = window.innerHeight || document.documentElement?.clientHeight || 0;
+  const left = width ? Math.min(x, width - rect.width - MARGIN) : x;
+  const top = height ? Math.min(y, height - rect.height - MARGIN) : y;
+  popup.style.left = `${Math.round(Math.max(MARGIN, left))}px`;
+  popup.style.top = `${Math.round(Math.max(MARGIN, top))}px`;
+
+  document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('keydown', onKey, true);
+  items()[0]?.focus();
+  return menu;
 }

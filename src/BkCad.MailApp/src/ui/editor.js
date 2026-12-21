@@ -119,14 +119,18 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     // A remembered range whose nodes have since been replaced is worse than
     // none: putting it back would move the caret somewhere that no longer
     // exists. Leaving it out lets the browser keep whatever it has.
-    if (!target || !body.contains(target.commonAncestorContainer)) return;
+    if (!target || !body.contains(target.commonAncestorContainer)) return false;
     const selection = document.getSelection?.();
-    if (!selection) return;
+    if (!selection) return false;
     try {
       selection.removeAllRanges();
       selection.addRange(target);
       saved = target.cloneRange();
-    } catch { /* a range the document no longer accepts */ }
+      return true;
+    } catch {
+      // a range the document no longer accepts
+      return false;
+    }
   };
 
   /**
@@ -210,6 +214,17 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
       // character typed would be bold too, under a Bold button reading off.
       refresh();
     } catch { /* no selection API worth using here */ }
+  };
+
+  const caretToOwnEnd = () => {
+    const blocks = [...body.children];
+    const line = (block) => block.textContent.replace(/\u00a0/g, ' ').trim();
+    const tail = blocks.findIndex((block, index) => line(block) === '--'
+      || /^-{10} Forwarded message -{10}$/.test(line(block))
+      || (/ wrote:$/.test(line(block)) && blocks[index + 1]?.tagName === 'BLOCKQUOTE'));
+    if (tail < 0) return caretTo(false);
+    const own = blocks.slice(0, tail).reverse().find((block) => line(block));
+    return own ? caretTo(false, own) : caretTo(true);
   };
 
   // The element the caret is in, which is what the toolbar reads to show what
@@ -644,6 +659,30 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     if (receive(event.clipboardData)) event.preventDefault();
   });
 
+  // Plain text where the caret is, for environments without execCommand (the
+  // test DOM). Lines become text separated by `<br>`; a collapsed range is
+  // left after the last node inserted.
+  const insertPlainText = (text) => {
+    const selection = document.getSelection?.();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!body.contains(range.commonAncestorContainer)) return;
+    range.deleteContents();
+    const fragment = document.createDocumentFragment();
+    String(text).replace(/\r\n?/g, '\n').split('\n').forEach((line, index) => {
+      if (index) fragment.append(document.createElement('br'));
+      if (line) fragment.append(document.createTextNode(line));
+    });
+    const last = fragment.lastChild;
+    range.insertNode(fragment);
+    if (!last) return;
+    const after = document.createRange();
+    after.setStartAfter(last);
+    after.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(after);
+  };
+
   // The compose dialog takes a file drag anywhere on it; text dragged into the
   // message is this editor's business, and would otherwise land as whatever
   // markup the source felt like handing over.
@@ -711,6 +750,23 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     focusEnd: () => caretTo(false),
 
     /**
+     * Insert plain text where the writer last was -- or, with no remembered
+     * caret in the body (the compose menu's Paste after right-clicking a
+     * header, say), at the end of the writer's own text, above a signature or
+     * quote. Keeps the browser's undo stack where execCommand is available.
+     */
+    insertText(text) {
+      const value = String(text ?? '');
+      if (!value) return false;
+      if (!restore()) caretToOwnEnd();
+      exec('styleWithCSS', 'false');
+      if (!exec('insertText', value)) insertPlainText(value);
+      remember();
+      changed();
+      return true;
+    },
+
+    /**
      * Put a rule above the attribution line that opens a reply's quoted
      * message, so what the writer typed and the original are visibly apart.
      * Already-present rules are left alone when a draft is reopened.
@@ -735,14 +791,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
      * own text too. Without any of them, it is the end of the body.
      */
     focusOwnEnd() {
-      const blocks = [...body.children];
-      const line = (block) => block.textContent.replace(/\u00a0/g, ' ').trim();
-      const tail = blocks.findIndex((block, index) => line(block) === '--'
-        || /^-{10} Forwarded message -{10}$/.test(line(block))
-        || (/ wrote:$/.test(line(block)) && blocks[index + 1]?.tagName === 'BLOCKQUOTE'));
-      if (tail < 0) return caretTo(false);
-      const own = blocks.slice(0, tail).reverse().find((block) => line(block));
-      return own ? caretTo(false, own) : caretTo(true);
+      caretToOwnEnd();
     },
   };
 }

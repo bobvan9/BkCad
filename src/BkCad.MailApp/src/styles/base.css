@@ -211,6 +211,16 @@ body {
 /* Opened upward, where the room is. */
 .menu[data-flip="up"] { top: auto; bottom: calc(100% + 6px); }
 
+/* Opened at the pointer rather than under a trigger; menu.js sets left/top. */
+.menu.context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: auto;
+  bottom: auto;
+  min-width: 190px;
+}
+
 .menu-item {
   display: flex;
   align-items: center;

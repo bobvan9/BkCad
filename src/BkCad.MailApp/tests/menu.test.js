@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { attachMenu } from '../src/ui/menu.js';
+import { attachMenu, openContextMenu } from '../src/ui/menu.js';
 import { el } from '../src/ui/dom.js';
 
 /** The dropdown behind the settings and account buttons. */
@@ -19,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   anchor.remove();
+  document.querySelectorAll('.context-menu').forEach((node) => node.remove());
 });
 
 describe('attachMenu', () => {
@@ -173,5 +174,140 @@ describe('leaving the menu with the keyboard', () => {
     one.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     expect(document.querySelector('.menu')).not.toBeNull();
     press('Escape');
+  });
+});
+
+describe('openContextMenu', () => {
+  const menuItems = () => [...document.querySelectorAll('.context-menu [role^="menuitem"]')];
+  const press = (key, target = document.activeElement) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    (target ?? document).dispatchEvent(event);
+    return event;
+  };
+  const entries = (onPick = () => {}) => [
+    { label: 'Paste', icon: 'paste', onSelect: () => onPick('paste') },
+    { label: 'Clear', icon: 'eraser', danger: true, onSelect: () => onPick('clear') },
+    { label: 'Save as draft', icon: 'save', onSelect: () => onPick('save') },
+  ];
+
+  let surface;
+  beforeEach(() => {
+    surface = el('div.modal-root');
+    document.body.append(surface);
+  });
+  afterEach(() => {
+    surface.remove();
+  });
+
+  it('opens at the pointer inside its surface, named, with the first item focused', () => {
+    const menu = openContextMenu(entries(), { x: 40, y: 30, container: surface, label: 'Compose' });
+    const popup = surface.querySelector('.context-menu');
+    expect(popup).not.toBeNull();
+    expect(popup.getAttribute('role')).toBe('menu');
+    expect(popup.getAttribute('aria-label')).toBe('Compose');
+    expect(menuItems().map((node) => node.textContent.trim()))
+      .toEqual(['Paste', 'Clear', 'Save as draft']);
+    expect(popup.style.left).toBe('40px');
+    expect(popup.style.top).toBe('30px');
+    expect(document.activeElement).toBe(menuItems()[0]);
+    expect(menuItems()[0].querySelector('.menu-item-icon svg')).not.toBeNull();
+    expect(menuItems()[1].classList.contains('danger')).toBe(true);
+    menu.close();
+  });
+
+  it('is pulled back inside the window when opened near an edge', () => {
+    const width = window.innerWidth || document.documentElement?.clientWidth || 0;
+    const height = window.innerHeight || document.documentElement?.clientHeight || 0;
+    expect(width).toBeGreaterThan(0);
+    expect(height).toBeGreaterThan(0);
+    const menu = openContextMenu(entries(), { x: width + 200, y: height + 200, container: surface });
+    expect(menu.popup.style.left).toBe(`${width - 8}px`);
+    expect(menu.popup.style.top).toBe(`${height - 8}px`);
+    menu.close();
+    const negative = openContextMenu(entries(), { x: -20, y: -20, container: surface });
+    expect(negative.popup.style.left).toBe('8px');
+    expect(negative.popup.style.top).toBe('8px');
+    negative.close();
+  });
+
+  it('takes the item, closes the menu, and runs the action after it has gone', () => {
+    const picked = [];
+    let stillOpen = null;
+    openContextMenu([
+      { label: 'One', onSelect: () => picked.push('one') },
+      { label: 'Two', onSelect: () => { stillOpen = document.querySelector('.context-menu'); picked.push('two'); } },
+    ], { container: surface });
+    menuItems()[1].click();
+    expect(picked).toEqual(['two']);
+    expect(stillOpen).toBeNull();
+    expect(document.querySelector('.context-menu')).toBeNull();
+  });
+
+  it('closes on Escape without letting it reach what is behind, and returns focus to the opener', () => {
+    const opener = el('button', { type: 'button' }, 'Opener');
+    surface.append(opener);
+    opener.focus();
+    let behind = 0;
+    const listener = () => { behind++; };
+    document.addEventListener('keydown', listener);
+    openContextMenu(entries(), { container: surface });
+    expect(document.activeElement).toBe(menuItems()[0]);
+    const event = press('Escape');
+    document.removeEventListener('keydown', listener);
+    expect(event.defaultPrevented).toBe(true);
+    expect(behind).toBe(0);
+    expect(document.querySelector('.context-menu')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes on Tab and puts focus back on the opener so Tab carries on from there', () => {
+    const opener = el('button', { type: 'button' }, 'Opener');
+    surface.append(opener);
+    opener.focus();
+    openContextMenu(entries(), { container: surface });
+    const event = press('Tab');
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector('.context-menu')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes on a press outside, but stays open for one inside it', () => {
+    const opener = el('button', { type: 'button' }, 'Opener');
+    surface.append(opener);
+    const menu = openContextMenu(entries(), { container: surface });
+    menuItems()[1].dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(document.querySelector('.context-menu')).not.toBeNull();
+    opener.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(document.querySelector('.context-menu')).toBeNull();
+  });
+
+  it('replaces an earlier context menu and reports each close once', () => {
+    let firstCloses = 0;
+    const first = openContextMenu(entries(), { container: surface, onClose: () => { firstCloses++; } });
+    const second = openContextMenu(entries(), { container: surface });
+    expect(document.querySelectorAll('.context-menu')).toHaveLength(1);
+    expect(firstCloses).toBe(1);
+    expect(first.popup.isConnected).toBe(false);
+    second.close();
+    second.close();
+    expect(firstCloses).toBe(1);
+    first.close();
+    expect(firstCloses).toBe(1);
+  });
+
+  it('walks the items with the arrow keys, Home and End', () => {
+    openContextMenu(entries(), { container: surface });
+    press('ArrowDown');
+    expect(document.activeElement).toBe(menuItems()[1]);
+    press('ArrowDown');
+    expect(document.activeElement).toBe(menuItems()[2]);
+    press('ArrowDown');
+    expect(document.activeElement).toBe(menuItems()[0]);
+    press('ArrowUp');
+    expect(document.activeElement).toBe(menuItems()[2]);
+    press('Home');
+    expect(document.activeElement).toBe(menuItems()[0]);
+    press('End');
+    expect(document.activeElement).toBe(menuItems()[2]);
   });
 });

@@ -1,6 +1,7 @@
 import { el, clear, append, raw } from './dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
+import { openContextMenu } from './menu.js';
 import { toast } from './toast.js';
 import { createEditor } from './editor.js';
 import { t, tf } from '../lib/i18n.js';
@@ -10,6 +11,7 @@ import {
 } from '../lib/compose.js';
 import { htmlToText, hasFormatting, messageHtml } from '../lib/richtext.js';
 import { mergeContacts, rankContacts } from '../lib/contacts.js';
+import { readClipboard } from '../lib/clipboard.js';
 import { formatSize, initialFor, hueFor } from '../lib/format.js';
 import { fileSentCopy } from '../lib/mailbox.js';
 import { isEmptyDraft } from '../lib/drafts.js';
@@ -273,6 +275,7 @@ export function openCompose({
   let filesSaved = false;
   let filesRevision = 0;
   let missingFiles = draft?.attachments || 0;
+  let restoreGeneration = 0;
   let warnedOnClose = false;
   let reviewed = null;
   let dockItem = null;
@@ -1339,6 +1342,113 @@ export function openCompose({
     addFiles([...(event.dataTransfer.files ?? [])]);
   });
 
+  // -- context menu -----------------------------------------------------------
+
+  let composeMenu = null;
+  const closeComposeMenu = () => {
+    composeMenu?.close();
+    composeMenu = null;
+  };
+
+  let pastePending = false;
+  const pasteClipboard = async () => {
+    if (pastePending || closed || discarded || sending || holding || sent) return;
+    pastePending = true;
+    try {
+      const { text, files } = await readClipboard();
+      if (closed || discarded || sending || sent) return;
+      if (text) {
+        if (editor.insertText(text)) {
+          clearProblem();
+          setStatus('');
+        }
+        return;
+      }
+      if (files.length) {
+        if (restoringFiles) {
+          setStatus(t('Wait for draft attachments to load.'), 'error');
+          return;
+        }
+        clearProblem();
+        setStatus('');
+        for (const file of files) {
+          attach({
+            filename: file.name,
+            type: file.type,
+            size: file.size,
+            read: file.read,
+          });
+        }
+        return;
+      }
+      setStatus(t('Nothing to paste.'));
+    } catch {
+      if (!closed && !discarded && !sending && !sent) {
+        setStatus(t('Could not paste from the clipboard.'), 'error');
+      }
+    } finally {
+      pastePending = false;
+    }
+  };
+
+  const clearBody = () => {
+    if (closed || discarded || sending || holding || sent) return;
+    closeComposeMenu();
+    // Only the body is emptied: recipients, subject, attachments and the
+    // stored draft stay as they are.
+    editor.setHtml('');
+    reviewed = null;
+    clearProblem();
+    setStatus('');
+    queueSave();
+    editor.focusStart();
+  };
+
+  const clearAttachments = () => {
+    if (closed || discarded || sending || holding || sent) return;
+    closeComposeMenu();
+    if (!attachments.length && !missingFiles && !restoringFiles) return;
+    // A draft whose attachments are still being restored must not put them
+    // back after they have been taken off.
+    restoreGeneration++;
+    restoringFiles = false;
+    missingFiles = 0;
+    draftNote?.remove();
+    const had = attachments.length > 0;
+    attachments.length = 0;
+    // Reads and saves still in flight belong to files that are gone now.
+    ++filesRevision;
+    filesSaving = false;
+    filesSaved = false;
+    renderAttachments();
+    reviewed = null;
+    warnedOnClose = false;
+    clearProblem();
+    setStatus('');
+    saveFiles();
+    queueSave();
+    if (had) attachBtn.focus();
+  };
+
+  const saveDraft = () => {
+    if (closed || discarded || sending || holding || sent) return;
+    modal.close();
+  };
+
+  const openComposeMenu = (event) => {
+    composeMenu = openContextMenu([
+      { label: 'Paste', icon: 'paste', onSelect: () => pasteClipboard() },
+      { label: 'Clear body', icon: 'eraser', danger: true, onSelect: () => clearBody() },
+      { label: 'Clear attachments', icon: 'trash', danger: true, onSelect: () => clearAttachments() },
+      { label: 'Save as draft', icon: 'save', onSelect: () => saveDraft() },
+    ], {
+      x: event.clientX,
+      y: event.clientY,
+      container: modal.panel.closest('.modal-root') ?? document.body,
+      label: 'Compose',
+    });
+  };
+
   let composeResizeLifecycle = null;
   const modal = openModal({
     title: draft ? 'Draft'
@@ -1375,6 +1485,7 @@ export function openCompose({
       return false;
     },
     onClose: () => {
+      closeComposeMenu();
       closed = true;
       composeResizeLifecycle?.abort();
       composeResizeLifecycle = null;
@@ -1396,6 +1507,11 @@ export function openCompose({
     },
   });
   modal.panel.classList.add('compose-panel');
+  modal.panel.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    if (closed || discarded || sending || holding || sent) return;
+    openComposeMenu(event);
+  });
   modal.restore = () => {
     removeDockItem();
     modal.resume();
@@ -1413,6 +1529,7 @@ export function openCompose({
   };
   modal.minimize = () => {
     if (closed || dockItem) return;
+    closeComposeMenu();
     flushSave();
     let dock = document.querySelector('.compose-dock');
     if (!dock) {
@@ -1628,8 +1745,9 @@ export function openCompose({
     restoringFiles = true;
     if (draftNote) draftNote.hidden = true;
     updateSaveState();
+    const generation = ++restoreGeneration;
     drafts.loadAttachments(draftId).then((files) => {
-      if (closed) return;
+      if (closed || generation !== restoreGeneration) return;
       const valid = files.filter((file) => file.bytes instanceof Uint8Array && typeof file.filename === 'string');
       for (const file of valid) {
         attachments.push({ ...file, id: ++nextId, error: null });
@@ -1639,6 +1757,7 @@ export function openCompose({
       if (!missingFiles) draftNote?.remove();
       renderAttachments();
     }).catch(() => {}).finally(() => {
+      if (closed || generation !== restoreGeneration) return;
       restoringFiles = false;
       if (draftNote) draftNote.hidden = missingFiles === 0;
       updateSaveState();

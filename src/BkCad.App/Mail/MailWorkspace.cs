@@ -19,11 +19,18 @@ internal sealed class MailWorkspace : Panel
     private const string VirtualHost = "mail.bkcad.local";
     private const string StartUrl = "https://mail.bkcad.local/index.html";
     private const int MaxUploadBytes = 128 * 1024 * 1024;
+    private const int MaxClipboardChunk = 256 * 1024;
 
     private sealed class Upload
     {
         public byte[] Buffer = Array.Empty<byte>();
         public int Size;
+    }
+
+    private sealed class ClipboardFile
+    {
+        public string? Path;
+        public byte[]? Bytes;
     }
 
     private sealed class UiState
@@ -44,6 +51,7 @@ internal sealed class MailWorkspace : Panel
     private readonly System.Windows.Forms.Timer _quotaTimer;
     private readonly SemaphoreSlim _quotaGate = new(1, 1);
     private readonly ConcurrentDictionary<string, Upload> _uploads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ClipboardFile> _clipboardFiles = new(StringComparer.Ordinal);
     private readonly object _sessionLock = new();
     private readonly object _noticeLock = new();
     private readonly object _uiLock = new();
@@ -737,6 +745,65 @@ internal sealed class MailWorkspace : Panel
                     await session.SyncNowAsync(CancellationToken.None).ConfigureAwait(true);
                     var replied = await session.RepliedMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
                     ReplyOk(idRaw, replied);
+                    break;
+                }
+                case "clipboard.read":
+                {
+                    ReplyOk(idRaw, ReadClipboard());
+                    break;
+                }
+                case "clipboard.file-read":
+                {
+                    var id = ReadString(p, "file");
+                    if (!_clipboardFiles.TryGetValue(id, out var file))
+                        throw new MailBackendException(Loc.T("The clipboard item is no longer available."), "not_found");
+                    var offset = Math.Max(0, ReadLong(p, "offset"));
+                    var count = (int)Math.Clamp(ReadLong(p, "count", MaxClipboardChunk), 0, MaxClipboardChunk);
+                    byte[] data;
+                    if (file.Bytes != null)
+                    {
+                        if (count == 0 || offset >= file.Bytes.Length)
+                            data = Array.Empty<byte>();
+                        else
+                            data = file.Bytes.AsSpan((int)offset, (int)Math.Min(count, file.Bytes.Length - offset)).ToArray();
+                    }
+                    else
+                    {
+                        if (string.IsNullOrEmpty(file.Path) || !File.Exists(file.Path))
+                            throw new MailBackendException(Loc.T("The file is no longer available."), "not_found");
+                        var buffer = new byte[count];
+                        var read = 0;
+                        try
+                        {
+                            await using var stream = new FileStream(file.Path, FileMode.Open, FileAccess.Read,
+                                FileShare.ReadWrite | FileShare.Delete, 64 * 1024, useAsync: true);
+                            if (offset < stream.Length)
+                            {
+                                stream.Seek(offset, SeekOrigin.Begin);
+                                while (read < count)
+                                {
+                                    var n = await stream.ReadAsync(buffer.AsMemory(read, count - read)).ConfigureAwait(true);
+                                    if (n <= 0) break;
+                                    read += n;
+                                }
+                            }
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            throw new MailBackendException(Loc.T("The file could not be read."), "read_failed");
+                        }
+                        data = read == buffer.Length ? buffer : buffer[..read];
+                    }
+                    ReplyOk(idRaw, new Dictionary<string, object?>
+                    {
+                        ["data"] = data.Length == 0 ? "" : Convert.ToBase64String(data),
+                    });
+                    break;
+                }
+                case "clipboard.file-done":
+                {
+                    _clipboardFiles.TryRemove(ReadString(p, "file"), out _);
+                    ReplyOk(idRaw, true);
                     break;
                 }
                 case "mail.replied":
@@ -1603,6 +1670,87 @@ internal sealed class MailWorkspace : Panel
         return up.Size == up.Buffer.Length ? up.Buffer : up.Buffer[..up.Size];
     }
 
+    // Clipboard --------------------------------------------------------------
+
+    /// <summary>
+    /// What the compose context menu's Paste can use: copied files first, then
+    /// text, then an image (which becomes a PNG attachment). Files are listed
+    /// but not read -- the page fetches the bytes in chunks, after its own
+    /// size check, through clipboard.file-read.
+    /// </summary>
+    private Dictionary<string, object?> ReadClipboard()
+    {
+        _clipboardFiles.Clear();
+        var files = new List<Dictionary<string, object?>>();
+        try
+        {
+            foreach (var path in Clipboard.GetFileDropList())
+            {
+                if (!File.Exists(path)) continue;
+                var info = new FileInfo(path);
+                var id = Guid.NewGuid().ToString("N");
+                _clipboardFiles[id] = new ClipboardFile { Path = path };
+                files.Add(new Dictionary<string, object?>
+                {
+                    ["id"] = id,
+                    ["name"] = info.Name,
+                    ["size"] = info.Length,
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not read copied files from the clipboard.", ex);
+        }
+        if (files.Count > 0) return new Dictionary<string, object?> { ["kind"] = "files", ["files"] = files };
+
+        try
+        {
+            if (Clipboard.ContainsText())
+            {
+                var text = Clipboard.GetText();
+                if (!string.IsNullOrEmpty(text)) return new Dictionary<string, object?> { ["kind"] = "text", ["text"] = text };
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not read text from the clipboard.", ex);
+        }
+
+        try
+        {
+            if (Clipboard.ContainsImage())
+            {
+                var png = Clipboard.GetPngBytes();
+                if (png is { Length: > 0 })
+                {
+                    var id = Guid.NewGuid().ToString("N");
+                    _clipboardFiles[id] = new ClipboardFile { Bytes = png };
+                    return new Dictionary<string, object?>
+                    {
+                        ["kind"] = "files",
+                        ["files"] = new List<Dictionary<string, object?>>
+                        {
+                            new()
+                            {
+                                ["id"] = id,
+                                ["name"] = "image.png",
+                                ["type"] = "image/png",
+                                ["size"] = png.Length,
+                            },
+                        },
+                    };
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not read an image from the clipboard.", ex);
+        }
+
+        return new Dictionary<string, object?> { ["kind"] = "empty" };
+    }
+
     // Saving attachments ------------------------------------------------------
 
     /// <summary>
@@ -1823,6 +1971,7 @@ internal sealed class MailWorkspace : Panel
                 }
             }
             _uploads.Clear();
+            _clipboardFiles.Clear();
             _webView.Dispose();
         }
         base.Dispose(disposing);
