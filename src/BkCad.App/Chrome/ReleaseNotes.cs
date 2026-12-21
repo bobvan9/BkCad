@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.5.24":
+                return Loc.IsZh ? Zh_1_0_5_24 : En_1_0_5_24;
             case "1.0.5.23":
                 return Loc.IsZh ? Zh_1_0_5_23 : En_1_0_5_23;
             case "1.0.5.22":
@@ -83,6 +85,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_5_24 =
+        "• 远程协助客户端精简：被控端不再出现 BkRemote 托盘图标与 RustDesk 客户端界面（隐藏托盘与停止服务项，隐藏设置、安全、网络、服务器、代理、WebSocket、远程打印机与账号密码登录页面，去掉帮助卡片、Powered by 与用户名显示）；连接窗口工具栏隐藏摄像头、终端、TCP 隧道、语音通话、系统密码、发送剪贴板按键、切换控制方向、截屏、键盘设置、录制与提权按钮，主界面隐藏发现与分组面板、只保留最近与收藏标签页，并禁止自动更新、局域网发现与修改远端配置。文件传输、剪贴板和键鼠控制保留，远程音频回传关闭（查看端默认静音，被控端禁止音频采集）。\n" +
+        "• 修复未最大化的远程会话窗口在移动鼠标时远端桌面跟着滚动或偏移的问题：连接前把查看端配置改为适应窗口（adaptive）与滚动条模式，并保留已有的其它连接设置；每次连接仍使用独立的 BkRemote 窗口。\n" +
+        "• 标题栏设置齿轮移到右侧主题图标旁边，所有工作区保持一致（窗口较窄时隐藏）；标题栏左侧快捷按钮区不再重复放置“选项”按钮，工具菜单末尾的“选项...”保留。\n" +
+        "• 远程协助引擎版本升至 1.0.0.2，安装或升级 BkCad 时会自动停止旧服务并替换 BkRemote 运行时。";
+
+    private const string En_1_0_5_24 =
+        "• Trimmed the remote assistance client: the controlled PC no longer shows a BkRemote tray icon or the RustDesk client UI (the tray and stop-service items are hidden, and the settings, security, network, server, proxy, WebSocket, remote printer and account-password login pages, help cards, powered-by badge and user name display are removed); the connection toolbar hides camera, terminal, TCP tunnelling, voice call, OS password, send-clipboard-keystrokes, switch sides, screenshot, keyboard settings, recording and elevation buttons, the home screen hides discovery and group panels and keeps only Recent and Favorites tabs, and auto-update, LAN discovery and remote config modification are disabled. File transfer, clipboard and keyboard/mouse control stay enabled, while remote audio return is turned off (the viewer starts muted and the host refuses audio capture).\n" +
+        "• Fixed the remote desktop scrolling or shifting when the mouse moves in a non-maximized session window: the viewer configuration now uses adaptive view and scrollbar mode before each connection while keeping other existing connection settings; every connection still opens in its own BkRemote window.\n" +
+        "• The settings gear in the title bar now sits on the right, beside the theme icon, in every workspace (hidden in narrow windows); the duplicate Options quick button was removed from the left quick-access group, while Options... in the Tools menu remains.\n" +
+        "• The remote assistance engine version is raised to 1.0.0.2, so installing or upgrading BkCad stops the old service and replaces the BkRemote runtime.";
 
     private const string Zh_1_0_5_23 =
         "• 云端配置改为只在手动点击时上传或下载：只有点击“上传本地设置到云端”才会把本机设置保存到云端，只有点击“下载云端设置”才会从云端读取配置；登录 ERP、启动程序和平时修改设置都不再自动上传或下载，避免把刚保存的邮箱账号、翻译快捷键等本机设置覆盖掉。\n" +

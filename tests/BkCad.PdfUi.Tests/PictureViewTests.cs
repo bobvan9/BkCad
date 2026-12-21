@@ -88,7 +88,7 @@ public sealed class PictureViewTests
         Assert.Contains("File:[Open picture... | --- | Close picture]", menuText);
         Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
         Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | Get WireGuard config for this PC | Reconnect BkCad WireGuard tunnel | Disconnect BkCad WireGuard tunnel | --- | Options...]", menuText);
-        Assert.Equal(new[] { "OPEN", "CLOSE", "OPTIONS" }, QuickIds(form));
+        Assert.Equal(new[] { "OPEN", "CLOSE" }, QuickIds(form));
         AssertNoPicShortcuts(form);
 
         // Editing is locked: tools, colours, saving and editing keys do nothing.
@@ -144,7 +144,7 @@ public sealed class PictureViewTests
         Assert.Contains("New picture", editingMenus);
         Assert.Contains("Save picture as...", editingMenus);
         Assert.DoesNotContain("View mode [x]", editingMenus);
-        Assert.Equal(new[] { "OPEN", "CLOSE", "SAVE", "UNDO", "REDO", "OPTIONS" }, QuickIds(form));
+        Assert.Equal(new[] { "OPEN", "CLOSE", "SAVE", "UNDO", "REDO" }, QuickIds(form));
         Assert.Same(stateBefore, stateProp.GetValue(paint));
         Assert.False((bool)dirtyProp.GetValue(paint)!);
         AssertNoPicShortcuts(form);

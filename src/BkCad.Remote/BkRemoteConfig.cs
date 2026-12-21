@@ -24,6 +24,24 @@ public static class BkRemoteConfig
         ("disable-change-permanent-password", "Y"),
     };
 
+    // disable_audio is a UserDefaultConfig string read by RustDesk itself (peer defaults bypass custom.txt overrides).
+    private static readonly (string Key, string Value)[] ViewerDefaultOptions =
+    {
+        ("view_style", "adaptive"),
+        ("scroll_style", "scrollbar"),
+        ("disable_audio", "Y"),
+    };
+
+    // PeerConfig serializes disable_audio as a native TOML bool; a quoted value deserializes to false.
+    private static readonly (string Key, string Value)[] ViewerPeerOptions =
+    {
+        ("view_style", "adaptive"),
+        ("scroll_style", "scrollbar"),
+        ("disable_audio", "true"),
+    };
+
+    private static readonly HashSet<string> ViewerPeerRawKeys = new(StringComparer.Ordinal) { "disable_audio" };
+
     public static HostConfigApplyResult ApplyHostConfig(
         string configDir, string password, string? salt, string server, string? relay, string key)
     {
@@ -62,7 +80,9 @@ public static class BkRemoteConfig
 
     /// <summary>
     /// Writes the per-user viewer options without touching host-only settings,
-    /// and makes each connection open in its own window instead of a new tab.
+    /// makes each connection open in its own window instead of a new tab, fits
+    /// the remote desktop to non-maximized windows without edge scrolling, and
+    /// keeps remote audio muted.
     /// </summary>
     public static bool ApplyViewerConfig(string configDir, string server, string? relay, string key)
     {
@@ -88,7 +108,35 @@ public static class BkRemoteConfig
             ("enable-open-new-connections-in-tabs", "N"),
         });
         bool localChanged = WriteIfChanged(localPath, updatedLocal);
-        return optionsChanged || localChanged;
+
+        string defaultPath = Path.Combine(configDir, RemotePaths.DefaultConfigFileName);
+        string existingDefault = TryRead(defaultPath) ?? "";
+        string updatedDefault = UpdateOptions(existingDefault, null, ViewerDefaultOptions);
+        bool defaultChanged = WriteIfChanged(defaultPath, updatedDefault);
+
+        bool peersChanged = false;
+        string peersDir = Path.Combine(configDir, RemotePaths.PeersDirName);
+        if (Directory.Exists(peersDir))
+        {
+            string[] peers;
+            try
+            {
+                peers = Directory.GetFiles(peersDir, "*.toml");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                peers = Array.Empty<string>();
+            }
+            Array.Sort(peers, StringComparer.OrdinalIgnoreCase);
+            foreach (string peerPath in peers)
+            {
+                string? existingPeer = TryRead(peerPath);
+                if (existingPeer == null) continue;
+                string updatedPeer = UpdateTopLevel(existingPeer, ViewerPeerOptions, ViewerPeerRawKeys);
+                if (WriteIfChanged(peerPath, updatedPeer)) peersChanged = true;
+            }
+        }
+        return optionsChanged || localChanged || defaultChanged || peersChanged;
     }
 
     public static string RendezvousWithPort(string server)
@@ -113,12 +161,15 @@ public static class BkRemoteConfig
         return null;
     }
 
-    internal static string UpdateTopLevel(string existing, IEnumerable<(string Key, string Value)> updates)
+    internal static string UpdateTopLevel(
+        string existing, IEnumerable<(string Key, string Value)> updates, ISet<string>? rawKeys = null)
     {
         var lines = SplitLines(existing);
         var updateMap = updates.ToDictionary(u => u.Key, u => u.Value, StringComparer.Ordinal);
         var applied = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<string>();
+        string Format(string key, string value) =>
+            rawKeys != null && rawKeys.Contains(key) ? key + " = " + value : key + " = " + TomlQuote(value);
         bool inSection = false;
         foreach (string line in lines)
         {
@@ -129,7 +180,7 @@ public static class BkRemoteConfig
                 {
                     foreach (var pair in updates)
                         if (applied.Add(pair.Key))
-                            result.Add(pair.Key + " = " + TomlQuote(pair.Value));
+                            result.Add(Format(pair.Key, pair.Value));
                 }
                 inSection = true;
                 result.Add(line);
@@ -137,7 +188,7 @@ public static class BkRemoteConfig
             }
             if (!inSection && TryKey(trimmed, out string key) && updateMap.TryGetValue(key, out string? value))
             {
-                if (applied.Add(key)) result.Add(key + " = " + TomlQuote(value));
+                if (applied.Add(key)) result.Add(Format(key, value));
                 continue;
             }
             result.Add(line);
@@ -146,7 +197,7 @@ public static class BkRemoteConfig
         {
             foreach (var pair in updates)
                 if (applied.Add(pair.Key))
-                    result.Add(pair.Key + " = " + TomlQuote(pair.Value));
+                    result.Add(Format(pair.Key, pair.Value));
         }
         return string.Join("\n", TrimEmptyEdges(result)) + "\n";
     }

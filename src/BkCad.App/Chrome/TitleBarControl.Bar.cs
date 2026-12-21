@@ -89,13 +89,17 @@ internal sealed partial class TitleBarControl
 
     private static float SearchWidth(float w) => w > 1180 ? 190f : 130f;
 
+    private static bool ShowSettingsButton(float w) => w > 1180;
+
     private static RectangleF SearchInputRect(float w)
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
         right -= ModeSwitchWidth();   // ERP | PDF | PIC | 2D | 3D | MAIL | REMOTE switch at the far right
-        right -= 6f + 30f;            // theme
-        right -= 6f;
+        right -= 6f;                  // gap before the theme/settings buttons
+        if (ShowSettingsButton(w)) right -= 30f + 2f; // settings
+        right -= 30f;                 // theme
+        right -= 6f;                  // gap before the search box
         return new RectangleF(right - sw, 6, sw, 28);
     }
 
@@ -306,10 +310,23 @@ internal sealed partial class TitleBarControl
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right: command search, theme and the mode switch at the far right.
+        // .tb-right: command search, theme, settings and the mode switch at the far right.
         var switchW = ModeSwitchWidth(g);
         if (switchW > 0) ModeSwitch(g, uiTheme, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
+        if (ShowSettingsButton(w))
+        {
+            var settingsRect = new RectangleF(rp - 30, 5, 30, 30);
+            if (_hot == "settings") ChromeStyle.Fill(g, settingsRect, 4, hover);
+            ChromeStyle.Icon(g, "settings", new RectangleF(settingsRect.X + 6, 11, 18, 18), fg2);
+            _regions.Add(new Region
+            {
+                Rect = settingsRect, Tag = "settings",
+                Tip = new TipSpec(Loc.T("Options...")),
+                Click = _host.ShowOptions,
+            });
+            rp -= 30f + 2f;
+        }
         var themeIcon = _host.ThemePreference switch
         {
             ThemeMode.Light => "sun",

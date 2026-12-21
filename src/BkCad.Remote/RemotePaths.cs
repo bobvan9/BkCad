@@ -28,6 +28,8 @@ public sealed class RemotePaths
     public const string ConfigFileName = "BkRemote.toml";
     public const string OptionsFileName = "BkRemote2.toml";
     public const string LocalConfigFileName = "BkRemote_local.toml";
+    public const string DefaultConfigFileName = "BkRemote_default.toml";
+    public const string PeersDirName = "peers";
 
     public string DataRoot { get; }
     public string RuntimeRoot => Path.Combine(DataRoot, "runtime");

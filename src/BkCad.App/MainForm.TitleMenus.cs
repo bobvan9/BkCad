@@ -363,7 +363,6 @@ public sealed partial class MainForm
             TitleQuick.Sep(),
             CadQuick("PLOT", "printer", "Plot", "Ctrl+P", enabled: hasDoc),
         };
-        if (width > 1180) items.Add(CadQuick("OPTIONS", "settings", "Options...", null));
         return items;
     }
 
@@ -398,7 +397,6 @@ public sealed partial class MainForm
         Add("redo");
         items.Add(TitleQuick.Sep());
         Add("rebuild");
-        if (width > 1180) Add("options");
         return items;
     }
 
@@ -698,6 +696,7 @@ public sealed partial class MainForm
     };
 
     private void ShowOptions() => ShowSettingsDialog();
+    void ITitleHost.ShowOptions() => ShowOptions();
 
     private List<TitleQuick> PdfTitleQuick(float width)
     {
@@ -713,7 +712,6 @@ public sealed partial class MainForm
             items.Add(new("UNDO", "undo", "Undo", null, _pdf.CanUndo, () => _pdf.RunCommand("undo")));
             items.Add(new("REDO", "redo", "Redo", null, _pdf.CanRedo, () => _pdf.RunCommand("redo")));
         }
-        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 
@@ -919,7 +917,6 @@ public sealed partial class MainForm
             items.Add(new("UNDO", "undo", "Undo", null, _paint.CanUndo, _paint.Undo));
             items.Add(new("REDO", "redo", "Redo", null, _paint.CanRedo, _paint.Redo));
         }
-        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 
@@ -980,7 +977,6 @@ public sealed partial class MainForm
             TitleQuick.Sep(),
             new("ACCOUNT", "user", "Account settings...", null, true, OpenMailAccountSettings),
         };
-        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 
@@ -1019,7 +1015,6 @@ public sealed partial class MainForm
             TitleQuick.Sep(),
             new("BROWSER", "arrow-up-right", "Open in browser", null, true, () => _erp.OpenExternal()),
         };
-        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 
@@ -1059,7 +1054,6 @@ public sealed partial class MainForm
                 _remote.HideOwnHosts ? "Hide my hosts" : "Show my hosts", null, true, () => _remote.ToggleHideOwn(),
                 Pressed: _remote.HideOwnHosts),
         };
-        if (width > 1180) items.Add(new("OPTIONS", "settings", "Options...", null, true, ShowOptions));
         return items;
     }
 }

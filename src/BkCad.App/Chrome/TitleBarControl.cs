@@ -19,6 +19,7 @@ internal interface ITitleHost
     void RunAppCommand(string name);
     void OpenSearch();
     void ShowHelp();
+    void ShowOptions();
     void Toast(string text);
     bool ThreeDMode { get; }
     void SetThreeDMode(bool threeD);

@@ -75,6 +75,41 @@ public sealed class TitleMenuCoverageTests
     }
 
     [Fact]
+    public void SettingsGearSitsRightOfThemeInTitleBar()
+    {
+        RunWithForm(form =>
+        {
+            var title = (TitleBarControl)typeof(MainForm).GetField("_title", AnyInstance)!.GetValue(form)!;
+            var visual = new System.Windows.Media.DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            using (var graphics = new UiGraphics(dc, 1280, 40, 1))
+            {
+                typeof(TitleBarControl).GetMethod("PaintBar", AnyInstance)!.Invoke(title, new object[] { graphics, 1280f });
+            }
+            var raw = (IEnumerable)typeof(TitleBarControl).GetField("_regions", AnyInstance)!.GetValue(title)!;
+            var regions = raw.Cast<object>()
+                .Select(r => (
+                    Tag: (string)r.GetType().GetField("Tag")!.GetValue(r)!,
+                    Rect: (RectangleF)r.GetType().GetField("Rect")!.GetValue(r)!,
+                    Click: (Action?)r.GetType().GetField("Click")!.GetValue(r)))
+                .ToList();
+
+            Assert.DoesNotContain(regions, r => r.Tag.Equals("qc:OPTIONS", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(regions, r => r.Tag.Equals("qc:options", StringComparison.OrdinalIgnoreCase));
+            var theme = regions.Single(r => r.Tag == "theme");
+            var settings = regions.Single(r => r.Tag == "settings");
+            var modeLeft = regions.Where(r => r.Tag.StartsWith("mode:", StringComparison.Ordinal)).Min(r => r.Rect.X);
+            var search = regions.Single(r => r.Tag == "search");
+            Assert.True(settings.Rect.Left >= theme.Rect.Right, $"Settings {settings.Rect} must sit right of theme {theme.Rect}");
+            Assert.True(settings.Rect.Right < modeLeft, $"Settings {settings.Rect} must sit left of the mode switch at {modeLeft}");
+            Assert.True(search.Rect.Right < theme.Rect.X, $"Search {search.Rect} must stay left of theme {theme.Rect}");
+            Assert.NotNull(settings.Click);
+            Assert.Same(form, settings.Click!.Target);
+            Assert.Contains("ShowOptions", settings.Click.Method.Name, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void PicRibbonAndMenusShowNoKeyboardShortcuts()
     {
         RunWithForm(form =>

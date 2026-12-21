@@ -104,6 +104,75 @@ public class RemoteEngineTests
     }
 
     [Fact]
+    public void ViewerConfigFitsRemoteDesktopAndPreservesPeerSettings()
+    {
+        string dir = TempDir();
+        try
+        {
+            string peers = Path.Combine(dir, RemotePaths.PeersDirName);
+            Directory.CreateDirectory(peers);
+            string peerPath = Path.Combine(peers, "388434675.toml");
+            File.WriteAllText(peerPath,
+                "view_style = 'original'\n" +
+                "scroll_style = 'scrollauto'\n" +
+                "disable_audio = false\n" +
+                "edge_scroll_edge_thickness = 100\n" +
+                "keyboard_mode = 'map'\n" +
+                "[options]\n" +
+                "custom = 'keep'\n" +
+                "[ui_flutter]\n" +
+                "window = 'value'\n" +
+                "[info]\n" +
+                "platform = 'Windows'\n");
+            string legacyPeerPath = Path.Combine(peers, "123456789.toml");
+            File.WriteAllText(legacyPeerPath,
+                "# legacy peer\n[options]\nquality = 'best'\n");
+            string defaultPath = Path.Combine(dir, RemotePaths.DefaultConfigFileName);
+            File.WriteAllText(defaultPath,
+                "[options]\nview_style = 'original'\nscroll_style = 'scrollauto'\nkeep = 'yes'\n");
+
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+
+            string peer = File.ReadAllText(peerPath);
+            Assert.Contains("view_style = 'adaptive'", peer);
+            Assert.Contains("scroll_style = 'scrollbar'", peer);
+            Assert.Contains("disable_audio = true", peer);
+            Assert.Contains("edge_scroll_edge_thickness = 100", peer);
+            Assert.Contains("keyboard_mode = 'map'", peer);
+            Assert.Contains("[options]\ncustom = 'keep'", peer);
+            Assert.Contains("[ui_flutter]\nwindow = 'value'\n[info]\nplatform = 'Windows'", peer);
+            Assert.DoesNotContain("view_style = 'original'", peer);
+            Assert.DoesNotContain("scroll_style = 'scrollauto'", peer);
+            Assert.DoesNotContain("disable_audio = false", peer);
+            Assert.DoesNotContain("disable_audio = 'true'", peer);
+
+            string legacy = File.ReadAllText(legacyPeerPath);
+            Assert.StartsWith("# legacy peer\nview_style = 'adaptive'\nscroll_style = 'scrollbar'\ndisable_audio = true\n", legacy);
+            Assert.Contains("[options]\nquality = 'best'", legacy);
+
+            string defaults = File.ReadAllText(defaultPath);
+            Assert.Contains("view_style = 'adaptive'", defaults);
+            Assert.Contains("scroll_style = 'scrollbar'", defaults);
+            Assert.Contains("disable_audio = 'Y'", defaults);
+            Assert.Contains("keep = 'yes'", defaults);
+            Assert.DoesNotContain("view_style = 'original'", defaults);
+            Assert.DoesNotContain("scroll_style = 'scrollauto'", defaults);
+
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            Assert.False(BkRemoteConfig.ApplyViewerConfig(dir, "bad host!", null, RemoteDefaults.ServerKey));
+
+            string newConfigDir = Path.Combine(dir, "fresh");
+            Assert.True(BkRemoteConfig.ApplyViewerConfig(newConfigDir, "203.0.113.10", null, RemoteDefaults.ServerKey));
+            string freshDefaults = File.ReadAllText(Path.Combine(newConfigDir, RemotePaths.DefaultConfigFileName));
+            Assert.Contains("view_style = 'adaptive'", freshDefaults);
+            Assert.Contains("scroll_style = 'scrollbar'", freshDefaults);
+            Assert.Contains("disable_audio = 'Y'", freshDefaults);
+            Assert.False(Directory.Exists(Path.Combine(newConfigDir, RemotePaths.PeersDirName)));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
     public void SecretsAndProtocolValidation()
     {
         string password = RemoteSecrets.GeneratePassword();

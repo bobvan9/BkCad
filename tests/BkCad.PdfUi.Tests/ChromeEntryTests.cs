@@ -60,7 +60,7 @@ public sealed class ChromeEntryTests
 
         var quickIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "NEW", "OPEN", "CLOSE", "SAVE", "UNDO", "REDO", "PLOT", "OPTIONS",
+            "NEW", "OPEN", "CLOSE", "SAVE", "UNDO", "REDO", "PLOT",
         };
         var shared = slots
             .Where(s => quickIds.Contains(s.Key.Split('|')[0]))
