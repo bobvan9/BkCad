@@ -332,16 +332,18 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
     }
 
-    private const double InitialWindowFraction = 0.6;
+    private const double InitialWidthFraction = 0.75;
+    private const double InitialHeightFraction = 0.875;
 
     /// <summary>
-    /// Starts windowed at 60% of the primary screen's resolution; a screen too
-    /// small for that to stay above the minimum window size starts maximized.
+    /// Starts windowed at 75% of the primary screen's width and 87.5% of its
+    /// height; a screen too small for that to stay above the minimum window
+    /// size starts maximized.
     /// </summary>
     internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum)
     {
-        var w = (int)Math.Round(screen.Width * InitialWindowFraction);
-        var h = (int)Math.Round(screen.Height * InitialWindowFraction);
+        var w = (int)Math.Round(screen.Width * InitialWidthFraction);
+        var h = (int)Math.Round(screen.Height * InitialHeightFraction);
         return w < minimum.Width || h < minimum.Height
             ? (Size.Empty, true)
             : (new Size(w, h), false);

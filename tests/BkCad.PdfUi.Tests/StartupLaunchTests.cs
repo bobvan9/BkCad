@@ -62,10 +62,10 @@ public sealed class StartupLaunchTests
     }
 
     [Theory]
-    [InlineData(1920, 1080, 1152, 648)]
-    [InlineData(2560, 1440, 1536, 864)]
-    [InlineData(1680, 1050, 1008, 630)]
-    public void StartupWindowTakesSixtyPercentOfLargeScreens(int sw, int sh, int w, int h)
+    [InlineData(1920, 1080, 1440, 945)]
+    [InlineData(2560, 1440, 1920, 1260)]
+    [InlineData(1680, 1050, 1260, 919)]
+    public void StartupWindowUsesScreenWidthAndHeightProportions(int sw, int sh, int w, int h)
     {
         var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, sw, sh), new Size(900, 600));
         Assert.False(maximized);
@@ -73,11 +73,10 @@ public sealed class StartupLaunchTests
     }
 
     [Theory]
-    [InlineData(1366, 768)]
-    [InlineData(1440, 900)]
-    [InlineData(1600, 900)]
-    [InlineData(1280, 720)]
-    public void StartupWindowMaximizesWhenSixtyPercentIsBelowTheMinimumSize(int sw, int sh)
+    [InlineData(1024, 768)]
+    [InlineData(1200, 650)]
+    [InlineData(1366, 680)]
+    public void StartupWindowMaximizesWhenProportionalSizeIsBelowTheMinimumSize(int sw, int sh)
     {
         var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, sw, sh), new Size(900, 600));
         Assert.True(maximized);
