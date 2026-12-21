@@ -138,14 +138,27 @@ internal static class RemoteNasConnection
     public static int Connect(string shareRoot, string username, string password)
     {
         if (!OperatingSystem.IsWindows()) return 50;
-        var resource = new NetResource
-        {
-            Scope = ResourceGlobalNet,
-            Type = ResourceTypeDisk,
-            RemoteName = shareRoot,
-        };
+        var resource = BuildResource(shareRoot);
         return (int)WNetAddConnection2W(ref resource, password, username, ConnectUpdateProfile);
     }
+
+    /// <summary>
+    /// Tries the credentials or session Windows already has (saved credentials are used automatically)
+    /// without prompting or persisting a new profile entry. Returns a Win32 error code (0 on success).
+    /// </summary>
+    public static int ConnectExisting(string shareRoot)
+    {
+        if (!OperatingSystem.IsWindows()) return 50;
+        var resource = BuildResource(shareRoot);
+        return (int)WNetAddConnection2W(ref resource, null, null, 0);
+    }
+
+    private static NetResource BuildResource(string shareRoot) => new()
+    {
+        Scope = ResourceGlobalNet,
+        Type = ResourceTypeDisk,
+        RemoteName = shareRoot,
+    };
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NetResource
@@ -169,14 +182,41 @@ internal sealed class RemoteNasOpener
 {
     private readonly Action<string> _open;
     private readonly Func<string, string, string, int> _connect;
+    private readonly Func<string, int> _connectExisting;
 
-    internal RemoteNasOpener(Action<string>? open = null, Func<string, string, string, int>? connect = null)
+    internal RemoteNasOpener(Action<string>? open = null, Func<string, string, string, int>? connect = null,
+        Func<string, int>? connectExisting = null)
     {
         _open = open ?? ShellOpen;
         _connect = connect ?? RemoteNasConnection.Connect;
+        _connectExisting = connectExisting ?? RemoteNasConnection.ConnectExisting;
     }
 
     public bool TryOpen(string uncPath, out string error) => TryOpen(uncPath, null, out error);
+
+    /// <summary>
+    /// Opens with Windows' existing credentials when they work, leaving the ERP credential
+    /// request out of the path. When they do not, returns false with needsCredential set.
+    /// </summary>
+    public bool TryOpenExisting(string uncPath, out bool needsCredential, out string error)
+    {
+        needsCredential = false;
+        error = "";
+        string? shareRoot = RemoteNasRouting.BuildShareRoot(uncPath);
+        if (shareRoot == null)
+        {
+            error = Loc.T("This NAS folder shortcut is invalid.");
+            return false;
+        }
+        int code = _connectExisting(shareRoot);
+        if (!IsUsable(code))
+        {
+            needsCredential = !IsUnreachable(code);
+            if (!needsCredential) error = DescribeConnectError(code);
+            return false;
+        }
+        return OpenCore(uncPath, out error);
+    }
 
     public bool TryOpen(string uncPath, RemoteNasCredentialDto? credential, out string error)
     {
@@ -189,14 +229,23 @@ internal sealed class RemoteNasOpener
                 return false;
             }
             int code = _connect(shareRoot, c.Username, c.Password);
-            if (code != RemoteNasConnection.ErrorSuccess &&
-                code != RemoteNasConnection.ErrorAlreadyAssigned &&
-                code != RemoteNasConnection.ErrorSessionCredentialConflict)
+            if (!IsUsable(code))
             {
                 error = DescribeConnectError(code);
                 return false;
             }
         }
+        return OpenCore(uncPath, out error);
+    }
+
+    private static bool IsUsable(int code) =>
+        code is RemoteNasConnection.ErrorSuccess or RemoteNasConnection.ErrorAlreadyAssigned or
+            RemoteNasConnection.ErrorSessionCredentialConflict;
+
+    private static bool IsUnreachable(int code) => code is 53 or 67 or 1203 or 1231 or 1232;
+
+    private bool OpenCore(string uncPath, out string error)
+    {
         try
         {
             _open(uncPath);

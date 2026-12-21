@@ -245,6 +245,19 @@ internal sealed class RemoteWorkspace : Panel
                 return;
             }
 
+            var (existingOpened, needsCredential, existingError) = await Task.Run(() =>
+            {
+                bool ok = _nasOpener.TryOpenExisting(unc, out bool need, out string message);
+                return (ok, need, message);
+            }).ConfigureAwait(true);
+            if (IsDisposed) return;
+            if (existingOpened) return;
+            if (!needsCredential)
+            {
+                ShowNotice(Loc.F("Could not open the NAS folder: {0}", existingError));
+                return;
+            }
+
             RemoteNasCredentialDto? credential = null;
             if (!_nasCredentialUnsupported)
             {
@@ -371,6 +384,11 @@ internal sealed class RemoteWorkspace : Panel
             ShowNotice(row.IsWindows
                 ? Loc.T("Remote control is turned off for this host.")
                 : Loc.T("This host cannot be controlled."));
+            return;
+        }
+        if (!row.Online)
+        {
+            ShowNotice(Loc.T("This host is offline."));
             return;
         }
         _busy = true;

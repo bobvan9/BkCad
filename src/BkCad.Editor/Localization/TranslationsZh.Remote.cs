@@ -50,6 +50,7 @@ public static partial class TranslationsZh
         m["Last seen {0}"] = "上次在线 {0}";
         m["Remote control is turned off for this host."] = "此主机已关闭远程控制。";
         m["This host cannot be controlled."] = "此主机无法被远程控制。";
+        m["This host is offline."] = "此主机当前离线。";
         m["Open a remote desktop session to this host."] = "打开到此主机的远程桌面会话。";
         m["Open a remote desktop session. The user at this host must accept the connection."] =
             "打开远程桌面会话，需要对方在此主机上同意连接。";

@@ -131,6 +131,8 @@ internal sealed class RemoteHostListControl : Control
                string.Equals(row.RustDeskId.Trim(), local, StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool CanConnect(RemoteHostRowDto row) => row.CanControl && row.Online;
+
     public void SetState(bool loading, string error, string? emptyText = null)
     {
         _loading = loading;
@@ -429,7 +431,8 @@ internal sealed class RemoteHostListControl : Control
     {
         var row = layout.Row;
         bool hot = ReferenceEquals(_hotRow, row);
-        bool connectHot = hot && _hotPart == Part.Connect;
+        bool canConnect = CanConnect(row);
+        bool connectHot = hot && _hotPart == Part.Connect && canConnect;
         bool editHot = hot && _hotPart == Part.Edit;
         ChromeStyle.Box(g, layout.Card, 8f, hot ? t.BgHover : t.BgElev, hot ? t.BorderStrong : t.Border);
 
@@ -501,7 +504,7 @@ internal sealed class RemoteHostListControl : Control
         }
         if (layout.HasConnect)
         {
-            if (row.CanControl)
+            if (canConnect)
             {
                 ChromeStyle.Fill(g, layout.Connect, 6f,
                     connectHot ? ChromeStyle.Mixed(t.Accent, t.Fg, 0.14f) : t.Accent);
@@ -612,7 +615,7 @@ internal sealed class RemoteHostListControl : Control
                 RefreshRequested?.Invoke();
                 break;
             case Part.Connect:
-                if (row != null && row.HasConnect && row.Row.CanControl) ConnectRequested?.Invoke(row.Row);
+                if (row != null && row.HasConnect && CanConnect(row.Row)) ConnectRequested?.Invoke(row.Row);
                 break;
             case Part.Edit:
                 if (row != null) EditRequested?.Invoke(row.Row);
@@ -647,7 +650,7 @@ internal sealed class RemoteHostListControl : Control
         _nasRetryHot = nasRetryHot;
         if (changed) Invalidate();
         bool hand = part is Part.Retry or Part.NasRetry or Part.Edit || tile != null ||
-                    (part == Part.Connect && rowRef is { CanControl: true });
+                    (part == Part.Connect && rowRef != null && CanConnect(rowRef));
         Cursor = hand ? Cursors.Hand : Cursors.Default;
         TipSpec? tip = null;
         if (part == Part.Retry)
@@ -665,6 +668,8 @@ internal sealed class RemoteHostListControl : Control
                     Loc.T(rowRef.IsWindows
                         ? "Remote control is turned off for this host."
                         : "This host cannot be controlled."));
+            else if (!rowRef.Online)
+                tip = new TipSpec(Loc.T("Connect"), Loc.T("This host is offline."));
             else
                 tip = new TipSpec(Loc.T("Connect"),
                     Loc.T(rowRef.IsOwn

@@ -528,6 +528,18 @@ public sealed class RemoteAppTests
     }
 
     [Fact]
+    public void ConnectIsDisabledWhenHostIsOfflineOrControlIsOff()
+    {
+        var row = new RemoteHostRowDto(7, RustDeskId, "bob-pc", "BOB-PC", "windows", 1, "bob",
+            true, true, true, null, "", Password, true);
+
+        Assert.True(RemoteHostListControl.CanConnect(row));
+        Assert.False(RemoteHostListControl.CanConnect(row with { Online = false }));
+        Assert.False(RemoteHostListControl.CanConnect(row with { CanControl = false }));
+        Assert.False(RemoteHostListControl.CanConnect(row with { CanControl = false, Online = false }));
+    }
+
+    [Fact]
     public async Task ProvisionerResolvesLocalRustDeskIdFromHostServiceBeforeRegistration()
     {
         using var lang = new EnglishScope();
@@ -1111,6 +1123,59 @@ public sealed class RemoteAppTests
         Assert.Equal("bob", connectedUser);
         Assert.Equal(" P@ss word ", connectedPassword);
         Assert.Equal(@"\\192.0.2.9\public\财务部", opened);
+    }
+
+    [Fact]
+    public void NasOpenerUsesExistingWindowsCredentialsBeforeAskingErp()
+    {
+        foreach (int usable in new[] { RemoteNasConnection.ErrorSuccess, RemoteNasConnection.ErrorAlreadyAssigned,
+                     RemoteNasConnection.ErrorSessionCredentialConflict })
+        {
+            bool opened = false, erpConnectCalled = false;
+            var opener = new RemoteNasOpener(
+                _ => opened = true,
+                (_, _, _) =>
+                {
+                    erpConnectCalled = true;
+                    return RemoteNasConnection.ErrorSuccess;
+                },
+                _ => usable);
+
+            Assert.True(opener.TryOpenExisting(@"\\192.0.2.9\bob\docs", out bool needsCredential, out string error));
+            Assert.False(needsCredential);
+            Assert.Equal("", error);
+            Assert.True(opened);
+            Assert.False(erpConnectCalled);
+        }
+
+        bool fallbackOpen = false, credentialConnectCalled = false;
+        var fallback = new RemoteNasOpener(
+            _ => fallbackOpen = true,
+            (_, _, _) =>
+            {
+                credentialConnectCalled = true;
+                return RemoteNasConnection.ErrorSuccess;
+            },
+            _ => 1326);
+        Assert.False(fallback.TryOpenExisting(@"\\192.0.2.9\bob", out bool need, out string fallbackError));
+        Assert.True(need);
+        Assert.Equal("", fallbackError);
+        Assert.False(fallbackOpen);
+        Assert.False(credentialConnectCalled);
+
+        bool invalidOpen = false;
+        var invalid = new RemoteNasOpener(_ => invalidOpen = true, connectExisting: _ => 0);
+        Assert.False(invalid.TryOpenExisting(@"\\bad host\bob", out bool invalidNeedsCredential,
+            out string invalidError));
+        Assert.False(invalidNeedsCredential);
+        Assert.NotEmpty(invalidError);
+        Assert.False(invalidOpen);
+
+        var unreachable = new RemoteNasOpener(connectExisting: _ => 53);
+        Assert.False(unreachable.TryOpenExisting(@"\\192.0.2.9\bob", out bool unreachableNeedsCredential,
+            out string unreachableError));
+        Assert.False(unreachableNeedsCredential);
+        Assert.NotEmpty(unreachableError);
     }
 
     [Fact]
