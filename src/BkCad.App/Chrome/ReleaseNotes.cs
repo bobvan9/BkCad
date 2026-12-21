@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.4":
+                return Loc.IsZh ? Zh_1_0_6_4 : En_1_0_6_4;
             case "1.0.6.3":
                 return Loc.IsZh ? Zh_1_0_6_3 : En_1_0_6_3;
             case "1.0.6.2":
@@ -93,6 +95,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_4 =
+        "• ERP 登录改为所有登录方式共用：在 ERP 工作区登录后即可使用依赖 ERP 账号的功能，不再要求必须勾选“记住我”；未勾选“记住我”的登录只在本次运行期间有效、不写入磁盘，勾选“记住我”仍会保存会话供下次启动使用。\n" +
+        "• 依赖 ERP 账号的功能（在线翻译、截屏翻译、远程协助、上传 / 下载云端配置、领取本机 WireGuard 配置）现在需要先登录 ERP 工作区：未登录时按钮置灰，鼠标悬停提示“请先在 ERP 工作区登录后再使用…”；登录、退出或会话失效后，各工作区、托盘菜单与启动页的入口状态立即同步刷新。\n" +
+        "• 修复在线翻译窗口开始翻译后再勾选其它引擎时界面冲出边框、结果卡片与底部按钮被裁切的问题：窗口变宽后圆角裁剪区域现在随布局尺寸同步更新。";
+
+    private const string En_1_0_6_4 =
+        "• ERP sign-in is now shared by all sign-in modes: signing in to the ERP workspace is enough to use the features backed by the ERP account (ticking Remember me is no longer required). A session without Remember me stays in memory for the current run only and is never written to disk; Remember me still saves the session for the next launch.\n" +
+        "• Features backed by the ERP account (online translate, screen translate, remote assistance, uploading / downloading the cloud configuration and receiving this PC's WireGuard configuration) now require signing in to the ERP workspace first: while signed out their buttons are greyed out with a hover hint; after signing in, signing out or session expiry, the entries in every workspace, the tray menu and the start page refresh immediately.\n" +
+        "• Fixed the online translate window growing past its frame with result cards and bottom buttons clipped when extra engines were ticked after a translation had started: the rounded clip region now follows the arranged size.";
 
     private const string Zh_1_0_6_3 =
         "• 设置界面全面改版：各工作区共用的“选项”对话框改为卡片式分组布局，分类更清楚、留白更舒适；“选项 → 通用”新增“随系统自动启动”，登录 Windows 后自动启动 BkCad（写入当前用户启动项，可在任务管理器或系统设置中查看）；启动页右下角新增设置齿轮，可在进入工作区前直接打开选项。\n" +
