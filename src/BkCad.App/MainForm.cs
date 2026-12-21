@@ -1976,8 +1976,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetSetting, SetThemeMode, SetLanguage,
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
-            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
-            () => _remote.HideOwnHosts, hide => _ = _remote.SetHideOwnAsync(hide, manual: true));
+            book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);

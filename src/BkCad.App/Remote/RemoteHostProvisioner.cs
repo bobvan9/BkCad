@@ -1,9 +1,7 @@
 // Registers this PC as a remote host under the signed-in ERP account and keeps
 // the privileged BKRemoteHost service configured with the account's password,
 // rendezvous server and key. The ERP server owns the host list, the permanent
-// password and the "hide my hosts" preference; the local store keeps the last
-// applied preference so the settings checkbox survives restarts and the
-// preference is replayed once if it was changed while signed out.
+// password and each host's visibility setting.
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -39,14 +37,12 @@ internal enum RemoteProvisionStatus
 
 internal sealed record RemoteProvisionResult(
     RemoteProvisionStatus Status, string Message, int HostId = 0, string HostName = "", string RustDeskId = "",
-    string OwnerUsername = "", bool HideOwnHosts = false, bool IsAdmin = false, bool RemoteEnabled = false,
+    string OwnerUsername = "", bool IsAdmin = false, bool RemoteEnabled = false,
     bool CanControl = false, bool Created = false, bool Reassigned = false, string Server = "", string ServerKey = "")
 {
     /// <summary>Automatic runs only surface a notice for results that changed the registration.</summary>
     public bool AutoNotify => Status == RemoteProvisionStatus.Registered && (Created || Reassigned);
 }
-
-internal sealed record RemoteToggleResult(bool Ok, string Message, bool HideOwnHosts);
 
 internal sealed class RemoteHostProvisioner
 {
@@ -60,16 +56,12 @@ internal sealed class RemoteHostProvisioner
         RemoteHostClient.Shared,
         ErpRemoteClient.Shared,
         RemoteMachine.Current,
-        () => RemotePaths.UserConfigDir(),
-        AppStore.LoadRemoteHideOwn,
-        hide => AppStore.SaveRemoteHideOwn(hide));
+        () => RemotePaths.UserConfigDir());
 
     private readonly RemoteHostClient _host;
     private readonly ErpRemoteClient _erp;
     private readonly Func<RemoteMachineInfo> _machine;
     private readonly Func<string> _viewerConfigDir;
-    private readonly Func<bool?> _loadLocalHide;
-    private readonly Action<bool> _saveLocalHide;
     private readonly Func<string, CancellationToken, Task<string>> _readRuntimeId;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -79,15 +71,12 @@ internal sealed class RemoteHostProvisioner
 
     internal RemoteHostProvisioner(
         RemoteHostClient host, ErpRemoteClient erp, Func<RemoteMachineInfo> machine, Func<string> viewerConfigDir,
-        Func<bool?> loadLocalHide, Action<bool> saveLocalHide,
         Func<string, CancellationToken, Task<string>>? readRuntimeId = null)
     {
         _host = host;
         _erp = erp;
         _machine = machine;
         _viewerConfigDir = viewerConfigDir;
-        _loadLocalHide = loadLocalHide;
-        _saveLocalHide = saveLocalHide;
         _readRuntimeId = readRuntimeId ?? ReadLocalRuntimeIdAsync;
     }
 
@@ -211,7 +200,7 @@ internal sealed class RemoteHostProvisioner
         try
         {
             var result = await ProvisionAsync(
-                _machine(), _host, _erp, _viewerConfigDir(), _loadLocalHide, _saveLocalHide, ct).ConfigureAwait(false);
+                _machine(), _host, _erp, _viewerConfigDir(), ct).ConfigureAwait(false);
             _lastResult = result;
             if (result.Status == RemoteProvisionStatus.Registered)
             {
@@ -219,44 +208,6 @@ internal sealed class RemoteHostProvisioner
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
             }
             return result;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<RemoteToggleResult> SetHideOwnAsync(bool hide, bool manual, CancellationToken ct = default)
-    {
-        if (!_gate.Wait(0))
-        {
-            if (!manual)
-            {
-                var current = _lastResult?.HideOwnHosts ?? _loadLocalHide() ?? false;
-                return new RemoteToggleResult(false, "", current);
-            }
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
-        }
-        try
-        {
-            var reply = await _erp.UpdatePreferencesAsync(hide, ct).ConfigureAwait(false);
-            _saveLocalHide(reply.HideOwnHosts);
-            if (_lastResult is { } last)
-                _lastResult = last with { HideOwnHosts = reply.HideOwnHosts };
-            string message = reply.HideOwnHosts
-                ? Loc.T("Your hosts are now hidden from other ERP users.")
-                : Loc.T("Your hosts are now visible to other ERP users.");
-            return new RemoteToggleResult(true, message, reply.HideOwnHosts);
-        }
-        catch (RemoteApiException ex)
-        {
-            AppLog.Warn("Remote: could not update the hide-own preference: " + ex.Message);
-            return new RemoteToggleResult(false, ex.Message, _lastResult?.HideOwnHosts ?? _loadLocalHide() ?? false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
-        {
-            AppLog.Warn("Remote: could not reach the ERP server to update the hide-own preference.", ex);
-            return new RemoteToggleResult(false, NetworkMessage, _lastResult?.HideOwnHosts ?? _loadLocalHide() ?? false);
         }
         finally
         {
@@ -290,7 +241,7 @@ internal sealed class RemoteHostProvisioner
 
     internal static async Task<RemoteProvisionResult> ProvisionAsync(
         RemoteMachineInfo machine, RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir,
-        Func<bool?> loadLocalHide, Action<bool> saveLocalHide, CancellationToken ct = default)
+        CancellationToken ct = default)
     {
         RemoteHostReply statusReply;
         try
@@ -373,31 +324,11 @@ internal sealed class RemoteHostProvisioner
             AppLog.Warn("Remote: could not write the BkRemote viewer configuration.", ex);
         }
 
-        bool hideOwn = reply.HideOwnHosts;
-        try
-        {
-            bool? local = loadLocalHide();
-            if (local != null && local.Value != hideOwn)
-            {
-                var pref = await erp.UpdatePreferencesAsync(local.Value, ct).ConfigureAwait(false);
-                hideOwn = pref.HideOwnHosts;
-            }
-            if (local == null || local.Value != hideOwn) saveLocalHide(hideOwn);
-        }
-        catch (RemoteApiException ex)
-        {
-            AppLog.Warn("Remote: could not replay the hide-own preference: " + ex.Message);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
-        {
-            AppLog.Warn("Remote: could not reach the ERP server to replay the hide-own preference.", ex);
-        }
-
         string message = reply.Created
             ? Loc.F("This PC was registered as remote host {0}.", reply.Name)
             : reply.Reassigned
                 ? Loc.F("This PC was linked to your ERP account as remote host {0}.", reply.Name)
-                : Loc.F("This PC is registered as remote host {0}.", reply.Name);
+                : Loc.F("This PC is already registered as remote host {0}. No need to register again.", reply.Name);
 
         return new RemoteProvisionResult(
             RemoteProvisionStatus.Registered,
@@ -406,7 +337,6 @@ internal sealed class RemoteHostProvisioner
             reply.Name,
             rustDeskId,
             reply.OwnerUsername,
-            hideOwn,
             reply.IsAdmin,
             reply.RemoteEnabled,
             reply.CanControl,

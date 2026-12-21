@@ -141,7 +141,6 @@ public sealed class RoamTests
             Quality = 2,
             DefaultUnits = "IPS",
         }));
-        Assert.True(AppStore.SaveRemoteHideOwn(true));
         Assert.True(AppStore.SaveTrayDoubleClick("mail"));
     }
 
@@ -206,7 +205,6 @@ public sealed class RoamTests
         Assert.True((bool)threeD["invertZoom"]!);
         Assert.Equal(2, (int)threeD["quality"]!);
         Assert.Equal("IPS", (string?)threeD["defaultUnits"]);
-        Assert.True((bool)payload["remoteHideOwn"]!);
         Assert.Equal("mail", (string?)payload["trayDoubleClick"]);
 
         var hash1 = RoamPayload.Hash(payload);
@@ -234,13 +232,12 @@ public sealed class RoamTests
             Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
             Assert.Null(AppStore.LoadWindowHotkey());
             Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
-            Assert.Null(AppStore.LoadRemoteHideOwn());
             Assert.Null(AppStore.LoadTrayDoubleClick());
 
             var result = RoamPayload.Apply(payload);
             Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
                         result.Translate && result.TranslateSettings && result.WindowHotkey &&
-                        result.Plot && result.Mail && result.ThreeDSettings && result.RemoteHideOwn &&
+                        result.Plot && result.Mail && result.ThreeDSettings &&
                         result.TrayDoubleClick);
             Assert.False(result.Failed);
 
@@ -305,7 +302,6 @@ public sealed class RoamTests
                 Quality = 2,
                 DefaultUnits = "IPS",
             }, ThreeDDesktop.LoadThreeDSettings());
-            Assert.True(AppStore.LoadRemoteHideOwn());
             Assert.Equal("mail", AppStore.LoadTrayDoubleClick());
 
             // The restored profile rebuilds the exact same payload.
@@ -365,7 +361,7 @@ public sealed class RoamTests
         AppStore.SaveWindowHotkey("Alt+Q");
         var untouched = RoamPayload.Apply(new JsonObject { ["schema"] = 1 });
         Assert.False(untouched.TranslateSettings || untouched.WindowHotkey || untouched.ThreeDSettings ||
-                     untouched.RemoteHideOwn || untouched.TrayDoubleClick);
+                     untouched.TrayDoubleClick);
         Assert.Equal(new TranslateSettings("bing", "en", 12), AppStore.LoadTranslateSettings());
         Assert.Equal("Alt+Q", AppStore.LoadWindowHotkey());
     }
@@ -537,32 +533,6 @@ public sealed class RoamTests
         Assert.Equal(1, normalized.Quality);
         Assert.False(normalized.ShowPlanes);
         Assert.True(normalized.ShowOrigin);
-    }
-
-    [Fact]
-    public void RemoteHideOwnUploadsAndRestores()
-    {
-        var unset = BuildPayloadInFreshProfile(() => { });
-        Assert.True(unset.ContainsKey("remoteHideOwn"));
-        Assert.Null(unset["remoteHideOwn"]);
-
-        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveRemoteHideOwn(true)));
-        Assert.True((bool)payload["remoteHideOwn"]!);
-
-        using var scope = new DataDirScope();
-        Assert.Null(AppStore.LoadRemoteHideOwn());
-        Assert.False(RoamPayload.Apply(unset).RemoteHideOwn);
-
-        var result = RoamPayload.Apply(payload);
-        Assert.True(result.RemoteHideOwn);
-        Assert.False(result.Failed);
-        Assert.True(AppStore.LoadRemoteHideOwn());
-        Assert.True((bool)RoamPayload.Build()["remoteHideOwn"]!);
-
-        var off = payload.DeepClone().AsObject();
-        off["remoteHideOwn"] = false;
-        Assert.True(RoamPayload.Apply(off).RemoteHideOwn);
-        Assert.False(AppStore.LoadRemoteHideOwn());
     }
 
     [Fact]
@@ -859,8 +829,7 @@ public sealed class RoamTests
         Assert.True(applied.Hotkey);
         Assert.True(applied.Plot);
         Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail ||
-                     applied.Modules || applied.TrayTools || applied.TrayDoubleClick || applied.ThreeDSettings ||
-                     applied.RemoteHideOwn);
+                     applied.Modules || applied.TrayTools || applied.TrayDoubleClick || applied.ThreeDSettings);
         Assert.Null(AppStore.LoadHotkey());
         Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
     }
@@ -947,7 +916,6 @@ public sealed class RoamTests
         Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
         Assert.Null(AppStore.LoadWindowHotkey());
         Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
-        Assert.Null(AppStore.LoadRemoteHideOwn());
         var saved = RoamStateStore.Load();
         Assert.Equal("alice", saved.Username);
         Assert.Equal(Tok1, saved.Token);
@@ -997,7 +965,6 @@ public sealed class RoamTests
         MailPreferencesStore.Save(new MailPreferences { Density = "compact", Signature = "sig" });
         MailStorageSettingsStore.Save(new MailStorageSettings { LimitMb = 512 });
         Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings { ShowPlanes = true, Quality = 2 }));
-        Assert.True(AppStore.SaveRemoteHideOwn(true));
 
         // Wait past the old debounce window; nothing may leave the PC or be overwritten from the cloud.
         await Task.Delay(2100);
@@ -1020,7 +987,6 @@ public sealed class RoamTests
         Assert.Equal("compact", MailPreferencesStore.Load().Density);
         Assert.Equal(512, MailStorageSettingsStore.Load().LimitMb);
         Assert.True(ThreeDDesktop.LoadThreeDSettings().ShowPlanes);
-        Assert.True(AppStore.LoadRemoteHideOwn());
         Assert.Equal("t1", RoamStateStore.Load().ServerUpdatedAt);
     }
 

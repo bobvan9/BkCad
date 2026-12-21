@@ -24,7 +24,7 @@ internal sealed class RemoteWorkspace : Panel
     private List<RemoteHostRowDto> _hosts = new();
     private List<RemoteNasFolderDto> _nasFolders = new();
     private List<RemoteNasAddressDto> _nasAddresses = new();
-    private bool _hideOwnHosts;
+    private readonly HashSet<int> _visibilityBusy = new();
     private bool _isAdmin;
     private string _server = RemoteDefaults.ServerHost;
     private string _serverKey = RemoteDefaults.ServerKey;
@@ -58,6 +58,7 @@ internal sealed class RemoteWorkspace : Panel
         _list.RefreshRequested += Reload;
         _list.ConnectRequested += row => _ = ConnectAsync(row);
         _list.EditRequested += EditHost;
+        _list.VisibilityRequested += row => _ = ToggleHostHiddenAsync(row);
         _list.NasFolderRequested += OpenNasFolder;
 
         _notice = new Label
@@ -102,11 +103,9 @@ internal sealed class RemoteWorkspace : Panel
         LayoutChrome();
     }
 
-    public bool HideOwnHosts => _hideOwnHosts;
-
     public bool Busy => _registering;
 
-    /// <summary>Raised when host data or the hide-own preference changed, so the title bar can repaint.</summary>
+    /// <summary>Raised when host data changed, so the title bar can repaint.</summary>
     public event Action? StateChanged;
 
     /// <summary>Shows the workspace, reloads the host list and starts the periodic refresh.</summary>
@@ -157,13 +156,12 @@ internal sealed class RemoteWorkspace : Panel
                 if (IsDisposed) return;
                 if (localId.Length > 0) _localRustDeskId = localId;
                 _hosts = reply.Hosts.ToList();
-                _hideOwnHosts = reply.HideOwnHosts;
                 _isAdmin = reply.IsAdmin;
                 if (RemoteSecrets.IsValidServer(reply.Server)) _server = reply.Server.Trim();
                 if (RemoteSecrets.IsValidKey(reply.ServerKey)) _serverKey = reply.ServerKey.Trim();
                 _loading = false;
                 _error = "";
-                _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
+                _list.SetHosts(_hosts, _isAdmin, _localRustDeskId);
                 _list.SetState(false, "");
                 StateChanged?.Invoke();
             }
@@ -297,24 +295,36 @@ internal sealed class RemoteWorkspace : Panel
         }
     }
 
-    public void ToggleHideOwn() => _ = SetHideOwnAsync(!_hideOwnHosts, manual: true);
-
-    public async Task SetHideOwnAsync(bool hide, bool manual)
+    private async Task ToggleHostHiddenAsync(RemoteHostRowDto row)
     {
-        var result = await RemoteHostProvisioner.Shared.SetHideOwnAsync(hide, manual).ConfigureAwait(true);
-        if (IsDisposed) return;
-        if (result.Ok)
+        if (!row.IsOwn || IsDisposed || !_visibilityBusy.Add(row.Id)) return;
+        try
         {
-            _hideOwnHosts = result.HideOwnHosts;
-            _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
-            ShowNotice(result.Message);
+            var updated = await ErpRemoteClient.Shared.UpdateHostVisibilityAsync(row.Id, !row.Hidden)
+                .ConfigureAwait(true);
+            if (IsDisposed) return;
+            int index = _hosts.FindIndex(h => h.Id == updated.Id);
+            if (index >= 0) _hosts[index] = updated;
+            _list.SetHosts(_hosts, _isAdmin, _localRustDeskId);
+            ShowNotice(updated.Hidden
+                ? Loc.T("This host is now hidden from other ERP users.")
+                : Loc.T("This host is now visible to other ERP users."));
+            StateChanged?.Invoke();
         }
-        else if (result.Message.Length > 0)
+        catch (RemoteApiException ex)
         {
-            ShowNotice(result.Message);
+            if (!IsDisposed) ShowNotice(ex.Message);
+            AppLog.Warn("Remote: could not update the host visibility: " + ex.Message);
         }
-        _ribbon.RefreshState();
-        StateChanged?.Invoke();
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            if (!IsDisposed) ShowNotice(Loc.T("Could not reach the ERP server. Check the network and try again."));
+            AppLog.Warn("Remote: could not reach the ERP server to update the host visibility.", ex);
+        }
+        finally
+        {
+            _visibilityBusy.Remove(row.Id);
+        }
     }
 
     public async void RegisterThisPc()
@@ -322,28 +332,46 @@ internal sealed class RemoteWorkspace : Panel
         if (_registering) return;
         _registering = true;
         _ribbon.RefreshState();
+        ShowNotice(Loc.T("Registering this PC..."));
+        RemoteProvisionResult? result = null;
         try
         {
-            var result = await RemoteHostProvisioner.Shared.TryProvisionAsync(manual: true).ConfigureAwait(true);
+            result = await RemoteHostProvisioner.Shared.TryProvisionAsync(manual: true).ConfigureAwait(true);
             if (IsDisposed) return;
-            if (result != null) ShowNotice(result.Message);
-            if (result?.Status == RemoteProvisionStatus.Registered)
-            {
-                if (result.RustDeskId.Length > 0) _localRustDeskId = result.RustDeskId;
-                if (result.HideOwnHosts != _hideOwnHosts)
-                {
-                    _hideOwnHosts = result.HideOwnHosts;
-                    _list.SetHosts(_hosts, _hideOwnHosts, _isAdmin, _localRustDeskId);
-                }
-                await RefreshOnceAsync().ConfigureAwait(true);
-            }
+            ShowNotice("");
+            if (result?.Status == RemoteProvisionStatus.Registered && result.RustDeskId.Length > 0)
+                _localRustDeskId = result.RustDeskId;
+            bool ok = result?.Status == RemoteProvisionStatus.Registered;
+            MessageBox.Show(FindForm(), RegistrationResultMessage(result), Loc.T("Register this PC"),
+                MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            if (IsDisposed) return;
+            if (ok) await RefreshOnceAsync().ConfigureAwait(true);
             StateChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Remote: manual host registration failed.", ex);
+            if (!IsDisposed)
+            {
+                ShowNotice("");
+                MessageBox.Show(FindForm(), Loc.F("Could not register this PC as a remote host: {0}", ex.Message),
+                    Loc.T("Register this PC"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         finally
         {
             _registering = false;
             if (!IsDisposed) _ribbon.RefreshState();
         }
+    }
+
+    internal static string RegistrationResultMessage(RemoteProvisionResult? result)
+    {
+        string message = (result?.Message ?? "").Trim();
+        if (message.Length > 0) return message;
+        return result?.Status == RemoteProvisionStatus.Registered
+            ? Loc.T("This PC is registered as a remote host.")
+            : Loc.T("Could not register this PC as a remote host.");
     }
 
     /// <summary>Shows a short transient notice on top of the workspace.</summary>

@@ -28,7 +28,7 @@ internal sealed class RemoteApiException : Exception
 internal sealed record RemoteHostRowDto(
     int Id, string RustDeskId, string Name, string ComputerName, string Platform,
     int OwnerUserId, string OwnerUsername, bool RemoteEnabled, bool CanControl, bool Online,
-    DateTime? LastSeenAt, string Note, string Password, bool IsOwn)
+    DateTime? LastSeenAt, string Note, string Password, bool IsOwn, bool Hidden)
 {
     public bool IsWindows => string.Equals(Platform, "windows", StringComparison.OrdinalIgnoreCase);
 
@@ -36,16 +36,14 @@ internal sealed record RemoteHostRowDto(
 }
 
 internal sealed record RemoteHostsReply(
-    IReadOnlyList<RemoteHostRowDto> Hosts, bool HideOwnHosts, bool IsAdmin, string Server, string ServerKey);
+    IReadOnlyList<RemoteHostRowDto> Hosts, bool IsAdmin, string Server, string ServerKey);
 
 internal sealed record RemoteRegisterReply(
     int HostId, string Name, string ComputerName, string RustDeskId, string Platform, bool RemoteEnabled,
-    bool CanControl, string Password, bool HideOwnHosts, bool IsAdmin, string OwnerUsername,
+    bool CanControl, string Password, bool IsAdmin, string OwnerUsername,
     string Server, string ServerKey, bool Created, bool Reassigned);
 
 internal sealed record RemoteHeartbeatReply(int HostId, bool RemoteEnabled, bool CanControl, DateTime? LastSeenAt);
-
-internal sealed record RemotePreferenceReply(bool HideOwnHosts);
 
 internal sealed record RemoteNasFolderDto(string Name, string Path);
 
@@ -128,10 +126,11 @@ internal sealed class ErpRemoteClient
     public Task<RemoteNasCredentialDto> GetNasCredentialAsync(CancellationToken ct = default) =>
         SendAsync(HttpMethod.Get, "/Remote/Get/NasCredential", null, ParseNasCredential, ct);
 
-    public Task<RemotePreferenceReply> UpdatePreferencesAsync(bool hideOwnHosts, CancellationToken ct = default)
+    /// <summary>Hides or shows one of the signed-in user's own hosts for other ERP users.</summary>
+    public Task<RemoteHostRowDto> UpdateHostVisibilityAsync(int id, bool hidden, CancellationToken ct = default)
     {
-        var payload = new JsonObject { ["hideOwnHosts"] = hideOwnHosts }.ToJsonString();
-        return SendAsync(HttpMethod.Post, "/Remote/Patch/Preferences", payload, ParsePreference, ct);
+        var payload = new JsonObject { ["id"] = id, ["hidden"] = hidden }.ToJsonString();
+        return SendAsync(HttpMethod.Post, "/Remote/Patch/HostVisibility", payload, ParseHost, ct);
     }
 
     /// <summary>Admin update of one host; null fields are left unchanged, an empty note clears it.</summary>
@@ -236,7 +235,6 @@ internal sealed class ErpRemoteClient
         Flag(root, "remoteEnabled"),
         Flag(root, "canControl"),
         Text(root, "password"),
-        Flag(root, "hideOwnHosts"),
         Flag(root, "isAdmin"),
         Text(root, "ownerUsername"),
         Text(root, "server"),
@@ -250,9 +248,6 @@ internal sealed class ErpRemoteClient
         Flag(root, "canControl"),
         Date(root, "lastSeenAt"));
 
-    private static RemotePreferenceReply ParsePreference(JsonObject root) =>
-        new(Flag(root, "hideOwnHosts"));
-
     private static RemoteHostsReply ParseHosts(JsonObject root)
     {
         var hosts = new List<RemoteHostRowDto>();
@@ -261,7 +256,6 @@ internal sealed class ErpRemoteClient
                 if (n is JsonObject o) hosts.Add(ParseHost(o));
         return new RemoteHostsReply(
             hosts,
-            Flag(root, "hideOwnHosts"),
             Flag(root, "isAdmin"),
             Text(root, "server"),
             Text(root, "serverKey"));
@@ -281,7 +275,8 @@ internal sealed class ErpRemoteClient
         Date(o, "lastSeenAt"),
         Text(o, "note"),
         Text(o, "password"),
-        Flag(o, "isOwn"));
+        Flag(o, "isOwn"),
+        Flag(o, "hidden"));
 
     private static RemoteNasReply ParseNas(JsonObject root)
     {

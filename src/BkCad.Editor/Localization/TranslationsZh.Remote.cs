@@ -10,21 +10,15 @@ public static partial class TranslationsZh
         // Title bar, tray and Options > General.
         m["Switch to REMOTE"] = "切换到 REMOTE";
         m["Hosts"] = "主机";
-        m["Hide my hosts from other users"] = "对其他用户隐藏我的主机";
-        m["Other ERP users cannot see your hosts. You always see your own hosts."] =
-            "其他 ERP 用户将看不到你的主机；你自己始终可以看到自己的主机。";
         m["The remote component is not installed."] = "未安装远程组件。";
 
         // Ribbon and title menus.
         m["Refresh hosts"] = "刷新主机";
         m["Reload the host list from the ERP server."] = "从 ERP 服务器重新加载主机列表。";
-        m["Hide my hosts"] = "隐藏我的主机";
-        m["Show my hosts"] = "显示我的主机";
-        m["Hide your hosts from other ERP users. You always see your own hosts."] =
-            "对其他 ERP 用户隐藏你的主机；你自己始终可以看到自己的主机。";
         m["Register this PC"] = "注册此电脑";
         m["Register this PC as a remote host under your ERP account."] =
             "将此电脑作为远程主机注册到你的 ERP 账号下。";
+        m["Registering this PC..."] = "正在注册此电脑...";
 
         // Host list.
         m["Remote assistance"] = "远程协助";
@@ -45,6 +39,10 @@ public static partial class TranslationsZh
         m["Not controllable"] = "不可远程控制";
         m["Remote control off"] = "远程控制已关闭";
         m["Hidden from others"] = "已对他人隐藏";
+        m["Hide this host from other ERP users."] = "对其他 ERP 用户隐藏此主机。";
+        m["Show this host to other ERP users."] = "对其他 ERP 用户显示此主机。";
+        m["This host is now hidden from other ERP users."] = "此主机现已对其他 ERP 用户隐藏。";
+        m["This host is now visible to other ERP users."] = "此主机现已对其他 ERP 用户可见。";
         m["This PC"] = "此电脑";
         m["Owner: {0}"] = "所有者：{0}";
         m["Last seen {0}"] = "上次在线 {0}";
@@ -102,7 +100,11 @@ public static partial class TranslationsZh
         m["This PC was registered as remote host {0}."] = "此电脑已注册为远程主机 {0}。";
         m["This PC was linked to your ERP account as remote host {0}."] =
             "此电脑已关联到你的 ERP 账号，远程主机名为 {0}。";
-        m["This PC is registered as remote host {0}."] = "此电脑已注册为远程主机 {0}。";
+        m["This PC is already registered as remote host {0}. No need to register again."] =
+            "此电脑已注册为远程主机 {0}，无需重复注册。";
+        m["This PC is registered as a remote host."] = "此电脑已注册为远程主机。";
+        m["Could not register this PC as a remote host."] = "无法将此电脑注册为远程主机。";
+        m["Could not register this PC as a remote host: {0}"] = "无法将此电脑注册为远程主机：{0}";
         m["Sign in to ERP with \"Remember me\" to use remote assistance."] =
             "请先在 ERP 中勾选「记住我」登录，然后使用远程协助。";
         m["The ERP sign-in has expired. Sign in again in the ERP workspace with \"Remember me\"."] =
@@ -111,8 +113,6 @@ public static partial class TranslationsZh
         m["The ERP server returned an unexpected response."] = "ERP 服务器返回了无法识别的内容。";
         m["Could not reach the ERP server for remote assistance. Check the network and try again."] =
             "无法连接 ERP 服务器进行远程协助，请检查网络后重试。";
-        m["Your hosts are now hidden from other ERP users."] = "你的主机现已对其他 ERP 用户隐藏。";
-        m["Your hosts are now visible to other ERP users."] = "你的主机现已对其他 ERP 用户可见。";
 
         // Viewer session.
         m["The remote host id is invalid."] = "远程主机 ID 无效。";

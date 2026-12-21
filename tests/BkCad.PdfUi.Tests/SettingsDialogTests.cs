@@ -163,7 +163,7 @@ public sealed class SettingsDialogTests
     }
 
     [Fact]
-    public void RemoteModuleAndHideOwnOptionFollowComponentInstallation()
+    public void RemoteModuleFollowsComponentInstallation()
     {
         UiHost.Run(() =>
         {
@@ -179,14 +179,11 @@ public sealed class SettingsDialogTests
                 AppModules.SetKeys(Array.Empty<string>());
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
-                var hideOwnField = typeof(SettingsDialog).GetField("_remoteHideOwn", AnyInstance)!;
 
                 RemoteComponent.SetInstalledForTests(true);
-                bool? applied = null;
                 var actions = new SettingsDialogActions(
                     (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
-                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { },
-                    () => false, hide => applied = hide);
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var modules = CheckMap(dialog, modulesField);
@@ -194,28 +191,19 @@ public sealed class SettingsDialogTests
                     Assert.True(remoteCheck!.Checked);
                     Assert.Equal(7, modules.Count);
 
-                    var hideOwn = (CheckBox?)hideOwnField.GetValue(dialog);
-                    Assert.NotNull(hideOwn);
-                    Assert.False(hideOwn!.Checked);
-                    hideOwn.Checked = true;
-
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
                     ok.PerformClick();
-                    Assert.True(applied);
                 }
 
                 RemoteComponent.SetInstalledForTests(false);
-                applied = null;
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var modules = CheckMap(dialog, modulesField);
                     Assert.False(modules.ContainsKey("Remote"));
                     Assert.Equal(6, modules.Count);
-                    Assert.Null(hideOwnField.GetValue(dialog));
 
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
                     ok.PerformClick();
-                    Assert.Null(applied);
                 }
             }
             finally

@@ -24,9 +24,6 @@ internal sealed class RemoteRibbon
         var hosts = new RibbonBarPanel { Title = "Hosts" };
         hosts.Items.Add(Big("refresh", "refresh", "Refresh", () => _ws.Reload(),
             tip: "Refresh hosts", desc: "Reload the host list from the ERP server."));
-        hosts.Items.Add(Big("hide-own", "eye-off", "Hide my hosts", () => _ws.ToggleHideOwn(),
-            check: () => _ws.HideOwnHosts,
-            desc: "Hide your hosts from other ERP users. You always see your own hosts."));
         hosts.Items.Add(Big("register", "monitor", "Register this PC", () => _ws.RegisterThisPc(),
             disabled: () => _ws.Busy,
             desc: "Register this PC as a remote host under your ERP account."));

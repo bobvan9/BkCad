@@ -181,25 +181,6 @@ internal static class AppStore
         return saved;
     }
 
-    /// <summary>
-    /// The local "hide my hosts from other users" preference for the remote
-    /// workspace; null until set once on this PC. It travels in the cloud
-    /// configuration; the server value is adopted when unset.
-    /// </summary>
-    public static bool? LoadRemoteHideOwn()
-    {
-        if (!TryReadText("remote-hide-own.txt", out var text)) return null;
-        return text.Trim().ToLowerInvariant() switch
-        {
-            "on" => true,
-            "off" => false,
-            _ => null,
-        };
-    }
-
-    /// <summary>Saves the local remote-hide preference.</summary>
-    public static bool SaveRemoteHideOwn(bool hide) => Write("remote-hide-own.txt", hide ? "on" : "off");
-
     /// <summary>The turned-off tray tools (empty when every tool is shown).</summary>
     public static List<string> LoadDisabledTrayTools() => LoadStringArray("traytools.json", "AppStore: traytools.json is damaged; every tray tool stays on.");
 

@@ -1025,7 +1025,6 @@ public sealed partial class MainForm
         {
             new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Action = () => _remote.Reload() },
             new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Action = () => _remote.RegisterThisPc() },
-            new() { Label = "Hide my hosts", Icon = MenuIcon.FromName("eye-off"), Checked = _remote.HideOwnHosts, Action = () => _remote.ToggleHideOwn() },
         }),
         ("Tools", () =>
         {
@@ -1049,9 +1048,6 @@ public sealed partial class MainForm
         {
             new("REFRESH", "refresh", "Refresh", "F5", true, () => _remote.Reload()),
             new("REGISTER", "monitor", "Register this PC", null, true, () => _remote.RegisterThisPc()),
-            new("HIDEOWN", _remote.HideOwnHosts ? "eye-off" : "eye",
-                _remote.HideOwnHosts ? "Hide my hosts" : "Show my hosts", null, true, () => _remote.ToggleHideOwn(),
-                Pressed: _remote.HideOwnHosts),
         };
         return items;
     }

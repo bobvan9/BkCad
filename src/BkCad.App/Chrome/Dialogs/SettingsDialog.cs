@@ -31,9 +31,7 @@ internal sealed record SettingsDialogActions(
     MailStorageSettings MailStorage,
     MailPreferences MailPreferences,
     Action<MailAccountsDialogResult> ApplyMail,
-    Action<MailPreferences> ApplyMailPreferences,
-    Func<bool>? GetRemoteHideOwn = null,
-    Action<bool>? ApplyRemoteHideOwn = null);
+    Action<MailPreferences> ApplyMailPreferences);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -57,7 +55,6 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly TextBox? _grip;
     private readonly ComboBox? _units, _quality;
     private readonly CheckBox? _zoom;
-    private readonly CheckBox? _remoteHideOwn;
     private readonly MailAccountsPanel _mailPanel;
     private readonly MailPreferencesPanel _mailPrefsPanel;
     private readonly TabStrip _tabs;
@@ -195,13 +192,6 @@ internal sealed class SettingsDialog : ShellDialog
             Section("Double-click tray icon opens", targetGrid, doubleClickHint),
             Section("Cloud configuration", syncRow, syncHint),
         };
-        if (RemoteComponent.IsInstalled)
-        {
-            _remoteHideOwn = Dlg.Check("Hide my hosts from other users",
-                actions.GetRemoteHideOwn?.Invoke() ?? AppStore.LoadRemoteHideOwn() ?? false);
-            generalSections.Add(Section("Remote assistance", _remoteHideOwn,
-                Dlg.Label("Other ERP users cannot see your hosts. You always see your own hosts.", muted: true)));
-        }
         var pageGeneral = Page(generalSections.ToArray());
 
         // Theme.
@@ -779,16 +769,6 @@ internal sealed class SettingsDialog : ShellDialog
             disabledModules.Contains(chosenModule))
             doubleClick = null;
         TrayDoubleClick.Save(doubleClick);
-        if (_remoteHideOwn != null)
-        {
-            var hide = _remoteHideOwn.Checked;
-            var saved = _actions.GetRemoteHideOwn?.Invoke() ?? AppStore.LoadRemoteHideOwn() ?? false;
-            if (hide != saved)
-            {
-                if (_actions.ApplyRemoteHideOwn != null) _actions.ApplyRemoteHideOwn(hide);
-                else AppStore.SaveRemoteHideOwn(hide);
-            }
-        }
 
         _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _actions.SetTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);

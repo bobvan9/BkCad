@@ -3,7 +3,7 @@
 // translate defaults and window hotkey, plot defaults, mail accounts with
 // passwords, mail preferences including the attachment folder, mail storage
 // folder/limits, the feature-module switches, the tray-tool switches, the
-// tray double-click target, 3D settings and the remote hide-own preference).
+// tray double-click target and 3D settings).
 // Webview profiles, window
 // sessions, recovery files, pending folder requests and the update cache stay
 // on the PC.
@@ -36,12 +36,11 @@ internal sealed class RoamApplyResult
     public bool TrayTools;
     public bool TrayDoubleClick;
     public bool ThreeDSettings;
-    public bool RemoteHideOwn;
 
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TrayDoubleClick || ThreeDSettings || RemoteHideOwn;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TrayDoubleClick || ThreeDSettings;
 }
 
 internal static class RoamPayload
@@ -78,7 +77,6 @@ internal static class RoamPayload
             },
             ["translateHotkey"] = NormalizeHotkey(AppStore.LoadWindowHotkey()),
             ["threeD"] = BuildThreeD(),
-            ["remoteHideOwn"] = AppStore.LoadRemoteHideOwn() is bool hideOwn ? JsonValue.Create(hideOwn) : null,
         };
     }
 
@@ -276,12 +274,6 @@ internal static class RoamPayload
             var next = AppSettings.NormalizeSettings(threeD, AppSettings.Default);
             result.ThreeDSettings = ThreeDDesktop.SaveThreeDSettings(next);
             if (!result.ThreeDSettings) failed = true;
-        }
-
-        if (payload["remoteHideOwn"] is JsonValue hideOwnValue && hideOwnValue.TryGetValue<bool>(out var hideOwn))
-        {
-            result.RemoteHideOwn = AppStore.SaveRemoteHideOwn(hideOwn);
-            if (!result.RemoteHideOwn) failed = true;
         }
 
         if (payload["modules"] is JsonArray modules)

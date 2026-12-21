@@ -23,8 +23,9 @@ internal sealed class RemoteHostListControl : Control
     private const float NasTileGap = 8f;
     private const float NasMinTileW = 190f;
     private const float NasBannerH = 34f;
+    private const float MaxHostCardW = 760f;
 
-    private enum Part { None, Connect, Edit, Retry, NasRetry }
+    private enum Part { None, Connect, Edit, Visibility, Retry, NasRetry }
 
     private sealed class RowLayout
     {
@@ -32,8 +33,10 @@ internal sealed class RemoteHostListControl : Control
         public RectangleF Card;
         public RectangleF Connect;
         public RectangleF Edit;
+        public RectangleF Visibility;
         public bool HasConnect;
         public bool HasEdit;
+        public bool HasVisibility;
         public bool IsLocal;
     }
 
@@ -55,7 +58,6 @@ internal sealed class RemoteHostListControl : Control
     private IReadOnlyList<RemoteHostRowDto> _hosts = Array.Empty<RemoteHostRowDto>();
     private IReadOnlyList<RemoteNasFolderDto> _nasFolders = Array.Empty<RemoteNasFolderDto>();
     private string _localRustDeskId = "";
-    private bool _hideOwn;
     private bool _isAdmin;
     private bool _loading;
     private bool _nasLoading = true;
@@ -91,6 +93,7 @@ internal sealed class RemoteHostListControl : Control
     public event Action? RefreshRequested;
     public event Action<RemoteHostRowDto>? ConnectRequested;
     public event Action<RemoteHostRowDto>? EditRequested;
+    public event Action<RemoteHostRowDto>? VisibilityRequested;
     public event Action<RemoteNasFolderDto>? NasFolderRequested;
 
     public RemoteHostListControl()
@@ -101,12 +104,10 @@ internal sealed class RemoteHostListControl : Control
         AccessibleName = Loc.T("Remote hosts");
     }
 
-    public void SetHosts(IReadOnlyList<RemoteHostRowDto> hosts, bool hideOwn, bool isAdmin,
-        string localRustDeskId = "")
+    public void SetHosts(IReadOnlyList<RemoteHostRowDto> hosts, bool isAdmin, string localRustDeskId = "")
     {
         _hosts = hosts;
         _localRustDeskId = localRustDeskId.Trim();
-        _hideOwn = hideOwn;
         _isAdmin = isAdmin;
         _hotRow = null;
         _hotPart = Part.None;
@@ -192,7 +193,8 @@ internal sealed class RemoteHostListControl : Control
         float contentTop = TextTop(_error, _hosts);
         if (_error.Length > 0)
         {
-            var banner = new RectangleF(PadX, bodyTop + 7f, w - PadX * 2 - ScrollW - 4f, 30f);
+            var banner = new RectangleF(PadX, bodyTop + 7f,
+                Math.Min(Math.Max(140f, w - PadX * 2 - ScrollW - 4f), MaxHostCardW), 30f);
             PaintBanner(g, t, banner);
         }
         float contentH = Math.Max(10f, h - contentTop);
@@ -314,15 +316,16 @@ internal sealed class RemoteHostListControl : Control
         _nasTitle = "";
         _nasInfoText = "";
         float cardW = Math.Max(140f, w - PadX * 2f - ScrollW - 4f);
+        float hostW = Math.Min(cardW, MaxHostCardW);
         float y = contentTop - _scroll;
         if (_hosts.Count > 0)
         {
             var own = new List<RemoteHostRowDto>();
             var others = new List<RemoteHostRowDto>();
             foreach (var host in _hosts) (host.IsOwn ? own : others).Add(host);
-            y = AddSection(g, y, cardW, Loc.F("My hosts ({0})", own.Count), own);
+            y = AddSection(g, y, hostW, Loc.F("My hosts ({0})", own.Count), own);
             y += 10f;
-            y = AddSection(g, y, cardW, Loc.F("Other users' hosts ({0})", others.Count), others);
+            y = AddSection(g, y, hostW, Loc.F("Other users' hosts ({0})", others.Count), others);
         }
         else
         {
@@ -331,7 +334,7 @@ internal sealed class RemoteHostListControl : Control
                 Title = "",
                 Header = RectangleF.Empty,
                 Empty = _emptyText,
-                EmptyRect = new RectangleF(PadX + 2f, y + 14f, cardW - 4f, 20f),
+                EmptyRect = new RectangleF(PadX + 2f, y + 14f, hostW - 4f, 20f),
             };
             _sections.Add(empty);
             y += 48f;
@@ -399,7 +402,8 @@ internal sealed class RemoteHostListControl : Control
         {
             var connectFont = ChromeStyle.Ui(12.5f, bold: true);
             float connectW = Math.Max(76f, 28f + ChromeStyle.Measure(g, "Connect", connectFont).Width);
-            float editW = 20f + ChromeStyle.Measure(g, "Edit", ChromeStyle.Ui(12.5f)).Width;
+            var buttonFont = ChromeStyle.Ui(12.5f);
+            float editW = 20f + ChromeStyle.Measure(g, "Edit", buttonFont).Width;
             foreach (var row in rows)
             {
                 var card = new RectangleF(PadX, y, cardW, RowH);
@@ -412,10 +416,16 @@ internal sealed class RemoteHostListControl : Control
                 bool hasEdit = _isAdmin;
                 float editRight = hasConnect ? connect.X - 8f : card.Right - 14f;
                 var edit = hasEdit ? new RectangleF(editRight - editW, btnY, editW, ButtonH) : RectangleF.Empty;
+                bool hasVisibility = row.IsOwn;
+                float visibilityRight = hasEdit ? edit.X - 8f : editRight;
+                float visibilityW = 20f + ChromeStyle.Measure(g, row.Hidden ? "Show" : "Hide", buttonFont).Width;
+                var visibility = hasVisibility
+                    ? new RectangleF(visibilityRight - visibilityW, btnY, visibilityW, ButtonH)
+                    : RectangleF.Empty;
                 var layout = new RowLayout
                 {
-                    Row = row, Card = card, Connect = connect, Edit = edit,
-                    HasConnect = hasConnect, HasEdit = hasEdit, IsLocal = isLocal,
+                    Row = row, Card = card, Connect = connect, Edit = edit, Visibility = visibility,
+                    HasConnect = hasConnect, HasEdit = hasEdit, HasVisibility = hasVisibility, IsLocal = isLocal,
                 };
                 section.Rows.Add(layout);
                 _rows.Add(layout);
@@ -434,6 +444,7 @@ internal sealed class RemoteHostListControl : Control
         bool canConnect = CanConnect(row);
         bool connectHot = hot && _hotPart == Part.Connect && canConnect;
         bool editHot = hot && _hotPart == Part.Edit;
+        bool visibilityHot = hot && _hotPart == Part.Visibility;
         ChromeStyle.Box(g, layout.Card, 8f, hot ? t.BgHover : t.BgElev, hot ? t.BorderStrong : t.Border);
 
         var card = layout.Card;
@@ -442,15 +453,17 @@ internal sealed class RemoteHostListControl : Control
         float line2Y = nameY + 21f;
         float noteY = line2Y + 18f;
 
-        using (var dot = new SolidBrush(row.Online ? t.Success : t.FgFaint))
-            g.FillEllipse(dot, card.X + 15f, nameY + 6f, 8f, 8f);
+        var statusFont = ChromeStyle.Ui(12f, bold: true);
+        string statusText = row.Online ? "online" : "offline";
+        float statusWidth = ChromeStyle.Measure(g, statusText, statusFont).Width;
+        ChromeStyle.Text(g, statusText, statusFont, row.Online ? t.Success : t.FgMuted,
+            new RectangleF(card.X + 15f, nameY, statusWidth + 2f, 20f));
 
-        float xName = card.X + 30f;
-        float textRight = layout.HasConnect
-            ? layout.Connect.X - 10f
-            : layout.HasEdit
-                ? layout.Edit.X - 10f
-                : card.Right - 14f;
+        float xName = card.X + 15f + statusWidth + 10f;
+        float textRight = card.Right - 14f;
+        if (layout.HasConnect) textRight = layout.Connect.X - 10f;
+        if (layout.HasEdit) textRight = layout.Edit.X - 10f;
+        if (layout.HasVisibility) textRight = layout.Visibility.X - 10f;
         var nameFont = ChromeStyle.Ui(13.5f, bold: true);
         float nameAvailable = Math.Max(40f, textRight - xName);
         ChromeStyle.Text(g, row.Name, nameFont, t.Fg, new RectangleF(xName, nameY, nameAvailable, 20f));
@@ -477,7 +490,7 @@ internal sealed class RemoteHostListControl : Control
             chipX = PaintChip(g, "Remote control off", chipX, chipY, chipH, textRight, chipFont, warnFill,
                 t.Warning) + 6f;
         }
-        if (row.IsOwn && _hideOwn)
+        if (row.IsOwn && row.Hidden)
         {
             PaintChip(g, "Hidden from others", chipX, chipY, chipH, textRight, chipFont,
                 ChromeStyle.Mixed(t.BgElev, t.Accent, t.IsDark ? 0.26f : 0.13f), t.AccentText);
@@ -496,6 +509,13 @@ internal sealed class RemoteHostListControl : Control
             ChromeStyle.Text(g, row.Note, ChromeStyle.Ui(12f), t.FgFaint,
                 new RectangleF(xName, noteY, Math.Max(0, textRight - xName), 17f));
 
+        if (layout.HasVisibility)
+        {
+            ChromeStyle.Box(g, layout.Visibility, 6f, visibilityHot ? t.BgActive : t.BgPanel,
+                visibilityHot ? t.BorderStrong : t.Border);
+            ChromeStyle.Text(g, row.Hidden ? "Show" : "Hide", ChromeStyle.Ui(12.5f), t.Fg, layout.Visibility,
+                StringAlignment.Center);
+        }
         if (layout.HasEdit)
         {
             ChromeStyle.Box(g, layout.Edit, 6f, editHot ? t.BgActive : t.BgPanel,
@@ -557,6 +577,7 @@ internal sealed class RemoteHostListControl : Control
                 if (!row.Card.Contains(p)) continue;
                 if (row.HasConnect && row.Connect.Contains(p)) return (row, Part.Connect);
                 if (row.HasEdit && row.Edit.Contains(p)) return (row, Part.Edit);
+                if (row.HasVisibility && row.Visibility.Contains(p)) return (row, Part.Visibility);
                 return (row, Part.None);
             }
         }
@@ -620,6 +641,9 @@ internal sealed class RemoteHostListControl : Control
             case Part.Edit:
                 if (row != null) EditRequested?.Invoke(row.Row);
                 break;
+            case Part.Visibility:
+                if (row != null && row.HasVisibility) VisibilityRequested?.Invoke(row.Row);
+                break;
         }
     }
 
@@ -649,7 +673,7 @@ internal sealed class RemoteHostListControl : Control
         _retryHot = retryHot;
         _nasRetryHot = nasRetryHot;
         if (changed) Invalidate();
-        bool hand = part is Part.Retry or Part.NasRetry or Part.Edit || tile != null ||
+        bool hand = part is Part.Retry or Part.NasRetry or Part.Edit or Part.Visibility || tile != null ||
                     (part == Part.Connect && rowRef != null && CanConnect(rowRef));
         Cursor = hand ? Cursors.Hand : Cursors.Default;
         TipSpec? tip = null;
@@ -661,6 +685,10 @@ internal sealed class RemoteHostListControl : Control
             tip = new TipSpec(tile.Folder.Name, Loc.T("Open this NAS folder in File Explorer."));
         else if (rowRef != null && part == Part.Edit)
             tip = new TipSpec(Loc.T("Edit host"), Loc.T("Rename, annotate or turn remote control on or off."));
+        else if (rowRef != null && part == Part.Visibility)
+            tip = rowRef.Hidden
+                ? new TipSpec(Loc.T("Show"), Loc.T("Show this host to other ERP users."))
+                : new TipSpec(Loc.T("Hide"), Loc.T("Hide this host from other ERP users."));
         else if (rowRef != null && part == Part.Connect)
         {
             if (!rowRef.CanControl)
