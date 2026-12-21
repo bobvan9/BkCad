@@ -46,6 +46,20 @@ public sealed class RemoteAppTests
 
     private static string NewPipeName() => "bkcad-remote-test-" + Guid.NewGuid().ToString("N");
 
+    private sealed class DataDirScope : IDisposable
+    {
+        private readonly string? _old = Environment.GetEnvironmentVariable("BKCad_DATA");
+        private readonly string _dir = NewTempDir();
+
+        public DataDirScope() => Environment.SetEnvironmentVariable("BKCad_DATA", _dir);
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", _old);
+            DeleteTempDir(_dir);
+        }
+    }
+
     private static HttpResponseMessage Json(HttpStatusCode code, string json) => new(code)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json"),
@@ -950,6 +964,7 @@ public sealed class RemoteAppTests
     [Fact]
     public void RemoteTrayEntryIsHiddenWhenComponentIsNotInstalled()
     {
+        using var data = new DataDirScope();
         using var lang = new EnglishScope();
         AppModules.SetKeys(Array.Empty<string>());
         try
