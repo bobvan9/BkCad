@@ -19,8 +19,12 @@ internal sealed class RemoteHostListControl : Control
     private const float ScrollW = 8f;
     private const float BannerH = 44f;
     private const float ButtonH = 28f;
+    private const float NasTileH = 44f;
+    private const float NasTileGap = 8f;
+    private const float NasMinTileW = 190f;
+    private const float NasBannerH = 34f;
 
-    private enum Part { None, Connect, Edit, Retry }
+    private enum Part { None, Connect, Edit, Retry, NasRetry }
 
     private sealed class RowLayout
     {
@@ -33,6 +37,12 @@ internal sealed class RemoteHostListControl : Control
         public bool IsLocal;
     }
 
+    private sealed class NasTileLayout
+    {
+        public RemoteNasFolderDto Folder = null!;
+        public RectangleF Card;
+    }
+
     private sealed class SectionLayout
     {
         public string Title = "";
@@ -43,30 +53,45 @@ internal sealed class RemoteHostListControl : Control
     }
 
     private IReadOnlyList<RemoteHostRowDto> _hosts = Array.Empty<RemoteHostRowDto>();
+    private IReadOnlyList<RemoteNasFolderDto> _nasFolders = Array.Empty<RemoteNasFolderDto>();
     private string _localRustDeskId = "";
     private bool _hideOwn;
     private bool _isAdmin;
     private bool _loading;
+    private bool _nasLoading = true;
     private string _error = "";
+    private string _nasError = "";
     private string _emptyText = "No remote hosts found.";
     private float _scroll;
     private float _maxScroll;
     private float _contentHeight;
+    private float _contentTop;
+    private float _contentBottom;
     private RectangleF _retryRect = RectangleF.Empty;
     private RectangleF _thumbRect = RectangleF.Empty;
     private RectangleF _trackRect = RectangleF.Empty;
+    private RectangleF _nasHeaderRect = RectangleF.Empty;
+    private RectangleF _nasInfoRect = RectangleF.Empty;
+    private RectangleF _nasErrorRect = RectangleF.Empty;
+    private RectangleF _nasRetryRect = RectangleF.Empty;
+    private string _nasTitle = "";
+    private string _nasInfoText = "";
     private float _dragStartY;
     private float _dragStartScroll;
     private bool _thumbDrag;
     private readonly List<SectionLayout> _sections = new();
     private readonly List<RowLayout> _rows = new();
+    private readonly List<NasTileLayout> _nasTiles = new();
     private RemoteHostRowDto? _hotRow;
+    private RemoteNasFolderDto? _hotNas;
     private Part _hotPart = Part.None;
     private bool _retryHot;
+    private bool _nasRetryHot;
 
     public event Action? RefreshRequested;
     public event Action<RemoteHostRowDto>? ConnectRequested;
     public event Action<RemoteHostRowDto>? EditRequested;
+    public event Action<RemoteNasFolderDto>? NasFolderRequested;
 
     public RemoteHostListControl()
     {
@@ -86,6 +111,16 @@ internal sealed class RemoteHostListControl : Control
         _hotRow = null;
         _hotPart = Part.None;
         _retryHot = false;
+        Invalidate();
+    }
+
+    public void SetNas(IReadOnlyList<RemoteNasFolderDto> folders, bool loading, string error)
+    {
+        _nasFolders = folders;
+        _nasLoading = loading;
+        _nasError = error ?? "";
+        _hotNas = null;
+        _nasRetryHot = false;
         Invalidate();
     }
 
@@ -123,11 +158,20 @@ internal sealed class RemoteHostListControl : Control
         using (var pen = new Pen(t.Border)) g.DrawLine(pen, 0, HeaderH - 0.5f, w, HeaderH - 0.5f);
 
         _retryRect = RectangleF.Empty;
+        _nasRetryRect = RectangleF.Empty;
+        _nasHeaderRect = RectangleF.Empty;
+        _nasInfoRect = RectangleF.Empty;
+        _nasErrorRect = RectangleF.Empty;
+        _nasTitle = "";
+        _nasInfoText = "";
         _thumbRect = RectangleF.Empty;
         _trackRect = RectangleF.Empty;
         _sections.Clear();
         _rows.Clear();
+        _nasTiles.Clear();
         _maxScroll = 0;
+        _contentTop = 0;
+        _contentBottom = 0;
 
         float bodyTop = HeaderH;
         float bodyH = Math.Max(0, h - bodyTop);
@@ -142,12 +186,6 @@ internal sealed class RemoteHostListControl : Control
             PaintErrorState(g, t, w, bodyTop, bodyH);
             return;
         }
-        if (_hosts.Count == 0)
-        {
-            ChromeStyle.Text(g, _emptyText, ChromeStyle.Ui(13f), t.FgMuted,
-                new RectangleF(PadX, bodyTop, w - PadX * 2, bodyH), StringAlignment.Center, wrap: true);
-            return;
-        }
 
         float contentTop = TextTop(_error, _hosts);
         if (_error.Length > 0)
@@ -156,20 +194,25 @@ internal sealed class RemoteHostListControl : Control
             PaintBanner(g, t, banner);
         }
         float contentH = Math.Max(10f, h - contentTop);
+        _contentTop = contentTop;
+        _contentBottom = contentTop + contentH;
         BuildLayout(g, w, contentTop, contentH);
 
         var state = g.Save();
         g.SetClip(new RectangleF(0, contentTop, w, contentH), CombineMode.Intersect);
         foreach (var section in _sections)
         {
-            ChromeStyle.Text(g, section.Title, ChromeStyle.Ui(12.5f, bold: true), t.FgMuted, section.Header);
+            if (section.Title.Length > 0)
+                ChromeStyle.Text(g, section.Title, ChromeStyle.Ui(12.5f, bold: true), t.FgMuted, section.Header);
             if (section.Rows.Count == 0)
             {
-                ChromeStyle.Text(g, section.Empty, ChromeStyle.Ui(12.5f), t.FgFaint, section.EmptyRect);
+                if (section.Empty.Length > 0)
+                    ChromeStyle.Text(g, section.Empty, ChromeStyle.Ui(12.5f), t.FgFaint, section.EmptyRect);
                 continue;
             }
             foreach (var row in section.Rows) PaintRow(g, t, row);
         }
+        PaintNas(g, t);
         g.Restore(state);
 
         PaintScrollbar(g, t, w, contentTop, contentH);
@@ -223,24 +266,117 @@ internal sealed class RemoteHostListControl : Control
             new RectangleF(r.X + 12f, r.Y, Math.Max(0, _retryRect.X - r.X - 20f), r.Height));
     }
 
+    private void PaintNas(UiGraphics g, UiTheme t)
+    {
+        if (_nasTitle.Length > 0)
+            ChromeStyle.Text(g, _nasTitle, ChromeStyle.Ui(12.5f, bold: true), t.FgMuted, _nasHeaderRect);
+        if (!_nasErrorRect.IsEmpty) PaintNasBanner(g, t, _nasErrorRect);
+        if (_nasInfoText.Length > 0)
+            ChromeStyle.Text(g, _nasInfoText, ChromeStyle.Ui(12.5f), t.FgFaint, _nasInfoRect);
+        foreach (var tile in _nasTiles) PaintNasTile(g, t, tile);
+    }
+
+    private void PaintNasBanner(UiGraphics g, UiTheme t, RectangleF r)
+    {
+        ChromeStyle.Box(g, r, 6f,
+            ChromeStyle.Mixed(t.BgElev, t.Danger, t.IsDark ? 0.22f : 0.09f),
+            ChromeStyle.Mixed(t.Border, t.Danger, 0.35f));
+        float retryW = Math.Max(60f, ChromeStyle.Measure(g, "Retry", ChromeStyle.Ui(12f)).Width + 22f);
+        _nasRetryRect = new RectangleF(r.Right - 8f - retryW, r.Y + 4f, retryW, r.Height - 8f);
+        ChromeStyle.Box(g, _nasRetryRect, 5f, _nasRetryHot ? t.BgHover : t.BgElev, t.Border);
+        ChromeStyle.Text(g, "Retry", ChromeStyle.Ui(12f), t.Fg, _nasRetryRect, StringAlignment.Center);
+        ChromeStyle.Text(g, _nasError, ChromeStyle.Ui(12f), t.Danger,
+            new RectangleF(r.X + 12f, r.Y, Math.Max(0, _nasRetryRect.X - r.X - 20f), r.Height));
+    }
+
+    private void PaintNasTile(UiGraphics g, UiTheme t, NasTileLayout tile)
+    {
+        bool hot = ReferenceEquals(_hotNas, tile.Folder);
+        ChromeStyle.Box(g, tile.Card, 8f, hot ? t.BgHover : t.BgElev, hot ? t.BorderStrong : t.Border);
+        const float icon = 20f;
+        var iconRect = new RectangleF(tile.Card.X + 12f, tile.Card.Y + (tile.Card.Height - icon) / 2f, icon, icon);
+        ChromeStyle.Icon(g, "folder", iconRect, t.Accent);
+        float textX = iconRect.Right + 9f;
+        ChromeStyle.Text(g, tile.Folder.Name, ChromeStyle.Ui(13f), t.Fg,
+            new RectangleF(textX, tile.Card.Y, Math.Max(0, tile.Card.Right - 10f - textX), tile.Card.Height));
+    }
+
     private void BuildLayout(UiGraphics? g, float w, float contentTop, float contentH)
     {
         _sections.Clear();
         _rows.Clear();
+        _nasTiles.Clear();
+        _nasHeaderRect = RectangleF.Empty;
+        _nasInfoRect = RectangleF.Empty;
+        _nasErrorRect = RectangleF.Empty;
+        _nasTitle = "";
+        _nasInfoText = "";
         float cardW = Math.Max(140f, w - PadX * 2f - ScrollW - 4f);
-        var own = new List<RemoteHostRowDto>();
-        var others = new List<RemoteHostRowDto>();
-        foreach (var host in _hosts) (host.IsOwn ? own : others).Add(host);
-
         float y = contentTop - _scroll;
-        y = AddSection(g, y, cardW, Loc.F("My hosts ({0})", own.Count), own);
+        if (_hosts.Count > 0)
+        {
+            var own = new List<RemoteHostRowDto>();
+            var others = new List<RemoteHostRowDto>();
+            foreach (var host in _hosts) (host.IsOwn ? own : others).Add(host);
+            y = AddSection(g, y, cardW, Loc.F("My hosts ({0})", own.Count), own);
+            y += 10f;
+            y = AddSection(g, y, cardW, Loc.F("Other users' hosts ({0})", others.Count), others);
+        }
+        else
+        {
+            var empty = new SectionLayout
+            {
+                Title = "",
+                Header = RectangleF.Empty,
+                Empty = _emptyText,
+                EmptyRect = new RectangleF(PadX + 2f, y + 14f, cardW - 4f, 20f),
+            };
+            _sections.Add(empty);
+            y += 48f;
+        }
         y += 10f;
-        y = AddSection(g, y, cardW, Loc.F("Other users' hosts ({0})", others.Count), others);
+        y = LayoutNas(g, y, cardW);
 
         _contentHeight = Math.Max(0f, y - (contentTop - _scroll));
         _maxScroll = Math.Max(0f, _contentHeight - contentH);
         if (_scroll > _maxScroll) _scroll = _maxScroll;
         if (_scroll < 0) _scroll = 0;
+    }
+
+    private float LayoutNas(UiGraphics? g, float y, float cardW)
+    {
+        _nasTitle = _nasLoading && _nasFolders.Count == 0
+            ? Loc.T("NAS folders")
+            : Loc.F("NAS folders ({0})", _nasFolders.Count);
+        _nasHeaderRect = new RectangleF(PadX + 2f, y + 10f, cardW - 4f, 20f);
+        y += SectionH;
+        if (_nasError.Length > 0)
+        {
+            _nasErrorRect = new RectangleF(PadX, y, cardW, NasBannerH);
+            y += NasBannerH + 8f;
+        }
+        if (_nasFolders.Count == 0)
+        {
+            if (_nasLoading) _nasInfoText = Loc.T("Loading NAS folders...");
+            else if (_nasError.Length == 0) _nasInfoText = Loc.T("No accessible NAS folders.");
+            if (_nasInfoText.Length > 0)
+            {
+                _nasInfoRect = new RectangleF(PadX + 2f, y + 2f, cardW - 4f, 20f);
+                y += 28f;
+            }
+            return y;
+        }
+        int cols = Math.Max(1, (int)Math.Floor((cardW + NasTileGap) / (NasMinTileW + NasTileGap)));
+        float tileW = (cardW - NasTileGap * (cols - 1)) / cols;
+        for (int i = 0; i < _nasFolders.Count; i++)
+        {
+            int col = i % cols;
+            int row = i / cols;
+            var card = new RectangleF(PadX + col * (tileW + NasTileGap), y + row * (NasTileH + NasTileGap), tileW, NasTileH);
+            _nasTiles.Add(new NasTileLayout { Folder = _nasFolders[i], Card = card });
+        }
+        int rows = (_nasFolders.Count + cols - 1) / cols;
+        return y + rows * NasTileH + (rows - 1) * NasTileGap;
     }
 
     private float AddSection(UiGraphics? g, float y, float cardW, string title, List<RemoteHostRowDto> rows)
@@ -405,17 +541,31 @@ internal sealed class RemoteHostListControl : Control
         ChromeStyle.Fill(g, _thumbRect, 3f, t.BorderStrong);
     }
 
+    private bool InContent(PointF p) => p.Y >= _contentTop && p.Y <= _contentBottom;
+
     private (RowLayout? Row, Part Part) HitTest(PointF p)
     {
         if (!_retryRect.IsEmpty && _retryRect.Contains(p)) return (null, Part.Retry);
-        foreach (var row in _rows)
+        if (!_nasRetryRect.IsEmpty && _nasRetryRect.Contains(p) && InContent(p)) return (null, Part.NasRetry);
+        if (InContent(p))
         {
-            if (!row.Card.Contains(p)) continue;
-            if (row.HasConnect && row.Connect.Contains(p)) return (row, Part.Connect);
-            if (row.HasEdit && row.Edit.Contains(p)) return (row, Part.Edit);
-            return (row, Part.None);
+            foreach (var row in _rows)
+            {
+                if (!row.Card.Contains(p)) continue;
+                if (row.HasConnect && row.Connect.Contains(p)) return (row, Part.Connect);
+                if (row.HasEdit && row.Edit.Contains(p)) return (row, Part.Edit);
+                return (row, Part.None);
+            }
         }
         return (null, Part.None);
+    }
+
+    private NasTileLayout? HitTestNas(PointF p)
+    {
+        if (!InContent(p)) return null;
+        foreach (var tile in _nasTiles)
+            if (tile.Card.Contains(p)) return tile;
+        return null;
     }
 
     private bool TryScrollbarDown(PointF p)
@@ -445,6 +595,17 @@ internal sealed class RemoteHostListControl : Control
         var p = CssPoint(e.Location, ChromeStyle.Scale(this));
         if (TryScrollbarDown(p)) return;
         var (row, part) = HitTest(p);
+        if (part == Part.NasRetry)
+        {
+            RefreshRequested?.Invoke();
+            return;
+        }
+        var tile = HitTestNas(p);
+        if (tile != null)
+        {
+            NasFolderRequested?.Invoke(tile.Folder);
+            return;
+        }
         switch (part)
         {
             case Part.Retry:
@@ -472,18 +633,29 @@ internal sealed class RemoteHostListControl : Control
             return;
         }
         var (row, part) = HitTest(p);
+        var tile = part == Part.None ? HitTestNas(p) : null;
         var rowRef = row?.Row;
         bool retryHot = part == Part.Retry;
-        bool changed = !ReferenceEquals(rowRef, _hotRow) || part != _hotPart || retryHot != _retryHot;
+        bool nasRetryHot = part == Part.NasRetry;
+        bool changed = !ReferenceEquals(rowRef, _hotRow) || part != _hotPart ||
+                       !ReferenceEquals(tile?.Folder, _hotNas) || retryHot != _retryHot ||
+                       nasRetryHot != _nasRetryHot;
         _hotRow = rowRef;
         _hotPart = part;
+        _hotNas = tile?.Folder;
         _retryHot = retryHot;
+        _nasRetryHot = nasRetryHot;
         if (changed) Invalidate();
-        bool hand = part == Part.Retry || part == Part.Edit || (part == Part.Connect && rowRef is { CanControl: true });
+        bool hand = part is Part.Retry or Part.NasRetry or Part.Edit || tile != null ||
+                    (part == Part.Connect && rowRef is { CanControl: true });
         Cursor = hand ? Cursors.Hand : Cursors.Default;
         TipSpec? tip = null;
         if (part == Part.Retry)
             tip = new TipSpec(Loc.T("Retry"), Loc.T("Load the host list again."));
+        else if (part == Part.NasRetry)
+            tip = new TipSpec(Loc.T("Retry"), Loc.T("Reload the NAS folder list."));
+        else if (tile != null)
+            tip = new TipSpec(tile.Folder.Name, Loc.T("Open this NAS folder in File Explorer."));
         else if (rowRef != null && part == Part.Edit)
             tip = new TipSpec(Loc.T("Edit host"), Loc.T("Rename, annotate or turn remote control on or off."));
         else if (rowRef != null && part == Part.Connect)
@@ -505,11 +677,13 @@ internal sealed class RemoteHostListControl : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hotRow != null || _hotPart != Part.None || _retryHot)
+        if (_hotRow != null || _hotNas != null || _hotPart != Part.None || _retryHot || _nasRetryHot)
         {
             _hotRow = null;
+            _hotNas = null;
             _hotPart = Part.None;
             _retryHot = false;
+            _nasRetryHot = false;
             Cursor = Cursors.Default;
             Invalidate();
         }

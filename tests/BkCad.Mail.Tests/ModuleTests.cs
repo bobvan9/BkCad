@@ -24,6 +24,7 @@ public sealed class ModuleTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
@@ -35,6 +36,7 @@ public sealed class ModuleTests
         {
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(null);
             TranslateAccess.Reset();
             ScreenTranslator.SetEnabled(true);
@@ -240,6 +242,68 @@ public sealed class ModuleTests
         File.WriteAllText(file, "{\"screenshot\":true}");
         TrayTools.Load();
         Assert.All(TrayTools.All, t => Assert.True(TrayTools.IsEnabled(t)));
+    }
+
+    [Fact]
+    public void TrayDoubleClickTargetPersistsAndRespectsAvailability()
+    {
+        using var scope = new ModuleScope();
+        var all = new[]
+        {
+            ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+            ModuleKind.Remote,
+        };
+        Assert.Equal(all, TrayDoubleClick.All);
+        Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE" },
+            TrayDoubleClick.All.Select(TrayDoubleClick.Label));
+        Assert.Null(TrayDoubleClick.Target);
+        Assert.Null(TrayDoubleClick.ResolveTarget());
+        Assert.True(TrayDoubleClick.TryParse("2d", out var twoD));
+        Assert.Equal(ModuleKind.TwoD, twoD);
+        Assert.Equal("3d", TrayDoubleClick.NormalizeKey("3D"));
+        Assert.Null(TrayDoubleClick.NormalizeKey("nope"));
+        Assert.Null(TrayDoubleClick.NormalizeKey(null));
+
+        var file = Path.Combine(scope.Dir, "tray-double-click.txt");
+        TrayDoubleClick.Save(ModuleKind.ThreeD);
+        Assert.Equal("3d", File.ReadAllText(file));
+        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.ResolveTarget());
+
+        // A fresh process reads the target back.
+        TrayDoubleClick.SetForTests(null);
+        Assert.Null(TrayDoubleClick.Target);
+        TrayDoubleClick.Load();
+        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.Target);
+
+        // A turned-off module (or a missing Remote component) makes double-click fall back.
+        AppModules.Save(new[] { AppModule.ThreeD });
+        Assert.Null(TrayDoubleClick.ResolveTarget());
+        AppModules.Save(Array.Empty<AppModule>());
+        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.ResolveTarget());
+
+        TrayDoubleClick.Save(ModuleKind.Remote);
+        RemoteComponent.SetInstalledForTests(false);
+        Assert.Null(TrayDoubleClick.ResolveTarget());
+        RemoteComponent.SetInstalledForTests(true);
+        Assert.Equal(ModuleKind.Remote, TrayDoubleClick.ResolveTarget());
+
+        // Damaged or blank files mean "no target".
+        TrayDoubleClick.Save(ModuleKind.TwoD);
+        File.WriteAllText(file, "nope");
+        TrayDoubleClick.Load();
+        Assert.Null(TrayDoubleClick.Target);
+        TrayDoubleClick.Save(ModuleKind.TwoD);
+        File.WriteAllText(file, "   ");
+        TrayDoubleClick.Load();
+        Assert.Null(TrayDoubleClick.Target);
+
+        // Clearing writes an empty file.
+        TrayDoubleClick.Save(ModuleKind.Erp);
+        TrayDoubleClick.Save(null);
+        Assert.Null(TrayDoubleClick.Target);
+        Assert.Equal("", File.ReadAllText(file));
+        TrayDoubleClick.Load();
+        Assert.Null(TrayDoubleClick.Target);
     }
 
     [Fact]
@@ -490,6 +554,49 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void RoamPayloadCarriesTrayDoubleClickBothWays()
+    {
+        using var scope = new ModuleScope();
+        TrayDoubleClick.Save(ModuleKind.ThreeD);
+        var payload = RoamPayload.Build();
+        Assert.Equal("3d", (string?)payload["trayDoubleClick"]);
+        var hash = RoamPayload.Hash(payload);
+
+        var other = Path.Combine(Path.GetTempPath(), "bkcad_module_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(other);
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", other);
+            TrayDoubleClick.SetForTests(null);
+
+            var result = RoamPayload.Apply(payload);
+            Assert.True(result.TrayDoubleClick);
+            Assert.True(result.Any);
+            TrayDoubleClick.Load();
+            Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.Target);
+            Assert.Equal(hash, RoamPayload.Hash(RoamPayload.Build()));
+
+            var upper = new JsonObject { ["schema"] = 1, ["trayDoubleClick"] = "3D" };
+            Assert.True(RoamPayload.Apply(upper).TrayDoubleClick);
+            Assert.Equal("3d", File.ReadAllText(Path.Combine(other, "tray-double-click.txt")));
+
+            var junk = new JsonObject { ["schema"] = 1, ["trayDoubleClick"] = "nope" };
+            Assert.True(RoamPayload.Apply(junk).TrayDoubleClick);
+            TrayDoubleClick.Load();
+            Assert.Null(TrayDoubleClick.Target);
+            Assert.Equal("", File.ReadAllText(Path.Combine(other, "tray-double-click.txt")));
+
+            var minimal = new JsonObject { ["schema"] = 1 };
+            Assert.False(RoamPayload.Apply(minimal).TrayDoubleClick);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", scope.Dir);
+            try { Directory.Delete(other, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public void LaunchKindsMapToTheirModules()
     {
         Assert.Equal((AppModule?)AppModule.ThreeD, Program.ModuleOf(StartupKind.Open3D));
@@ -499,14 +606,45 @@ public sealed class ModuleTests
         Assert.Equal((AppModule?)AppModule.Pic, Program.ModuleOf(StartupKind.OpenPaint));
         Assert.Equal((AppModule?)AppModule.Mail, Program.ModuleOf(StartupKind.Mail));
         Assert.Equal((AppModule?)AppModule.Erp, Program.ModuleOf(StartupKind.Erp));
+        Assert.Equal((AppModule?)AppModule.Remote, Program.ModuleOf(StartupKind.Remote));
         Assert.Null(Program.ModuleOf(StartupKind.New2D));
         Assert.Null(Program.ModuleOf(StartupKind.Open2D));
+        Assert.Null(Program.ModuleOf(StartupKind.Minimize));
+    }
+
+    [Fact]
+    public void StartPageButtonsMapToTheirChoices()
+    {
+        Assert.Equal(StartupKind.NewPdf, StartupChooserForm.ButtonChoice(0)?.Kind);
+        Assert.Equal(StartupKind.New2D, StartupChooserForm.ButtonChoice(1)?.Kind);
+        Assert.Equal(StartupKind.NewPaint, StartupChooserForm.ButtonChoice(2)?.Kind);
+        Assert.Equal(StartupKind.Mail, StartupChooserForm.ButtonChoice(8)?.Kind);
+        Assert.Equal(StartupKind.Erp, StartupChooserForm.ButtonChoice(9)?.Kind);
+        Assert.Equal(StartupKind.Remote, StartupChooserForm.ButtonChoice(11)?.Kind);
+        Assert.Equal(StartupKind.Minimize, StartupChooserForm.ButtonChoice(12)?.Kind);
+        Assert.Null(StartupChooserForm.ButtonChoice(3));
+        Assert.Null(StartupChooserForm.ButtonChoice(10));
     }
 
     private static int[][] ChooserColumns()
     {
         var method = typeof(StartupChooserForm).GetMethod("Columns", BindingFlags.NonPublic | BindingFlags.Static)!;
         return (int[][])method.Invoke(null, null)!;
+    }
+
+    private static Dictionary<int, System.Drawing.RectangleF> ChooserLayout(float width)
+    {
+        var method = typeof(StartupChooserForm).GetMethod("BuildLayout", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var slots = (System.Collections.IEnumerable)method.Invoke(null, new object[] { width })!;
+        var layout = new Dictionary<int, System.Drawing.RectangleF>();
+        foreach (var slot in slots)
+        {
+            var type = slot.GetType();
+            var idx = (int)type.GetProperty("Idx")!.GetValue(slot)!;
+            var rect = (System.Drawing.RectangleF)type.GetProperty("Rect")!.GetValue(slot)!;
+            layout[idx] = rect;
+        }
+        return layout;
     }
 
     private static string ChooserOpenFilter()
@@ -519,22 +657,84 @@ public sealed class ModuleTests
     public void StartPageHidesButtonsOfTurnedOffModules()
     {
         using var scope = new ModuleScope();
-        // Left: Open, ERP, EMAIL; middle: New PDF, New DWG, New picture; right: the tools.
-        Assert.Equal(new[] { 3, 9, 8 }, ChooserColumns()[0]);
+        // Left: Open, Minimize, ERP, EMAIL, REMOTE; middle: New PDF, New DWG, New picture; right: the tools.
+        Assert.Equal(new[] { 3, 12, 9, 8, 11 }, ChooserColumns()[0]);
         Assert.Equal(new[] { 0, 1, 2 }, ChooserColumns()[1]);
         Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
 
         AppModules.Save(new[] { AppModule.Erp, AppModule.Mail, AppModule.Pdf, AppModule.Pic, AppModule.Translate });
         var cols = ChooserColumns();
-        Assert.Equal(new[] { 3 }, cols[0]);
+        Assert.Equal(new[] { 3, 12, 11 }, cols[0]);
         Assert.Equal(new[] { 1 }, cols[1]);
         Assert.Equal(new[] { 4, 6, 7 }, cols[2]);
 
         AppModules.Save(new[] { AppModule.ThreeD });
         cols = ChooserColumns();
-        Assert.Equal(new[] { 3, 9, 8 }, cols[0]);
+        Assert.Equal(new[] { 3, 12, 9, 8, 11 }, cols[0]);
         Assert.Equal(new[] { 0, 1, 2 }, cols[1]);
         Assert.Equal(new[] { 4, 5, 6, 7 }, cols[2]);
+
+        // REMOTE needs both the module switch and the remote component.
+        RemoteComponent.SetInstalledForTests(false);
+        Assert.Equal(new[] { 3, 12, 9, 8 }, ChooserColumns()[0]);
+        RemoteComponent.SetInstalledForTests(true);
+        AppModules.Save(new[] { AppModule.Remote });
+        Assert.Equal(new[] { 3, 12, 9, 8 }, ChooserColumns()[0]);
+
+        // Minimize stays on the start page even when every module is off.
+        AppModules.Save(AppModules.All.ToArray());
+        Assert.Equal(new[] { 3, 12 }, ChooserColumns()[0]);
+        Assert.Equal(new[] { 1 }, ChooserColumns()[1]);
+        Assert.Equal(new[] { 4, 6, 7 }, ChooserColumns()[2]);
+    }
+
+    [Fact]
+    public void StartPageMinimizeSitsUnderOpenAndEverythingFits()
+    {
+        using var scope = new ModuleScope();
+        var layout = ChooserLayout(680f);
+        var open = layout[3];
+        var minimize = layout[12];
+        var remote = layout[11];
+
+        Assert.Equal(open.X, minimize.X, 2);
+        Assert.Equal(open.Width, minimize.Width, 2);
+        Assert.Equal(open.Bottom + 8f, minimize.Y, 2);
+        Assert.Equal(open.Height, minimize.Height, 2);
+        Assert.Equal(open.X, remote.X, 2);
+        Assert.Equal(open.Width, remote.Width, 2);
+        Assert.True(minimize.Bottom < remote.Top);
+
+        foreach (var rect in layout.Values)
+        {
+            Assert.InRange(rect.Left, 0f, 680f);
+            Assert.InRange(rect.Top, 0f, 556f);
+            Assert.InRange(rect.Right, 0f, 680f);
+            Assert.InRange(rect.Bottom, 0f, 556f);
+        }
+
+        // The right columns stay centred on the left stack.
+        var leftCenter = (open.Top + remote.Bottom) / 2f;
+        var toolCenter = (layout[4].Top + layout[7].Bottom) / 2f;
+        var newCenter = (layout[0].Top + layout[2].Bottom) / 2f;
+        Assert.Equal(leftCenter, toolCenter, 2);
+        Assert.Equal(leftCenter, newCenter, 2);
+    }
+
+    [Fact]
+    public void StartPageMinimizeButtonIsLocalized()
+    {
+        var oldLang = Loc.Current;
+        try
+        {
+            Loc.Set(Lang.Zh);
+            Assert.Equal("最小化", Loc.T("Minimize"));
+            Assert.Equal("REMOTE", Loc.T(AppModules.Label(AppModule.Remote)));
+        }
+        finally
+        {
+            Loc.Set(oldLang);
+        }
     }
 
     [Fact]

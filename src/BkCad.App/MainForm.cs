@@ -546,6 +546,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!RequireModule(AppModule.Erp)) return;
             SetErpMode(true);
         }
+        else if (startup.Kind == StartupKind.Remote)
+        {
+            SetRemoteMode(true);
+        }
     }
 
     // Session (process-wide) ------------------------------------------------

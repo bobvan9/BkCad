@@ -211,6 +211,17 @@ internal static class AppStore
         return saved;
     }
 
+    /// <summary>The workspace that opens on a tray-icon double-click, or null for the default.</summary>
+    public static string? LoadTrayDoubleClick()
+    {
+        if (!TryReadText("tray-double-click.txt", out var text)) return null;
+        var key = text.Trim().ToLowerInvariant();
+        return key.Length == 0 ? null : key;
+    }
+
+    public static bool SaveTrayDoubleClick(string? key) =>
+        Write("tray-double-click.txt", (key ?? "").Trim().ToLowerInvariant());
+
     private static List<string> LoadStringArray(string name, string damagedMessage)
     {
         var keys = new List<string>();

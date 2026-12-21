@@ -26,9 +26,10 @@ same computer is never read or modified.
 ## Modifications
 
 `patch-runtime.ps1` applies the complete set of changes. Three upstream binary
-files differ from upstream, and one file is added; every other file is
-byte-identical. The script requires OpenSSL 3.x (for Ed25519 key generation and
-signing) on `PATH` or passed with `-OpenSsl`.
+files differ from upstream, one file is added, and the remote-printer
+components are removed; every other file is byte-identical. The script requires
+OpenSSL 3.x (for Ed25519 key generation and signing) on `PATH` or passed with
+`-OpenSsl`.
 
 | File | Change |
 | --- | --- |
@@ -36,12 +37,13 @@ signing) on `PATH` or passed with `-OpenSsl`.
 | `librustdesk.dll` | ASCII `RustDesk` replaced by `BkRemote` (1543 occurrences, same byte length); the unique `app-name` custom-client signing key replaced by a newly generated BkCad Ed25519 public key (44 characters, same byte length) |
 | `data/app.so` | ASCII `RustDesk` replaced by `BkRemote` (18 occurrences, same byte length) |
 | `custom.txt` (added) | Base64 Ed25519-signed custom-client settings, signed with the private key matching the public key embedded in `librustdesk.dll` |
+| `printer_driver_adapter.dll` (removed) | Remote printing is disabled in BkCad (`enable-remote-printer = 'N'`, `hide-remote-printer-settings = 'Y'`). The adapter's background thread calls `ExitProcess(3)` shortly after startup when its init fails for the rebranded app name, killing the host server; without the DLL RustDesk's `printer_service` logs a warning and continues. |
+| `drivers/RustDeskPrinterDriver/*` (removed) | Printer-driver payload for the removed remote-printer adapter. |
 
 All replacements are the same length, so PE/ELF offsets, signatures of
-unrelated data and file sizes are unchanged. Flutter asset PNG/ICO files and
-printer-driver files that contain `RustDesk` in their names or data are left
-untouched; they are not part of the application name, config path or IPC
-names.
+unrelated data and file sizes are unchanged. Flutter asset PNG/ICO files that
+contain `RustDesk` in their names or data are left untouched; they are not part
+of the application name, config path or IPC names.
 
 `custom.txt` is loaded from next to `BkRemote.exe` by RustDesk's signed custom
 client loader (`read_custom_client`). RustDesk removes `app-name`,
@@ -112,7 +114,7 @@ with Accept/Cancel, as described below.
    ```
 
 4. Verify that `C:\temp\bkremote-runtime\BkRemote.exe --version` prints
-   `1.5.5` and that `BkRemoteRuntime.zip` contains 107 files.
+   `1.5.5` and that `BkRemoteRuntime.zip` contains 100 files.
 
 ## Affected upstream behavior
 
@@ -136,6 +138,9 @@ with Accept/Cancel, as described below.
 - Audio return is disabled on both sides (`enable-audio = 'N'` on the host and
   `disable_audio` on the viewer); file transfer, clipboard and input control
   remain enabled.
+- Remote printing is removed: `printer_driver_adapter.dll` and
+  `drivers/RustDeskPrinterDriver/*` are not shipped, so the host server starts
+  without registering or exposing a remote printer.
 - The viewer writes `view_style = 'adaptive'`, `scroll_style = 'scrollbar'`
   and `disable_audio = 'Y'` to `BkRemote_default.toml`, and the same style
   values plus a top-level `disable_audio = true` boolean (RustDesk's

@@ -28,6 +28,8 @@ internal sealed class AppWindows : IDisposable
     private CancellationTokenSource? _remoteWatchCts;
     private Task? _remoteWatchTask;
     private bool _hintShown;
+    private bool _trayOnly;
+    private ModuleKind? _pendingWorkspace;
     private bool _exiting;
     private bool _disposed;
 
@@ -41,6 +43,7 @@ internal sealed class AppWindows : IDisposable
         // shortcut read them when they attach.
         AppModules.Load();
         TrayTools.Load();
+        TrayDoubleClick.Load();
         Current = this;
         // A window-less control that lives as long as the process: the pipe
         // listener and the roaming service marshal onto the UI thread through it.
@@ -69,6 +72,9 @@ internal sealed class AppWindows : IDisposable
 
     public int WindowCount => _forms.Count;
 
+    /// <summary>The app stays alive with no windows after the start page is minimized to the tray.</summary>
+    public bool KeepRunning => _forms.Count > 0 || _trayOnly;
+
     /// <summary>Opens the first window, or the chooser first when the launch named no file.</summary>
     public void Start(string[] args)
     {
@@ -82,7 +88,7 @@ internal sealed class AppWindows : IDisposable
             OpenWindow(startup);
             return;
         }
-        if (PickStartup() is { } choice) OpenWindow(choice);
+        HandleStartupChoice(PickStartup());
     }
 
     /// <summary>Called on the pipe listener thread when a later launch handed its command line over.</summary>
@@ -188,11 +194,12 @@ internal sealed class AppWindows : IDisposable
             chooser.BringUp();
             return;
         }
-        if (PickStartup() is { } choice) OpenWindow(choice);
+        if (PickStartup() is { Kind: not StartupKind.Minimize } choice) OpenWindow(choice);
     }
 
     public MainForm OpenWindow(StartupChoice choice)
     {
+        _trayOnly = false;
         AppLog.Info(choice.Path is { Length: > 0 } path ? $"Open window: {choice.Kind} {path}" : $"Open window: {choice.Kind}");
         var form = new MainForm(choice) { WindowColorIndex = NextWindowColorIndex() };
         if (_lastActive is { Visible: true } anchor)
@@ -243,14 +250,34 @@ internal sealed class AppWindows : IDisposable
         // every running BkCad window, so hidden/unsaved windows would be lost.
         using var chooser = new StartupChooserForm(allowUpdate: _forms.Count == 0);
         _chooser = chooser;
+        StartupChoice? picked;
         try
         {
-            return chooser.ShowDialog() == DialogResult.OK ? chooser.Choice : null;
+            picked = chooser.ShowDialog() == DialogResult.OK ? chooser.Choice : null;
         }
         finally
         {
             _chooser = null;
         }
+        if (_pendingWorkspace is { } pending)
+        {
+            _pendingWorkspace = null;
+            if (picked == null) OpenWorkspace(pending);
+        }
+        return picked;
+    }
+
+    private void HandleStartupChoice(StartupChoice? choice)
+    {
+        if (choice == null) return;
+        if (choice.Kind == StartupKind.Minimize)
+        {
+            _trayOnly = true;
+            AppLog.Info("Start page minimized to the tray.");
+            ShowTrayHintOnce();
+            return;
+        }
+        OpenWindow(choice);
     }
 
     private void ShowLast()
@@ -260,7 +287,13 @@ internal sealed class AppWindows : IDisposable
             chooser.BringUp();
             return;
         }
-        (_lastActive ?? _forms.LastOrDefault())?.RestoreFromTray();
+        var target = _lastActive ?? _forms.LastOrDefault();
+        if (target != null)
+        {
+            target.RestoreFromTray();
+            return;
+        }
+        HandleStartupChoice(PickStartup());
     }
 
     private IReadOnlyList<(string Label, Action Run)> WindowList() =>
@@ -283,9 +316,15 @@ internal sealed class AppWindows : IDisposable
         }
         if (_chooser is { IsDisposed: false } chooser)
         {
-            chooser.BringUp();
+            _pendingWorkspace = kind;
+            chooser.Dismiss();
             return;
         }
+        OpenWorkspace(kind);
+    }
+
+    private void OpenWorkspace(ModuleKind kind)
+    {
         var target = _forms.FirstOrDefault(f => !f.IsDisposed && f.ActiveModule == kind)
                      ?? _lastActive ?? _forms.LastOrDefault(f => !f.IsDisposed)
                      ?? OpenWindow(new StartupChoice(StartupKind.New2D));
@@ -331,6 +370,12 @@ internal sealed class AppWindows : IDisposable
         try
         {
             var forms = _forms.ToArray();
+            if (forms.Length == 0)
+            {
+                if (_chooser is { IsDisposed: false } chooser) chooser.Close();
+                ExitThread();
+                return;
+            }
             foreach (var form in forms)
                 if (!await form.ConfirmCloseAsync()) return;
             foreach (var form in forms) form.CloseForExit();
@@ -534,6 +579,7 @@ internal sealed class AppWindows : IDisposable
         if (!applied.Any) return;
         if (applied.Modules) AppModules.Load();
         if (applied.TrayTools) TrayTools.Load();
+        if (applied.TrayDoubleClick) TrayDoubleClick.Load();
         if (applied.Language)
         {
             var lang = AppStore.LoadLanguage();

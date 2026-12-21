@@ -94,6 +94,7 @@ public static partial class TranslationsZh
         m["No change"] = "无更改";
         m["No drawing open"] = "未打开图形";
         m["Get started"] = "开始使用";
+        m["Minimize"] = "最小化";
         m["Opened files switch to the matching workspace automatically."] = "打开的各类文件会自动进入对应工作区。";
         m["New PDF"] = "新建 PDF";
         m["New DWG"] = "新建 DWG";

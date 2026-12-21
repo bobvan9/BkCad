@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.IO.Pipes;
+using System.Text;
 using BkCad.Remote;
 using BkCad.RemoteHost;
 
@@ -344,6 +346,54 @@ public class RemoteEngineTests
             Assert.True(fake.LastProcess!.Killed);
         }
         finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public async Task PipeDispatchAcceptsCamelCaseGetIdCommand()
+    {
+        string dir = TempDir();
+        using var cts = new CancellationTokenSource();
+        RemoteHostServer? server = null;
+        Task? run = null;
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            var paths = new RemotePaths(Path.Combine(dir, "data"), Path.Combine(dir, "config"));
+            var fake = new FakeLauncher { NextId = "239204740" };
+            var supervisor = new RemoteHostSupervisor(paths, zip, _ => { }, fake);
+            string pipeName = "bkcad-remote-host-test-" + Guid.NewGuid().ToString("N");
+            server = new RemoteHostServer(supervisor, _ => { }, pipeName);
+            run = server.RunAsync(cts.Token);
+
+            RemoteResponse? response;
+            using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                await pipe.ConnectAsync(4000, cts.Token);
+                byte[] payload = Encoding.UTF8.GetBytes(
+                    RemoteProtocol.Serialize(new RemoteRequest { Command = RemoteCommands.GetId }) + "\n");
+                await pipe.WriteAsync(payload, cts.Token);
+                await pipe.FlushAsync(cts.Token);
+                using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, leaveOpen: true);
+                string? line = await reader.ReadLineAsync(cts.Token);
+                response = line == null ? null : RemoteProtocol.Deserialize<RemoteResponse>(line);
+            }
+
+            Assert.NotNull(response);
+            Assert.True(response!.Ok);
+            Assert.NotNull(response.Status);
+            Assert.Equal("239204740", response.Status!.RustDeskId);
+            Assert.Equal(1, fake.Launches);
+        }
+        finally
+        {
+            cts.Cancel();
+            server?.Stop();
+            if (run != null)
+            {
+                try { await run; } catch (OperationCanceledException) { }
+            }
+            Cleanup(dir);
+        }
     }
 
     [Fact]

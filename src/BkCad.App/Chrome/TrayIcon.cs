@@ -27,6 +27,7 @@ internal sealed class TrayIcon : IDisposable
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
     private const int WM_HOTKEY = 0x0312;
+    private const int WM_TIMER = 0x0113;
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -103,6 +104,15 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
     // A hidden top-level message sink: no WS_VISIBLE and WS_EX_NOACTIVATE from birth, so the
     // window manager never hands it the foreground when another window minimizes.
     private sealed class TrayWindow : IDisposable
@@ -111,10 +121,15 @@ internal sealed class TrayIcon : IDisposable
         private static readonly object ClassLock = new();
         private static bool _classRegistered;
         private static readonly int TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+        private static readonly UIntPtr ClickTimerId = new(1);
 
         private GCHandle _self;
+        private bool _singleClickPending;
+        private bool _suppressNextUp;
 
         public Action? LeftClick;
+        public Action? DoubleClick;
+        public Func<bool>? DoubleClickEnabled;
         public Action? RightClick;
         public Action? Hotkey;
         public Action? WindowHotkey;
@@ -164,13 +179,67 @@ internal sealed class TrayIcon : IDisposable
             return DefWindowProc(hwnd, msg, wParam, lParam);
         }
 
+        private bool HasDoubleClick => DoubleClick != null && (DoubleClickEnabled?.Invoke() ?? true);
+
+        private void CancelPendingSingle()
+        {
+            if (_singleClickPending)
+            {
+                _singleClickPending = false;
+                KillTimer(Handle, ClickTimerId);
+            }
+        }
+
         private IntPtr Dispatch(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam)
         {
             if (msg == CallbackMessage)
             {
                 var ev = (int)((long)lParam & 0xFFFF);
-                if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) LeftClick?.Invoke();
-                else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) RightClick?.Invoke();
+                if (ev == WM_LBUTTONUP)
+                {
+                    if (_suppressNextUp)
+                    {
+                        _suppressNextUp = false;
+                    }
+                    else if (HasDoubleClick)
+                    {
+                        // Give the shell's double-click callback a chance to arrive first.
+                        _singleClickPending = true;
+                        if (SetTimer(hwnd, ClickTimerId, Math.Max(1u, GetDoubleClickTime()), IntPtr.Zero) == UIntPtr.Zero)
+                        {
+                            _singleClickPending = false;
+                            LeftClick?.Invoke();
+                        }
+                    }
+                    else
+                    {
+                        LeftClick?.Invoke();
+                    }
+                }
+                else if (ev == WM_LBUTTONDBLCLK)
+                {
+                    if (HasDoubleClick)
+                    {
+                        CancelPendingSingle();
+                        _suppressNextUp = true;
+                        DoubleClick!.Invoke();
+                    }
+                }
+                else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU)
+                {
+                    CancelPendingSingle();
+                    RightClick?.Invoke();
+                }
+                return IntPtr.Zero;
+            }
+            if (msg == WM_TIMER && (UIntPtr)wParam == ClickTimerId)
+            {
+                KillTimer(hwnd, ClickTimerId);
+                if (_singleClickPending)
+                {
+                    _singleClickPending = false;
+                    LeftClick?.Invoke();
+                }
                 return IntPtr.Zero;
             }
             if (msg == WM_HOTKEY && wParam.ToInt32() == ScreenTranslateHotkey.HotkeyId)
@@ -195,6 +264,7 @@ internal sealed class TrayIcon : IDisposable
         {
             if (Handle != IntPtr.Zero)
             {
+                CancelPendingSingle();
                 DestroyWindow(Handle);
                 Handle = IntPtr.Zero;
             }
@@ -227,6 +297,8 @@ internal sealed class TrayIcon : IDisposable
         _window = new TrayWindow
         {
             LeftClick = _onShow,
+            DoubleClick = OpenDoubleClickTarget,
+            DoubleClickEnabled = () => TrayDoubleClick.ResolveTarget() != null,
             RightClick = ShowMenu,
             Hotkey = ScreenTranslator.StartFromHotkey,
             WindowHotkey = ScreenTranslator.OpenWindowFromHotkey,
@@ -241,6 +313,11 @@ internal sealed class TrayIcon : IDisposable
         var icon = AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
         AddIcon();
+    }
+
+    private void OpenDoubleClickTarget()
+    {
+        if (TrayDoubleClick.ResolveTarget() is { } kind) _onWorkspace(kind);
     }
 
     private bool AddIcon()

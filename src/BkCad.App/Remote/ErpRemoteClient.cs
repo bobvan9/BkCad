@@ -47,6 +47,13 @@ internal sealed record RemoteHeartbeatReply(int HostId, bool RemoteEnabled, bool
 
 internal sealed record RemotePreferenceReply(bool HideOwnHosts);
 
+internal sealed record RemoteNasFolderDto(string Name, string Path);
+
+internal sealed record RemoteNasAddressDto(string LocalPrefix, string Host);
+
+internal sealed record RemoteNasReply(
+    IReadOnlyList<RemoteNasFolderDto> Folders, IReadOnlyList<RemoteNasAddressDto> Addresses);
+
 internal sealed class ErpRemoteClient
 {
     public static ErpRemoteClient Shared { get; } = new();
@@ -112,6 +119,9 @@ internal sealed class ErpRemoteClient
 
     public Task<RemoteHostsReply> GetHostsAsync(CancellationToken ct = default) =>
         SendAsync(HttpMethod.Get, "/Remote/Get/Hosts", null, ParseHosts, ct);
+
+    public Task<RemoteNasReply> GetNasAsync(CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Get, "/Remote/Get/Nas", null, ParseNas, ct);
 
     public Task<RemotePreferenceReply> UpdatePreferencesAsync(bool hideOwnHosts, CancellationToken ct = default)
     {
@@ -267,6 +277,34 @@ internal sealed class ErpRemoteClient
         Text(o, "note"),
         Text(o, "password"),
         Flag(o, "isOwn"));
+
+    private static RemoteNasReply ParseNas(JsonObject root)
+    {
+        var folders = new List<RemoteNasFolderDto>();
+        if (root["folders"] is JsonArray folderArray)
+        {
+            foreach (var node in folderArray)
+            {
+                if (node is not JsonObject o) continue;
+                string name = Text(o, "name").Trim();
+                if (name.Length == 0) continue;
+                string path = Text(o, "path").Trim();
+                folders.Add(new RemoteNasFolderDto(name, path.Length > 0 ? path : name));
+            }
+        }
+        var addresses = new List<RemoteNasAddressDto>();
+        if (root["addresses"] is JsonArray addressArray)
+        {
+            foreach (var node in addressArray)
+            {
+                if (node is not JsonObject o) continue;
+                string host = Text(o, "host").Trim();
+                if (!RemoteNasRouting.IsValidHost(host)) continue;
+                addresses.Add(new RemoteNasAddressDto(Text(o, "localPrefix").Trim(), host));
+            }
+        }
+        return new RemoteNasReply(folders, addresses);
+    }
 
     private static string Text(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";

@@ -1,11 +1,12 @@
-// Launch chooser: shown before the main window. The Open, ERP and EMAIL
-// buttons lead on the left; the three New buttons and the accessory tools
-// (screenshot, screen translate, notepad, calculator) sit in two vertical
-// columns on the right.
+// Launch chooser: shown before the main window. The Open, Minimize, ERP,
+// EMAIL and REMOTE buttons lead on the left; the three New buttons and the
+// accessory tools (screenshot, screen translate, notepad, calculator) sit in
+// two vertical columns on the right.
 
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
+using BkCad.App.Remote;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using WColor = System.Windows.Media.Color;
@@ -26,6 +27,8 @@ internal enum StartupKind
     OpenPaint,
     Mail,
     Erp,
+    Remote,
+    Minimize,
 }
 
 internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
@@ -33,7 +36,7 @@ internal sealed record StartupChoice(StartupKind Kind, string? Path = null);
 internal sealed class StartupChooserForm : Form
 {
     private const float CssW = 680f;
-    private const float CssH = 536f;
+    private const float CssH = 586f;
 
     private const string OpenFilterAll =
         "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
@@ -71,6 +74,8 @@ internal sealed class StartupChooserForm : Form
 
     private static readonly Color EmailColor = UiTheme.Hex("#5b5bd6");
     private static readonly Color ErpColor = UiTheme.Hex("#0ea5e9");
+    private static readonly Color RemoteColor = UiTheme.Hex("#ea580c");
+    private static readonly Color MinimizeColor = UiTheme.Hex("#64748b");
     private static readonly Color PdfColor = UiTheme.Hex("#e5484d");
     private static readonly Color DwgColor = UiTheme.Hex("#0b8fd6");
     private static readonly Color PaintColor = UiTheme.Hex("#1ea66b");
@@ -83,6 +88,12 @@ internal sealed class StartupChooserForm : Form
 
     // The update button sits apart from the three button columns (top right).
     private const int UpdateIdx = 10;
+    private const int RemoteIdx = 11;
+    private const int MinimizeIdx = 12;
+
+    private const float OpenHeight = 80f;
+    private const float MinimizeHeight = OpenHeight;
+    private const float ModuleHeight = 50f;
 
     private enum UpdateStage
     {
@@ -203,14 +214,15 @@ internal sealed class StartupChooserForm : Form
         if (ClientSize != size) ClientSize = size;
     }
 
-    // The buttons of the three columns, top to bottom: actions (Open, ERP,
-    // EMAIL), New buttons and accessory tools. Buttons whose module is off
-    // are left out.
+    // The buttons of the three columns, top to bottom: actions (Open,
+    // Minimize, ERP, EMAIL, REMOTE), New buttons and accessory tools. Buttons
+    // whose module is off (or whose component is missing) are left out.
     private static int[][] Columns()
     {
-        var left = new List<int> { 3 };
+        var left = new List<int> { 3, MinimizeIdx };
         if (AppModules.IsEnabled(AppModule.Erp)) left.Add(9);
         if (AppModules.IsEnabled(AppModule.Mail)) left.Add(8);
+        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) left.Add(RemoteIdx);
         var mid = new List<int>();
         if (AppModules.IsEnabled(AppModule.Pdf)) mid.Add(0);
         mid.Add(1);
@@ -224,6 +236,24 @@ internal sealed class StartupChooserForm : Form
 
     private static float StackHeight(int[] ids, float h, float gap) =>
         ids.Length * h + Math.Max(0, ids.Length - 1) * gap;
+
+    private static float LeftHeight(int idx) => idx switch
+    {
+        3 => OpenHeight,
+        MinimizeIdx => MinimizeHeight,
+        _ => ModuleHeight,
+    };
+
+    private static float LeftStackHeight(int[] ids, float gap)
+    {
+        var height = 0f;
+        for (var i = 0; i < ids.Length; i++)
+        {
+            height += LeftHeight(ids[i]);
+            if (i > 0) height += gap;
+        }
+        return height;
+    }
 
     private static List<Slot> BuildLayout(float w)
     {
@@ -240,13 +270,21 @@ internal sealed class StartupChooserForm : Form
         // Middle: the New buttons, stacked vertically.
         const float newW = 152f, newH = 44f, newGap = 10f;
         var newX = toolsX - colGap - newW;
-        // Left: Open, ERP and EMAIL, the same size, stacked vertically. The
-        // right columns stay centred on this stack.
-        const float mainH = 96f, mainGap = 10f;
+        // Left: Open, Minimize and the workspace buttons, stacked vertically.
+        // The right columns stay centred on this stack.
+        const float mainGap = 8f;
         var mainW = newX - colGap - x;
-        var center = top + StackHeight(cols[0], mainH, mainGap) / 2f;
+        var leftH = LeftStackHeight(cols[0], mainGap);
+        var center = top + leftH / 2f;
 
         var slots = new List<Slot>();
+        var leftY = center - leftH / 2f;
+        foreach (var idx in cols[0])
+        {
+            var bh = LeftHeight(idx);
+            slots.Add(new Slot(idx, new RectangleF(x, leftY, mainW, bh)));
+            leftY += bh + mainGap;
+        }
         void Stack(int[] ids, float bx, float bw, float bh, float gap)
         {
             var y = center - StackHeight(ids, bh, gap) / 2f;
@@ -256,7 +294,6 @@ internal sealed class StartupChooserForm : Form
                 y += bh + gap;
             }
         }
-        Stack(cols[0], x, mainW, mainH, mainGap);
         Stack(cols[1], newX, newW, newH, newGap);
         Stack(cols[2], toolsX, toolW, toolH, toolGap);
         return slots;
@@ -476,8 +513,10 @@ internal sealed class StartupChooserForm : Form
             switch (slot.Idx)
             {
                 case 3: PaintButton(g, theme, slot.Rect, "Open", "folder-open", true, 3); break;
+                case MinimizeIdx: PaintButton(g, theme, slot.Rect, "Minimize", "arrow-down-to-line", false, MinimizeIdx, MinimizeColor); break;
                 case 9: PaintButton(g, theme, slot.Rect, "ERP", "monitor", false, 9, ErpColor); break;
                 case 8: PaintButton(g, theme, slot.Rect, "EMAIL", "mail", false, 8, EmailColor); break;
+                case RemoteIdx: PaintButton(g, theme, slot.Rect, "REMOTE", "app-window", false, RemoteIdx, RemoteColor); break;
                 case 0: PaintButton(g, theme, slot.Rect, "New PDF", "file-plus", false, 0, PdfColor); break;
                 case 1: PaintButton(g, theme, slot.Rect, "New DWG", "file-plus", false, 1, DwgColor); break;
                 case 2: PaintButton(g, theme, slot.Rect, "New picture", "images", false, 2, PaintColor); break;
@@ -764,6 +803,15 @@ internal sealed class StartupChooserForm : Form
         Activate();
     }
 
+    /// <summary>Closes the chooser without a choice (a tray workspace action takes over).</summary>
+    internal void Dismiss()
+    {
+        if (IsDisposed) return;
+        Choice = null;
+        DialogResult = DialogResult.Cancel;
+        Close();
+    }
+
     // Visual order for Tab: the left column, then the New column, the tools,
     // and the update button when it is showing.
     private void MoveFocus(int dir)
@@ -815,7 +863,20 @@ internal sealed class StartupChooserForm : Form
         5 => AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed,
         8 => AppModules.IsEnabled(AppModule.Mail),
         9 => AppModules.IsEnabled(AppModule.Erp),
+        RemoteIdx => AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled,
         _ => true,
+    };
+
+    internal static StartupChoice? ButtonChoice(int idx) => idx switch
+    {
+        0 => new StartupChoice(StartupKind.NewPdf),
+        1 => new StartupChoice(StartupKind.New2D),
+        2 => new StartupChoice(StartupKind.NewPaint),
+        8 => new StartupChoice(StartupKind.Mail),
+        9 => new StartupChoice(StartupKind.Erp),
+        RemoteIdx => new StartupChoice(StartupKind.Remote),
+        MinimizeIdx => new StartupChoice(StartupKind.Minimize),
+        _ => null,
     };
 
     private void RunAction(int idx)
@@ -827,29 +888,9 @@ internal sealed class StartupChooserForm : Form
             StartUpdate();
             return;
         }
-        if (idx == 0)
+        if (ButtonChoice(idx) is { } picked)
         {
-            Finish(new StartupChoice(StartupKind.NewPdf));
-            return;
-        }
-        if (idx == 8)
-        {
-            Finish(new StartupChoice(StartupKind.Mail));
-            return;
-        }
-        if (idx == 9)
-        {
-            Finish(new StartupChoice(StartupKind.Erp));
-            return;
-        }
-        if (idx == 1)
-        {
-            Finish(new StartupChoice(StartupKind.New2D));
-            return;
-        }
-        if (idx == 2)
-        {
-            Finish(new StartupChoice(StartupKind.NewPaint));
+            Finish(picked);
             return;
         }
         if (idx is >= 4 and <= 7)

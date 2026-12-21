@@ -164,6 +164,25 @@ if (-not (Test-Path -LiteralPath $exe)) { throw "rustdesk.exe not found in $Sour
 
 Copy-Item -LiteralPath $src -Destination $OutputDir -Recurse
 
+# Remote printing is disabled in BkCad, and printer_driver_adapter.dll exits the
+# host process with code 3 shortly after startup when its init fails for the
+# rebranded app name. Removing the adapter lets printer_service log a warning
+# and continue without a remote printer.
+$printerAdapter = Join-Path $OutputDir "printer_driver_adapter.dll"
+if (Test-Path -LiteralPath $printerAdapter) {
+    Remove-Item -LiteralPath $printerAdapter -Force
+    Write-Host "removed printer_driver_adapter.dll"
+}
+$printerDrivers = Join-Path $OutputDir "drivers\RustDeskPrinterDriver"
+if (Test-Path -LiteralPath $printerDrivers) {
+    Remove-Item -LiteralPath $printerDrivers -Recurse -Force
+    Write-Host "removed drivers\RustDeskPrinterDriver"
+}
+$driversDir = Join-Path $OutputDir "drivers"
+if ((Test-Path -LiteralPath $driversDir) -and -not (Get-ChildItem -LiteralPath $driversDir -Force)) {
+    Remove-Item -LiteralPath $driversDir -Force
+}
+
 $dll = Join-Path $OutputDir "librustdesk.dll"
 $so = Join-Path $OutputDir "data\app.so"
 $n1 = Replace-SameLength $dll "RustDesk" "BkRemote"

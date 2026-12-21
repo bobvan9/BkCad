@@ -57,6 +57,17 @@ public static partial class TranslationsZh
         // Session launch.
         m["Opening remote session..."] = "正在打开远程会话...";
 
+        // NAS folder shortcuts.
+        m["NAS folders"] = "NAS 文件夹";
+        m["NAS folders ({0})"] = "NAS 文件夹（{0}）";
+        m["Loading NAS folders..."] = "正在加载 NAS 文件夹...";
+        m["No accessible NAS folders."] = "没有可访问的 NAS 文件夹。";
+        m["Open this NAS folder in File Explorer."] = "在资源管理器中打开此 NAS 文件夹。";
+        m["Reload the NAS folder list."] = "重新加载 NAS 文件夹列表。";
+        m["No usable NAS access address is configured. Contact the administrator."] = "未配置可用的 NAS 访问地址，请联系管理员。";
+        m["This NAS folder shortcut is invalid."] = "此 NAS 文件夹快捷方式无效。";
+        m["Could not open the NAS folder: {0}"] = "无法打开 NAS 文件夹：{0}";
+
         // Edit host dialog.
         m["Edit remote host"] = "编辑远程主机";
         m["Note"] = "备注";

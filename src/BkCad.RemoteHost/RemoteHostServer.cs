@@ -133,22 +133,18 @@ internal sealed class RemoteHostServer
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            string command = (request.Command ?? "").Trim().ToLowerInvariant();
-            switch (command)
-            {
-                case RemoteCommands.Ping:
-                    return new RemoteResponse { Ok = true };
-                case RemoteCommands.Status:
-                    return Ok(_supervisor.Snapshot());
-                case RemoteCommands.GetId:
-                    return Ok(_supervisor.RefreshId());
-                case RemoteCommands.Configure:
-                    return Ok(_supervisor.Configure(request));
-                case RemoteCommands.Restart:
-                    return Ok(_supervisor.Restart());
-                default:
-                    return Fail(RemoteErrorCodes.InvalidRequest, $"Unknown command '{request.Command}'.");
-            }
+            string command = (request.Command ?? "").Trim();
+            if (string.Equals(command, RemoteCommands.Ping, StringComparison.OrdinalIgnoreCase))
+                return new RemoteResponse { Ok = true };
+            if (string.Equals(command, RemoteCommands.Status, StringComparison.OrdinalIgnoreCase))
+                return Ok(_supervisor.Snapshot());
+            if (string.Equals(command, RemoteCommands.GetId, StringComparison.OrdinalIgnoreCase))
+                return Ok(_supervisor.RefreshId());
+            if (string.Equals(command, RemoteCommands.Configure, StringComparison.OrdinalIgnoreCase))
+                return Ok(_supervisor.Configure(request));
+            if (string.Equals(command, RemoteCommands.Restart, StringComparison.OrdinalIgnoreCase))
+                return Ok(_supervisor.Restart());
+            return Fail(RemoteErrorCodes.InvalidRequest, $"Unknown command '{request.Command}'.");
         }
         catch (ArgumentException ex)
         {

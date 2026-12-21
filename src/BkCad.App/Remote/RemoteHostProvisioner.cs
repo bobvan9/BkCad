@@ -5,6 +5,8 @@
 // applied preference so the settings checkbox survives restarts and the
 // preference is replayed once if it was changed while signed out.
 
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Security;
 using BkCad.App.Chrome;
@@ -68,6 +70,7 @@ internal sealed class RemoteHostProvisioner
     private readonly Func<string> _viewerConfigDir;
     private readonly Func<bool?> _loadLocalHide;
     private readonly Action<bool> _saveLocalHide;
+    private readonly Func<string, CancellationToken, Task<string>> _readRuntimeId;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private volatile RemoteProvisionResult? _lastResult;
@@ -76,7 +79,8 @@ internal sealed class RemoteHostProvisioner
 
     internal RemoteHostProvisioner(
         RemoteHostClient host, ErpRemoteClient erp, Func<RemoteMachineInfo> machine, Func<string> viewerConfigDir,
-        Func<bool?> loadLocalHide, Action<bool> saveLocalHide)
+        Func<bool?> loadLocalHide, Action<bool> saveLocalHide,
+        Func<string, CancellationToken, Task<string>>? readRuntimeId = null)
     {
         _host = host;
         _erp = erp;
@@ -84,6 +88,7 @@ internal sealed class RemoteHostProvisioner
         _viewerConfigDir = viewerConfigDir;
         _loadLocalHide = loadLocalHide;
         _saveLocalHide = saveLocalHide;
+        _readRuntimeId = readRuntimeId ?? ReadLocalRuntimeIdAsync;
     }
 
     public RemoteProvisionResult? LastResult => _lastResult;
@@ -100,22 +105,94 @@ internal sealed class RemoteHostProvisioner
     {
         string current = RustDeskId;
         if (current.Length > 0) return current;
+        string viewerExe = "";
+        string id = "";
         try
         {
             var reply = await _host.StatusAsync(ct).ConfigureAwait(false);
-            if (reply.Ok && reply.Status != null)
+            if (reply.Ok)
             {
-                string id = (reply.Status.RustDeskId ?? "").Trim();
-                if (RemoteSessionHost.IsRustDeskId(id))
+                if (reply.Status != null)
                 {
-                    Volatile.Write(ref _rustDeskId, id);
-                    return id;
+                    viewerExe = (reply.Status.ViewerExe ?? "").Trim();
+                    id = (reply.Status.RustDeskId ?? "").Trim();
+                }
+                if (!RemoteSessionHost.IsRustDeskId(id))
+                {
+                    var idReply = await _host.GetIdAsync(ct).ConfigureAwait(false);
+                    if (idReply.Ok && idReply.Status != null)
+                    {
+                        id = (idReply.Status.RustDeskId ?? "").Trim();
+                        if (viewerExe.Length == 0) viewerExe = (idReply.Status.ViewerExe ?? "").Trim();
+                    }
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The service is unavailable; the list falls back to showing Connect buttons.
+            // The service is unavailable; try reading the ID from the local runtime.
+        }
+        if (!RemoteSessionHost.IsRustDeskId(id))
+        {
+            try
+            {
+                id = ((await _readRuntimeId(viewerExe, ct).ConfigureAwait(false)) ?? "").Trim();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception
+                                           or InvalidOperationException)
+            {
+                // No local runtime available either; the list will show Connect buttons.
+            }
+        }
+        if (RemoteSessionHost.IsRustDeskId(id))
+        {
+            Volatile.Write(ref _rustDeskId, id);
+            return id;
+        }
+        return "";
+    }
+
+    private static async Task<string> ReadLocalRuntimeIdAsync(string preferredExe, CancellationToken ct)
+    {
+        string exe = RemoteComponent.ViewerExe(preferredExe);
+        if (exe.Length == 0) return "";
+        try
+        {
+            var start = new ProcessStartInfo(exe, "--get-id")
+            {
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var process = Process.Start(start);
+            if (process == null) return "";
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                return "";
+            }
+            string output = await stdout.ConfigureAwait(false);
+            foreach (string raw in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                string line = raw.Trim();
+                if (RemoteSessionHost.IsRustDeskId(line)) return line;
+            }
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
+                                       or UnauthorizedAccessException)
+        {
+            AppLog.Warn("Remote: could not read the local RustDesk ID from BkRemote.", ex);
         }
         return "";
     }

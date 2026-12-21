@@ -13,6 +13,100 @@ public sealed class SettingsDialogTests
     private static readonly BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     [Fact]
+    public void GeneralPageOffersTrayDoubleClickTargets()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            try
+            {
+                Loc.Set(Lang.En);
+                AppModules.SetKeys(Array.Empty<string>());
+                TrayDoubleClick.SetForTests(null);
+                RemoteComponent.SetInstalledForTests(true);
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
+                var targetsField = typeof(SettingsDialog).GetField("_doubleClickTargets", AnyInstance)!;
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.Equal(new[] { "Erp", "Pdf", "Pic", "TwoD", "ThreeD", "Mail", "Remote" }, targets.Keys);
+                    Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE" },
+                        targets.Values.Select(c => c.Text));
+                    Assert.All(targets.Values, c =>
+                    {
+                        Assert.False(c.Checked);
+                        Assert.True(c.Enabled);
+                    });
+                    Assert.Equal("双击托盘图标打开", TranslationsZh.Map["Double-click tray icon opens"]);
+                    Assert.Equal("选择双击时要打开的单个工作区；全部不选则显示主窗口。",
+                        TranslationsZh.Map["Choose one workspace to open on double-click; leave all unchecked to show the main window."]);
+
+                    // Checking one target clears the previous one.
+                    targets["Mail"].Checked = true;
+                    targets["TwoD"].Checked = true;
+                    Assert.True(targets["TwoD"].Checked);
+                    Assert.False(targets["Mail"].Checked);
+
+                    // Turning a module off disables and clears its target; turning it back on re-enables it.
+                    var modules = CheckMap(dialog, modulesField);
+                    targets["Mail"].Checked = true;
+                    modules["Mail"].Checked = false;
+                    Assert.False(targets["Mail"].Checked);
+                    Assert.False(targets["Mail"].Enabled);
+                    modules["Mail"].Checked = true;
+                    Assert.True(targets["Mail"].Enabled);
+                    targets["Mail"].Checked = true;
+
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal(ModuleKind.Mail, TrayDoubleClick.Target);
+                    Assert.Equal("mail", File.ReadAllText(Path.Combine(dataDir, "tray-double-click.txt")));
+                }
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.True(targets["Mail"].Checked);
+                    Assert.False(targets["TwoD"].Checked);
+                    targets["Mail"].Checked = false;
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Null(TrayDoubleClick.Target);
+                    Assert.Equal("", File.ReadAllText(Path.Combine(dataDir, "tray-double-click.txt")));
+                }
+
+                // REMOTE is offered only when its component is installed.
+                RemoteComponent.SetInstalledForTests(false);
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.False(targets.ContainsKey("Remote"));
+                    Assert.Equal(6, targets.Count);
+                }
+            }
+            finally
+            {
+                TrayDoubleClick.SetForTests(null);
+                AppModules.SetKeys(Array.Empty<string>());
+                RemoteComponent.SetInstalledForTests(null);
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
     public void GeneralPageOffersManualCloudDownloadAndUpload()
     {
         UiHost.Run(() =>
@@ -95,7 +189,7 @@ public sealed class SettingsDialogTests
                     () => false, hide => applied = hide);
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
-                    var modules = ModuleChecks(dialog, modulesField);
+                    var modules = CheckMap(dialog, modulesField);
                     Assert.True(modules.TryGetValue("Remote", out var remoteCheck));
                     Assert.True(remoteCheck!.Checked);
                     Assert.Equal(7, modules.Count);
@@ -114,7 +208,7 @@ public sealed class SettingsDialogTests
                 applied = null;
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
-                    var modules = ModuleChecks(dialog, modulesField);
+                    var modules = CheckMap(dialog, modulesField);
                     Assert.False(modules.ContainsKey("Remote"));
                     Assert.Equal(6, modules.Count);
                     Assert.Null(hideOwnField.GetValue(dialog));
@@ -135,7 +229,7 @@ public sealed class SettingsDialogTests
         }, TimeSpan.FromSeconds(30));
     }
 
-    private static Dictionary<string, CheckBox> ModuleChecks(SettingsDialog dialog, FieldInfo field)
+    private static Dictionary<string, CheckBox> CheckMap(SettingsDialog dialog, FieldInfo field)
     {
         var result = new Dictionary<string, CheckBox>();
         foreach (var entry in (System.Collections.IEnumerable)field.GetValue(dialog)!)

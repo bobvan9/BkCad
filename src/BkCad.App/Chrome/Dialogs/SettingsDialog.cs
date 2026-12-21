@@ -42,6 +42,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly RadioButton _langEn, _langZh;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
+    private readonly Dictionary<ModuleKind, CheckBox> _doubleClickTargets = new();
+    private bool _syncingDoubleClick;
     private readonly HotkeyBox _shotHotkey, _windowHotkey;
     private readonly Label? _shotHotkeyHint, _windowHotkeyHint;
     private readonly ComboBox _translateTarget, _translateEngine;
@@ -131,6 +133,35 @@ internal sealed class SettingsDialog : ShellDialog
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
         var toolHint = Dlg.Label("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", muted: true);
+        var targetGrid = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 3,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        for (var c = 0; c < 3; c++) targetGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        targetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        targetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        targetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var targetIndex = 0;
+        foreach (var kind in TrayDoubleClick.All)
+        {
+            if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled) continue;
+            var available = TrayDoubleClick.IsAvailable(kind);
+            var check = Dlg.Check(TrayDoubleClick.Label(kind), available && TrayDoubleClick.Target == kind);
+            check.Enabled = available;
+            check.Margin = new Padding(0, 2, 8, 2);
+            _doubleClickTargets[kind] = check;
+            check.CheckedChanged += (_, _) => OnDoubleClickTargetToggled(check);
+            targetGrid.Controls.Add(check, targetIndex % 3, targetIndex / 3);
+            targetIndex++;
+        }
+        foreach (var (module, moduleCheck) in _modules)
+            moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
+        var doubleClickHint = Dlg.Label("Choose one workspace to open on double-click; leave all unchecked to show the main window.", muted: true);
         var downloadCloud = Dlg.SmallButton("Download cloud settings");
         downloadCloud.Click += (_, _) =>
         {
@@ -161,6 +192,7 @@ internal sealed class SettingsDialog : ShellDialog
             Section("Language", langRow, langHint),
             Section("Modules", moduleGrid, moduleHint),
             Section("Tray menu", toolGrid, toolHint),
+            Section("Double-click tray icon opens", targetGrid, doubleClickHint),
             Section("Cloud configuration", syncRow, syncHint),
         };
         if (RemoteComponent.IsInstalled)
@@ -281,6 +313,32 @@ internal sealed class SettingsDialog : ShellDialog
 
         Action("Cancel", primary: false);
         Action("OK", primary: true, Apply);
+    }
+
+    private void OnDoubleClickTargetToggled(CheckBox changed)
+    {
+        if (_syncingDoubleClick || !changed.Checked) return;
+        _syncingDoubleClick = true;
+        foreach (var box in _doubleClickTargets.Values)
+            if (!ReferenceEquals(box, changed) && box.Checked) box.Checked = false;
+        _syncingDoubleClick = false;
+    }
+
+    private void SyncDoubleClickTargets(AppModule module)
+    {
+        if (!_modules.TryGetValue(module, out var moduleCheck)) return;
+        foreach (var (kind, box) in _doubleClickTargets)
+        {
+            if (TrayDoubleClick.ModuleOf(kind) != module) continue;
+            var enabled = moduleCheck.Checked && (kind != ModuleKind.Remote || RemoteComponent.IsInstalled);
+            if (!enabled && box.Checked)
+            {
+                _syncingDoubleClick = true;
+                box.Checked = false;
+                _syncingDoubleClick = false;
+            }
+            box.Enabled = enabled;
+        }
     }
 
     private static TableLayoutPanel Section(string title, params Control[] children)
@@ -710,6 +768,17 @@ internal sealed class SettingsDialog : ShellDialog
         TrayTools.Save(disabledTrayTools);
         var disabledModules = _modules.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         AppModules.Save(disabledModules);
+        ModuleKind? doubleClick = null;
+        foreach (var (kind, box) in _doubleClickTargets)
+        {
+            if (!box.Checked) continue;
+            doubleClick = kind;
+            break;
+        }
+        if (doubleClick is { } chosen && TrayDoubleClick.ModuleOf(chosen) is { } chosenModule &&
+            disabledModules.Contains(chosenModule))
+            doubleClick = null;
+        TrayDoubleClick.Save(doubleClick);
         if (_remoteHideOwn != null)
         {
             var hide = _remoteHideOwn.Checked;

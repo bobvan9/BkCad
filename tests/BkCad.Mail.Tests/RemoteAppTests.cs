@@ -122,7 +122,8 @@ public sealed class RemoteAppTests
         ["reassigned"] = reassigned,
     };
 
-    private static RemoteResponse StatusOk(string rustDeskId, bool configured = false, string stamp = "") => new()
+    private static RemoteResponse StatusOk(string rustDeskId, bool configured = false, string stamp = "",
+        string viewerExe = "") => new()
     {
         Ok = true,
         Status = new RemoteStatusDto
@@ -134,6 +135,7 @@ public sealed class RemoteAppTests
             Configured = configured,
             ConfigStamp = stamp,
             ServerRunning = true,
+            ViewerExe = viewerExe,
         },
     };
 
@@ -546,6 +548,61 @@ public sealed class RemoteAppTests
     }
 
     [Fact]
+    public async Task ProvisionerResolvesLocalRustDeskIdFromGetIdWhenStatusIsNotReady()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk("", configured: false),
+            RemoteCommands.GetId => StatusOk(RustDeskId),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(new RoamTests.FakeErpHandler(), Tok1),
+            () => Machine, () => "", () => null, _ => { });
+
+        Assert.Equal(RustDeskId, await provisioner.ResolveLocalRustDeskIdAsync());
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+        Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId },
+            server.Requests.Select(r => r.Command).ToArray());
+    }
+
+    [Fact]
+    public async Task ProvisionerFallsBackToLocalRuntimeWhenHostServiceCannotReportId()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        string viewerExe = Path.Combine("C:", "BkCad", "Remote", "runtime", "legacy", "BkRemote.exe");
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk("", configured: false, viewerExe: viewerExe),
+            RemoteCommands.GetId => new RemoteResponse
+            {
+                Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "Unknown command 'getId'.",
+            },
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        string? preferred = null;
+        int runtimeReads = 0;
+        var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(new RoamTests.FakeErpHandler(), Tok1),
+            () => Machine, () => "", () => null, _ => { }, (exe, _) =>
+            {
+                preferred = exe;
+                runtimeReads++;
+                return Task.FromResult(RustDeskId);
+            });
+
+        Assert.Equal(RustDeskId, await provisioner.ResolveLocalRustDeskIdAsync());
+        Assert.Equal(viewerExe, preferred);
+        Assert.Equal(1, runtimeReads);
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+        Assert.Equal(RustDeskId, await provisioner.ResolveLocalRustDeskIdAsync());
+        Assert.Equal(1, runtimeReads);
+        Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.GetId },
+            server.Requests.Select(r => r.Command).ToArray());
+    }
+
+    [Fact]
     public async Task ProvisionRegistersConfiguresHostAndWritesViewerConfig()
     {
         using var lang = new EnglishScope();
@@ -944,6 +1001,111 @@ public sealed class RemoteAppTests
         Assert.False(RemoteSessionHost.IsRustDeskId("12345a"));
         Assert.False(RemoteSessionHost.IsRustDeskId(""));
         Assert.False(RemoteSessionHost.IsRustDeskId(null));
+    }
+
+    [Fact]
+    public async Task GetNasParsesFoldersAndAddresses()
+    {
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call =>
+            {
+                Assert.Equal("GET", call.Method);
+                Assert.Equal("/Remote/Get/Nas", call.Path);
+                Assert.Equal(Tok1, call.Token);
+                return JsonOk(new JsonObject
+                {
+                    ["folders"] = new JsonArray(
+                        new JsonObject { ["name"] = "bob", ["path"] = "bob" },
+                        new JsonObject { ["name"] = " 财务部 ", ["path"] = " public/财务部 " },
+                        new JsonObject { ["name"] = "no-path", ["path"] = "" },
+                        new JsonObject { ["name"] = "", ["path"] = "ignored" }),
+                    ["addresses"] = new JsonArray(
+                        new JsonObject { ["localPrefix"] = "192.0.2.", ["host"] = "192.0.2.9" },
+                        new JsonObject { ["localPrefix"] = "", ["host"] = " 10.1.1.5 " },
+                        new JsonObject { ["localPrefix"] = "", ["host"] = "bad host" }),
+                });
+            },
+        };
+
+        var reply = await NewErp(handler, Tok1).GetNasAsync();
+
+        Assert.Equal(3, reply.Folders.Count);
+        Assert.Equal(new RemoteNasFolderDto("bob", "bob"), reply.Folders[0]);
+        Assert.Equal(new RemoteNasFolderDto("财务部", "public/财务部"), reply.Folders[1]);
+        Assert.Equal(new RemoteNasFolderDto("no-path", "no-path"), reply.Folders[2]);
+
+        Assert.Equal(2, reply.Addresses.Count);
+        Assert.Equal(new RemoteNasAddressDto("192.0.2.", "192.0.2.9"), reply.Addresses[0]);
+        Assert.Equal(new RemoteNasAddressDto("", "10.1.1.5"), reply.Addresses[1]);
+    }
+
+    [Fact]
+    public void NasHostSelectionUsesPrefixRulesThenConfiguredFallback()
+    {
+        RemoteNasAddressDto[] addresses =
+        [
+            new("", "10.1.1.5"),
+            new("192.0.2.", "192.0.2.9"),
+        ];
+
+        Assert.Equal("192.0.2.9",
+            RemoteNasRouting.SelectHost(addresses, new[] { "10.1.1.8", "192.0.2.25" }));
+        Assert.Equal("10.1.1.5",
+            RemoteNasRouting.SelectHost(addresses, new[] { "10.1.1.8" }));
+        // "192.0.20.x" does not match the "192.0.2." prefix.
+        Assert.Equal("10.1.1.5",
+            RemoteNasRouting.SelectHost(addresses, new[] { "192.0.20.5" }));
+        Assert.Equal("10.1.1.5", RemoteNasRouting.SelectHost(addresses, Array.Empty<string>()));
+        Assert.Equal("192.0.2.9",
+            RemoteNasRouting.SelectHost(addresses, new[] { " 192.0.2.7 " }));
+
+        // Without a fallback entry, unmatched addresses mean no usable host.
+        Assert.Equal("",
+            RemoteNasRouting.SelectHost(new[] { new RemoteNasAddressDto("192.0.2.", "192.0.2.9") },
+                new[] { "10.1.1.8" }));
+        // Invalid hosts are ignored even if they come from a malformed reply.
+        Assert.Equal("",
+            RemoteNasRouting.SelectHost(
+                new[] { new RemoteNasAddressDto("", "bad host"), new RemoteNasAddressDto("", "") },
+                new[] { "10.1.1.8" }));
+    }
+
+    [Fact]
+    public void NasUncPathValidatesHostAndFolderSegments()
+    {
+        Assert.Equal(@"\\192.0.2.9\bob", RemoteNasRouting.BuildUncPath("192.0.2.9", "bob"));
+        Assert.Equal(@"\\192.0.2.9\财务部",
+            RemoteNasRouting.BuildUncPath(" 192.0.2.9 ", " /财务部/ "));
+        Assert.Equal(@"\\nas.local\public\docs",
+            RemoteNasRouting.BuildUncPath("nas.local", @"public\\docs"));
+        Assert.Equal(@"\\192.0.2.9\bob", RemoteNasRouting.BuildUncPath("192.0.2.9", "bob/"));
+
+        Assert.Null(RemoteNasRouting.BuildUncPath("", "bob"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("bad host", "bob"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9/x", "bob"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", ""));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "   "));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "public/../secret"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "."));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "public/a:b"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "public/a*b"));
+        Assert.Null(RemoteNasRouting.BuildUncPath("192.0.2.9", "public/\nsecret"));
+    }
+
+    [Fact]
+    public void NasOpenerInvokesShellAndReportsFailures()
+    {
+        string? opened = null;
+        var opener = new RemoteNasOpener(path => opened = path);
+
+        Assert.True(opener.TryOpen(@"\\192.0.2.9\bob", out string error));
+        Assert.Equal("", error);
+        Assert.Equal(@"\\192.0.2.9\bob", opened);
+
+        var failing = new RemoteNasOpener(_ => throw new System.ComponentModel.Win32Exception("boom"));
+        Assert.False(failing.TryOpen(@"\\192.0.2.9\bob", out error));
+        Assert.Equal("boom", error);
     }
 
     [Fact]

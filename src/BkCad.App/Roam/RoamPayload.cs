@@ -2,8 +2,9 @@
 // profile (editor settings, theme, UI language, translate hotkey/switch,
 // translate defaults and window hotkey, plot defaults, mail accounts with
 // passwords, mail preferences including the attachment folder, mail storage
-// folder/limits, the feature-module switches, the tray-tool switches, 3D
-// settings and the remote hide-own preference). Webview profiles, window
+// folder/limits, the feature-module switches, the tray-tool switches, the
+// tray double-click target, 3D settings and the remote hide-own preference).
+// Webview profiles, window
 // sessions, recovery files, pending folder requests and the update cache stay
 // on the PC.
 
@@ -33,13 +34,14 @@ internal sealed class RoamApplyResult
     public bool Mail;
     public bool Modules;
     public bool TrayTools;
+    public bool TrayDoubleClick;
     public bool ThreeDSettings;
     public bool RemoteHideOwn;
 
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || ThreeDSettings || RemoteHideOwn;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TrayDoubleClick || ThreeDSettings || RemoteHideOwn;
 }
 
 internal static class RoamPayload
@@ -67,6 +69,7 @@ internal static class RoamPayload
             ["mail"] = BuildMail(),
             ["modules"] = BuildModules(),
             ["trayTools"] = BuildTrayTools(),
+            ["trayDoubleClick"] = TrayDoubleClick.NormalizeKey(AppStore.LoadTrayDoubleClick()),
             ["translateSettings"] = new JsonObject
             {
                 ["engine"] = translate.Engine,
@@ -297,6 +300,13 @@ internal static class RoamPayload
                 if (node is JsonValue tv2 && tv2.TryGetValue<string>(out var key) && key != null) keys.Add(key);
             result.TrayTools = AppStore.SaveDisabledTrayTools(TrayTools.Normalize(keys));
             if (!result.TrayTools) failed = true;
+        }
+
+        if (payload.ContainsKey("trayDoubleClick"))
+        {
+            var key = TrayDoubleClick.NormalizeKey(ReadString(payload, "trayDoubleClick"));
+            result.TrayDoubleClick = AppStore.SaveTrayDoubleClick(key);
+            if (!result.TrayDoubleClick) failed = true;
         }
 
         result.Failed = failed;

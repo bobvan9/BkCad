@@ -91,12 +91,12 @@ internal static class ReleaseNotes
     private const string Zh_1_0_6_0 =
         "• 安装与升级时自动清理旧安装程序留下的注册表项和系统文件夹文件：移除旧版文件关联 BkCad.STP / BkCad.IGS（含 .stp / .step / .igs / .iges 的旧 ProgID 与注册表键）、仍指向 BkCad 的旧默认打开方式、安装目录中多余的非中文语言资源目录与 WebView2 XML 文档、早期版本放在安装目录根部的隧道 / 远程引擎文件，以及旧版远程协助运行时 %ProgramData%\\BkCad\\Remote\\runtime；保留 WireGuard 隧道配置、远程主机状态与日志、BkRemote 配置及用户设置。\n" +
         "• 安装足迹大幅精简：主程序文件按目录合并为 MSI 组件（每个目录一个组件），注册表组件登记由数千项降到约 70 项；安装包只携带简繁中文附属资源；.stp 与 .step 共用 BkCad.STEP，.igs 与 .iges 共用 BkCad.IGES。\n" +
-        "• 远程协助运行时改为解压到 <安装目录>\\Remote\\runtime，不再写入系统数据目录；完整卸载或取消远程组件时随 Remote 目录一并删除。远程协助引擎版本升至 1.0.0.3，升级时自动替换。";
+        "• 远程协助运行时改为解压到 <安装目录>\\Remote\\runtime，不再写入系统数据目录；完整卸载或取消远程组件时随 Remote 目录一并删除。远程协助引擎版本升至 1.0.0.4，升级时自动替换。";
 
     private const string En_1_0_6_0 =
         "• Installing or upgrading now cleans up registry entries and system-folder files left by older installers: legacy file associations BkCad.STP / BkCad.IGS (including the old ProgIDs and keys for .stp / .step / .igs / .iges), default handlers that still point to BkCad, unused non-Chinese satellite resource folders and WebView2 XML documentation in the install folder, pre-folder tunnel / remote engine files at the install root, and the old remote runtime under %ProgramData%\\BkCad\\Remote\\runtime; WireGuard tunnel configs, remote state and logs, BkRemote config and user settings are kept.\n" +
         "• Much smaller installation footprint: app files are grouped into one MSI component per directory, cutting Windows Installer component registrations from thousands to about 70; only Simplified and Traditional Chinese satellite resources are packaged; .stp and .step share BkCad.STEP, while .igs and .iges share BkCad.IGES.\n" +
-        "• The remote assistance runtime is now extracted to <InstallFolder>\\Remote\\runtime instead of the system data folder, and is removed together with the Remote folder on a full uninstall or when the remote feature is cleared. The remote assistance engine version is raised to 1.0.0.3 and is replaced automatically on upgrade.";
+        "• The remote assistance runtime is now extracted to <InstallFolder>\\Remote\\runtime instead of the system data folder, and is removed together with the Remote folder on a full uninstall or when the remote feature is cleared. The remote assistance engine version is raised to 1.0.0.4 and is replaced automatically on upgrade.";
 
     private const string Zh_1_0_5_24 =
         "• 远程协助客户端精简：被控端不再出现 BkRemote 托盘图标与 RustDesk 客户端界面（隐藏托盘与停止服务项，隐藏设置、安全、网络、服务器、代理、WebSocket、远程打印机与账号密码登录页面，去掉帮助卡片、Powered by 与用户名显示）；连接窗口工具栏隐藏摄像头、终端、TCP 隧道、语音通话、系统密码、发送剪贴板按键、切换控制方向、截屏、键盘设置、录制与提权按钮，主界面隐藏发现与分组面板、只保留最近与收藏标签页，并禁止自动更新、局域网发现与修改远端配置。文件传输、剪贴板和键鼠控制保留，远程音频回传关闭（查看端默认静音，被控端禁止音频采集）。\n" +

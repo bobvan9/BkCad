@@ -44,7 +44,7 @@ static class Program
         using var windows = new AppWindows(app);
         guard.Listen(windows.OnSecondLaunch);
         windows.Start(args);
-        if (windows.WindowCount > 0)
+        if (windows.KeepRunning)
         {
             app.Run();
             AppLog.Info("BkCad exited.");
@@ -84,6 +84,7 @@ static class Program
         StartupKind.NewPaint or StartupKind.OpenPaint => AppModule.Pic,
         StartupKind.Mail => AppModule.Mail,
         StartupKind.Erp => AppModule.Erp,
+        StartupKind.Remote => AppModule.Remote,
         _ => null,
     };
 
