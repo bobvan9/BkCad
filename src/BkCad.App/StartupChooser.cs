@@ -342,13 +342,13 @@ internal sealed class StartupChooserForm : Form
 
     private List<Slot> LayoutNow() => BuildLayout(ClientSize.Width / ChromeStyle.Scale(this));
 
-    // Bottom-right gear: aligned with the right edge of the content, level with
-    // the version line.
+    // Bottom-right gear: aligned with the right edge of the content and centered
+    // on the version line, with a 16px corner margin.
     private static RectangleF SettingsRect(float w, float h)
     {
         var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
         var contentX = (w - contentW) / 2f;
-        return new RectangleF(contentX + contentW - 32f, h - 38f, 32f, 32f);
+        return new RectangleF(contentX + contentW - 32f, h - 48f, 32f, 32f);
     }
 
     private int HitIndex(PointF p)
@@ -495,7 +495,7 @@ internal sealed class StartupChooserForm : Form
         PaintSettingsButton(g, theme, SettingsRect(w, h));
 
         ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
-            new RectangleF(contentX, h - 30, contentW - 40, 16), StringAlignment.Far);
+            new RectangleF(contentX, h - 40, contentW - 40, 16), StringAlignment.Far);
     }
 
     private void PaintSettingsButton(UiGraphics g, UiTheme theme, RectangleF box)

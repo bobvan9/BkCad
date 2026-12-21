@@ -517,7 +517,7 @@ public class TableLayoutPanel : Panel
         }
     }
 
-    private ColPlan Plan()
+    private ColPlan Plan(bool deferPercentColumns = false)
     {
         var cols = EffectiveColumns();
         var rows = EffectiveRows();
@@ -544,6 +544,7 @@ public class TableLayoutPanel : Panel
             var row = Math.Clamp(cell.Row, 0, rows - 1);
             var colEnd = Math.Min(cols, col + GetColumnSpan(c));
             var rowEnd = Math.Min(rows, row + GetRowSpan(c));
+            if (deferPercentColumns && colEnd - col == 1 && colPct[col]) continue;
             c.Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
             var sz = c.PreferredLayoutSize();
             // Natural sizes for every column/row: ArrangeOverride re-distributes
@@ -587,7 +588,7 @@ public class TableLayoutPanel : Panel
         var w = naturalW;
         var h = naturalH;
         var hasPercentColumns = plan.ColPct.Any(p => p);
-        if (hasPercentColumns && !_wSet && !double.IsInfinity(availableSize.Width) && naturalW > availableSize.Width)
+        if (hasPercentColumns && !_wSet && !double.IsInfinity(availableSize.Width) && !double.IsNaN(availableSize.Width))
         {
             ResolvePercentColumns(plan, Math.Max(0, availableSize.Width - pad.Horizontal));
             RemeasureAutoRows(plan);
@@ -603,14 +604,23 @@ public class TableLayoutPanel : Panel
                     RemeasurePercentRowsNatural(plan);
                 }
             }
-            w = 0;
-            h = 0;
-            for (var i = 0; i < plan.Cols; i++) w += plan.ColW[i];
-            for (var i = 0; i < plan.Rows; i++) h += plan.RowH[i];
-            w = Math.Min(w + pad.Horizontal, availableSize.Width);
-            h += pad.Vertical;
-            if (!double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
-                h = Math.Min(h, availableSize.Height);
+            double plannedW = 0, plannedH = pad.Vertical;
+            for (var i = 0; i < plan.Cols; i++) plannedW += plan.ColW[i];
+            for (var i = 0; i < plan.Rows; i++) plannedH += plan.RowH[i];
+            if (naturalW > availableSize.Width)
+            {
+                w = Math.Min(plannedW + pad.Horizontal, availableSize.Width);
+                h = plannedH;
+                if (!double.IsInfinity(availableSize.Height) && !double.IsNaN(availableSize.Height))
+                    h = Math.Min(h, availableSize.Height);
+            }
+            else
+            {
+                // Keep reporting the natural width for auto-sized containers, but leave
+                // percent-column cells measured at the column widths their arrange will use.
+                w = naturalW;
+                h = plannedH;
+            }
         }
         if (_wSet) w = _w;
         if (_hSet) h = _h;
@@ -767,7 +777,7 @@ public class TableLayoutPanel : Panel
         var pad = Padding;
         var innerW = Math.Max(0, finalSize.Width - pad.Horizontal);
         var innerH = Math.Max(0, finalSize.Height - pad.Vertical);
-        var plan = Plan();
+        var plan = Plan(deferPercentColumns: true);
         var colW = plan.ColW;
         var rowH = plan.RowH;
         if (plan.ColPct.Any(p => p))
