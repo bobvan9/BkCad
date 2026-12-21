@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.1":
+                return Loc.IsZh ? Zh_1_0_6_1 : En_1_0_6_1;
             case "1.0.6.0":
                 return Loc.IsZh ? Zh_1_0_6_0 : En_1_0_6_0;
             case "1.0.5.24":
@@ -88,15 +90,31 @@ internal static class ReleaseNotes
         }
     }
 
+    private const string Zh_1_0_6_1 =
+        "• REMOTE 工作区新增“NAS 文件夹”快捷方式区：按当前 ERP 账号权限列出可访问的 NAS 文件夹，点击后直接以 SMB 在文件资源管理器中打开；打开前按本机 IP 自动选择服务器配置的 NAS 访问地址（公司网段使用局域网地址，其它网络使用 WireGuard 地址），访问失败时给出提示并可重试。\n" +
+        "• 修复自己的电脑后面仍显示“连接”按钮的问题：本机行改为标注“此电脑”且不再提供连接按钮。远程协助引擎升级至 1.0.0.4，修复 getId 指令大小写兼容问题，主机服务未上报本机 ID 时直接从 BkRemote 运行时读取，并移除远程打印驱动适配器。\n" +
+        "• “选项 → 通用”新增“双击托盘图标打开”设置：可指定双击托盘图标时直接打开 ERP / PDF / PIC / 2D / 3D / EMAIL / REMOTE 中的一个工作区，全部不选则显示主窗口；该设置随云端配置同步。\n" +
+        "• 启动页在“打开”下方新增“最小化”按钮，安装远程协助组件后还有“REMOTE”按钮，可直接进入远程协助工作区。\n" +
+        "• 邮件：附件新增“另存为”和“全部另存为”（选择一个文件夹后逐个保存，同名文件自动编号）；“写信”移入邮件功能区；写信窗口的附件列表移到“发送”按钮上方并以高亮框显示，避免漏看附件。\n" +
+        "• 文件类型图标换用新配色：PDF 保持玫红，CAD / DWG / DXF 分别改为宝石红、红橙和橙色，STEP 改为蓝色，BK3D 改为棕色配金色点缀。";
+
+    private const string En_1_0_6_1 =
+        "• The REMOTE workspace adds a NAS folders shortcut section: folders the signed-in ERP account may access are listed, and clicking one opens it over SMB in File Explorer; the NAS address is chosen automatically from the server-side address list for this PC's IP (LAN address on the office subnet, WireGuard address elsewhere), with a notice and retry when access fails.\n" +
+        "• Fixed this PC still showing a Connect button: the local row is marked This PC and no longer offers Connect. The remote assistance engine is raised to 1.0.0.4, which accepts getId case-insensitively, reads the local ID straight from the BkRemote runtime when the host service does not report one, and drops the remote printer driver adapter.\n" +
+        "• Options > General gains Double-click tray icon opens: choose one workspace (ERP / PDF / PIC / 2D / 3D / EMAIL / REMOTE) to open directly on a tray double-click, or leave all unchecked to show the main window; the choice syncs with cloud settings.\n" +
+        "• The start page adds a Minimize button below Open and, when the remote assistance component is installed, a REMOTE button that opens the remote workspace directly.\n" +
+        "• Mail: attachments gain Save as and Save all as (pick a folder once and files are saved into it with numbered names when they clash); Compose moves into the mail ribbon; attachments in the compose window now sit above Send in a highlighted box so they are not overlooked.\n" +
+        "• File type icons use a new palette: PDF stays rose red, CAD / DWG / DXF become ruby, red-orange and orange, STEP becomes blue, and BK3D becomes brown with a gold accent.";
+
     private const string Zh_1_0_6_0 =
         "• 安装与升级时自动清理旧安装程序留下的注册表项和系统文件夹文件：移除旧版文件关联 BkCad.STP / BkCad.IGS（含 .stp / .step / .igs / .iges 的旧 ProgID 与注册表键）、仍指向 BkCad 的旧默认打开方式、安装目录中多余的非中文语言资源目录与 WebView2 XML 文档、早期版本放在安装目录根部的隧道 / 远程引擎文件，以及旧版远程协助运行时 %ProgramData%\\BkCad\\Remote\\runtime；保留 WireGuard 隧道配置、远程主机状态与日志、BkRemote 配置及用户设置。\n" +
         "• 安装足迹大幅精简：主程序文件按目录合并为 MSI 组件（每个目录一个组件），注册表组件登记由数千项降到约 70 项；安装包只携带简繁中文附属资源；.stp 与 .step 共用 BkCad.STEP，.igs 与 .iges 共用 BkCad.IGES。\n" +
-        "• 远程协助运行时改为解压到 <安装目录>\\Remote\\runtime，不再写入系统数据目录；完整卸载或取消远程组件时随 Remote 目录一并删除。远程协助引擎版本升至 1.0.0.4，升级时自动替换。";
+        "• 远程协助运行时改为解压到 <安装目录>\\Remote\\runtime，不再写入系统数据目录；完整卸载或取消远程组件时随 Remote 目录一并删除。远程协助引擎版本升至 1.0.0.3，升级时自动替换。";
 
     private const string En_1_0_6_0 =
         "• Installing or upgrading now cleans up registry entries and system-folder files left by older installers: legacy file associations BkCad.STP / BkCad.IGS (including the old ProgIDs and keys for .stp / .step / .igs / .iges), default handlers that still point to BkCad, unused non-Chinese satellite resource folders and WebView2 XML documentation in the install folder, pre-folder tunnel / remote engine files at the install root, and the old remote runtime under %ProgramData%\\BkCad\\Remote\\runtime; WireGuard tunnel configs, remote state and logs, BkRemote config and user settings are kept.\n" +
         "• Much smaller installation footprint: app files are grouped into one MSI component per directory, cutting Windows Installer component registrations from thousands to about 70; only Simplified and Traditional Chinese satellite resources are packaged; .stp and .step share BkCad.STEP, while .igs and .iges share BkCad.IGES.\n" +
-        "• The remote assistance runtime is now extracted to <InstallFolder>\\Remote\\runtime instead of the system data folder, and is removed together with the Remote folder on a full uninstall or when the remote feature is cleared. The remote assistance engine version is raised to 1.0.0.4 and is replaced automatically on upgrade.";
+        "• The remote assistance runtime is now extracted to <InstallFolder>\\Remote\\runtime instead of the system data folder, and is removed together with the Remote folder on a full uninstall or when the remote feature is cleared. The remote assistance engine version is raised to 1.0.0.3 and is replaced automatically on upgrade.";
 
     private const string Zh_1_0_5_24 =
         "• 远程协助客户端精简：被控端不再出现 BkRemote 托盘图标与 RustDesk 客户端界面（隐藏托盘与停止服务项，隐藏设置、安全、网络、服务器、代理、WebSocket、远程打印机与账号密码登录页面，去掉帮助卡片、Powered by 与用户名显示）；连接窗口工具栏隐藏摄像头、终端、TCP 隧道、语音通话、系统密码、发送剪贴板按键、切换控制方向、截屏、键盘设置、录制与提权按钮，主界面隐藏发现与分组面板、只保留最近与收藏标签页，并禁止自动更新、局域网发现与修改远端配置。文件传输、剪贴板和键鼠控制保留，远程音频回传关闭（查看端默认静音，被控端禁止音频采集）。\n" +
