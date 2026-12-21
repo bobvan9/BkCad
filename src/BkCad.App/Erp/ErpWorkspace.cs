@@ -3,6 +3,7 @@
 // the session through the window.__bkcadErpSession bridge injected below; the
 // roaming service picks it up, so BkCad never asks for the ERP password itself.
 
+using System.Globalization;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
@@ -21,6 +22,8 @@ internal sealed class ErpWorkspace : Panel
     private readonly Label _fallback;
     private Func<string>? _fallbackText;
     private ThemeMode _theme = ThemeMode.System;
+    private ErpThemeSettings _erpTheme;
+    private bool? _lastDark;
     private bool _started;
     private bool _starting;
 
@@ -39,6 +42,8 @@ internal sealed class ErpWorkspace : Panel
 
     public ErpWorkspace()
     {
+        _erpTheme = ErpThemeStore.Load();
+        ErpThemeStore.Changed += OnErpThemePreferenceChanged;
         BackColor = ModuleTheme.Ui(ModuleKind.Erp).BgApp;
         _fallback = new Label
         {
@@ -151,6 +156,40 @@ internal sealed class ErpWorkspace : Panel
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _webView.DefaultBackgroundColor = theme.BgApp;
+        var dark = ThemeManager.Active.IsDark;
+        var changed = _lastDark is bool previous && previous != dark;
+        _lastDark = dark;
+        if (changed) _ = PushErpThemeAsync();
+    }
+
+    private void OnErpThemePreferenceChanged(ErpThemeSettings next)
+    {
+        var old = _erpTheme;
+        _erpTheme = next.Normalized();
+        if (!_erpTheme.FollowAppTheme) return;
+        var dark = ThemeManager.Active.IsDark;
+        if (!old.FollowAppTheme || old.Resolve(dark) != _erpTheme.Resolve(dark))
+            _ = PushErpThemeAsync();
+    }
+
+    private async Task PushErpThemeAsync()
+    {
+        var settings = _erpTheme;
+        if (!settings.FollowAppTheme) return;
+        if (_webView.CoreWebView2 is not { } core) return;
+        var theme = settings.Resolve(ThemeManager.Active.IsDark);
+        var css = JsonSerializer.Serialize(ErpThemes.CssClass(theme));
+        var value = ((int)theme).ToString(CultureInfo.InvariantCulture);
+        var script = "(function(){try{if(typeof window.bkDesktopApplyTheme==='function')window.bkDesktopApplyTheme(" +
+                     value + "," + css + ");}catch(e){}})();";
+        try
+        {
+            await core.ExecuteScriptAsync(script);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ERP: theme could not be applied to the page.", ex);
+        }
     }
 
     private static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
@@ -222,6 +261,7 @@ internal sealed class ErpWorkspace : Panel
                 settings.AreHostObjectsAllowed = false;
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.NewWindowRequested += OnNewWindowRequested;
+                core.NavigationCompleted += OnNavigationCompleted;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
                 if (IsDisposed) return;
                 ApplyTheme(_theme);
@@ -287,6 +327,7 @@ internal sealed class ErpWorkspace : Panel
                 var username = ReadString(root, "username");
                 var token = ReadString(root, "accessToken");
                 _ = Task.Run(() => RoamService.Shared.HandleErpSessionAsync(username, token));
+                _ = PushErpThemeAsync();
                 break;
             }
             case "bkcad.erp.clear":
@@ -298,6 +339,11 @@ internal sealed class ErpWorkspace : Panel
     private static string ReadString(JsonElement o, string name) =>
         o.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
 
+    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (e.IsSuccess) _ = PushErpThemeAsync();
+    }
+
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
@@ -308,5 +354,11 @@ internal sealed class ErpWorkspace : Panel
                            host.EndsWith(".bkerp.cn", StringComparison.OrdinalIgnoreCase);
         if (internalHost) _webView.CoreWebView2?.Navigate(uri.AbsoluteUri);
         else AppInfo.OpenUrl(uri.AbsoluteUri);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) ErpThemeStore.Changed -= OnErpThemePreferenceChanged;
+        base.Dispose(disposing);
     }
 }

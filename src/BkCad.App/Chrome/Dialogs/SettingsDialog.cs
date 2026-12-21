@@ -1,7 +1,8 @@
 // Options dialog shared by every workspace: a navigation rail on the left and
-// General, Theme, Translate, 2D, 3D and Email pages on the right.
+// General, Theme, Translate, 2D, 3D, Email and ERP pages on the right.
 
 using System.Globalization;
+using BkCad.App.Erp;
 using BkCad.App.Mail;
 using BkCad.App.Remote;
 using BkCad.App.Translate;
@@ -33,7 +34,9 @@ internal sealed record SettingsDialogActions(
     Action<MailAccountsDialogResult> ApplyMail,
     Action<MailPreferences> ApplyMailPreferences,
     Func<bool>? GetAutoStart = null,
-    Func<bool, bool>? SetAutoStart = null);
+    Func<bool, bool>? SetAutoStart = null,
+    Func<ErpThemeSettings>? GetErpTheme = null,
+    Func<ErpThemeSettings, bool>? SetErpTheme = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -61,6 +64,9 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly CheckBox? _zoom;
     private readonly MailAccountsPanel _mailPanel;
     private readonly MailPreferencesPanel _mailPrefsPanel;
+    private readonly CheckBox _erpFollow;
+    private readonly ComboBox _erpLight, _erpDark;
+    private readonly ErpThemeSettings _erpInitial;
     private readonly SettingsFrame _frame;
     private readonly int _mailTabIndex;
 
@@ -311,6 +317,27 @@ internal sealed class SettingsDialog : ShellDialog
                 "BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
             mailColumns);
 
+        // ERP: mirror BkCad's light/dark appearance with an ERP theme.
+        _erpInitial = (actions.GetErpTheme?.Invoke() ?? ErpThemeStore.Load()).Normalized();
+        var erpThemeChoices = ErpThemes.All
+            .Select(t => new ComboOption(t, ErpThemes.Label(t)))
+            .ToList();
+        _erpFollow = Dlg.Check("Follow the BkCad theme", _erpInitial.FollowAppTheme);
+        _erpLight = Dlg.Combo(erpThemeChoices, _erpInitial.LightTheme);
+        _erpDark = Dlg.Combo(erpThemeChoices, _erpInitial.DarkTheme);
+        _erpFollow.CheckedChanged += (_, _) => SyncErpCombos();
+        SyncErpCombos();
+        var erpHint = SettingsUi.Hint(
+            "When BkCad switches between light and dark, the ERP workspace applies the matching ERP theme. By default light mode uses Minimal grey and dark mode uses Starry black; choose any ERP theme above to change that. Turn off the checkbox to keep the theme picked inside ERP.",
+            SettingsUi.CardInnerWidth);
+        var pageErp = SettingsUi.Page(
+            SettingsUi.PageHeader("ERP", "Match the ERP system theme to the BkCad window."),
+            SettingsUi.Card("Theme sync",
+                _erpFollow,
+                SettingsUi.Field("Light mode theme", _erpLight, null, out _),
+                SettingsUi.Field("Dark mode theme", _erpDark, null, out _),
+                erpHint));
+
         var workHeight = Screen.PrimaryScreen?.WorkingArea.Height ?? 900;
         var frameHeight = Math.Clamp(workHeight - 190, 420, 680);
         _frame = new SettingsFrame(SettingsUi.FrameWidth, frameHeight);
@@ -321,10 +348,17 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("3D", "layers", page3D);
         _mailTabIndex = _frame.TabCount;
         _frame.AddPage("Email", "mail", pageEmail);
+        _frame.AddPage("ERP", "globe", pageErp);
         Add(_frame);
 
         Action("Cancel", primary: false);
         Action("OK", primary: true, Apply);
+    }
+
+    private void SyncErpCombos()
+    {
+        _erpLight.Enabled = _erpFollow.Checked;
+        _erpDark.Enabled = _erpFollow.Checked;
     }
 
     private void OnDoubleClickTargetToggled(CheckBox changed)
@@ -687,6 +721,21 @@ internal sealed class SettingsDialog : ShellDialog
             disabledModules.Contains(chosenModule))
             doubleClick = null;
         TrayDoubleClick.Save(doubleClick);
+
+        var erpTheme = new ErpThemeSettings(
+            _erpFollow.Checked,
+            (ErpTheme?)Dlg.SelectedValue<ErpTheme>(_erpLight) ?? _erpInitial.LightTheme,
+            (ErpTheme?)Dlg.SelectedValue<ErpTheme>(_erpDark) ?? _erpInitial.DarkTheme).Normalized();
+        if (erpTheme != _erpInitial)
+        {
+            var setErpTheme = _actions.SetErpTheme ?? ErpThemeStore.Save;
+            if (!setErpTheme(erpTheme))
+            {
+                MessageBox.Show(this, Loc.T("Could not save the ERP theme settings."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
 
         _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _actions.SetTheme(_system.Checked ? BkCad.App.Chrome.ThemeMode.System : _light.Checked ? BkCad.App.Chrome.ThemeMode.Light : BkCad.App.Chrome.ThemeMode.Dark);

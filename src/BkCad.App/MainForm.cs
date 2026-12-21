@@ -2087,10 +2087,17 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _canvas.Invalidate();
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        NativeTheme.TitleBar(Handle, ThemeManager.Active.IsDark);
+    }
+
     private void ApplyTheme()
     {
         ThreeDTheme.SyncChoice(ThemeManager.Mode);
         var theme = ThemeManager.Active;
+        if (IsHandleCreated) NativeTheme.TitleBar(Handle, theme.IsDark);
         BackColor = theme.BgApp;
         _workspace.BackColor = ModuleTheme.Ui(ModuleKind.TwoD).BgApp;
         _canvas.BackColor = theme.BgCanvas;

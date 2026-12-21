@@ -6,6 +6,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BkCad.App.Erp;
 using BkCad.App.Translate;
 using BkCad.Editor;
 
@@ -152,6 +153,48 @@ internal static class AppStore
         };
         var saved = Write("translate-settings.json", json.ToJsonString());
         return saved;
+    }
+
+    /// <summary>The ERP theme mirror settings; missing or damaged falls back to the defaults.</summary>
+    public static ErpThemeSettings LoadErpTheme()
+    {
+        var fallback = ErpThemeSettings.Default;
+        if (!TryReadText("erp-theme.json", out var text)) return fallback;
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject saved) return fallback;
+            var follow = saved["followAppTheme"] is JsonValue f && f.TryGetValue<bool>(out var b)
+                ? b
+                : fallback.FollowAppTheme;
+            var light = ReadErpTheme(saved["lightTheme"]) ?? fallback.LightTheme;
+            var dark = ReadErpTheme(saved["darkTheme"]) ?? fallback.DarkTheme;
+            return new ErpThemeSettings(follow, light, dark).Normalized();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: erp-theme.json is damaged; defaults used.", ex);
+            return fallback;
+        }
+    }
+
+    public static bool SaveErpTheme(ErpThemeSettings settings)
+    {
+        var normalized = settings.Normalized();
+        var json = new JsonObject
+        {
+            ["followAppTheme"] = normalized.FollowAppTheme,
+            ["lightTheme"] = (int)normalized.LightTheme,
+            ["darkTheme"] = (int)normalized.DarkTheme,
+        };
+        return Write("erp-theme.json", json.ToJsonString());
+    }
+
+    private static ErpTheme? ReadErpTheme(JsonNode? node)
+    {
+        if (node is JsonValue value && value.TryGetValue<int>(out var number) &&
+            Enum.IsDefined(typeof(ErpTheme), number))
+            return (ErpTheme)number;
+        return null;
     }
 
     /// <summary>The turned-off feature modules (empty when every module is on).</summary>

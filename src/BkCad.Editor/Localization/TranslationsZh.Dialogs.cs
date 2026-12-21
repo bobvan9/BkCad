@@ -228,5 +228,29 @@ public static partial class TranslationsZh
 
         // Prompt dialog.
         m["Enter a valid value."] = "请输入有效的值。";
+
+        // ERP.
+        m["Match the ERP system theme to the BkCad window."] = "让 ERP 系统的主题跟随 BkCad 窗口。";
+        m["Theme sync"] = "主题同步";
+        m["Follow the BkCad theme"] = "跟随 BkCad 主题";
+        m["Light mode theme"] = "浅色模式主题";
+        m["Dark mode theme"] = "深色模式主题";
+        m["When BkCad switches between light and dark, the ERP workspace applies the matching ERP theme. By default light mode uses Minimal grey and dark mode uses Starry black; choose any ERP theme above to change that. Turn off the checkbox to keep the theme picked inside ERP."] =
+            "BkCad 在浅色与深色之间切换时，ERP 工作区会应用对应的 ERP 主题。默认浅色使用简约灰、深色使用星空黑，可在上方选择其他 ERP 主题；取消勾选后则由 ERP 自身的主题设置决定。";
+        m["Could not save the ERP theme settings."] = "无法保存 ERP 主题设置。";
+        m["Classic white"] = "经典白";
+        m["Sky blue"] = "天空蓝";
+        m["Night blue"] = "暗夜蓝";
+        m["Clear teal"] = "清波翠";
+        m["Warm orange"] = "温暖橙";
+        m["Minimal grey"] = "简约灰";
+        m["Royal purple"] = "皇家紫";
+        m["Deep indigo"] = "深靛蓝";
+        m["Rose pink"] = "玫瑰粉";
+        m["Wave cyan"] = "碧波青";
+        m["Forest green"] = "森林绿";
+        m["Night purple"] = "暗夜紫";
+        m["Amber yellow"] = "琥珀黄";
+        m["Starry black"] = "星空黑";
     }
 }

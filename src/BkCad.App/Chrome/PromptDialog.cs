@@ -96,6 +96,12 @@ internal sealed class PromptDialog : Form
 
     private bool _okShown;
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        NativeTheme.TitleBar(Handle, ThemeManager.Active.IsDark);
+    }
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);

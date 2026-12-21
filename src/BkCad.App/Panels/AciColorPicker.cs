@@ -5,6 +5,7 @@
 // six grays, and (when allowed) ByLayer/ByBlock. True-color entry is not
 // ported yet; the palette returns an ACI index or one of the "by" codes.
 
+using BkCad.App.Chrome;
 using BkCad.Core;
 using BkCad.Editor;
 
@@ -116,6 +117,12 @@ public sealed class AciColorPicker : Form
     }
 
     public int? Result => _selected;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        NativeTheme.TitleBar(Handle, ThemeManager.Active.IsDark);
+    }
 
     public static int? Pick(IWin32Window? owner, int? initial, bool allowBy = true)
     {
