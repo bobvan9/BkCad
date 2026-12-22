@@ -552,14 +552,14 @@ public sealed class UpdateTests
     }
 
     [Fact]
-    public async Task AutoUpdate_UnsavedWork_PostponesInstallerLaunch()
+    public async Task AutoUpdate_StartupUnsavedWork_PostponesInstallerLaunch()
     {
         using var server = new MiniHttpServer();
         using var env = new EnvScope(server.BaseUrl + "/latest.json");
         server.Map("/latest.json", Route.OkText(FeedJson("v98.0.0.0")));
         var launched = false;
 
-        var installed = await UpdateService.RunAutoUpdateAsync("daily",
+        var installed = await UpdateService.RunAutoUpdateAsync("startup",
             download: (release, progress, ct) => Task.FromResult("installer.msi"),
             launch: path =>
             {
@@ -571,6 +571,39 @@ public sealed class UpdateTests
         Assert.False(installed);
         Assert.False(launched);
         Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
+    public async Task AutoUpdate_DailyUnsavedWork_InstallsAnyway()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v98.0.0.0")));
+        var events = new List<string>();
+        var blockedChecks = 0;
+
+        var installed = await UpdateService.RunAutoUpdateAsync("daily",
+            download: (release, progress, ct) => Task.FromResult("installer.msi"),
+            launch: path =>
+            {
+                events.Add("launch");
+                return Task.CompletedTask;
+            },
+            installBlocked: () =>
+            {
+                blockedChecks++;
+                return true;
+            },
+            showUpdateNotice: version =>
+            {
+                events.Add("notice:" + version);
+                return true;
+            },
+            exitForUpdate: () => events.Add("exit"));
+
+        Assert.True(installed);
+        Assert.Equal(new[] { "notice:98.0.0.0", "launch", "exit" }, events);
+        Assert.Equal(0, blockedChecks);
     }
 
     [Fact]

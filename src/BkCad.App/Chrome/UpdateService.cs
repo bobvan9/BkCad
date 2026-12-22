@@ -67,7 +67,8 @@ internal static class UpdateService
     }
 
     /// <summary>Starts the process-wide automatic updater: once at startup, then daily at 03:00 local time.
-    /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work).
+    /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work);
+    /// the daily 03:00 run ignores it and installs regardless.
     /// <paramref name="showUpdateNotice"/> shows the countdown notice before installing and returns whether
     /// to proceed; <paramref name="exitForUpdate"/> closes the app cleanly before the installer runs.</summary>
     public static void StartAutoUpdater(Func<bool>? installBlocked = null,
@@ -203,6 +204,8 @@ internal static class UpdateService
             }
         }
         bool useService = download == null && launch == null;
+        bool dailyUnattended = string.Equals(reason, "daily", StringComparison.Ordinal);
+        bool IsBlocked() => !dailyUnattended && IsInstallBlocked(installBlocked);
         download ??= (release, progress, token) => DownloadInstallerAsync(release, progress, token);
         lock (AutoGate)
         {
@@ -213,7 +216,7 @@ internal static class UpdateService
         {
             if (useService)
             {
-                if (IsInstallBlocked(installBlocked))
+                if (IsBlocked())
                 {
                     AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
@@ -225,7 +228,7 @@ internal static class UpdateService
                 bool noticeDeclined = false;
                 bool ApproveReady(string version, CancellationToken token)
                 {
-                    if (IsInstallBlocked(installBlocked))
+                    if (IsBlocked())
                     {
                         readyBlocked = true;
                         AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
@@ -250,7 +253,7 @@ internal static class UpdateService
                             return false;
                         }
                     }
-                    if (IsInstallBlocked(installBlocked))
+                    if (IsBlocked())
                     {
                         readyBlocked = true;
                         AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
@@ -322,7 +325,7 @@ internal static class UpdateService
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
                 return new AutoUpdateAttempt(false, Error: ex.Message);
             }
-            if (IsInstallBlocked(installBlocked))
+            if (IsBlocked())
             {
                 AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
@@ -347,7 +350,7 @@ internal static class UpdateService
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
                     return new AutoUpdateAttempt(false, Cancelled: true);
                 }
-                if (IsInstallBlocked(installBlocked))
+                if (IsBlocked())
                 {
                     AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
