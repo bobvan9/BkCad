@@ -52,17 +52,20 @@ static class Program
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => AppLog.Crash("UI thread", e.Exception);
         using var windows = new AppWindows(app);
+        // Start after Application.Run has installed its dispatcher context: WebView2
+        // workspaces (mail, PDF, ERP) cannot initialize before the UI event loop runs.
+        app.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            windows.Start(args);
+            if (!windows.KeepRunning)
+            {
+                AppLog.Info("Startup cancelled: no window opened.");
+                app.Shutdown();
+            }
+        }));
         guard.Listen(windows.OnSecondLaunch);
-        windows.Start(args);
-        if (windows.KeepRunning)
-        {
-            app.Run();
-            AppLog.Info("BkCad exited.");
-        }
-        else
-        {
-            AppLog.Info("Startup cancelled: no window opened.");
-        }
+        app.Run();
+        AppLog.Info("BkCad exited.");
     }
 
     internal static StartupChoice? ResolveStartup(string[] args)
