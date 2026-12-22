@@ -32,6 +32,8 @@ using OCC.Core.Interface;
 using OCC.Core.Message;
 using OCC.Core.Poly;
 using OCC.Core.Quantity;
+using OCC.Core.ShapeAnalysis;
+using OCC.Core.ShapeFix;
 using OCC.Core.STEPCAFControl;
 using OCC.Core.STEPControl;
 using OCC.Core.TColgp;
@@ -121,6 +123,178 @@ public static partial class Occ
         var outShape = s.SewedShape();
         if (outShape == null || outShape.IsNull()) throw new InvalidOperationException("sewing failed");
         return new SewResult(outShape, s.NbFreeEdges());
+    }
+
+    // ---------- automatic surface repair (imports) ----------
+
+    public readonly record struct RepairResult(Sh Shape, bool Changed);
+
+    /// <summary>
+    /// One attempt to close broken surfaces: fixes wire and face gaps, sews the open
+    /// faces at a small tolerance, caps small planar holes and turns closed shells into
+    /// solids. Returns the original shape when the attempt does not close it.
+    /// </summary>
+    public static RepairResult Repair(Sh shape, CancellationToken cancel = default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (shape is null || shape.IsNull()) return new RepairResult(shape!, false);
+        try
+        {
+            var box = Bbox(shape, cancel);
+            var diag = box is { } b ? Vec.Dist(b.Min, b.Max) : 1;
+            if (!(diag > 0) || !double.IsFinite(diag)) diag = 1;
+            var tight = Math.Min(0.01, Math.Max(diag * 1e-4, 1e-5));
+            var coarse = Math.Min(0.1, Math.Max(diag * 1e-3, 1e-4));
+            if (FreeEdgeCount(shape, tight) == 0) return new RepairResult(shape, false);
+            var beforeFaces = SubShapes(shape, TopoKind.face).Count;
+            if (beforeFaces < 2) return new RepairResult(shape, false);
+            var tries = coarse > tight * 1.0001 ? new[] { tight, coarse } : new[] { tight };
+            foreach (var tol in tries)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var repaired = RepairOpenParts(shape, tol, cancel);
+                if (repaired == null) continue;
+                if (SubShapes(repaired, TopoKind.face).Count < beforeFaces) continue;
+                if (FreeEdgeCount(repaired, tol) != 0) continue;
+                return new RepairResult(repaired, true);
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (OutOfMemoryException) { throw; }
+        catch (Exception err)
+        {
+            Diagnostics.Report("3D: automatic surface repair failed; keeping the imported shape", err);
+        }
+        return new RepairResult(shape, false);
+    }
+
+    private static int FreeEdgeCount(Sh shape, double tol)
+    {
+        var fb = new ShapeAnalysis_FreeBounds(shape, tol, false, false);
+        var closed = fb.GetClosedWires();
+        var open = fb.GetOpenWires();
+        var count = 0;
+        if (closed != null && !closed.IsNull()) count += SubShapes(closed, TopoKind.edge).Count;
+        if (open != null && !open.IsNull()) count += SubShapes(open, TopoKind.edge).Count;
+        return count;
+    }
+
+    private static double AreaOf(Sh shape)
+    {
+        var p = new GProp_GProps();
+        BRepGProp.SurfaceProperties(shape, p, false, false);
+        return Math.Abs(p.Mass());
+    }
+
+    private static Sh? RepairOpenParts(Sh shape, double tol, CancellationToken cancel)
+    {
+        var kept = new List<Sh>();
+        var open = new List<Sh>();
+        foreach (var solid in SubShapes(shape, TopoKind.solid))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (FreeEdgeCount(solid, tol) == 0) kept.Add(solid);
+            else open.AddRange(SubShapes(solid, TopoKind.face));
+        }
+        foreach (var shell in SubShapes(shape, TopoKind.shell, TopoKind.solid))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (FreeEdgeCount(shell, tol) == 0 && BRep_Tool.IsClosed(TopoDS.Shell(shell))) kept.Add(shell);
+            else open.AddRange(SubShapes(shell, TopoKind.face));
+        }
+        open.AddRange(SubShapes(shape, TopoKind.face, TopoKind.shell));
+        if (open.Count < 2) return null;
+
+        cancel.ThrowIfCancellationRequested();
+        var openComp = open.Count == 1 ? open[0] : Compound(open);
+        var fixedOpen = openComp;
+        try
+        {
+            var fix = new ShapeFix_Shape(openComp);
+            fix.SetPrecision(tol);
+            fix.Perform();
+            var s = fix.Shape();
+            if (s != null && !s.IsNull() && !IsEmpty(s)) fixedOpen = s;
+        }
+        catch (Exception err) when (err is not OutOfMemoryException)
+        {
+            Diagnostics.Report("3D: shape fix did not finish; sewing the open faces", err);
+        }
+
+        cancel.ThrowIfCancellationRequested();
+        var sewed = Sew(SubShapes(fixedOpen, TopoKind.face), tol);
+        var sewedShape = sewed.Shape;
+        var totalArea = AreaOf(sewedShape);
+        var caps = new List<Sh>();
+        var fb = new ShapeAnalysis_FreeBounds(sewedShape, tol, true, true);
+        var closedWires = fb.GetClosedWires();
+        if (closedWires != null && !closedWires.IsNull())
+        {
+            foreach (var wire in SubShapes(closedWires, TopoKind.wire))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var plane = new BRepBuilderAPI_FindPlane(wire, tol);
+                if (!plane.Found()) continue;
+                var mk = new BRepBuilderAPI_MakeFace(TopoDS.Wire(wire));
+                if (!mk.IsDone()) continue;
+                var cap = mk.Face();
+                if (cap == null || cap.IsNull()) continue;
+                var area = AreaOf(cap);
+                if (!(area > tol * tol) || area > totalArea * 0.5) continue;
+                caps.Add(cap);
+            }
+        }
+        var finalSewed = sewedShape;
+        if (caps.Count > 0)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var faces = SubShapes(sewedShape, TopoKind.face);
+            faces.AddRange(caps);
+            finalSewed = Sew(faces, tol).Shape;
+        }
+
+        var bodies = new List<Sh>();
+        foreach (var shell in SubShapes(finalSewed, TopoKind.shell))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (FreeEdgeCount(shell, tol) == 0 && BRep_Tool.IsClosed(TopoDS.Shell(shell)))
+            {
+                var solid = SolidOfClosedShell(shell, tol);
+                if (solid != null) { bodies.Add(solid); continue; }
+            }
+            bodies.Add(shell);
+        }
+        bodies.AddRange(SubShapes(finalSewed, TopoKind.face, TopoKind.shell));
+        if (bodies.Count == 0) return null;
+
+        kept.AddRange(bodies);
+        return kept.Count == 1 ? kept[0] : Compound(kept);
+    }
+
+    private static Sh? SolidOfClosedShell(Sh shell, double tol)
+    {
+        try
+        {
+            Sh fixedShell = shell;
+            var fixShell = new ShapeFix_Shell(TopoDS.Shell(shell));
+            fixShell.SetPrecision(tol);
+            fixShell.Perform();
+            var shellShape = fixShell.Shell();
+            if (shellShape != null && !shellShape.IsNull()) fixedShell = shellShape;
+            if (!BRep_Tool.IsClosed(TopoDS.Shell(fixedShell))) return null;
+            var solid = new ShapeFix_Solid().SolidFromShell(TopoDS.Shell(fixedShell));
+            if (solid == null || solid.IsNull()) return null;
+            var volume = VolumeOf(solid);
+            if (Math.Abs(volume) <= 1e-12) return null;
+            if (volume > 0) return solid;
+            var reversed = new ShapeFix_Solid().SolidFromShell(TopoDS.Shell(fixedShell.Reversed()));
+            return reversed != null && !reversed.IsNull() && VolumeOf(reversed) > 0 ? reversed : null;
+        }
+        catch (Exception err) when (err is not OutOfMemoryException)
+        {
+            Diagnostics.Report("3D: could not turn a repaired shell into a solid", err);
+            return null;
+        }
     }
 
     public static void UVBounds(Sh face, out double uMin, out double uMax, out double vMin, out double vMax)

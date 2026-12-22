@@ -858,12 +858,22 @@ public static class Iges
             parts.InsertRange(0, NestSolids(closed, fine));
         }
         if (parts.Count == 0) throw new FeatureError("The IGES file contains no geometry that could be read");
-        var result = parts.Count == 1 ? parts[0] : Occ.Compound(parts);
+        Sh result = parts.Count == 1 ? parts[0] : Occ.Compound(parts);
+        var solidCount = parts.Count - sheets;
+        var repair = Occ.Repair(result);
+        if (repair.Changed)
+        {
+            result = repair.Shape;
+            var openShells = Occ.SubShapes(result, TopoKind.shell, TopoKind.solid).Count;
+            var looseFaces = Occ.SubShapes(result, TopoKind.face, TopoKind.shell).Count;
+            sheets = openShells + looseFaces;
+            solidCount = Occ.SubShapes(result, TopoKind.solid).Count;
+        }
         var step = Encoding.UTF8.GetString(Occ.WriteStepShape(result, name));
         return new IgesImport
         {
             Step = step,
-            Solids = parts.Count - sheets,
+            Solids = solidCount,
             Sheets = sheets,
             Faces = Occ.SubShapes(result, TopoKind.face).Count,
             Skipped = model.Skipped,

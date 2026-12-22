@@ -907,6 +907,7 @@ public sealed partial class ModelBuilder
             var shape = sourcePath != null
                 ? Occ.ReadStepFile(sourcePath, progress, cancel, stagedProgress)
                 : Occ.ReadStep(text!, progress, cancel, stagedProgress);
+            shape = Occ.Repair(shape, cancel).Shape;
             cancel.ThrowIfCancellationRequested();
             if (cost <= CacheMaxEntryBytes)
             {
@@ -973,6 +974,7 @@ public sealed partial class ModelBuilder
                 return hit.Shape;
             }
             var shape = Occ.ReadBrep(text);
+            shape = Occ.Repair(shape, cancel).Shape;
             cancel.ThrowIfCancellationRequested();
             if (cost <= CacheMaxEntryBytes)
             {

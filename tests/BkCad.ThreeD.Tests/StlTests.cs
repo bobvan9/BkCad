@@ -184,6 +184,24 @@ public class StlTests
     }
 
     [Fact]
+    public void ClosesAMissingPlanarFaceAutomatically()
+    {
+        // Drop the two top facets; the four side faces leave one planar boundary loop.
+        var tris = CubeTriangles();
+        var open = tris.Where((_, i) => i != 2 && i != 3).ToList();
+        var (b, res, import) = Build(BinaryStl(open));
+        Assert.Equal(10, import.Triangles);
+        Assert.Equal(1, import.Solids);
+        Assert.Equal(0, import.Sheets);
+        Assert.Equal(6, import.Faces);
+        var mp = b.MassProperties()!;
+        Assert.True(mp.Solid);
+        H.CloseTo(1000, mp.Volume, 5);
+        H.CloseTo(600, mp.Area, 5);
+        Assert.All(res.Faces, f => H.CloseTo(100, f.Area, 5));
+    }
+
+    [Fact]
     public void TurnsAnInsideOutClosedMeshIntoASolid()
     {
         var inverted = CubeTriangles().Select(t => (t.A, t.C, t.B)).ToList();

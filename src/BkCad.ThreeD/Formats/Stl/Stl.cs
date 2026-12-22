@@ -138,6 +138,16 @@ public static class Stl
         }
         if (indices.Count == 0) throw new FeatureError("The STL file contains only degenerate triangles.");
 
+        double totalArea = 0;
+        for (var t = 0; t < indices.Count; t += 3)
+        {
+            var a = verts[indices[t]];
+            var b = verts[indices[t + 1]];
+            var c = verts[indices[t + 2]];
+            totalArea += Vec.Len(Vec.Cross(b - a, c - a)) * 0.5;
+        }
+        FillSmallHoles(verts, indices, diag, totalArea);
+
         var prepared = StlMesh.Prepare(verts.ToArray(), indices.ToArray());
         return new StlImport
         {
@@ -148,6 +158,115 @@ public static class Stl
             Sheets = prepared.Sheets,
             Skipped = skipped,
         };
+    }
+
+    /// <summary>
+    /// Closes small planar holes in a mesh while it is being imported: a closed boundary
+    /// loop is filled with a fan only when it is flat and small next to the whole model,
+    /// so an intentionally open sheet stays a sheet.
+    /// </summary>
+    private static void FillSmallHoles(List<Vec3> verts, List<int> indices, double diag, double totalArea)
+    {
+        if (indices.Count < 6 || !(totalArea > 0)) return;
+        var edgeMap = new Dictionary<long, int>();
+        var from = new List<int>();
+        var to = new List<int>();
+        var count = new List<int>();
+        void AddEdge(int a, int b)
+        {
+            var lo = Math.Min(a, b);
+            var hi = Math.Max(a, b);
+            var key = ((long)lo << 32) | (uint)hi;
+            if (edgeMap.TryGetValue(key, out var idx)) { count[idx]++; return; }
+            edgeMap[key] = from.Count;
+            from.Add(a);
+            to.Add(b);
+            count.Add(1);
+        }
+        for (var t = 0; t < indices.Count; t += 3)
+        {
+            var a = indices[t];
+            var b = indices[t + 1];
+            var c = indices[t + 2];
+            AddEdge(a, b);
+            AddEdge(b, c);
+            AddEdge(c, a);
+        }
+
+        // A missing face runs along each boundary edge opposite to its neighbour.
+        var nextEdge = new Dictionary<int, int>();
+        var boundary = 0;
+        var bad = false;
+        for (var i = 0; i < count.Count; i++)
+        {
+            if (count[i] != 1) continue;
+            boundary++;
+            if (nextEdge.ContainsKey(to[i])) { bad = true; continue; }
+            nextEdge[to[i]] = i;
+        }
+        if (bad || boundary < 3) return;
+
+        var used = new bool[count.Count];
+        var added = new List<int>();
+        var planarityTol = Math.Max(diag * 1e-4, 1e-7);
+        var areaEps = Math.Max(diag * diag * 1e-12, 1e-12);
+        for (var start = 0; start < count.Count; start++)
+        {
+            if (count[start] != 1 || used[start]) continue;
+            var startFrom = to[start];
+            var cur = startFrom;
+            var loop = new List<int>();
+            var ok = true;
+            while (true)
+            {
+                if (!nextEdge.TryGetValue(cur, out var e) || used[e]) { ok = false; break; }
+                used[e] = true;
+                loop.Add(cur);
+                cur = from[e];
+                if (cur == startFrom) break;
+                if (loop.Count > boundary || loop.Contains(cur)) { ok = false; break; }
+            }
+            if (!ok || loop.Count < 3) continue;
+
+            var basePt = verts[loop[0]];
+            var normal = Vec3.Zero;
+            for (var i = 0; i < loop.Count; i++)
+            {
+                var a = verts[loop[i]] - basePt;
+                var b = verts[loop[(i + 1) % loop.Count]] - basePt;
+                normal += Vec.Cross(a, b);
+            }
+            var len = Vec.Len(normal);
+            if (!(len > areaEps)) continue;
+            var n = normal * (1 / len);
+            var planar = true;
+            foreach (var vi in loop)
+            {
+                if (Math.Abs(Vec.Dot(verts[vi] - basePt, n)) > planarityTol) { planar = false; break; }
+            }
+            if (!planar) continue;
+            var capArea = len * 0.5;
+            if (!(capArea > areaEps) || capArea > totalArea * 0.5) continue;
+
+            var fan = new List<int>();
+            var fanArea = 0.0;
+            for (var i = 1; i + 1 < loop.Count; i++)
+            {
+                var a = verts[loop[0]];
+                var b = verts[loop[i]];
+                var c = verts[loop[i + 1]];
+                var cr = Vec.Cross(b - a, c - a);
+                var triLen = Vec.Len(cr);
+                if (!(triLen > areaEps) || Vec.Dot(cr, n) <= 0) { ok = false; break; }
+                fanArea += triLen * 0.5;
+                fan.Add(loop[0]);
+                fan.Add(loop[i]);
+                fan.Add(loop[i + 1]);
+            }
+            if (!ok || Math.Abs(fanArea - capArea) > capArea * 1e-4) continue;
+            added.AddRange(fan);
+        }
+        if (added.Count > 0) indices.AddRange(added);
     }
 
     /// <summary>Null when the encoded mesh reads, else a readable error.</summary>

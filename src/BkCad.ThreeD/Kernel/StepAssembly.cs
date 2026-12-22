@@ -286,6 +286,8 @@ public sealed class AssemblyModel
         {
             var shape = XCAFDoc_ShapeTool.GetShape(label);
             if (shape == null || shape.IsNull()) return null;
+            var repaired = Occ.Repair(shape);
+            if (repaired.Changed) shape = repaired.Shape;
             var worldShape = world.IsIdentity() ? shape : shape.Moved(world);
             if (Occ.IsEmpty(worldShape)) return null;
             return new AssemblyNode
