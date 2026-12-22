@@ -1,0 +1,512 @@
+/* Parasolid V30 (provider schema 30000) base layouts, wire order.
+   Field names use the 13006 names the STEP writer reads; V30-only fields keep
+   their own names. Layouts follow the XT Format Reference and the reviewed
+   V30 profile in parasolid-kit. */
+12 BODY; Body; 1 33 0
+highest_node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+attribute_chains; p; 1 70 0
+surface; p; 1 1006 0
+curve; p; 1 1008 0
+point; p; 1 29 0
+construction_mesh; p; 1 1006 0
+construction_polyline; p; 1 1008 0
+key; p; 1 102 0
+res_size; f; 1 0 0
+res_linear; f; 1 0 0
+ref_instance; p; 1 11 0
+next; p; 1 12 0
+previous; p; 1 12 0
+state; u; 1 0 0
+owner; p; 1 1040 0
+body_type; u; 1 0 0
+nom_geom_state; u; 1 0 0
+shell; p; 1 13 0
+boundary_surface; p; 1 1006 0
+boundary_curve; p; 1 1008 0
+boundary_point; p; 1 29 0
+boundary_mesh; p; 1 1006 0
+boundary_polyline; p; 1 1008 0
+region; p; 1 19 0
+edge; p; 1 16 0
+vertex; p; 1 18 0
+index_origin; d; 1 0 0
+index_values; p; 1 82 0
+node_id_values; p; 1 82 0
+schema_values; p; 1 82 0
+child_body; p; 1 12 0
+min_local_id; d; 1 0 0
+13 SHELL; Shell; 1 9 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+body; p; 1 12 0
+next; p; 1 13 0
+face; p; 1 14 0
+edge; p; 1 16 0
+vertex; p; 1 18 0
+region; p; 1 19 0
+front_face; p; 1 14 0
+14 FACE; Face; 1 14 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+tolerance; f; 1 0 0
+next; p; 1 14 0
+previous; p; 1 14 0
+loop; p; 1 15 0
+shell; p; 1 13 0
+surface; p; 1 1006 0
+sense; c; 1 0 0
+next_on_surface; p; 1 14 0
+previous_on_surface; p; 1 14 0
+next_front; p; 1 14 0
+previous_front; p; 1 14 0
+front_shell; p; 1 13 0
+15 LOOP; Loop; 1 5 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+halfedge; p; 1 17 0
+face; p; 1 14 0
+next; p; 1 15 0
+16 EDGE; Edge; 1 10 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+tolerance; f; 1 0 0
+halfedge; p; 1 17 0
+previous; p; 1 16 0
+next; p; 1 16 0
+curve; p; 1 1008 0
+next_on_curve; p; 1 16 0
+previous_on_curve; p; 1 16 0
+owner; p; 1 1029 0
+17 HALFEDGE; Halfedge; 1 10 0
+attributes_features; p; 1 1019 0
+loop; p; 1 15 0
+forward; p; 1 17 0
+backward; p; 1 17 0
+vertex; p; 1 18 0
+other; p; 1 17 0
+edge; p; 1 16 0
+curve; p; 1 1008 0
+next_at_vx; p; 1 17 0
+sense; c; 1 0 0
+18 VERTEX; Vertex; 1 8 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+halfedge; p; 1 17 0
+previous; p; 1 18 0
+next; p; 1 18 0
+point; p; 1 29 0
+tolerance; f; 1 0 0
+owner; p; 1 1029 0
+19 REGION; Region; 1 8 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+body; p; 1 12 0
+next; p; 1 19 0
+previous; p; 1 19 0
+shell; p; 1 13 0
+type; c; 1 0 0
+owner_ref; p; 1 12 0
+29 POINT; Point; 1 6 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1011 0
+next; p; 1 29 0
+previous; p; 1 29 0
+pvec; v; 1 0 0
+30 LINE; Line; 1 9 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+pvec; v; 1 0 0
+direction; v; 1 0 0
+31 CIRCLE; Circle; 1 11 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+centre; v; 1 0 0
+normal; v; 1 0 0
+x_axis; v; 1 0 0
+radius; f; 1 0 0
+32 ELLIPSE; Ellipse; 1 12 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+centre; v; 1 0 0
+normal; v; 1 0 0
+x_axis; v; 1 0 0
+major_radius; f; 1 0 0
+minor_radius; f; 1 0 0
+50 PLANE; Plane; 1 10 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+pvec; v; 1 0 0
+normal; v; 1 0 0
+x_axis; v; 1 0 0
+51 CYLINDER; Cylinder; 1 11 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+pvec; v; 1 0 0
+axis; v; 1 0 0
+radius; f; 1 0 0
+x_axis; v; 1 0 0
+52 CONE; Cone; 1 13 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+pvec; v; 1 0 0
+axis; v; 1 0 0
+radius; f; 1 0 0
+sin_half_angle; f; 1 0 0
+cos_half_angle; f; 1 0 0
+x_axis; v; 1 0 0
+53 SPHERE; Sphere; 1 11 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+centre; v; 1 0 0
+radius; f; 1 0 0
+axis; v; 1 0 0
+x_axis; v; 1 0 0
+54 TORUS; Torus; 1 12 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+centre; v; 1 0 0
+axis; v; 1 0 0
+major_radius; f; 1 0 0
+minor_radius; f; 1 0 0
+x_axis; v; 1 0 0
+56 BLENDED_EDGE; Blended edge; 1 15 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+blend_type; c; 1 0 0
+surface; p; 1 1006 2
+spine; p; 1 1008 0
+range; f; 1 0 2
+thumb_weight; f; 1 0 2
+boundary; p; 1 1006 2
+start; p; 1 41 0
+end; p; 1 41 0
+59 BLEND_BOUND; Blend boundary; 1 9 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+boundary; n; 1 0 0
+blend; p; 1 1006 0
+60 OFFSET_SURF; Offset surface; 1 12 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+check; c; 1 0 0
+true_offset; l; 1 0 0
+surface; p; 1 1006 0
+offset; f; 1 0 0
+scale; f; 1 0 0
+67 SWEPT_SURF; Swept surface; 1 10 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+section; p; 1 1008 0
+sweep; v; 1 0 0
+scale; f; 1 0 0
+68 SPUN_SURF; Spun surface; 1 16 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+profile; p; 1 1008 0
+base; v; 1 0 0
+axis; v; 1 0 0
+start; v; 1 0 0
+end; v; 1 0 0
+start_param; f; 1 0 0
+end_param; f; 1 0 0
+x_axis; v; 1 0 0
+scale; f; 1 0 0
+70 LIST; List; 1 11 0
+node_id; d; 1 0 0
+list_type; u; 1 0 0
+notransmit; l; 1 0 0
+owner; p; 1 1013 0
+next; p; 1 70 0
+previous; p; 1 70 0
+list_length; d; 1 0 0
+block_length; d; 1 0 0
+finger_index; d; 1 0 0
+finger_block; p; 1 1012 0
+list_block; p; 1 1012 0
+74 POINTER_LIS_BLOCK; Pointer list block; 1 4 0
+n_entries; d; 1 0 0
+index_origin; d; 1 0 0
+next_block; p; 1 74 0
+entries; p; 1 0 1
+79 ATT_DEF_ID; Attribute definition id; 1 1 0
+string; c; 1 0 1
+80 ATTRIB_DEF; Attribute definition; 1 7 0
+next; p; 1 80 0
+identifier; p; 1 79 0
+type_id; d; 1 0 0
+actions; u; 1 0 8
+field_names; p; 1 99 0
+legal_owners; l; 1 0 14
+fields; u; 1 0 1
+81 ATTRIBUTE; Attribute; 1 8 0
+node_id; d; 1 0 0
+definition; p; 1 80 0
+owner; p; 1 1015 0
+next; p; 1 1019 0
+previous; p; 1 1019 0
+next_of_type; p; 1 81 0
+previous_of_type; p; 1 81 0
+fields; p; 1 1018 1
+82 INT_VALUES; Int values; 1 1 0
+values; d; 1 0 1
+83 REAL_VALUES; Real values; 1 1 0
+values; f; 1 0 1
+84 CHAR_VALUES; Character values; 1 1 0
+values; c; 1 0 1
+98 UNICODE_VALUES; Unicode values; 1 1 0
+values; w; 1 0 1
+10 ASSEMBLY; Assembly; 1 19 0
+highest_node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+attribute_chains; p; 1 70 0
+list; p; 1 70 0
+surface; p; 1 1006 0
+curve; p; 1 1008 0
+point; p; 1 29 0
+construction_mesh; p; 1 1006 0
+construction_polyline; p; 1 1008 0
+key; p; 1 102 0
+res_size; f; 1 0 0
+res_linear; f; 1 0 0
+ref_instance; p; 1 11 0
+next; p; 1 10 0
+previous; p; 1 10 0
+state; u; 1 0 0
+owner; p; 1 101 0
+type; u; 1 0 0
+sub_instance; p; 1 11 0
+11 INSTANCE; Instance; 1 10 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+type; u; 1 0 0
+part; p; 1 1005 0
+transform; p; 1 100 0
+assembly; p; 1 10 0
+next_in_part; p; 1 11 0
+prev_in_part; p; 1 11 0
+next_of_part; p; 1 11 0
+prev_of_part; p; 1 11 0
+100 TRANSFORM; Transformation; 1 9 0
+node_id; d; 1 0 0
+owner; p; 1 1023 0
+next; p; 1 100 0
+previous; p; 1 100 0
+rotation_matrix; f; 1 0 9
+translation_vector; v; 1 0 0
+scale; f; 1 0 0
+flag; d; 1 0 0
+perspective_vector; v; 1 0 0
+38 INTERSECTION; Intersection; 1 12 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+surface; p; 1 1006 2
+chart; p; 1 40 0
+start; p; 1 41 0
+end; p; 1 41 0
+intersection_data; p; 1 204 0
+40 CHART; Chart; 1 7 0
+base_parameter; f; 1 0 0
+base_scale; f; 1 0 0
+chart_count; d; 1 0 0
+chordal_error; f; 1 0 0
+angular_error; f; 1 0 0
+parameter_error; f; 1 0 2
+hvec; h; 1 0 1
+41 LIMIT; Limit; 1 3 0
+type; c; 1 0 0
+limit_state; c; 1 0 0
+hvec; h; 1 0 1
+45 BSPLINE_VERTICES; B-spline vertices; 1 1 0
+vertices; f; 1 0 1
+127 KNOT_MULT; Knot mult; 1 1 0
+mult; n; 1 0 1
+128 KNOT_SET; Knot set; 1 1 0
+knots; f; 1 0 1
+133 TRIMMED_CURVE; Trimmed curve; 1 12 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+basis_curve; p; 1 1008 0
+point_1; v; 1 0 0
+point_2; v; 1 0 0
+parm_1; f; 1 0 0
+parm_2; f; 1 0 0
+134 B_CURVE; B curve; 1 9 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+nurbs; p; 1 136 0
+data; p; 1 135 0
+135 CURVE_DATA; Curve data; 1 2 0
+self_int; u; 1 0 0
+analytic_form; p; 1 163 0
+136 NURBS_CURVE; NURBS curve; 1 12 0
+degree; n; 1 0 0
+n_vertices; d; 1 0 0
+vertex_dim; n; 1 0 0
+n_knots; d; 1 0 0
+knot_type; u; 1 0 0
+periodic; l; 1 0 0
+closed; l; 1 0 0
+rational; l; 1 0 0
+curve_form; u; 1 0 0
+bspline_vertices; p; 1 45 0
+knot_mult; p; 1 127 0
+knots; p; 1 128 0
+137 SP_CURVE; SP curve; 1 11 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1010 0
+next; p; 1 1008 0
+previous; p; 1 1008 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+surface; p; 1 1006 0
+b_curve; p; 1 134 0
+original; p; 1 1008 0
+tolerance_to_original; f; 1 0 0
+124 B_SURFACE; B surface; 1 9 0
+node_id; d; 1 0 0
+attributes_features; p; 1 1019 0
+owner; p; 1 1007 0
+next; p; 1 1006 0
+previous; p; 1 1006 0
+geometric_owner; p; 1 141 0
+sense; c; 1 0 0
+nurbs; p; 1 126 0
+data; p; 1 125 0
+125 SURFACE_DATA; Surface data; 1 21 0
+original_u_range; i; 1 0 0
+original_v_range; i; 1 0 0
+extended_u_range; i; 1 0 0
+extended_v_range; i; 1 0 0
+self_int; u; 1 0 0
+original_u_start; c; 1 0 0
+original_u_end; c; 1 0 0
+original_v_start; c; 1 0 0
+original_v_end; c; 1 0 0
+extended_u_start; c; 1 0 0
+extended_u_end; c; 1 0 0
+extended_v_start; c; 1 0 0
+extended_v_end; c; 1 0 0
+analytic_form_type; c; 1 0 0
+swept_form_type; c; 1 0 0
+spun_form_type; c; 1 0 0
+blend_form_type; c; 1 0 0
+analytic_form; p; 1 1030 0
+swept_form; p; 1 1031 0
+spun_form; p; 1 1032 0
+blend_form; p; 1 1033 0
+126 NURBS_SURF; NURBS surface; 1 20 0
+u_periodic; l; 1 0 0
+v_periodic; l; 1 0 0
+u_degree; n; 1 0 0
+v_degree; n; 1 0 0
+n_u_vertices; d; 1 0 0
+n_v_vertices; d; 1 0 0
+u_knot_type; u; 1 0 0
+v_knot_type; u; 1 0 0
+n_u_knots; d; 1 0 0
+n_v_knots; d; 1 0 0
+rational; l; 1 0 0
+u_closed; l; 1 0 0
+v_closed; l; 1 0 0
+surface_form; u; 1 0 0
+vertex_dim; n; 1 0 0
+bspline_vertices; p; 1 45 0
+u_knot_mult; p; 1 127 0
+v_knot_mult; p; 1 127 0
+u_knots; p; 1 128 0
+v_knots; p; 1 128 0
+87 AXIS_VALUES; Axis values; 1 1 0
+values; v; 1 0 1
+89 DIRECTION_VALUES; Direction values; 1 1 0
+values; v; 1 0 1
+204 INTERSECTION_DATA; Intersection data; 1 2 0
+uv_kind; u; 1 0 0
+values; f; 1 0 1
+141 GEOMETRIC_OWNER; Geometric owner; 1 4 0
+owner; p; 1 1003 0
+next; p; 1 141 0
+previous; p; 1 141 0
+shared_geometry; p; 1 1003 0

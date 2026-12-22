@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Formats\Sldprt\sch_13006.s_t" LogicalName="BkCad.ThreeD.Formats.Sldprt.sch_13006.s_t" />
+    <EmbeddedResource Include="Formats\Sldprt\sch_30000.s_t" LogicalName="BkCad.ThreeD.Formats.Sldprt.sch_30000.s_t" />
   </ItemGroup>
 
 </Project>

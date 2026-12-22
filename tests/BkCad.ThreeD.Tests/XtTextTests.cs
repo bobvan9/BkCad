@@ -204,11 +204,42 @@ public class XtTextTests
     }
 
     [Fact]
+    public void ParsesNodesOfTheV30BaseSchema()
+    {
+        var text = Header("SCH_3000000_30000")
+            + "29 2 7 0 0 0 0 1 2 3 "
+            + "52 3 9 0 0 0 0 0 +1 2 3 0 1 0 0.5 0.6 0.8 1 0 0 "
+            + "40 2 4 1 0.5 3 0.01 0.02 0.03 0.04 0.1 0.2 0.3 0.4 0.5 0.6 "
+            + "1 0 ";
+        var x = Parse(text);
+        var point = x.Nodes[2];
+        Assert.Equal("POINT", point.Name);
+        Assert.Equal(7.0, point.F["node_id"]);
+        Assert.Equal(new double[] { 1, 2, 3 }, Assert.IsType<double[]>(point.F["pvec"]));
+        var cone = x.Nodes[3];
+        Assert.Equal("CONE", cone.Name);
+        Assert.Equal("+", cone.F["sense"]);
+        Assert.Equal(new double[] { 1, 2, 3 }, Assert.IsType<double[]>(cone.F["pvec"]));
+        Assert.Equal(new double[] { 0, 1, 0 }, Assert.IsType<double[]>(cone.F["axis"]));
+        Assert.Equal(0.5, cone.F["radius"]);
+        Assert.Equal(0.6, cone.F["sin_half_angle"]);
+        Assert.Equal(0.8, cone.F["cos_half_angle"]);
+        Assert.Equal(new double[] { 1, 0, 0 }, Assert.IsType<double[]>(cone.F["x_axis"]));
+        var chart = x.Nodes[4];
+        Assert.Equal("CHART", chart.Name);
+        Assert.Equal(new object?[] { 0.03, 0.04 }, Assert.IsType<object?[]>(chart.F["parameter_error"]));
+        var hvec = Assert.IsType<object?[]>(chart.F["hvec"]);
+        Assert.Equal(2, hvec.Length);
+        Assert.Equal(new double[] { 0.1, 0.2, 0.3 }, Assert.IsType<double[]>(hvec[0]));
+        Assert.Equal(new double[] { 0.4, 0.5, 0.6 }, Assert.IsType<double[]>(hvec[1]));
+    }
+
+    [Fact]
     public void ExplainsWhatItCannotParse()
     {
         const string embedded = "SCH_3000000_30000_13006";
         Assert.Throws<XtError>(() => Parse("X" + Header("SCH_3000000_13006") + "1 0 "));
-        var schemaError = Assert.Throws<XtError>(() => Parse(Header("SCH_3000000_30000") + "1 0 "));
+        var schemaError = Assert.Throws<XtError>(() => Parse(Header("SCH_3000000_28000") + "1 0 "));
         Assert.Contains("schema", schemaError.Message);
         var baseError = Assert.Throws<XtError>(() => Parse(Header("SCH_3000000_30000_12006", maxType: 205) + "1 0 "));
         Assert.Contains("schema", baseError.Message);
@@ -262,10 +293,12 @@ public class XtTextTests
         public bool Variable => Fields.Count > 0 && Fields[^1].Count == 1;
     }
 
-    private static Dictionary<int, BaseType> LoadBaseCatalog()
+    private static Dictionary<int, BaseType> LoadBaseCatalog() => LoadCatalog("BkCad.ThreeD.Formats.Sldprt.sch_13006.s_t");
+
+    private static Dictionary<int, BaseType> LoadCatalog(string resource)
     {
         var asm = typeof(XtText).Assembly;
-        using var s = asm.GetManifestResourceStream("BkCad.ThreeD.Formats.Sldprt.sch_13006.s_t")!;
+        using var s = asm.GetManifestResourceStream(resource)!;
         using var r = new StreamReader(s);
         var lines = r.ReadToEnd().Split('\n');
         var nodeRe = new Regex("^([0-9]+) ([A-Z0-9_]+); ([^;]*); ([0-9]+) ([0-9]+) ([0-9]+)$");
@@ -511,6 +544,62 @@ public class XtTextTests
         return sb.ToString();
     }
 
+    private static string DefaultToken(char code) => code switch
+    {
+        'p' or 'f' or 'd' or 'n' or 't' or 'u' => "0 ",
+        'l' => "F",
+        'c' => "=",
+        'w' => "32 ",
+        'i' or 'v' or 'h' or 'b' => "?",
+        _ => throw new InvalidOperationException($"no V30 default for field code {code}"),
+    };
+
+    private static string WriteV30TextTransmit(XtTransmit x)
+    {
+        var catalog = LoadCatalog("BkCad.ThreeD.Formats.Sldprt.sch_30000.s_t");
+        const string schema = "SCH_3000000_30000";
+        const string modeller = ": TRANSMIT FILE created by modeller version 3300000";
+        var sb = new StringBuilder();
+        sb.Append("**PART1;FORMAT=text;\r\n**PART2;MC=evms;\r\n**END_OF_HEADER****\r\n");
+        sb.Append('T');
+        sb.Append(modeller.Length).Append(' ').Append(modeller);
+        sb.Append(schema.Length).Append(' ').Append(schema);
+        sb.Append("0 ");
+        foreach (var node in x.Nodes.Values.OrderBy(n => n.Id))
+        {
+            if (!catalog.TryGetValue(node.Type, out var def))
+            {
+                // WORLD is the root record and is not referenced by the body graph.
+                if (node.Type == 101) continue;
+                throw new InvalidOperationException($"unknown V30 type {node.Type}");
+            }
+            sb.Append(node.Type).Append(' ');
+            var varLen = 0;
+            if (def.Variable)
+            {
+                var last = def.Fields[^1];
+                varLen = ElementCount(last.Code, node.F[last.Name]);
+                sb.Append(varLen).Append(' ');
+            }
+            sb.Append(node.Id).Append(' ');
+            for (var i = 0; i < def.Fields.Count; i++)
+            {
+                var f = def.Fields[i];
+                if (!node.F.TryGetValue(f.Name, out var value))
+                {
+                    if (f.Count != 0) throw new InvalidOperationException($"missing V30 array field {f.Name} on {def.Name}");
+                    sb.Append(DefaultToken(f.Code));
+                    continue;
+                }
+                if (i == def.Fields.Count - 1 && def.Variable) sb.Append(EncodeElements(f.Code, value, varLen));
+                else if (f.Count == 0) sb.Append(EncodeOne(f.Code, value));
+                else sb.Append(EncodeElements(f.Code, value, (int)f.Count));
+            }
+        }
+        sb.Append("1 0 ");
+        return sb.ToString();
+    }
+
     private static byte[] Fixture(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "sldprt", name));
 
     private static (double Volume, int Faces) ImportStep(string step)
@@ -555,6 +644,47 @@ public class XtTextTests
             var chosen = cands.Where(c => c.Config == config).ToList();
             if (chosen.Any(c => c.Partition)) chosen = chosen.Where(c => c.Partition).ToList();
             var text = WriteTextTransmit(chosen[0].X);
+            var r = Parasolid.XtToStep(Encoding.ASCII.GetBytes(text), file.Replace(".sldprt", ".x_t"));
+            Assert.Contains("Converted from a Parasolid X_T file", r.Step);
+            Assert.Equal(1, r.Solids);
+            Assert.Equal(0, r.Sheets);
+            Assert.Equal(faces, r.Faces);
+            Assert.Equal(0, r.Skipped);
+            var got = ImportStep(r.Step);
+            Assert.Equal(faces, got.Faces);
+            H.CloseTo(volume, got.Volume, 2);
+        }
+    }
+
+    [Fact]
+    public void OpensSyntheticV30ParasolidBodiesWrittenAsText()
+    {
+        var cases = new (string File, int Faces, double Volume)[]
+        {
+            ("cube-hole-sw2022.sldprt", 7, 1000 - Math.PI * 2.5 * 2.5 * 10),
+            ("cube-shell-sw2011.sldprt", 11, 424),
+            ("cylinders-crossed-sw2022.sldprt", 8, 2474.926),
+            ("loft-spline-sw2022.sldprt", 6, 739.805),
+        };
+        foreach (var (file, faces, volume) in cases)
+        {
+            var ts = Container.FindTransmits(Container.ReadStreams(Fixture(file)).Streams)
+                .Where(t => t.Kind != "deltas" && !Regex.IsMatch(t.Stream, "GhostPartition|ResolvedFeatures")).ToList();
+            var cands = new List<(int Config, bool Partition, XtTransmit X)>();
+            foreach (var t in ts)
+            {
+                XtTransmit x;
+                try { x = Xt.ParseTransmit(t.Data); } catch { continue; }
+                if (x.Nodes.Values.Any(n => n.Name == "FACE"))
+                {
+                    var m = Regex.Match(t.Stream, "Config-([0-9]+)-");
+                    cands.Add((m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0, t.Stream.EndsWith("Partition"), x));
+                }
+            }
+            var config = cands.Min(c => c.Config);
+            var chosen = cands.Where(c => c.Config == config).ToList();
+            if (chosen.Any(c => c.Partition)) chosen = chosen.Where(c => c.Partition).ToList();
+            var text = WriteV30TextTransmit(chosen[0].X);
             var r = Parasolid.XtToStep(Encoding.ASCII.GetBytes(text), file.Replace(".sldprt", ".x_t"));
             Assert.Contains("Converted from a Parasolid X_T file", r.Step);
             Assert.Equal(1, r.Solids);

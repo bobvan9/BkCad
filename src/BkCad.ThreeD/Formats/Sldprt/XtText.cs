@@ -1,7 +1,8 @@
 // Parasolid text transmit (X_T) reader. Parses the compact ASCII node stream
 // into the same node graph as the binary reader in Xt. Node layouts come from
-// the embedded base schema text (sch_13006), either unchanged (marker 255),
-// patched by a delta, or declared in full for types the base schema lacks.
+// an embedded base schema text (sch_13006, or sch_30000 for V30 standard
+// streams), either unchanged (marker 255), patched by a delta, or declared in
+// full for types the base schema lacks.
 
 using System.Globalization;
 using System.Text;
@@ -56,6 +57,7 @@ public static class XtText
     private static readonly byte[] HeaderEnd = Encoding.ASCII.GetBytes("**END_OF_HEADER**");
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static Dictionary<int, TextType>? catalog;
+    private static Dictionary<int, TextType>? catalog30000;
 
     private sealed class TextField
     {
@@ -77,11 +79,10 @@ public static class XtText
 
     private static XtError BadSchema() => new("The Parasolid file has a malformed schema definition.");
 
-    /// <summary>One node type in the base schema text: transmitted fields plus a variable final field.</summary>
-    private static Dictionary<int, TextType> BaseCatalog()
+    /// <summary>One node type in a base schema text: transmitted fields plus a variable final field.</summary>
+    private static Dictionary<int, TextType> LoadCatalog(string resource)
     {
-        if (catalog != null) return catalog;
-        using var stream = typeof(XtText).Assembly.GetManifestResourceStream("BkCad.ThreeD.Formats.Sldprt.sch_13006.s_t")
+        using var stream = typeof(XtText).Assembly.GetManifestResourceStream(resource)
             ?? throw new InvalidOperationException("Missing Parasolid schema resource.");
         using var reader = new StreamReader(stream);
         var lines = reader.ReadToEnd().Split('\n');
@@ -120,9 +121,14 @@ public static class XtText
                 Fields = fields,
             };
         }
-        catalog = map;
         return map;
     }
+
+    private static Dictionary<int, TextType> BaseCatalog() =>
+        catalog ??= LoadCatalog("BkCad.ThreeD.Formats.Sldprt.sch_13006.s_t");
+
+    private static Dictionary<int, TextType> V30Catalog() =>
+        catalog30000 ??= LoadCatalog("BkCad.ThreeD.Formats.Sldprt.sch_30000.s_t");
 
     private sealed class Reader
     {
@@ -592,7 +598,8 @@ public static class XtText
         if (uint.TryParse(effective, NumberStyles.None, CultureInfo.InvariantCulture, out var effectiveNumber) && effectiveNumber < 12_000)
             r.Escapes = false;
         var hasBase = baseSchema != null;
-        if ((baseSchema ?? effective) != "13006")
+        var v30 = !hasBase && effective == "30000";
+        if ((baseSchema ?? effective) != "13006" && !v30)
             throw new XtError($"This Parasolid file uses schema {schema}, which 3D cannot read. Export it as STEP from a CAD program instead.");
         int? maxType = hasBase ? r.UnsignedShort("schema maximum node type") : null;
         var userFields = r.Int("user field size");
@@ -617,7 +624,7 @@ public static class XtText
                 r.Restore(mark);
             }
         }
-        var baseTypes = BaseCatalog();
+        var baseTypes = v30 ? V30Catalog() : BaseCatalog();
         var types = new Dictionary<int, TextType>();
         var nodes = new Dictionary<int, XtNode>();
         while (true)
