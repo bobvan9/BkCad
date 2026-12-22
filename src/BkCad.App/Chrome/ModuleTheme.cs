@@ -1,6 +1,6 @@
 // One soft accent per workspace module: a pastel wash for the title bar, ribbon,
 // status bar and window tabs, plus a matching darker ink for labels and the
-// ERP | PDF | PIC | 2D | 3D | MAIL switch pills. Kept faint on purpose so the
+// ERP | MAIL | PDF | PIC | 2D | 3D | REMOTE switch pills. Kept faint on purpose so the
 // workspaces stay recognisable without loud colour.
 
 using System.Drawing;

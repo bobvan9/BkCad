@@ -1,5 +1,5 @@
 // Options dialog shared by every workspace: a navigation rail on the left and
-// General, Theme, Translate, 2D, 3D, Email and ERP pages on the right.
+// General, Theme, Translate, 2D, 3D, PDF, PIC, Email and ERP pages on the right.
 
 using System.Globalization;
 using BkCad.App.Erp;
@@ -37,7 +37,8 @@ internal sealed record SettingsDialogActions(
     Func<bool>? GetAutoStart = null,
     Func<bool, bool>? SetAutoStart = null,
     Func<ErpThemeSettings>? GetErpTheme = null,
-    Func<ErpThemeSettings, bool>? SetErpTheme = null);
+    Func<ErpThemeSettings, bool>? SetErpTheme = null,
+    Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -47,10 +48,11 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly CheckBox _autoStart;
     private readonly bool _autoStartInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
+    private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
     private readonly Dictionary<TraySingleClickTarget, RadioButton> _singleClickTargets = new();
-    private readonly Dictionary<ModuleKind, CheckBox> _doubleClickTargets = new();
-    private bool _syncingDoubleClick;
+    private readonly Dictionary<string, RadioButton> _doubleClickTargets = new();
+    private const string DoubleClickMainWindow = "MainWindow";
     private readonly HotkeyBox _shotHotkey, _windowHotkey;
     private readonly Button _downloadCloud, _uploadCloud;
     private readonly Button _resetShotHotkey, _resetWindowHotkey;
@@ -198,16 +200,23 @@ internal sealed class SettingsDialog : ShellDialog
         targetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         targetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var targetIndex = 0;
+        var doubleClickTarget = TrayDoubleClick.Target is { } configured && TrayDoubleClick.IsAvailable(configured)
+            ? configured
+            : (ModuleKind?)null;
+        var mainRadio = Dlg.Radio("Main window", doubleClickTarget == null);
+        mainRadio.Margin = new Padding(0, 2, 8, 2);
+        _doubleClickTargets[DoubleClickMainWindow] = mainRadio;
+        targetGrid.Controls.Add(mainRadio, targetIndex % 3, targetIndex / 3);
+        targetIndex++;
         foreach (var kind in TrayDoubleClick.All)
         {
             if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled) continue;
             var available = TrayDoubleClick.IsAvailable(kind);
-            var check = Dlg.Check(TrayDoubleClick.Label(kind), available && TrayDoubleClick.Target == kind);
-            check.Enabled = available;
-            check.Margin = new Padding(0, 2, 8, 2);
-            _doubleClickTargets[kind] = check;
-            check.CheckedChanged += (_, _) => OnDoubleClickTargetToggled(check);
-            targetGrid.Controls.Add(check, targetIndex % 3, targetIndex / 3);
+            var radio = Dlg.Radio(TrayDoubleClick.Label(kind), available && doubleClickTarget == kind);
+            radio.Enabled = available;
+            radio.Margin = new Padding(0, 2, 8, 2);
+            _doubleClickTargets[kind.ToString()] = radio;
+            targetGrid.Controls.Add(radio, targetIndex % 3, targetIndex / 3);
             targetIndex++;
         }
         foreach (var (module, moduleCheck) in _modules)
@@ -215,7 +224,7 @@ internal sealed class SettingsDialog : ShellDialog
             moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
             moduleCheck.CheckedChanged += (_, _) => SyncSingleClickTargets(module);
         }
-        var doubleClickHint = SettingsUi.Hint("Choose one workspace to open on double-click; leave all unchecked to show the main window.", SettingsUi.CardInnerWidth);
+        var doubleClickHint = SettingsUi.Hint("Choose what a double click opens: the main window or a workspace.", SettingsUi.CardInnerWidth);
         _downloadCloud = Dlg.SmallButton("Download cloud settings");
         _downloadCloud.Click += (_, _) =>
         {
@@ -312,7 +321,8 @@ internal sealed class SettingsDialog : ShellDialog
                 _selPrev,
                 SettingsUi.Field("Grip size (px)", _grip, null, out _, fill: false)),
             SettingsUi.Card("Display", _ucs, _cmd),
-            SettingsUi.Card("Drafting aids", draftingRow, draftingHint));
+            SettingsUi.Card("Drafting aids", draftingRow, draftingHint),
+            IdleTabsCard(ModuleKind.TwoD));
 
         // 3D: default units, image quality and zoom direction.
         var threeD = actions.GetThreeD();
@@ -331,7 +341,16 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.Card("Display",
                 SettingsUi.Field("Default units", _units, null, out _),
                 SettingsUi.Field("Image quality", _quality, null, out _),
-                _zoom));
+                _zoom),
+            IdleTabsCard(ModuleKind.ThreeD));
+
+        // PDF and PIC: the only shared option is how long an inactive tab stays open.
+        var pagePdf = SettingsUi.Page(
+            SettingsUi.PageHeader("PDF", "PDF tabs and windows."),
+            IdleTabsCard(ModuleKind.Pdf));
+        var pagePic = SettingsUi.Page(
+            SettingsUi.PageHeader("PIC", "Picture tabs and windows."),
+            IdleTabsCard(ModuleKind.Pic));
 
         // Email: mailbox accounts and local storage beside the display and writing preferences.
         _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, SettingsUi.MailCardInnerWidth, cards: true);
@@ -387,6 +406,8 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("Translate", "languages", pageTranslate);
         _frame.AddPage("2D", "ruler", page2D);
         _frame.AddPage("3D", "layers", page3D);
+        _frame.AddPage("PDF", "file-text", pagePdf);
+        _frame.AddPage("PIC", "image", pagePic);
         _mailTabIndex = _frame.TabCount;
         _frame.AddPage("Email", "mail", pageEmail);
         _frame.AddPage("ERP", "globe", pageErp);
@@ -410,15 +431,6 @@ internal sealed class SettingsDialog : ShellDialog
         _erpDark.Enabled = _erpFollow.Checked;
     }
 
-    private void OnDoubleClickTargetToggled(CheckBox changed)
-    {
-        if (_syncingDoubleClick || !changed.Checked) return;
-        _syncingDoubleClick = true;
-        foreach (var box in _doubleClickTargets.Values)
-            if (!ReferenceEquals(box, changed) && box.Checked) box.Checked = false;
-        _syncingDoubleClick = false;
-    }
-
     private void SyncSingleClickTargets(AppModule module)
     {
         if (!_modules.TryGetValue(module, out var moduleCheck)) return;
@@ -437,17 +449,14 @@ internal sealed class SettingsDialog : ShellDialog
     private void SyncDoubleClickTargets(AppModule module)
     {
         if (!_modules.TryGetValue(module, out var moduleCheck)) return;
-        foreach (var (kind, box) in _doubleClickTargets)
+        foreach (var (key, radio) in _doubleClickTargets)
         {
-            if (TrayDoubleClick.ModuleOf(kind) != module) continue;
-            var enabled = moduleCheck.Checked && (kind != ModuleKind.Remote || RemoteComponent.IsInstalled);
-            if (!enabled && box.Checked)
-            {
-                _syncingDoubleClick = true;
-                box.Checked = false;
-                _syncingDoubleClick = false;
-            }
-            box.Enabled = enabled;
+            if (!Enum.TryParse<ModuleKind>(key, out var target) || TrayDoubleClick.ModuleOf(target) != module) continue;
+            var enabled = moduleCheck.Checked && (target != ModuleKind.Remote || RemoteComponent.IsInstalled);
+            radio.Enabled = enabled;
+            if (!enabled && radio.Checked &&
+                _doubleClickTargets.TryGetValue(DoubleClickMainWindow, out var main))
+                main.Checked = true;
         }
     }
 
@@ -810,6 +819,24 @@ internal sealed class SettingsDialog : ShellDialog
         return Math.Clamp(value, TranslateSettings.MinFontPtLimit, TranslateSettings.MaxFontPtLimit);
     }
 
+    private SettingsCard IdleTabsCard(ModuleKind module)
+    {
+        var minutes = AppStore.LoadIdleTabMinutes(module);
+        var box = Dlg.Input(minutes.ToString(CultureInfo.InvariantCulture), 120);
+        _idleTabMinutes[module] = box;
+        return SettingsUi.Card("Tabs",
+            SettingsUi.Field("Auto-close inactive tabs (minutes)", box,
+                "Tabs that have not been active for this many minutes close automatically to save memory. Set 0 to keep them open; tabs with unsaved changes are never closed automatically.",
+                out _, fill: false));
+    }
+
+    private static int ReadIdleTabMinutes(string text)
+    {
+        if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes))
+            return AppStore.DefaultIdleTabMinutes;
+        return AppStore.NormalizeIdleTabMinutes(minutes);
+    }
+
     private bool Apply()
     {
         ThreeDSettings? threeD = null;
@@ -920,10 +947,10 @@ internal sealed class SettingsDialog : ShellDialog
             singleClick = TraySingleClickTarget.RecentWindow;
         TraySingleClick.Save(singleClick);
         ModuleKind? doubleClick = null;
-        foreach (var (kind, box) in _doubleClickTargets)
+        foreach (var (key, radio) in _doubleClickTargets)
         {
-            if (!box.Checked) continue;
-            doubleClick = kind;
+            if (!radio.Checked) continue;
+            if (Enum.TryParse<ModuleKind>(key, out var kind)) doubleClick = kind;
             break;
         }
         if (doubleClick is { } chosen && TrayDoubleClick.ModuleOf(chosen) is { } chosenModule &&
@@ -941,6 +968,19 @@ internal sealed class SettingsDialog : ShellDialog
             if (!setErpTheme(erpTheme))
             {
                 MessageBox.Show(this, Loc.T("Could not save the ERP theme settings."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        if (_idleTabMinutes.Count > 0)
+        {
+            var minutes = new Dictionary<ModuleKind, int>();
+            foreach (var (module, input) in _idleTabMinutes) minutes[module] = ReadIdleTabMinutes(input.Text);
+            var saveIdleTabs = _actions.SaveIdleTabMinutes ?? AppStore.SaveIdleTabMinutes;
+            if (!saveIdleTabs(minutes))
+            {
+                MessageBox.Show(this, Loc.T("Could not save the tab settings."),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }

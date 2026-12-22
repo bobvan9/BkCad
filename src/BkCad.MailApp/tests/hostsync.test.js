@@ -16,7 +16,9 @@ const settle = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 let root;
 let mailbox;
 
-const mount = async () => {
+const WORK = 'f-V29yaw';
+
+const mount = async ({ customFolders } = {}) => {
   mailbox = createSampleMailbox();
   renderApp(root, {
     fs: mailbox.fs,
@@ -26,6 +28,7 @@ const mount = async () => {
     account: { username: 'sample' },
     drafts: createDraftStore('sample', memoryStorage()),
     onCompose: () => {},
+    ...(customFolders ? { customFolders } : {}),
   });
   await settle(250);
 };
@@ -51,9 +54,9 @@ const deliver = async (folder, subject, id) => {
   return { name, at };
 };
 
-const syncNotice = (box, more = true) =>
+const syncNotice = (box, more = true, added = 10) =>
   globalThis.dispatchEvent(new CustomEvent('bkcad-host-notice', {
-    detail: { type: 'notice', kind: 'mail-sync', box, added: 10, more },
+    detail: { type: 'notice', kind: 'mail-sync', box, added, more },
   }));
 
 beforeEach(() => {
@@ -123,6 +126,25 @@ describe('a paced sync batch from the desktop host', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await settle(450);
     expect(subjects()).toContain('Fresh while searching');
+  });
+
+  it('announces mail that lands in a custom folder and opens it from the pill', async () => {
+    await mount({ customFolders: [{ box: WORK, name: 'Work', path: 'Work', depth: 0 }] });
+    const before = rows().length;
+    await deliver(WORK, 'Filed by a server rule', 'work-1');
+    syncNotice(WORK, false, 1);
+    await settle(400);
+    expect(rows().length).toBe(before);
+    expect(subjects()).not.toContain('Filed by a server rule');
+    const pill = root.querySelector('.new-mail');
+    expect(pill.hidden).toBe(false);
+    expect(pill.textContent).toBe('1 new message in Work');
+
+    pill.click();
+    await settle(500);
+    expect(root.querySelector('.nav-item[aria-current="true"]').textContent).toContain('Work');
+    expect(subjects()).toContain('Filed by a server rule');
+    expect(pill.hidden).toBe(true);
   });
 
   it('lists the folder again from local storage after the host trims old copies', async () => {

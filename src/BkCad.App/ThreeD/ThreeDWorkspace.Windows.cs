@@ -57,6 +57,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     private readonly List<PartWindow> _windows = new();
     private PartWindow _active = null!;
     private WindowTabBar? _winBar;
+    private readonly IdleTabCloser<PartWindow> _idleTabs;
+    private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD);
     private PartWindow? _coarseWaitWin;
 
     // The active window's state, so the single-window code paths keep reading and
@@ -156,8 +158,10 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
         if (cancelPending) CancelReadRequests();
         CancelBuildRequest();
+        _idleTabs.Touch(_active);
         SaveWindowView(_active);
         _active = target;
+        _idleTabs.Touch(target);
         RestoreWindow(target);
     }
 
@@ -272,6 +276,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         }
         var win = CreateWindow();
         _windows.Add(win);
+        _idleTabs.Track(win);
         SwitchTo(win, cancelPending: false);
         return win;
     }
@@ -283,6 +288,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         var win = CreateWindow();
         win.ShowStart = true;
         _windows.Add(win);
+        _idleTabs.Track(win);
         SwitchTo(win);
         NewDocument("Part1");
         ShowStartCard();
@@ -307,6 +313,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             var index = _windows.IndexOf(w);
             var next = _windows[index + 1 < _windows.Count ? index + 1 : index - 1];
             _windows.Remove(w);
+            _idleTabs.Forget(w);
             DetachChildren(w);
             SwitchTo(next);
         }
@@ -314,6 +321,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         {
             DisposePanel(w);
             _windows.Remove(w);
+            _idleTabs.Forget(w);
             DetachChildren(w);
         }
         RefreshWindowBar();
@@ -327,6 +335,18 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     {
         foreach (var w in _windows.ToList())
             if (!ReferenceEquals(w, keep)) CloseWindow(w);
+    }
+
+    /// <summary>Closes every part window; the last one returns to the start screen.</summary>
+    public void CloseAllWindows()
+    {
+        if (!_activated) return;
+        foreach (var w in _windows.ToArray())
+        {
+            if (!_windows.Contains(w)) continue;
+            if (_windows.Count == 1 && _start.Visible) break;
+            CloseWindow(w);
+        }
     }
 
     private void DetachChildren(PartWindow w)
@@ -416,5 +436,17 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     void IWindowTabSource.CloseOtherWindowTabs(int index)
     {
         if (index >= 0 && index < _windows.Count) CloseOtherWindows(_windows[index]);
+    }
+
+    void IWindowTabSource.CloseAllWindowTabs() => CloseAllWindows();
+
+    internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
+
+    internal void CheckIdleTabs(DateTime now) => _idleTabs.Check(now);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _idleTabs.Dispose();
+        base.Dispose(disposing);
     }
 }

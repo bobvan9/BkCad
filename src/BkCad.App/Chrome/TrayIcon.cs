@@ -278,7 +278,7 @@ internal sealed class TrayIcon : IDisposable
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
     private readonly TrayWindow _window;
-    private readonly Action _onRecent, _onMain, _onExit;
+    private readonly Action _onRecent, _onMain, _onCloseTabs, _onExit;
     private readonly Action<ModuleKind> _onWorkspace;
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
     private readonly Func<ModuleKind?> _activeModule;
@@ -286,12 +286,13 @@ internal sealed class TrayIcon : IDisposable
     private IntPtr _hIcon;
     private bool _iconAdded;
 
-    public TrayIcon(Action onRecent, Action onMain, Action<ModuleKind> onWorkspace, Action onExit,
+    public TrayIcon(Action onRecent, Action onMain, Action onCloseTabs, Action<ModuleKind> onWorkspace, Action onExit,
         Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null,
         Func<bool>? mainDiffersFromRecent = null)
     {
         _onRecent = onRecent;
         _onMain = onMain;
+        _onCloseTabs = onCloseTabs;
         _onWorkspace = onWorkspace;
         _onExit = onExit;
         _windows = windows;
@@ -381,16 +382,17 @@ internal sealed class TrayIcon : IDisposable
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>
     internal List<MenuItem> BuildMenu() =>
-        BuildMenuItems(_onMain, _onWorkspace, _onExit, _windows(),
+        BuildMenuItems(_onMain, _onCloseTabs, _onWorkspace, _onExit, _windows(),
             AccessoryItems(QuickTools.ScreenTranslate, OnlineTranslateWindow.ShowWindow), _activeModule());
 
-    internal static List<MenuItem> BuildMenuItems(Action onMain, Action<ModuleKind> onWorkspace, Action onExit,
+    internal static List<MenuItem> BuildMenuItems(Action onMain, Action onCloseTabs, Action<ModuleKind> onWorkspace, Action onExit,
         IReadOnlyList<(string Label, Action Run)> windows, IReadOnlyList<MenuItem> accessories,
         ModuleKind? activeModule = null)
     {
         var items = new List<MenuItem>
         {
             new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("home"), Accent = BrandBlue, Action = onMain },
+            new() { Label = Loc.T("Close all tabs"), Icon = MenuIcon.FromName("x"), Action = onCloseTabs },
         };
         if (windows.Count > 1)
         {
@@ -434,11 +436,11 @@ internal sealed class TrayIcon : IDisposable
             });
         }
         Add(ModuleKind.Erp, "ERP", "monitor", AppModule.Erp);
+        Add(ModuleKind.Mail, "MAIL", "mail", AppModule.Mail);
         Add(ModuleKind.Pdf, "PDF", "file-text", AppModule.Pdf);
         Add(ModuleKind.Pic, "PIC", "image", AppModule.Pic);
         Add(ModuleKind.TwoD, "2D", "pencil", null);
         Add(ModuleKind.ThreeD, "3D", "layers", AppModule.ThreeD);
-        Add(ModuleKind.Mail, "MAIL", "mail", AppModule.Mail);
         if (RemoteComponent.IsInstalled) Add(ModuleKind.Remote, "REMOTE", "app-window", AppModule.Remote);
         return items;
     }

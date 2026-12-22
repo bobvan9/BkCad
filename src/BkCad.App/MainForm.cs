@@ -70,6 +70,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     private readonly List<Doc> _docs = new();
     private Doc? _doc;
+    private int _idleDocMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.TwoD);
+    private readonly IdleTabCloser<Doc> _idleDocs;
     private readonly List<(double Cx, double Cy, double Scale)> _viewStack = new();
     private readonly List<Action> _afterSize = new();
     private bool _sized;
@@ -315,6 +317,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         };
 
         EnableFileDrop(this);
+
+        _idleDocs = new IdleTabCloser<Doc>(
+            () => _idleDocMinutes,
+            doc => ReferenceEquals(doc, _doc),
+            doc => !doc.Drawing.Modified,
+            doc => _ = CloseDocAsync(doc));
 
         // Every window of the process shares one recovery session.
         JoinSession();
@@ -810,6 +818,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         };
         doc.Watch = drawing.On(change => OnChange(doc, change));
         _docs.Add(doc);
+        _idleDocs.Track(doc);
         Activate(doc, fresh: true);
         SaveSession();
         return doc;
@@ -839,9 +848,14 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private void Activate(Doc doc, bool fresh = false)
     {
         if (ReferenceEquals(_doc, doc) && !fresh) return;
-        if (_doc != null) _doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+        if (_doc != null)
+        {
+            _doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+            _idleDocs.Touch(_doc);
+        }
         if (_editor.Busy) _editor.CancelAll();
         _doc = doc;
+        _idleDocs.Touch(doc);
         if (doc.View is { } v && !doc.FitPending) _cam.SetState(v.Cx, v.Cy, v.Scale);
         else ZoomExtentsSoon(doc);
         _editor.Attach(doc.Ed);
@@ -1427,20 +1441,21 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _canvas.Invalidate();
     }
 
-    private async Task CloseDocAsync(Doc doc)
+    private async Task<bool> CloseDocAsync(Doc doc)
     {
-        if (!_docs.Contains(doc)) return;
+        if (!_docs.Contains(doc)) return true;
         if (doc.Drawing.Modified)
         {
             var r = MessageBox.Show(this, Loc.F("Save changes to {0}?", doc.Name), Loc.T("Close drawing"),
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (r == DialogResult.Cancel) return;
-            if (r == DialogResult.Yes && !SaveDrawing(doc, saveAs: false)) return;
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.Yes && !SaveDrawing(doc, saveAs: false)) return false;
         }
         var i = _docs.IndexOf(doc);
-        if (i < 0) return;
+        if (i < 0) return true;
         doc.Watch.Dispose();
         _docs.RemoveAt(i);
+        _idleDocs.Forget(doc);
         if (_autosaveTimers.Remove(doc.Id, out var timer))
         {
             timer.Stop();
@@ -1457,6 +1472,20 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         RefreshDocTabs();
         SaveSession();
         AppLog.Info(doc.Ed.File is { Length: > 0 } file ? $"Closed drawing: {file}" : $"Closed drawing: {doc.Name}");
+        return true;
+    }
+
+    /// <summary>Closes every document tab of this window (2D, PDF, PIC and 3D); false when the user cancels.</summary>
+    internal async Task<bool> CloseAllTabsAsync()
+    {
+        if (IsDisposed) return true;
+        if (HasUnsavedWork && (!Visible || WindowState == FormWindowState.Minimized)) RestoreFromTray();
+        if (!await CloseAllDocsAsync()) return false;
+        if (!await _pdfs.CloseAllAsync()) return false;
+        if (!_paint.CloseAllWindows()) return false;
+        _threeD?.CloseAllWindows();
+        if (!IsDisposed) UpdateTitle();
+        return true;
     }
 
     private void ShowStart()
@@ -1987,10 +2016,38 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
-            AutoStart.IsEnabled, AutoStart.SetEnabled);
+            AutoStart.IsEnabled, AutoStart.SetEnabled,
+            SaveIdleTabMinutes: SaveIdleTabSettings);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
+    }
+
+    private bool SaveIdleTabSettings(IReadOnlyDictionary<ModuleKind, int> minutes)
+    {
+        if (!AppStore.SaveIdleTabMinutes(minutes)) return false;
+        foreach (var (module, value) in minutes) SetIdleTabMinutes(module, value);
+        return true;
+    }
+
+    internal void SetIdleTabMinutes(ModuleKind module, int minutes)
+    {
+        minutes = AppStore.NormalizeIdleTabMinutes(minutes);
+        switch (module)
+        {
+            case ModuleKind.TwoD: _idleDocMinutes = minutes; break;
+            case ModuleKind.Pdf: _pdfs.SetIdleTabMinutes(minutes); break;
+            case ModuleKind.Pic: _paint.SetIdleTabMinutes(minutes); break;
+            case ModuleKind.ThreeD: _threeD?.SetIdleTabMinutes(minutes); break;
+        }
+    }
+
+    internal void CheckIdleTabs(DateTime now)
+    {
+        _idleDocs.Check(now);
+        _pdfs.CheckIdleTabs(now);
+        _paint.CheckIdleTabs(now);
+        _threeD?.CheckIdleTabs(now);
     }
 
     private ThreeDSettings GetThreeDSettings()
@@ -3315,6 +3372,18 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _ = CloseOthersAsync(_docs[index]);
     }
 
+    public void CloseAllDocs() => _ = CloseAllDocsAsync();
+
+    private async Task<bool> CloseAllDocsAsync()
+    {
+        foreach (var d in _docs.ToArray())
+        {
+            if (!_docs.Contains(d)) continue;
+            if (!await CloseDocAsync(d)) return false;
+        }
+        return true;
+    }
+
     private async Task CloseOthersAsync(Doc keep)
     {
         foreach (var d in _docs.ToList())
@@ -3722,6 +3791,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         ThemeManager.Changed -= ApplyTheme;
         AppModules.Changed -= OnModulesChanged;
         LeaveSession();
+        _idleDocs.Dispose();
         foreach (var d in _docs) d.Watch.Dispose();
         _refreshTimer.Dispose();
         _viewTimer.Dispose();

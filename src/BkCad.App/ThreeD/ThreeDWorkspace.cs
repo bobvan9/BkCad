@@ -67,6 +67,12 @@ internal sealed partial class ThreeDWorkspace : Control
 
         _active = CreateWindow();
         _windows.Add(_active);
+        _idleTabs = new IdleTabCloser<PartWindow>(
+            () => _idleTabMinutes,
+            w => ReferenceEquals(w, _active),
+            w => _activated && !w.Session.Dirty && w.Panel == null,
+            w => CloseWindow(w));
+        _idleTabs.Track(_active);
         _viewport = new ThreeDViewport(_session)
         {
             PaintOverlay = PaintViewportOverlay,

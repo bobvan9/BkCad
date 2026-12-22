@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
+import { createSnooze } from '../src/lib/snooze.js';
 
 /**
  * Custom folders that live on the mail server. The desktop host lists them and
@@ -68,6 +69,9 @@ const nav = (label) => [...root.querySelectorAll('.nav-item')]
   .find((item) => item.textContent.includes(label));
 const customNavs = () => [...root.querySelectorAll('.nav-item.is-custom')];
 const navCustom = (label) => customNavs().find((item) => item.querySelector('.nav-label').textContent === label);
+const badge = (label) => [...root.querySelectorAll('.nav-item')]
+  .find((item) => item.querySelector('.nav-label')?.textContent === label)
+  ?.querySelector('.nav-count').textContent;
 const openFolder = async (label) => { nav(label).click(); await settle(); };
 const openCustom = async (label) => { navCustom(label).click(); await settle(); };
 const lastToast = () => [...document.querySelectorAll('.toast')].pop()?.textContent ?? '';
@@ -109,6 +113,7 @@ afterEach(() => {
   root.remove();
   document.querySelectorAll('.toast, .modal-root').forEach((node) => node.remove());
   delete globalThis.__bkcadMail;
+  window.localStorage.clear();
 });
 
 describe('custom folders from the mail server', () => {
@@ -176,7 +181,7 @@ describe('custom folders from the mail server', () => {
     await setup();
     await openCustom('Work');
     expect(subjects()).toEqual(['Server folder note']);
-    expect(root.querySelector('.list-meta').textContent).toBe('1 message');
+    expect(root.querySelector('.list-meta').textContent).toBe('1 message, 1 unread');
     expect(root.querySelector('.folder-note')).toBeNull();
 
     await openCustom('2026');
@@ -219,6 +224,7 @@ describe('custom folders from the mail server', () => {
     const row = rowFor('Server folder note');
     const actions = [...row.querySelectorAll('.row-action')]
       .map((button) => button.getAttribute('aria-label') || '');
+    expect(actions.some((label) => label.startsWith('Snooze'))).toBe(true);
     expect(actions.some((label) => label.startsWith('Delete'))).toBe(true);
     expect(actions.some((label) => label.startsWith('Archive'))).toBe(false);
     expect(actions.some((label) => /forever|empty/i.test(label))).toBe(false);
@@ -245,6 +251,101 @@ describe('custom folders from the mail server', () => {
     await openCustom('Work');
     expect(subjects()).toContain('Server folder note');
     expect(deletes).toEqual([]);
+  });
+
+  it('snoozes a custom folder message and unsnoozes it back to that folder', async () => {
+    await setup();
+    await openCustom('Work');
+    rowAction(rowFor('Server folder note'), 'Snooze').click();
+    await settle(120);
+    const preset = [...document.querySelectorAll('.snooze-preset')]
+      .find((node) => node.textContent.includes('Tomorrow 08:00'))
+      ?? document.querySelector('.snooze-preset');
+    preset.click();
+    await settle(400);
+    expect(rowFor('Server folder note')).toBeUndefined();
+
+    await openFolder('Snoozed');
+    expect(subjects()).toContain('Server folder note');
+    rowAction(rowFor('Server folder note'), 'Unsnooze').click();
+    await settle(400);
+    expect(lastToast()).toContain('Unsnoozed to Work.');
+
+    await openCustom('Work');
+    expect(subjects()).toContain('Server folder note');
+    await openFolder('Inbox');
+    expect(subjects()).not.toContain('Server folder note');
+  });
+
+  it('wakes an overdue custom-folder snooze back into that folder', async () => {
+    const sample = createSampleMailbox();
+    const box = new Map();
+    const kv = {
+      get: async (key) => box.get(key) ?? null,
+      set: async (key, value) => { box.set(key, value); },
+      del: async (key) => { box.delete(key); },
+      list: async ({ pattern }) => ({
+        items: [...box].filter(([key]) => key.startsWith(pattern))
+          .map(([key, value]) => ({ key, value })),
+      }),
+    };
+    const store = createSnooze({ ...sample, kv, scope: 'tester', storage: localStorage });
+    const subject = 'Server folder note';
+    const name = `01900000-0000-7000-8000-000000000001--${b64url(subject)}`;
+    const day = '2026-12-18';
+    const path = `${sample.mailPath}/${WORK}/${day}/${name}`;
+    await sample.fs.write(path, new Blob([rawMessage(subject)]));
+    await store.snooze({ name, path, box: WORK, day }, Date.now() + 3600000);
+    [...box.entries()].find(([key]) => key.startsWith('snooze:'))[1].until = Date.now() - 1000;
+    const notify = vi.fn(async () => {});
+    renderApp(root, {
+      ...sample,
+      kv,
+      notifications: { notify },
+      account: { username: 'tester' },
+      customFolders: [FOLDERS[0]],
+    });
+    await settle(400);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(lastToast()).toContain('returned to Work.');
+    const filesIn = async (dir) => {
+      const days = await sample.fs.readdir(dir);
+      return (await Promise.all(days.filter((entry) => entry.is_dir)
+        .map((entry) => sample.fs.readdir(entry.path)))).flat().map((entry) => entry.name);
+    };
+    expect(await filesIn(`${sample.mailPath}/${WORK}`)).toContain(name);
+    expect(await filesIn(sample.objectsPath)).not.toContain(name);
+    await openCustom('Work');
+    expect(subjects()).toContain(subject);
+  });
+
+  it('gathers starred mail from the inbox and custom folders in Starred', async () => {
+    await setup();
+    await openCustom('Work');
+    rowFor('Server folder note').querySelector('.star-btn').click();
+    await settle(80);
+    expect(badge('Starred')).toBe('1');
+    expect(badge('Work')).toBe('1');
+
+    await openFolder('Inbox');
+    const inboxSubject = rows()[0].querySelector('.row-subject').textContent;
+    rows()[0].querySelector('.star-btn').click();
+    await settle(80);
+    expect(badge('Starred')).toBe('2');
+
+    await openFolder('Starred');
+    expect(subjects().sort()).toEqual([inboxSubject, 'Server folder note'].sort());
+    expect(root.querySelector('.list-meta').textContent).toBe('2 starred messages, 2 unread');
+
+    expect(await drag(rowFor('Server folder note'), 'Trash')).toBe(true);
+    expect(subjects()).not.toContain('Server folder note');
+    await openFolder('Trash');
+    expect(subjects()).toContain('Server folder note');
+
+    rowAction(rowFor('Server folder note'), 'Restore').click();
+    await settle();
+    await openCustom('Work');
+    expect(subjects()).toContain('Server folder note');
   });
 
   it('keeps the server\u2019s folder name as written, even when it matches a UI word in Chinese', async () => {

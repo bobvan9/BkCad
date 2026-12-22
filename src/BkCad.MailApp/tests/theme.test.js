@@ -68,4 +68,17 @@ describe('theme', () => {
     applyTheme('light');
     expect(colours()).toEqual([LIGHT, LIGHT]);
   });
+
+  it('tells listeners which resolved theme is in effect', async () => {
+    const { applyTheme, isDarkTheme, onThemeChange } = await load();
+    const seen = [];
+    const stop = onThemeChange((dark) => seen.push(dark));
+    applyTheme('dark');
+    applyTheme('light');
+    applyTheme('system');
+    stop();
+    applyTheme('dark');
+    expect(seen).toEqual([true, false, false]);
+    expect(isDarkTheme()).toBe(true);
+  });
 });

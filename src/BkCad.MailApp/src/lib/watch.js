@@ -33,7 +33,8 @@ export const mailSubject = (mailPath) => `fs:${mailPath}`;
 export function locate(mailPath, path) {
   if (typeof path !== 'string' || !path.startsWith(`${mailPath}/`)) return null;
   const [dir, day = null, name = null, ...deeper] = path.slice(mailPath.length + 1).split('/');
-  const box = Object.keys(BOX_DIRS).find((id) => BOX_DIRS[id] === dir);
+  const box = Object.keys(BOX_DIRS).find((id) => BOX_DIRS[id] === dir)
+    ?? (/^f-[A-Za-z0-9_-]+$/.test(dir) ? dir : null);
   if (!box) return null;
   return { box, day, name: deeper.length ? null : name };
 }

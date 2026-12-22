@@ -55,7 +55,7 @@ let root;
 let mailbox;
 let events;
 
-const mount = async ({ sample = false } = {}) => {
+const mount = async ({ sample = false, customFolders } = {}) => {
   mailbox = createSampleMailbox();
   events = fakeEvents();
   renderApp(root, {
@@ -63,6 +63,7 @@ const mount = async ({ sample = false } = {}) => {
     sample,
     events,
     account: { username: sample ? 'sample' : 'tester' },
+    ...(customFolders ? { customFolders } : {}),
     ...(sample ? {} : {
       drafts: createDraftStore('tester', memoryStorage()),
       onCompose: () => {},
@@ -141,6 +142,7 @@ describe('locate', () => {
     expect(locate(MAIL, `${MAIL}/objects/2026-08-17/abc--U3Vi`))
       .toEqual({ box: 'inbox', day: '2026-08-17', name: 'abc--U3Vi' });
     expect(locate(MAIL, `${MAIL}/trash/2026-08-17/abc--U3Vi`).box).toBe('trash');
+    expect(locate(MAIL, `${MAIL}/f-V29yaw/2026-08-17/abc--U3Vi`).box).toBe('f-V29yaw');
   });
 
   it('knows a folder-level path from a message', () => {
@@ -300,7 +302,29 @@ describe('mail that lands', () => {
     events.emit({ op: 'add', path });
     await acted();
     expect(pill().hidden).toBe(false);
-    expect(pill().textContent).toBe('1 new message');
+    expect(pill().textContent).toBe('1 new message in Inbox');
+    pill().click();
+    await settle(400);
+    expect(root.querySelector('.nav-item[aria-current="true"]').textContent).toContain('Inbox');
+    expect(subjects()[0]).toBe('Late arrival');
+    expect(pill().hidden).toBe(true);
+  });
+
+  it('announces mail in a custom folder by name and opens it from the pill', async () => {
+    const WORK = 'f-V29yaw';
+    await mount({ customFolders: [{ box: WORK, name: 'Work', path: 'Work', depth: 0 }] });
+    const name = `ffffffff-ffff-7fff-8fff-ffffffffffff--${btoa('Late arrival').replace(/=+$/, '')}`;
+    const path = `${MAIL}/${WORK}/2026-08-17/${name}`;
+    await mailbox.fs.write(path, new Blob([LATE]));
+    events.emit({ op: 'add', path });
+    await acted();
+    expect(pill().hidden).toBe(false);
+    expect(pill().textContent).toBe('1 new message in Work');
+    pill().click();
+    await settle(500);
+    expect(root.querySelector('.nav-item[aria-current="true"] .nav-label').textContent).toBe('Work');
+    expect(subjects()).toContain('Late arrival');
+    expect(pill().hidden).toBe(true);
   });
 
   it('is one listing for a burst of events', async () => {

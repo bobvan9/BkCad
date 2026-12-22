@@ -36,7 +36,7 @@ export const snoozeTime = (until) => new Date(until).toLocaleString(locale(), {
 });
 
 /** One KV entry per message: a worker never overwrites another message's state. */
-export function createSnooze({ fs, mailPath, scope, storage, kv = null, events = null, perms = null }) {
+export function createSnooze({ fs, mailPath, scope, storage, kv = null, events = null, perms = null, wakeBox = null }) {
   const localKey = `puter-mail:snooze:${scope}`;
   let records = {};
   let woken = {};
@@ -202,7 +202,11 @@ export function createSnooze({ fs, mailPath, scope, storage, kv = null, events =
     await save(id, { ...record, token, scheduleId: undefined });
     if ((await read(id))?.token !== token) return null;
     const day = dayFolder(new Date(now));
-    const dir = `${boxPath(mailPath, 'inbox')}/${day}`;
+    const origin = record.from?.box;
+    const safeOrigin = origin === 'inbox' || /^f-[A-Za-z0-9_-]+$/.test(origin ?? '') ? origin : 'inbox';
+    const resolved = wakeBox ? wakeBox(origin) : null;
+    const box = resolved === 'inbox' || /^f-[A-Za-z0-9_-]+$/.test(resolved ?? '') ? resolved : safeOrigin;
+    const dir = `${boxPath(mailPath, box)}/${day}`;
     const path = `${dir}/${record.name}`;
     await fs.mkdir(dir, { createMissingParents: true }).catch(() => {});
     await promote(id, { at: now, path });
@@ -215,7 +219,7 @@ export function createSnooze({ fs, mailPath, scope, storage, kv = null, events =
       return null;
     }
     if ((await read(id))?.token === token) await save(id, null);
-    return { id, name: record.name, path, day, record };
+    return { id, name: record.name, path, day, box, record };
   };
   let waking = null;
   const wakeDue = async () => {

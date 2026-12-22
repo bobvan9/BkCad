@@ -67,6 +67,7 @@ const deliver = async (subject = 'Late arrival', raw = LATE, suffix = 'f') => {
 };
 
 const openSubject = () => root.querySelector('.msg-subject')?.firstChild?.textContent;
+const rows = () => [...root.querySelectorAll('.row')].filter((row) => !row.hidden);
 const reading = () => root.querySelector('.app-frame').classList.contains('reading');
 
 beforeEach(() => {
@@ -142,6 +143,30 @@ describe('a new-mail notification', () => {
     await settle();
     expect(reading()).toBe(false);
     expect(document.activeElement.classList.contains('row')).toBe(true);
+  });
+
+  it('names a custom folder and opens it for mail synced by the desktop host', async () => {
+    const WORK = 'f-V29yaw';
+    await mount({ customFolders: [{ box: WORK, name: 'Work', path: 'Work', depth: 0 }] });
+    const name = `ffffffff-ffff-7fff-8fff-ffffffffffff--${btoa('Late arrival').replace(/=+$/, '')}`;
+    await mailbox.fs.write(`${mailbox.mailPath}/${WORK}/2026-08-17/${name}`, new Blob([LATE]));
+    globalThis.dispatchEvent(new CustomEvent('bkcad-host-notice', {
+      detail: { type: 'notice', kind: 'mail-sync', box: WORK, added: 1, more: false },
+    }));
+    await settle(450);
+
+    expect(shown).toHaveLength(1);
+    expect(shown[0].options.body).toBe('1 new message in Work');
+    expect(shown[0].options.tag).toBe(`puter-mail-new-${WORK}`);
+    expect(root.querySelector('.new-mail').hidden).toBe(false);
+    expect(root.querySelector('.new-mail').textContent).toBe('1 new message in Work');
+
+    shown[0].onclick();
+    await settle(600);
+    expect(shown[0].closed).toBe(true);
+    expect(root.querySelector('.nav-item[aria-current="true"] .nav-label').textContent).toBe('Work');
+    expect(rows()[0].querySelector('.row-subject').textContent).toBe('Late arrival');
+    expect(root.querySelector('.new-mail').hidden).toBe(true);
   });
 });
 

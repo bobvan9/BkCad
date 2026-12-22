@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
+import { applyTheme } from '../src/ui/theme.js';
 
 /**
  * Messages are read in the sender's original formatting: HTML opens as HTML,
@@ -36,6 +37,8 @@ beforeEach(() => {
 
 afterEach(() => {
   root.remove();
+  delete document.documentElement.dataset.theme;
+  localStorage.removeItem('puter-mail:theme');
   document.querySelectorAll('.toast, .menu, .modal-root').forEach((node) => node.remove());
 });
 
@@ -194,5 +197,47 @@ describe('reading a message in its original formatting', () => {
     expect(root.querySelector('.msg-body').hidden).toBe(true);
     expect(root.querySelector('.msg-html').hidden).toBe(false);
     expect(root.querySelector('.msg-frame')).not.toBe(null);
+  });
+});
+
+describe('reading HTML mail in the dark workspace', () => {
+  it('renders a dark frame with the sender colours mapped onto it', async () => {
+    document.documentElement.dataset.theme = 'dark';
+    mount();
+    await open('Issue 214: Interfaces that disappear');
+
+    const srcdoc = root.querySelector('.msg-html iframe.msg-frame').srcdoc;
+    expect(srcdoc).toContain('html{color-scheme:dark;background:transparent}');
+    expect(srcdoc).toContain('background:transparent;color:#e3e3e3');
+    expect(srcdoc).toContain('a{color:#a8c7fa}');
+    expect(srcdoc).toContain('bgcolor="#1e1f20"');
+    expect(srcdoc).not.toContain('bgcolor="#ffffff"');
+    // The style sheet's dark ink was lightened too.
+    expect(srcdoc).not.toContain('.wrap { font-family: Georgia, serif; color: #222; }');
+  });
+
+  it('repaints an open message when the theme flips, but not over the source view', async () => {
+    mount();
+    await open('Issue 214: Interfaces that disappear');
+    expect(root.querySelector('.msg-frame').srcdoc)
+      .toContain('html{color-scheme:light;background:transparent}');
+    expect(root.querySelector('.msg-frame').srcdoc)
+      .toContain('background:transparent;color:#1f1f1f');
+
+    applyTheme('dark');
+    expect(root.querySelector('.msg-frame').srcdoc)
+      .toContain('html{color-scheme:dark;background:transparent}');
+
+    sourceButton().click();
+    await settle(30);
+    applyTheme('light');
+    expect(root.querySelector('.msg-frame').srcdoc)
+      .toContain('html{color-scheme:dark;background:transparent}');
+
+    sourceButton().click();
+    await settle(30);
+    const frame = root.querySelector('.msg-frame');
+    expect(frame.srcdoc).toContain('html{color-scheme:light;background:transparent}');
+    expect(frame.srcdoc).toContain('bgcolor="#ffffff"');
   });
 });

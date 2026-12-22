@@ -274,6 +274,7 @@ internal sealed partial class ThreeDWorkspace
         win.Parent = parent;
         win.ParentLeafId = node.Id;
         _windows.Add(win);
+        _idleTabs.Track(win);
         SwitchTo(win);
         var baseName = Files.SafeName(name);
         var doc = Document.NewDocument(baseName.Length > 0 ? baseName : "Part1", ParseUnits(_settings.DefaultUnits));

@@ -53,6 +53,26 @@ describe('the published snooze handler', () => {
     expect(user.fs.move).toHaveBeenCalledTimes(1);
   });
 
+  it('wakes a message back into the custom folder it was snoozed from', async () => {
+    data.get(`snooze:${ID}`).from.box = 'f-V29yaw';
+    const dest = `/tester/.mail/f-V29yaw/2026-11-04/${NAME}`;
+    await run();
+    expect(files).toEqual(new Set([dest]));
+    expect(user.fs.mkdir).toHaveBeenCalledWith('/tester/.mail/f-V29yaw/2026-11-04', { createMissingParents: true });
+  });
+
+  it.each([
+    undefined,
+    { box: '../outside' },
+    { box: 'f-' },
+    { box: 'objects' },
+  ])('falls back to the inbox for an unknown origin: %j', async (from) => {
+    if (from === undefined) delete data.get(`snooze:${ID}`).from;
+    else data.get(`snooze:${ID}`).from = from;
+    await run();
+    expect(files).toEqual(new Set([DESTINATION]));
+  });
+
   it('two attempts can only announce the successful move', async () => {
     await Promise.all([run(), run()]);
     expect(user.notifications.notify).toHaveBeenCalledTimes(1);

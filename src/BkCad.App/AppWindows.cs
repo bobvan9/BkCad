@@ -30,6 +30,7 @@ internal sealed class AppWindows : IDisposable
     private bool _hintShown;
     private bool _trayOnly;
     private ModuleKind? _pendingWorkspace;
+    private bool _closingTabs;
     private bool _exiting;
     private bool _disposed;
 
@@ -53,7 +54,7 @@ internal sealed class AppWindows : IDisposable
         _wgMonitor = new WireGuardConnectionMonitor(
             WireGuardTunnelController.Shared,
             ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
-        _tray = new TrayIcon(ShowLast, ShowMain, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent);
+        _tray = new TrayIcon(ShowLast, ShowMain, CloseAllTabs, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent);
         AppModules.Changed += OnModulesChanged;
         TranslateAccess.Changed += OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
@@ -323,6 +324,30 @@ internal sealed class AppWindows : IDisposable
             ? active
             : _forms.LastOrDefault(f => !f.IsDisposed);
         return !ReferenceEquals(main, recent);
+    }
+
+    /// <summary>Closes every document tab of every window (2D, PDF, PIC and 3D), prompting for unsaved changes.</summary>
+    private async void CloseAllTabs()
+    {
+        if (_closingTabs) return;
+        _closingTabs = true;
+        AppLog.Info("Close all tabs requested.");
+        try
+        {
+            foreach (var form in _forms.ToArray())
+            {
+                if (form.IsDisposed) continue;
+                if (!await form.CloseAllTabsAsync()) return;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Close all tabs failed.", ex);
+        }
+        finally
+        {
+            _closingTabs = false;
+        }
     }
 
     private IReadOnlyList<(string Label, Action Run)> WindowList() =>

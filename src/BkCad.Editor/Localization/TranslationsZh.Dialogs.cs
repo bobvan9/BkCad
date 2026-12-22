@@ -105,6 +105,13 @@ public static partial class TranslationsZh
         m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";
         m["Drawing editor interaction and display."] = "二维绘图编辑器的交互与显示。";
         m["Default units, image quality and zoom direction."] = "默认单位、图像质量与缩放方向。";
+        m["PDF tabs and windows."] = "PDF 标签页与窗口。";
+        m["Picture tabs and windows."] = "图片标签页与窗口。";
+        m["Tabs"] = "标签页";
+        m["Auto-close inactive tabs (minutes)"] = "自动关闭未激活标签页（分钟）";
+        m["Tabs that have not been active for this many minutes close automatically to save memory. Set 0 to keep them open; tabs with unsaved changes are never closed automatically."] =
+            "标签页超过此分钟数未被激活时会自动关闭以节约内存。设为 0 则不自动关闭；有未保存更改的标签页永远不会自动关闭。";
+        m["Could not save the tab settings."] = "无法保存标签页设置。";
         m["Mailbox accounts, local storage and writing preferences."] = "邮箱账号、本地存储与写信偏好。";
 
         // Options dialog pages.
@@ -120,8 +127,8 @@ public static partial class TranslationsZh
         m["Recent window"] = "最近使用的窗口";
         m["Main window"] = "主窗口";
         m["Double-click tray icon opens"] = "双击托盘图标打开";
-        m["Choose one workspace to open on double-click; leave all unchecked to show the main window."] =
-            "选择双击时要打开的单个工作区；全部不选则显示主窗口。";
+        m["Choose what a double click opens: the main window or a workspace."] =
+            "选择双击时打开的内容：主窗口或某个工作区。";
         m["The {0} module is turned off in Options > General."] = "已在「选项 > 通用」中关闭 {0} 模块。";
         m["Email"] = "邮箱";
         m["Drafting settings..."] = "草图设置...";

@@ -6,7 +6,7 @@ import { calendarCard } from './calendar.js';
 import { attachMenu } from './menu.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
-import { applyTheme, currentTheme, THEMES } from './theme.js';
+import { applyTheme, currentTheme, isDarkTheme, onThemeChange, THEMES } from './theme.js';
 import { notify as hostNotify, hostAvailable, request as hostRequest } from '../lib/host.js';
 import { userMenu } from './usermenu.js';
 import { openSnooze } from './snooze.js';
@@ -37,6 +37,7 @@ import {
   extractBodyText, extractHtml, listAttachments, listInlineParts, inlineImageType, parseListUnsubscribe, referencedCids, listCalendarInvites,
 } from '../lib/mime.js';
 import { sanitizeHtml } from '../lib/sanitize.js';
+import { adaptHtmlForDark } from '../lib/darkmail.js';
 import { parseSenderAuth, senderNotice } from '../lib/senderauth.js';
 import { linkify } from '../lib/linkify.js';
 import {
@@ -200,12 +201,6 @@ export function renderApp(root, ctx) {
 
   const scope = ctx.sample ? 'sample' : (ctx.account?.username || 'local');
   const storage = ctx.sample ? memoryStorage() : window.localStorage;
-  const snooze = createSnooze({
-    fs: ctx.fs, mailPath: ctx.mailPath, scope, storage,
-    kv: ctx.sample ? null : ctx.kv ?? null,
-    events: ctx.sample ? null : ctx.events ?? null,
-    perms: ctx.sample ? null : ctx.perms ?? null,
-  });
 
   // Custom folders on the mail server, as listed by the desktop host. Each
   // carries a `box` id that is safe as a path segment and is read and moved
@@ -231,6 +226,15 @@ export function renderApp(root, ctx) {
   };
   let CUSTOM_FOLDERS = normalizeCustomFolders(ctx.customFolders);
   let CUSTOM_IDS = new Set(CUSTOM_FOLDERS.map((f) => f.box));
+  const snooze = createSnooze({
+    fs: ctx.fs, mailPath: ctx.mailPath, scope, storage,
+    kv: ctx.sample ? null : ctx.kv ?? null,
+    events: ctx.sample ? null : ctx.events ?? null,
+    perms: ctx.sample ? null : ctx.perms ?? null,
+    // A snoozed message goes back to the folder it came from; if that folder
+    // has since been removed, the inbox is the fallback.
+    wakeBox: (box) => (box === 'inbox' || CUSTOM_IDS.has(box) ? box : 'inbox'),
+  });
   // A folder name shown in a sentence: the user's own folder names are not UI
   // text and are never translated.
   const viewLabel = (v) => (v?.custom ? v.label : t(v?.label ?? ''));
@@ -258,11 +262,68 @@ export function renderApp(root, ctx) {
     ...Object.fromEntries(CUSTOM_FOLDERS.map((f) => [f.box, customMailbox(f)])),
     ...(draftsBox ? { drafts: draftsBox } : {}),
   };
+  // Folders whose messages the Starred view gathers: the inbox and every
+  // custom server folder. Everything is sorted newest first, as in a folder.
+  const isStarredSource = (box) => box === 'inbox' || CUSTOM_IDS.has(box);
+  const starredSources = () => ['inbox', ...CUSTOM_FOLDERS.map((f) => f.box)]
+    .map((id) => boxes[id])
+    .filter(Boolean);
+  boxes.starred = {
+    box: 'starred',
+    get messages() {
+      const all = [];
+      for (const source of starredSources()) all.push(...source.messages);
+      return all.sort((a, b) => messageOrder(b).localeCompare(messageOrder(a)));
+    },
+    async open() {
+      const results = await Promise.allSettled(starredSources().map((source) => source.open()));
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    },
+    async loadMore() {
+      const sources = starredSources().filter((source) => source.hasMore);
+      const parts = await Promise.all(sources.map((source) => source.loadMore()));
+      return parts.flat().sort((a, b) => messageOrder(b).localeCompare(messageOrder(a)));
+    },
+    cancelLoad() {
+      let cancelled = false;
+      for (const source of starredSources()) {
+        if (source.cancelLoad?.()) cancelled = true;
+      }
+      return cancelled;
+    },
+    async listAll({ signal, onProgress } = {}) {
+      const all = [];
+      let soFar = 0;
+      for (const source of starredSources()) {
+        if (signal?.aborted) break;
+        const entries = await source.listAll({
+          signal,
+          onProgress: (count) => onProgress?.(soFar + count),
+        });
+        all.push(...entries);
+        soFar += entries.length;
+        onProgress?.(soFar);
+      }
+      return all.sort((a, b) => messageOrder(b).localeCompare(messageOrder(a)));
+    },
+    forget() {},
+    get hasMore() { return starredSources().some((source) => source.hasMore); },
+    get total() {
+      const sources = starredSources();
+      if (sources.some((source) => source.total == null)) return null;
+      return sources.reduce((sum, source) => sum + source.total, 0);
+    },
+    get listError() {
+      for (const source of starredSources()) if (source.listError) return source.listError;
+      return null;
+    },
+  };
 
   const customView = (f) => ({ id: f.box, label: f.label, icon: f.icon, box: f.box, custom: true, depth: f.depth });
   const BUILTIN_VIEWS = [
     { id: 'inbox', label: 'Inbox', icon: 'inbox', box: 'inbox' },
-    { id: 'starred', label: 'Starred', icon: 'star', box: 'inbox' },
+    { id: 'starred', label: 'Starred', icon: 'star', box: 'starred' },
     ...(canSend ? [{ id: 'sent', label: 'Sent', icon: 'send', box: 'sent' }] : []),
     ...(draftsBox ? [{ id: 'drafts', label: 'Drafts', icon: 'pencil', box: 'drafts' }] : []),
     { id: 'snoozed', label: 'Snoozed', icon: 'clock', box: 'snoozed' },
@@ -291,9 +352,9 @@ export function renderApp(root, ctx) {
     snoozed: ['unsnooze', 'resnooze', 'trash'],
     trash: ['restore'],
   };
-  // A custom folder on the server offers one way out: move its mail to Trash,
-  // the same place a row dragged out of one can land.
-  const CUSTOM_ACTIONS = ['trash'];
+  // A custom folder on the server behaves like the inbox: its mail can be
+  // snoozed or moved to Trash.
+  const CUSTOM_ACTIONS = ['snooze', 'trash'];
   const actionsFor = (id) => ACTIONS_BY_VIEW[id] ?? (CUSTOM_IDS.has(id) ? CUSTOM_ACTIONS : []);
   // Which listings have been read at least once, so a folder is listed when
   // it is first opened rather than at launch.
@@ -442,6 +503,10 @@ export function renderApp(root, ctx) {
 
   const view = () => VIEWS.find((v) => v.id === folder) ?? VIEWS[0];
   const mailbox = () => boxes[view().box];
+  const viewShowsBox = (box) => {
+    const current = view();
+    return current.box === box || (current.box === 'starred' && isStarredSource(box));
+  };
 
   // Mail the user wrote is never new to them.
   const OUTGOING = new Set(['sent', 'drafts']);
@@ -819,8 +884,9 @@ export function renderApp(root, ctx) {
   // is on screen, and otherwise left for the next visit to the folder.
   const invalidate = (box) => {
     outdate(box);
+    if (isStarredSource(box)) listed.delete('starred');
     updateNavCounts();
-    if (view().box === box) return loadFolder();
+    if (viewShowsBox(box)) return loadFolder();
   };
 
   const compose = (prefill, extra = {}) => ctx.onCompose(prefill, {
@@ -871,33 +937,19 @@ export function renderApp(root, ctx) {
    * every desktop mail client has always moved mail. What is dragged is what
    * a row action would act on -- the ticked rows if there are any, else the
    * row under the pointer -- and the drop is the same move the buttons make,
-   * with the same Undo. Where a drop can land follows from where the rows
-   * are: Trash from the inbox, Starred, Sent and Snoozed; Inbox from Trash and
-   * Snoozed. A draft is not a file and cannot be dragged anywhere.
+   * with the same Undo. Except for Drafts, mail can be dropped on Inbox,
+   * Trash or any custom folder, but never on the folder it is already in.
+   * Starred is a view, not a destination, and Sent and Snoozed are not drop
+   * targets either. A draft is not a file and cannot be dragged anywhere.
    */
   let dragging = null; // the messages in flight, or null
-  const DROP_TARGETS = {
-    inbox: ['trash'],
-    starred: ['trash'],
-    sent: ['trash'],
-    trash: ['inbox'],
-    snoozed: ['inbox', 'trash'],
-  };
-  // Custom folders on the server are both a place mail can be filed and a
-  // place it can be filed from: rows from any real folder can be dropped on
-  // one, and rows in one can be dropped on Inbox, Trash or another custom
-  // folder. Starred is a view of the inbox, so its rows can go to a custom
-  // folder the same way they can go to Trash.
+  const isDropBox = (box) => box === 'inbox' || box === 'trash' || CUSTOM_IDS.has(box);
   const canDropOn = (id) => {
-    if (!dragging) return false;
-    const customFrom = CUSTOM_IDS.has(view().box);
-    const customTo = CUSTOM_IDS.has(id);
-    if (customFrom) {
-      if (id === folder) return false;
-      return customTo || ['inbox', 'trash'].includes(id);
-    }
-    if (customTo) return ['inbox', 'starred', 'sent'].includes(folder);
-    return (DROP_TARGETS[folder] ?? []).includes(id);
+    if (!dragging?.length) return false;
+    const target = VIEWS.find((v) => v.id === id);
+    if (!target || !isDropBox(target.box)) return false;
+    if (view().box === target.box) return false;
+    return dragging.some((unit) => unit.messages.some((message) => message.box !== target.box));
   };
 
   const dropOn = async (id) => {
@@ -910,22 +962,24 @@ export function renderApp(root, ctx) {
     // move -- one that fails stays on screen, and one that went comes back
     // through Undo -- so left faded it stayed faded for good.
     for (const unit of list) unit.row?.classList.remove('is-dragging');
-    const to = VIEWS.find((v) => v.id === id)?.box;
+    const target = VIEWS.find((v) => v.id === id);
+    const to = target?.box;
     if (!to) return;
     const at = Math.max(0, visibleRows().indexOf(list[0].row));
     const from = view().box;
     // Leaving Trash is a restore, whatever it is dropped on: recording Trash
     // as where a message came from would send the next Restore straight back
-    // into it.
+    // into it. Leaving Snoozed for Inbox or a custom folder returns the mail.
     const { moved, failed } = await move(list, to, {
-      restoring: from === 'trash', unsnoozing: from === 'snoozed' && to === 'inbox',
+      restoring: from === 'trash',
+      unsnoozing: from === 'snoozed' && to !== 'trash',
       onProgress: progressLine('Moving', countOf(list)),
     });
     renderAfterChange();
     restoreFocus(at);
-    const target = VIEWS.find((v) => v.box === to);
     const label = target ? viewLabel(target) : to;
     if (!moved.length) {
+      if (!failed) return;
       toast(tf('Could not move {x}.', describe(failed)), { iconName: 'alert' });
       return;
     }
@@ -1062,7 +1116,7 @@ export function renderApp(root, ctx) {
     // A new folder's results start at their first page, whichever way the
     // search over it is started.
     resultOffset = 0;
-    clearNewMail();
+    clearNewMail(id);
     if (id === 'inbox' && !ctx.sample && !document.hidden) dismissNewMail().catch(() => {});
     clearSelection();
     renderActionBar();
@@ -1146,6 +1200,21 @@ export function renderApp(root, ctx) {
 
   const syncLoadedFolderIds = (box, messages, complete = false) => {
     if (!box || OUTGOING.has(box)) return;
+    if (box === 'starred') {
+      const byBox = new Map();
+      for (const message of messages ?? []) {
+        const source = message?.box;
+        if (!isStarredSource(source)) continue;
+        if (!byBox.has(source)) byBox.set(source, []);
+        byBox.get(source).push(message?.name);
+      }
+      for (const source of ['inbox', ...CUSTOM_FOLDERS.map((f) => f.box)]) {
+        const ids = byBox.get(source) ?? [];
+        if (complete && (ctx.sample || !hostAvailable())) replaceFolderIds(source, ids);
+        else rememberFolderIds(source, ids);
+      }
+      return;
+    }
     if (complete && (ctx.sample || !hostAvailable())) {
       replaceFolderIds(box, (messages ?? []).map((message) => message?.name));
     } else {
@@ -1228,14 +1297,24 @@ export function renderApp(root, ctx) {
       if (nav.id === 'drafts') {
         count = draftStore.count || 0;
       } else if (nav.id === 'starred') {
-        const ids = folderIds.get('inbox');
-        if (ids) {
-          for (const id of ids) if (!readState.isRead(id) && starState.isStarred(id)) count++;
-        } else {
-          count = readState.unreadCount(boxes.inbox.messages
-            .filter((m) => m.box === 'inbox' && starState.isStarred(m.name))
-            .map((m) => m.name));
+        // Starred gathers the inbox and every custom server folder, so its
+        // badge counts unread starred mail across all of them, once each.
+        const seen = new Set();
+        for (const sourceId of ['inbox', ...CUSTOM_FOLDERS.map((f) => f.box)]) {
+          const ids = folderIds.get(sourceId);
+          if (ids) {
+            for (const id of ids) {
+              if (!readState.isRead(id) && starState.isStarred(id)) seen.add(id);
+            }
+            continue;
+          }
+          for (const message of boxes[sourceId]?.messages ?? []) {
+            if (message.box !== sourceId) continue;
+            const id = flagId(message.name);
+            if (!readState.isRead(id) && starState.isStarred(message.name)) seen.add(id);
+          }
         }
+        count = seen.size;
       } else if (!v || OUTGOING.has(v.box)) {
         count = 0;
       } else {
@@ -1266,6 +1345,7 @@ export function renderApp(root, ctx) {
       listed.delete(f.box);
       delete boxes[f.box];
       if (folderIds.delete(f.box)) folderIdsRevision++;
+      clearNewMail(f.box);
     }
     for (const f of next)
       if (!Object.prototype.hasOwnProperty.call(boxes, f.box)) boxes[f.box] = customMailbox(f);
@@ -1276,8 +1356,18 @@ export function renderApp(root, ctx) {
     navs = [...builtInNavs, ...customNavs];
     if (navSep) sidebar.append(navSep, ...customNavs.map((n) => n.item));
     for (const n of navs) n.item.setAttribute('aria-current', String(n.id === folder));
+    // Starred gathers the custom folders, so its listing is out of date too.
+    listed.delete('starred');
     updateNavCounts();
-    if (!VIEWS.some((v) => v.id === folder)) setFolder('inbox');
+    if (!VIEWS.some((v) => v.id === folder)) {
+      setFolder('inbox');
+      return;
+    }
+    if (view().box === 'starred') {
+      outdate('starred');
+      if (searching()) runSearch(searchInput.value, { relist: true });
+      else loadFolder().catch(() => {});
+    }
   };
 
   // -- content card: list view -------------------------------------------------
@@ -1338,13 +1428,7 @@ export function renderApp(root, ctx) {
 
   const newMailPill = el('button.new-mail', {
     type: 'button', hidden: true,
-    onclick: () => {
-      if (frame.classList.contains('reading')) closeReader({ focusRow: false });
-      if (folder !== 'inbox') setFolder('inbox');
-      listEl.scrollTop = 0;
-      clearNewMail();
-      visibleRows()[0]?.focus();
-    },
+    onclick: () => showArrived(null, { folderId: newMailPill.dataset.target || 'inbox' }),
   });
 
   // The shell paints before the first readdir resolves, so the card needs
@@ -2265,7 +2349,7 @@ export function renderApp(root, ctx) {
     // Only in the folder the messages left: by now the list on screen may be
     // the folder they went to, where the same names are the messages that
     // have just arrived.
-    if (at === -1 && !searching() && from && view().box === from) {
+    if (at === -1 && !searching() && from && viewShowsBox(from)) {
       // A listing made while the move was in flight rebuilt this row over an
       // entry of its own for the same file, and that is the row on screen:
       // left alone, a deleted message stayed in the inbox.
@@ -2302,7 +2386,7 @@ export function renderApp(root, ctx) {
    * rather than remembered -- correct even if other mail arrived in between.
    */
   const grow = (unit, back, owners) => {
-    if (view().box === back[0]?.box && !searching()) {
+    if (viewShowsBox(back[0]?.box) && !searching()) {
       // A listing made while the undo was in flight may already show these
       // files, as rows of its own; putting this one back as well listed the
       // message twice. `owners` -- which row on screen holds each file -- is
@@ -2324,7 +2408,7 @@ export function renderApp(root, ctx) {
       updateRow(unit);
       return;
     }
-    if (view().box !== unit.latest.box) return;
+    if (!viewShowsBox(unit.latest.box)) return;
     const key = (other) => messageOrder(other.latest);
     const found = units.findIndex((other) => key(other) < key(unit));
     const at = found === -1 ? units.length : found;
@@ -2357,54 +2441,66 @@ export function renderApp(root, ctx) {
     await eachInFlight(jobs, async ({ unit, message }) => {
       const from = message.box;
       const was = message.path;
-      try {
-        // Marked before the request goes out, so the event it causes cannot
-        // reach a shell that has not yet heard of the write.
-        const oldDay = message.day;
-        const targetDay = unsnoozing ? dayFolder(new Date()) : oldDay;
-        own(was, `${boxPath(ctx.mailPath, to)}/${targetDay}/${message.name}`);
-        let previousSnooze = null;
-        let fallback = null;
-        const path = await mailWrite(async () => {
-          if (until) {
-            const result = await snooze.snooze(message, until, { background, previews: previewsOn() });
-            fallback = result.background ? null : result.reason;
-            return result.path;
+      if (from !== to) {
+        try {
+          // Marked before the request goes out, so the event it causes cannot
+          // reach a shell that has not yet heard of the write.
+          const oldDay = message.day;
+          const returning = unsnoozing && from === 'snoozed' && to !== 'trash';
+          const targetDay = returning ? dayFolder(new Date()) : oldDay;
+          own(was, `${boxPath(ctx.mailPath, to)}/${targetDay}/${message.name}`);
+          let previousSnooze = null;
+          let fallback = null;
+          const path = await mailWrite(async () => {
+            if (until) {
+              const result = await snooze.snooze(message, until, { background, previews: previewsOn() });
+              fallback = result.background ? null : result.reason;
+              return result.path;
+            }
+            const operation = () => moveMessage({ fs: ctx.fs, mailPath: ctx.mailPath,
+              message: { ...message, day: targetDay }, to, dirs: madeDirs });
+            if (from === 'snoozed') {
+              const result = await snooze.leave(message, operation);
+              previousSnooze = result.previous;
+              if (returning && to === 'inbox') {
+                await snooze.markReturned(message.name, result.result).catch(() => {});
+              }
+              return result.result;
+            }
+            const path = await operation();
+            if (from === 'inbox') await snooze.forgetPromotion(message.name).catch(() => {});
+            return path;
+          });
+          boxes[from].remove(message);
+          moved.push({ unit, message, from, was, restoring, oldDay, previousSnooze, fallback });
+          gone.get(unit).push(message);
+          forgetFolderIds(from, [message.name]);
+          message.path = path;
+          message.box = to;
+          message.day = targetDay;
+          rememberFolderMessages(to, [message]);
+          if (returning && to === 'inbox') message.wakeAt = Date.now();
+          else delete message.wakeAt;
+          // Restoring should put a message back where it came from, not
+          // wherever the default is; Sent mail deleted by mistake is the case
+          // that makes the difference. A snoozed message deleted from Snoozed
+          // remembers the folder it was snoozed from.
+          const snoozedOrigin = previousSnooze?.from?.box;
+          const origin = from === 'snoozed'
+            ? (snoozedOrigin === 'inbox' || CUSTOM_IDS.has(snoozedOrigin) ? snoozedOrigin : 'inbox')
+            : from;
+          if (!restoring && to === 'trash') {
+            originState.set(message.name, origin);
+          } else {
+            originState.clear(message.name);
           }
-          const operation = () => moveMessage({ fs: ctx.fs, mailPath: ctx.mailPath,
-            message: { ...message, day: targetDay }, to, dirs: madeDirs });
-          if (from === 'snoozed') {
-            const result = await snooze.leave(message, operation);
-            previousSnooze = result.previous;
-            if (unsnoozing) await snooze.markReturned(message.name, result.result).catch(() => {});
-            return result.result;
-          }
-          const path = await operation();
-          if (from === 'inbox') await snooze.forgetPromotion(message.name).catch(() => {});
-          return path;
-        });
-        boxes[from].remove(message);
-        moved.push({ unit, message, from, was, restoring, oldDay, previousSnooze, fallback });
-        gone.get(unit).push(message);
-        forgetFolderIds(from, [message.name]);
-        message.path = path;
-        message.box = to;
-        message.day = targetDay;
-        rememberFolderMessages(to, [message]);
-        if (unsnoozing) message.wakeAt = Date.now();
-        else delete message.wakeAt;
-        // Restoring should put a message back where it came from, not
-        // wherever the default is; Sent mail deleted by mistake is the case
-        // that makes the difference.
-        if (!restoring && to === 'trash') {
-          originState.set(message.name, from === 'snoozed' ? 'inbox' : from);
-        } else {
-          originState.clear(message.name);
+          // The destination listing is now out of date, and Starred gathers
+          // both ends of the move.
+          outdate(to);
+          if (isStarredSource(from) || isStarredSource(to)) listed.delete('starred');
+        } catch {
+          failed++;
         }
-        // The destination listing is now out of date.
-        outdate(to);
-      } catch {
-        failed++;
       }
       writing.delete(message);
       onProgress?.();
@@ -2448,7 +2544,7 @@ export function renderApp(root, ctx) {
         const there = boxes[landed]?.find?.(message.name);
         if (there) {
           boxes[landed].remove(there);
-          if (view().box === landed && !searching()) {
+          if (viewShowsBox(landed) && !searching()) {
             for (const other of units.filter((candidate) => candidate.messages.includes(there))) {
               shrink(other, [there]);
             }
@@ -2461,6 +2557,7 @@ export function renderApp(root, ctx) {
         boxes[from].insert(message);
         forgetFolderIds(landed, [message.name]);
         rememberFolderMessages(from, [message]);
+        if (isStarredSource(landed) || isStarredSource(from)) listed.delete('starred');
         restored++;
         // Undoing a delete forgets the origin the delete recorded. Undoing a
         // restore puts the message back in Trash, and it came from wherever
@@ -2630,15 +2727,26 @@ export function renderApp(root, ctx) {
       return;
     }
 
-    // Restore sends each message back where it came from, which is not
-    // necessarily the same folder for every one in a selection.
+    // Restore sends each message back where it came from, and Unsnooze sends
+    // each one back to the folder it was snoozed from; either may differ
+    // between messages in a selection.
+    const snoozeReturnBox = (name) => {
+      const box = snooze.get(name)?.from?.box;
+      return box === 'inbox' || CUSTOM_IDS.has(box) ? box : 'inbox';
+    };
     const groups = id === 'restore'
       ? [...list.reduce((map, unit) => {
         const to = originState.get(unit.latest.name);
         map.set(to, [...(map.get(to) ?? []), unit]);
         return map;
       }, new Map())]
-      : [[ACTIONS[id].to, list]];
+      : id === 'unsnooze'
+        ? [...list.reduce((map, unit) => {
+          const to = snoozeReturnBox(unit.latest.name);
+          map.set(to, [...(map.get(to) ?? []), unit]);
+          return map;
+        }, new Map())]
+        : [[ACTIONS[id].to, list]];
 
     // Filing the open message from the reader carries on to the next one, or
     // the previous one when it was the last. Which one is decided before the
@@ -2669,7 +2777,7 @@ export function renderApp(root, ctx) {
     }
     const dest = id === 'trash'
       ? t('Trash')
-      : id === 'restore' && groups.length === 1
+      : (id === 'restore' || id === 'unsnooze') && groups.length === 1
         ? viewLabel(VIEWS.find((v) => v.box === groups[0][0]) ?? { label: 'Inbox' })
         : null;
     // What moved, then where it went: "Moved 3 messages to Trash". The other
@@ -2816,7 +2924,8 @@ export function renderApp(root, ctx) {
   );
 
   const searching = () => !query.empty;
-  const inboxGrouped = () => folder === 'inbox' && !searching();
+  // Every folder list is divided by date; only search results stay flat.
+  const dateGrouped = () => !searching();
 
   let hostStateKey = null;
   const publishHostState = () => {
@@ -2859,11 +2968,16 @@ export function renderApp(root, ctx) {
       return;
     }
     if (folder === 'starred') {
-      const shown = visibleRows().length;
-      meta.textContent = tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown);
+      const rows = visibleRows();
+      const shown = rows.length;
+      const unread = readState.unreadCount(rows
+        .map((row) => rowUnit.get(row)?.latest?.name)
+        .filter(Boolean));
+      meta.textContent = tf(shown === 1 ? '{x} starred message' : '{x} starred messages', shown)
+        + (unread ? tf(', {x} unread', unread) : '');
     } else if (folder === 'drafts') {
       meta.textContent = tf(total === 1 ? '{x} draft' : '{x} drafts', total);
-    } else if (folder === 'sent' || folder === 'trash' || folder === 'snoozed' || view().custom) {
+    } else if (folder === 'sent') {
       meta.textContent = describe(total);
     } else {
       const unread = readState.unreadCount(mailbox().messages.map((m) => m.name));
@@ -3049,7 +3163,7 @@ export function renderApp(root, ctx) {
     return rows;
   };
 
-  const syncRows = (wanted) => (inboxGrouped() ? syncGroupedRows(wanted) : syncFlatRows(wanted));
+  const syncRows = (wanted) => (dateGrouped() ? syncGroupedRows(wanted) : syncFlatRows(wanted));
 
   const releaseResultRows = () => {
     for (const row of optionsEl.querySelectorAll('.row')) {
@@ -4059,6 +4173,8 @@ export function renderApp(root, ctx) {
     let reading = null; // the read in flight, so two clicks make one read
     let repaintBody = () => {};
     let frameObserver = null;
+    let paintHtmlForTheme = () => {};
+    let stopThemeWatch = () => {};
 
     const star = el('button.star-btn', {
       type: 'button',
@@ -4102,6 +4218,10 @@ export function renderApp(root, ctx) {
       },
       paint: () => repaintBody(),
     };
+
+    stopThemeWatch = onThemeChange(() => {
+      if (!card.disposed) paintHtmlForTheme();
+    });
 
     /**
      * What else can be done with this message, beside its date. Reply, Reply
@@ -4274,7 +4394,7 @@ export function renderApp(root, ctx) {
 
       const htmlWrap = el('div.msg-html', { hidden: true });
 
-      const frameDocument = (safe) => [
+      const frameDocument = (safe, dark) => [
         '<!doctype html><html><head><meta charset="utf-8">',
         // Scripts, forms, plugins and extra stylesheets stay blocked; images
         // load directly.
@@ -4285,10 +4405,17 @@ export function renderApp(root, ctx) {
         '">',
         '<meta name="referrer" content="no-referrer">',
         '<style>',
-        'html{color-scheme:light}',
-        // Mail is designed for a white page; rendering it on a dark one is a
-        // worse lie than showing it as it was sent.
-        'body{margin:0;padding:0;background:#fff;color:#1f1f1f;',
+        // The frame shares the workspace's surface instead of painting its
+        // own: the used colour scheme matches the page's, so a transparent
+        // body lets the card show through. Mail that sets its own colours is
+        // mapped onto the dark canvas by adaptHtmlForDark; uncoloured mail
+        // simply takes the workspace's ink.
+        dark
+          ? 'html{color-scheme:dark;background:transparent}'
+          : 'html{color-scheme:light;background:transparent}',
+        dark
+          ? 'body{margin:0;padding:0;background:transparent;color:#e3e3e3;'
+          : 'body{margin:0;padding:0;background:transparent;color:#1f1f1f;',
         'font:14px/1.5 Roboto,-apple-system,"Segoe UI",Arial,sans-serif;',
         // A wide table scrolls inside the frame rather than dragging the page
         // sideways; the frame's height follows the content, so this does not
@@ -4296,14 +4423,14 @@ export function renderApp(root, ctx) {
         'overflow-x:auto;overflow-y:hidden;overflow-wrap:break-word}',
         'img{max-width:100%;height:auto}',
         'table{max-width:100%}',
-        'a{color:#0b57d0}',
+        dark ? 'a{color:#a8c7fa}' : 'a{color:#0b57d0}',
         // A link the sanitizer took the href off -- a javascript: URL, or a
         // relative one with nothing to resolve against -- is text now, and
         // should not go on looking like something to click. The message's own
         // inline colour is overridden on purpose: it was written for a link.
         'a:not([href]){color:inherit!important;text-decoration:none!important;cursor:inherit}',
         '</style></head><body>',
-        safe,
+        dark ? adaptHtmlForDark(safe) : safe,
         '</body></html>',
       ].join('');
 
@@ -4347,12 +4474,27 @@ export function renderApp(root, ctx) {
           frameObserver.observe(target);
           if (doc.body && doc.body !== target) frameObserver.observe(doc.body);
         });
-        box.srcdoc = frameDocument(safe);
+        box.srcdoc = frameDocument(safe, isDarkTheme());
         htmlWrap.append(box);
+      };
+
+      let htmlThemeStale = false;
+      paintHtmlForTheme = () => {
+        if (!html) return;
+        if (showingSource) {
+          htmlThemeStale = true;
+          return;
+        }
+        htmlThemeStale = false;
+        renderHtml();
       };
 
       repaintBody = () => {
         const formatted = Boolean(html);
+        if (htmlThemeStale && !showingSource) {
+          htmlThemeStale = false;
+          renderHtml();
+        }
         bodyPre.hidden = formatted && !showingSource;
         htmlWrap.hidden = !formatted || showingSource;
         clear(bodyPre);
@@ -4491,8 +4633,11 @@ export function renderApp(root, ctx) {
 
     card.dispose = () => {
       card.disposed = true;
+      stopThemeWatch();
+      stopThemeWatch = () => {};
       frameObserver?.disconnect();
       frameObserver = null;
+      paintHtmlForTheme = () => {};
       card.data = null;
       card.onRead = () => {};
       repaintBody = () => {};
@@ -4799,13 +4944,27 @@ export function renderApp(root, ctx) {
     }
     if (notice?.kind !== 'mail-sync' || typeof notice.box !== 'string') return;
     const boxId = notice.box;
+    const added = Number(notice.added) || 0;
     scheduleRepliedScan();
     scheduleFolderIdsSync();
     if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
     outdate(boxId);
-    if (view().box !== boxId || searching()) return;
-    hostSyncDue.add(boxId);
-    if (!hostSyncTimer) hostSyncTimer = setTimeout(flushHostSync, HOST_SYNC_SETTLE_MS);
+    if (isStarredSource(boxId)) listed.delete('starred');
+    const target = viewForBox(boxId);
+    const incoming = target && (boxId === 'inbox' || CUSTOM_IDS.has(boxId));
+    const quiet = incoming && view().box === boxId && !searching()
+      && !frame.classList.contains('reading') && listEl.scrollTop <= 8;
+    if (incoming && added > 0) {
+      if (!quiet) showNewMail(added, boxId);
+      notifyHostArrival(boxId, added);
+    }
+    if (viewShowsBox(boxId) && !searching()) {
+      // The folder on screen (or the Starred aggregate of its sources) is
+      // listed again without a placeholder; other folders wait for their
+      // next visit.
+      hostSyncDue.add(view().box === 'starred' ? 'starred' : boxId);
+      if (!hostSyncTimer) hostSyncTimer = setTimeout(flushHostSync, HOST_SYNC_SETTLE_MS);
+    }
   };
   const flushHostSync = () => {
     hostSyncTimer = null;
@@ -5067,19 +5226,30 @@ export function renderApp(root, ctx) {
    * necessarily in the results. A tap can open the app before the inbox is
    * listed, or before the message it is about has been, so `wait` lists both.
    */
-  const showArrived = async (wanted, { wait = false } = {}) => {
+  const showArrived = async (wanted, { wait = false, folderId = 'inbox' } = {}) => {
     if (!frame.isConnected) return;
+    const target = VIEWS.find((v) => v.id === folderId)
+      ?? VIEWS.find((v) => v.id === 'inbox');
+    if (!target) return;
     if (searching()) {
       searchInput.value = '';
       clearTimeout(searchTimer);
-      runSearch('');
+      await runSearch('');
     }
-    if (folder !== 'inbox') setFolder('inbox');
-    clearNewMail();
-    if (wait && wanted) {
-      if (!listed.has('inbox')) await loadFolder();
-      if (!units.some(wanted)) await syncInbox();
-      if (!frame.isConnected || folder !== 'inbox') return;
+    let loading = null;
+    if (folder !== target.id) loading = setFolder(target.id);
+    clearNewMail(target.id);
+    if (wait) {
+      if (!listed.has(target.box)) await (loading ?? loadFolder());
+      if (wanted && !units.some(wanted)) {
+        if (target.box === 'inbox') {
+          await syncInbox();
+        } else if (target.box !== 'drafts') {
+          outdate(target.box);
+          await loadFolder();
+        }
+      }
+      if (!frame.isConnected || folder !== target.id) return;
     }
     const one = wanted ? units.find(wanted) : null;
     if (one) {
@@ -5091,12 +5261,33 @@ export function renderApp(root, ctx) {
     visibleRows()[0]?.focus();
   };
 
+  const folderForMessageId = (rawId) => {
+    const id = flagId(rawId ?? '');
+    const sources = ['inbox', ...CUSTOM_FOLDERS.map((f) => f.box)];
+    if (id) {
+      for (const boxId of sources) {
+        if (folderIds.get(boxId)?.has(id)) return boxId;
+        if (boxes[boxId]?.messages?.some((message) => flagId(message.name) === id)) return boxId;
+      }
+      for (const entry of snooze.promotions()) {
+        const path = entry?.path ?? '';
+        const prefix = `${ctx.mailPath}/`;
+        if (!path.startsWith(prefix) || !path.includes(`/${id}`)) continue;
+        const segment = path.slice(prefix.length).split('/')[0];
+        if (segment === 'objects') return 'inbox';
+        if (CUSTOM_IDS.has(segment)) return segment;
+      }
+    }
+    return 'inbox';
+  };
+
   const notifyNewMail = async (added) => {
     // A notification while the user is looking at the app would tell them
     // something they can already see. With pushes on, Puter's notification
     // is the one: a page in the background shows it itself.
     if ((pushOn() && subscriptionReady) || !tabNotifyOn() || document.hasFocus()) return;
-    let body = tf('{x} new messages', added.length);
+    const target = viewForBox('inbox');
+    let body = arrivalText(target, added.length);
     if (added.length === 1) {
       const [message] = added;
       // One extra 8 KB head read buys the sender's name; a bare subject in a
@@ -5118,23 +5309,81 @@ export function renderApp(root, ctx) {
       note.onclick = () => {
         window.focus();
         note.close();
-        showArrived(added.length === 1 ? (unit) => unit.messages.includes(added[0]) : null);
+        showArrived(added.length === 1 ? (unit) => unit.messages.includes(added[0]) : null,
+          { folderId: 'inbox' });
       };
     } catch {
       // Some browsers only allow notifications from a service worker.
     }
   };
 
-  const clearNewMail = () => {
-    pendingNew = 0;
-    newMailPill.hidden = true;
-    newMailPill.textContent = '';
+  const notifyHostArrival = (boxId, count) => {
+    const target = viewForBox(boxId);
+    if (!target || !(count > 0)) return;
+    if ((pushOn() && subscriptionReady) || !tabNotifyOn() || document.hasFocus()) return;
+    try {
+      const note = new Notification(tf('{x}: new mail', t(BASE_TITLE)), {
+        body: arrivalText(target, count),
+        tag: boxId === 'inbox' ? 'puter-mail-new' : `puter-mail-new-${boxId}`,
+        icon: './icon-192.png',
+      });
+      note.onclick = () => {
+        window.focus();
+        note.close();
+        showArrived(null, { wait: true, folderId: target.id });
+      };
+    } catch {
+      // Some browsers only allow notifications from a service worker.
+    }
   };
 
-  const showNewMail = (count) => {
-    pendingNew += count;
+  const viewForBox = (boxId) => VIEWS.find((v) => v.id !== 'starred' && v.box === boxId) ?? null;
+
+  const arrivalText = (target, count) => {
+    const base = count === 1 ? t('1 new message') : tf('{x} new messages', count);
+    if (!target || target.box === view().box) return base;
+    const label = viewLabel(target);
+    return count === 1
+      ? tf('1 new message in {x}', label)
+      : tf('{x} new messages in {x}', count, label);
+  };
+
+  const renderNewMailPill = () => {
+    if (!pendingArrivals.size) {
+      newMailPill.hidden = true;
+      newMailPill.textContent = '';
+      delete newMailPill.dataset.target;
+      return;
+    }
+    const current = view().id;
+    const targetId = pendingArrivals.has(current) ? current : [...pendingArrivals.keys()].at(-1);
+    const target = VIEWS.find((v) => v.id === targetId);
+    if (!target) {
+      pendingArrivals.clear();
+      newMailPill.hidden = true;
+      newMailPill.textContent = '';
+      delete newMailPill.dataset.target;
+      return;
+    }
     newMailPill.hidden = false;
-    newMailPill.textContent = pendingNew === 1 ? t('1 new message') : tf('{x} new messages', pendingNew);
+    newMailPill.dataset.target = targetId;
+    newMailPill.textContent = arrivalText(target, pendingArrivals.get(targetId));
+  };
+
+  const clearNewMail = (targetId = null) => {
+    if (targetId == null) pendingArrivals.clear();
+    else pendingArrivals.delete(targetId);
+    renderNewMailPill();
+  };
+
+  const showNewMail = (count, boxId = 'inbox') => {
+    if (!(count > 0)) return;
+    const target = viewForBox(boxId);
+    if (!target || target.id === 'drafts') return;
+    const total = (pendingArrivals.get(target.id) ?? 0) + count;
+    pendingArrivals.delete(target.id);
+    pendingArrivals.set(target.id, total);
+    renderNewMailPill();
   };
 
   /**
@@ -5176,14 +5425,14 @@ export function renderApp(root, ctx) {
     // Mail arriving under an open message, or above where the user has
     // scrolled to, needs saying out loud rather than silently inserting.
     if (added.length && (frame.classList.contains('reading') || view().box !== 'inbox' || listEl.scrollTop > 8)) {
-      showNewMail(added.length);
+      showNewMail(added.length, 'inbox');
     }
     notifyNewMail(added);
   };
 
   // -- watching the mailbox ---------------------------------------------------------
 
-  let pendingNew = 0;
+  const pendingArrivals = new Map();
   let syncing = false;
   let syncAgain = false;
 
@@ -5278,6 +5527,7 @@ export function renderApp(root, ctx) {
    * is re-listed. Returns whether any of them were held at all.
    */
   const dropMessages = (box, paths) => {
+    if (!boxes[box]?.find) return false;
     const gone = paths.map((path) => boxes[box].find(nameOf(path))).filter(Boolean);
     // Unloaded messages may already be buffered from a partially shown day.
     // A departure there must invalidate that buffer too.
@@ -5285,7 +5535,7 @@ export function renderApp(root, ctx) {
     if (!gone.length) return false;
     for (const message of gone) boxes[box].remove(message);
     if (forgetFolderMessages(box, gone)) folderIdsChanged();
-    if (view().box === box) {
+    if (viewShowsBox(box)) {
       for (const unit of units.filter((unit) => unit.messages.some((m) => gone.includes(m)))) {
         shrink(unit, unit.messages.filter((m) => gone.includes(m)));
       }
@@ -5300,10 +5550,12 @@ export function renderApp(root, ctx) {
    * Act on what a run of events said. Mail delivered to the inbox is the
    * common case and the cheap one: sync() lists exactly what landed above the
    * newest message held, the rows already on screen stay where they are, and
-   * what landed is announced. Everything else is what a manual refresh used
-   * to be for -- a message filed, restored or deleted from another device --
-   * and is patched in place where it can be, re-listed where it cannot, and
-   * never announced: mail put back where it was is not new.
+   * what landed is announced. Arrivals in custom folders are announced by
+   * folder and listed again when that folder is on screen. Everything else is
+   * what a manual refresh used to be for -- a message filed, restored or
+   * deleted from another device -- and is patched in place where it can be,
+   * re-listed where it cannot, and never announced: mail put back where it
+   * was is not new.
    */
   const applyPlan = (plan) => {
     if (plan.gap) messageReads.forget();
@@ -5314,7 +5566,11 @@ export function renderApp(root, ctx) {
     if (plan.gap) {
       // Something happened that the events did not say. Every folder is
       // re-read: the one on screen now, the others when next opened.
-      for (const box of Object.keys(boxes)) if (box !== 'drafts') invalidate(box);
+      for (const box of Object.keys(boxes)) if (box !== 'drafts') outdate(box);
+      updateNavCounts();
+      if (view().box === 'drafts') return;
+      if (searching()) runSearch(searchInput.value, { relist: true });
+      else loadFolder().catch(() => {});
       return;
     }
     // What this shell did not do and does not already show.
@@ -5330,18 +5586,22 @@ export function renderApp(root, ctx) {
     for (const [box, paths] of plan.left) dropMessages(box, [...paths].filter((path) => !heardOwn(path)));
     for (const box of plan.disturbed) invalidate(box);
 
-    for (const [box, paths] of [...plan.arrived, ...plan.filed]) {
+    const announceDelivery = (box, count) => {
+      const target = viewForBox(box);
+      if (!target || !(count > 0)) return;
+      const quiet = view().box === box && !searching()
+        && !frame.classList.contains('reading') && listEl.scrollTop <= 8;
+      if (!quiet) showNewMail(count, box);
+      notifyHostArrival(box, count);
+    };
+
+    for (const [box, paths] of plan.arrived) {
       if (plan.disturbed.has(box)) continue;
       const unknown = fresh(box, paths);
       if (!unknown.length) continue;
       if (box !== 'inbox') {
         invalidate(box);
-        continue;
-      }
-      if (plan.filed.get(box) === paths) {
-        // Restored into the inbox from another device. It sorts wherever its
-        // day puts it, so the listing is read again rather than patched.
-        if (unknown.some(withinListed)) invalidate('inbox');
+        if (CUSTOM_IDS.has(box)) announceDelivery(box, unknown.length);
         continue;
       }
       syncInbox().then(() => {
@@ -5351,6 +5611,18 @@ export function renderApp(root, ctx) {
         const missed = unknown.some((path) => !holds('inbox', path) && withinListed(path));
         if (missed && frame.isConnected) invalidate('inbox');
       });
+    }
+    for (const [box, paths] of plan.filed) {
+      if (plan.disturbed.has(box)) continue;
+      const unknown = fresh(box, paths);
+      if (!unknown.length) continue;
+      if (box === 'inbox') {
+        // Restored into the inbox from another device. It sorts wherever its
+        // day puts it, so the listing is read again rather than patched.
+        if (unknown.some(withinListed)) invalidate('inbox');
+      } else {
+        invalidate(box);
+      }
     }
   };
 
@@ -5534,7 +5806,9 @@ export function renderApp(root, ctx) {
     // Offline, every check is a failure waiting to happen.
     window.addEventListener('offline', stopPolling, listening);
     listEl.addEventListener('scroll', () => {
-      if (pendingNew && listEl.scrollTop <= 8 && !frame.classList.contains('reading')) clearNewMail();
+      const current = viewForBox(view().box);
+      if (current && pendingArrivals.has(current.id)
+        && listEl.scrollTop <= 8 && !frame.classList.contains('reading')) clearNewMail(current.id);
     }, { passive: true });
   }
 
@@ -5628,13 +5902,16 @@ export function renderApp(root, ctx) {
   const checkSnoozes = async () => {
     const returned = await snooze.wakeDue().catch(() => []);
     if (!frame.isConnected || !returned.length) return;
-    for (const { name } of returned) {
+    const destinations = new Map();
+    for (const { name, box } of returned) {
+      const dest = box === 'inbox' || CUSTOM_IDS.has(box) ? box : 'inbox';
       forgetFolderIds('snoozed', [name]);
-      rememberFolderIds('inbox', [name]);
+      rememberFolderIds(dest, [name]);
+      destinations.set(dest, (destinations.get(dest) ?? 0) + 1);
     }
     folderIdsChanged();
     invalidate('snoozed');
-    invalidate('inbox');
+    for (const dest of destinations.keys()) invalidate(dest);
     for (const { id, name, record } of returned) {
       const subject = subjectFromFilename(name) || t('(no subject)');
       await ctx.notifications?.notify({
@@ -5643,7 +5920,12 @@ export function renderApp(root, ctx) {
         ...(record.previews === false ? { sensitive: true } : {}),
       }).catch(() => {});
     }
-    toast(tf('{x} returned to the inbox.', describe(returned.length)), { iconName: 'clock' });
+    for (const [dest, count] of destinations) {
+      const text = dest === 'inbox'
+        ? tf('{x} returned to the inbox.', describe(count))
+        : tf('{x} returned to {x}.', describe(count), viewLabel(viewForBox(dest)));
+      toast(text, { iconName: 'clock' });
+    }
   };
   const snoozeTimer = ctx.sample ? null : setInterval(checkSnoozes, 30_000);
   const initialSnoozes = checkSnoozes();
@@ -5822,8 +6104,8 @@ export function renderApp(root, ctx) {
     notificationsOn: () => refreshPushStatus(),
     /** Open the message a notification was about, by its id. */
     openMessage: (id) => showArrived(
-      id ? (unit) => unit.messages.some((message) => flagId(message.name) === id) : null,
-      { wait: true },
+      id ? (unit) => unit.messages.some((message) => flagId(message.name) === flagId(id)) : null,
+      { wait: true, folderId: folderForMessageId(id) },
     ),
   };
 }

@@ -454,8 +454,13 @@ puter-user-menu::part(apps-panel) {
    away from the top. Tonal rather than loud: it is an invitation, not an
    alert. */
 .new-mail {
-  display: inline-flex;
-  align-items: center;
+  display: block;
+  flex: none;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 28px;
   height: 28px;
   margin-left: 6px;
   padding: 0 14px;
@@ -988,7 +993,7 @@ puter-user-menu::part(apps-panel) {
   height: 1px;
   border: 0;
   border-radius: 0;
-  background: #fff;
+  background: transparent;
 }
 
 /* The sender check: whether the message is what it says it is. */

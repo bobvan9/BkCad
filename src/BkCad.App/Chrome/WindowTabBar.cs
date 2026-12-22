@@ -16,6 +16,7 @@ internal interface IWindowTabSource
     void CloseWindowTab(int index);
     void NewWindowTab();
     void CloseOtherWindowTabs(int index);
+    void CloseAllWindowTabs();
 }
 
 internal sealed class WindowTabBar : Control
@@ -31,6 +32,7 @@ internal sealed class WindowTabBar : Control
     private int _hot = -1;
     private int _hotClose = -1;
     private RectangleF _newRect;
+    private TabBarCloseAllButton _closeAll;
     private float _scrollX;
     private float _contentWidth;
 
@@ -56,8 +58,11 @@ internal sealed class WindowTabBar : Control
         using (var pen = new Pen(borderCol)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
         _tabs.Clear();
         var font = ChromeStyle.Ui(12);
+        _closeAll.Layout(font, w, H);
+        var contentRight = Math.Max(0, _closeAll.Rect.X - 4);
+        var state = g.Save();
+        g.SetClip(new RectangleF(0, 0, contentRight, H));
         var x = 6f - _scrollX;
-        var totalW = 0f;
         var tabs = _source.WindowTabs;
         for (var i = 0; i < tabs.Count; i++)
         {
@@ -69,7 +74,6 @@ internal sealed class WindowTabBar : Control
             var nameW = Math.Min(TabMax - fixedW - (dirty ? 13 : 0), ChromeStyle.Measure(g, name, font).Width);
             var tw = fixedW + nameW + (dirty ? 13 : 0);
             var tab = new RectangleF(x, 0, tw, H);
-            totalW = tab.Right + _scrollX;
             if (i == _hot)
                 using (var hover = new SolidBrush(hoverCol)) g.FillRectangle(hover, tab);
             if (isActive)
@@ -97,12 +101,18 @@ internal sealed class WindowTabBar : Control
         if (_hot == -2) ChromeStyle.Fill(g, _newRect, 4, hoverCol);
         ChromeStyle.Icon(g, "plus", new RectangleF(_newRect.X + 5, _newRect.Y + 5, 16, 16),
             ThreeD.ThreeDTheme.Color("--text-2"));
-        _contentWidth = totalW + 6;
+        _contentWidth = _newRect.Right + 6 + _scrollX;
+        g.Restore(state);
+        _closeAll.Paint(g, font, _hot == -3,
+            ModuleTheme.Mix(chromeCol, hoverCol, 0.45f), hoverCol, borderCol,
+            ThreeD.ThreeDTheme.Color("--text-2"), ThreeD.ThreeDTheme.Color("--text"));
     }
 
     private int Hit(PointF p, out bool onClose)
     {
         onClose = false;
+        _closeAll.Layout(ChromeStyle.Ui(12), Width / ChromeStyle.Scale(this), Height / ChromeStyle.Scale(this));
+        if (_closeAll.Contains(p)) return -3;
         for (var i = 0; i < _tabs.Count; i++)
         {
             var rect = _tabs[i].Rect;
@@ -119,7 +129,7 @@ internal sealed class WindowTabBar : Control
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var index = Hit(p, out var onClose);
-        var hover = index >= 0 && !onClose ? index : -1;
+        var hover = index >= 0 && !onClose ? index : index < 0 ? index : -1;
         var hoverClose = onClose ? index : -1;
         if (hover != _hot || hoverClose != _hotClose)
         {
@@ -128,6 +138,7 @@ internal sealed class WindowTabBar : Control
             Invalidate();
         }
         if (index == -2) Tooltips.Hover(this, new TipSpec(Loc.T("New window")), PointToScreen(e.Location));
+        else if (index == -3) Tooltips.Hover(this, new TipSpec(Loc.T(TabBarCloseAllButton.Label)), PointToScreen(e.Location));
         else if (onClose && index >= 0)
             Tooltips.Hover(this, new TipSpec(Loc.F("Close {0}", _tabs[index].Title)), PointToScreen(e.Location));
         else Tooltips.Hide();
@@ -154,6 +165,11 @@ internal sealed class WindowTabBar : Control
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        if (index == -3)
+        {
+            _source.CloseAllWindowTabs();
+            return;
+        }
         if (index == -2)
         {
             _source.NewWindowTab();
@@ -191,8 +207,11 @@ internal sealed class WindowTabBar : Control
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        var w = Width / ChromeStyle.Scale(this);
-        var max = Math.Max(0, _contentWidth - w);
+        var s = ChromeStyle.Scale(this);
+        var w = Width / s;
+        _closeAll.Layout(ChromeStyle.Ui(12), w, Height / s);
+        var usable = Math.Max(0, _closeAll.Rect.X - 4);
+        var max = Math.Max(0, _contentWidth - usable);
         _scrollX = Math.Clamp(_scrollX - e.Delta / 2f, 0, max);
         Invalidate();
     }

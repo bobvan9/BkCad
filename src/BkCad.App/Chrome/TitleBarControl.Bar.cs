@@ -95,7 +95,7 @@ internal sealed partial class TitleBarControl
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
-        right -= ModeSwitchWidth();   // ERP | PDF | PIC | 2D | 3D | MAIL | REMOTE switch at the far right
+        right -= ModeSwitchWidth();   // ERP | MAIL | PDF | PIC | 2D | 3D | REMOTE switch at the far right
         right -= 6f;                  // gap before the theme/settings buttons
         if (ShowSettingsButton(w)) right -= 30f + 2f; // settings
         right -= 30f;                 // theme

@@ -115,11 +115,11 @@ internal sealed partial class TitleBarControl : Control
     {
         var labels = new List<string>();
         if (AppModules.IsEnabled(AppModule.Erp)) labels.Add("ERP");
+        if (AppModules.IsEnabled(AppModule.Mail)) labels.Add("MAIL");
         if (AppModules.IsEnabled(AppModule.Pdf)) labels.Add("PDF");
         if (AppModules.IsEnabled(AppModule.Pic)) labels.Add("PIC");
         labels.Add("2D");
         if (AppModules.IsEnabled(AppModule.ThreeD)) labels.Add("3D");
-        if (AppModules.IsEnabled(AppModule.Mail)) labels.Add("MAIL");
         if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) labels.Add("REMOTE");
         return labels;
     }
@@ -158,6 +158,8 @@ internal sealed partial class TitleBarControl : Control
         var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click, ModuleKind Kind)>();
         if (AppModules.IsEnabled(AppModule.Erp))
             segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true), ModuleKind.Erp));
+        if (AppModules.IsEnabled(AppModule.Mail))
+            segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true), ModuleKind.Mail));
         if (AppModules.IsEnabled(AppModule.Pdf))
             segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true), ModuleKind.Pdf));
         if (AppModules.IsEnabled(AppModule.Pic))
@@ -174,8 +176,6 @@ internal sealed partial class TitleBarControl : Control
             }, ModuleKind.TwoD));
         if (AppModules.IsEnabled(AppModule.ThreeD))
             segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true), ModuleKind.ThreeD));
-        if (AppModules.IsEnabled(AppModule.Mail))
-            segs.Add(("MAIL", mail, "mode:mail", "Switch to MAIL", () => _host.SetMailMode(true), ModuleKind.Mail));
         if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled)
             segs.Add(("REMOTE", remote, "mode:remote", "Switch to REMOTE", () => _host.SetRemoteMode(true), ModuleKind.Remote));
         var widths = segs.Select(s => SegW(s.Label)).ToArray();

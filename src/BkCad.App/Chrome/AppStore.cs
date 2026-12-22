@@ -308,6 +308,54 @@ internal static class AppStore
         return Write("dock.json", o.ToJsonString());
     }
 
+    public const int DefaultIdleTabMinutes = 30;
+    public const int MaxIdleTabMinutes = 7 * 24 * 60;
+
+    public static int NormalizeIdleTabMinutes(int minutes) =>
+        minutes <= 0 ? 0 : Math.Min(minutes, MaxIdleTabMinutes);
+
+    public static int LoadIdleTabMinutes(ModuleKind module)
+    {
+        if (!TryReadText("idle-tabs.json", out var text)) return DefaultIdleTabMinutes;
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject saved) return DefaultIdleTabMinutes;
+            return ReadIdleTabMinutes(saved[IdleTabKey(module)]) ?? DefaultIdleTabMinutes;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: idle-tabs.json is damaged; defaults used.", ex);
+            return DefaultIdleTabMinutes;
+        }
+    }
+
+    public static bool SaveIdleTabMinutes(IReadOnlyDictionary<ModuleKind, int> minutes)
+    {
+        var saved = new JsonObject();
+        foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.ThreeD })
+            if (minutes.TryGetValue(module, out var value))
+                saved[IdleTabKey(module)] = NormalizeIdleTabMinutes(value);
+        return Write("idle-tabs.json", saved.ToJsonString());
+    }
+
+    private static string IdleTabKey(ModuleKind module) => module switch
+    {
+        ModuleKind.TwoD => "2d",
+        ModuleKind.Pdf => "pdf",
+        ModuleKind.Pic => "pic",
+        ModuleKind.ThreeD => "3d",
+        _ => module.ToString(),
+    };
+
+    private static int? ReadIdleTabMinutes(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<int>(out var minutes)) return NormalizeIdleTabMinutes(minutes);
+        if (value.TryGetValue<double>(out var number) && double.IsFinite(number))
+            return NormalizeIdleTabMinutes((int)Math.Round(Math.Clamp(number, 0, MaxIdleTabMinutes)));
+        return null;
+    }
+
     private static bool TryReadText(string name, out string text)
     {
         text = "";

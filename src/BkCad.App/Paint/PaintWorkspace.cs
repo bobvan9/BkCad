@@ -80,6 +80,12 @@ internal sealed partial class PaintWorkspace : Panel
         BackColor = ModuleTheme.Ui(ModuleKind.Pic).BgApp;
         _active = CreateWindow();
         _windows.Add(_active);
+        _idleTabs = new IdleTabCloser<PictureWindow>(
+            () => _idleTabMinutes,
+            w => ReferenceEquals(w, _active),
+            w => !w.Dirty,
+            w => CloseWindow(w));
+        _idleTabs.Track(_active);
         _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("Picture windows"), Module = ModuleKind.Pic };
         _canvas = new PaintCanvas(this);
         _ribbon = new RibbonBar

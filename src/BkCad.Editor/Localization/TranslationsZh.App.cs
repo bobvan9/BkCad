@@ -200,6 +200,7 @@ public static partial class TranslationsZh
 
         // Notification-area icon.
         m["Show main window"] = "显示主窗口";
+        m["Close all tabs"] = "关闭所有标签";
         m["Open windows"] = "已打开的窗口";
         m["Workspaces"] = "工作区";
         m["New window"] = "新建窗口";

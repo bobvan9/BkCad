@@ -3,8 +3,8 @@ import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
 
 /**
- * The inbox is divided into relative-date sections. Other folders and search
- * results stay flat lists, and a section that empties disappears.
+ * Every folder is divided into relative-date sections. Search results stay a
+ * flat list, and a section that empties disappears.
  */
 
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -13,6 +13,19 @@ const FIXED_NOW = new Date(2026, 11, 22, 15, 0, 0); // Tue Dec 22 2026, local
 const enc = new TextEncoder();
 const b64url = (text) => btoa(String.fromCharCode(...enc.encode(text)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const pad = (n) => String(n).padStart(2, '0');
+const dayKey = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const RAW = (subject, date) => [
+  'From: Ana Petrova <ana@example.com>',
+  'To: sample@puter.com',
+  `Subject: ${subject}`,
+  `Date: ${date.toUTCString()}`,
+  `Message-Id: <${b64url(subject)}@example.com>`,
+  'Content-Type: text/plain; charset=utf-8',
+  '',
+  `Body of ${subject}.`,
+].join('\r\n');
 
 const OLD_DAY = '2026-11-01';
 const OLD_SUBJECT = 'Old archive';
@@ -136,7 +149,7 @@ describe('inbox date sections', () => {
     expect(rows()).toHaveLength(15);
   });
 
-  it('keeps search results and other folders flat', async () => {
+  it('groups every folder, including Trash, while search results stay flat', async () => {
     await mount();
     await search('walkthrough');
     expect(root.querySelectorAll('.date-section')).toHaveLength(0);
@@ -152,8 +165,9 @@ describe('inbox date sections', () => {
     await settle(400);
     await openFolder('Trash');
     expect(rows()).toHaveLength(1);
-    expect(root.querySelectorAll('.date-section')).toHaveLength(0);
-    expect(root.querySelectorAll('.msglist-options > .row')).toHaveLength(1);
+    expect(root.querySelectorAll('.date-section')).toHaveLength(1);
+    expect(root.querySelectorAll('.msglist-options > .row')).toHaveLength(0);
+    expect(rows()[0].closest('.date-section')).not.toBe(null);
 
     await openFolder('Inbox');
     expect(labels()).toEqual([
@@ -172,6 +186,41 @@ describe('inbox date sections', () => {
       'Today', 'Yesterday', 'Day before yesterday', '3 days ago', 'A week ago',
     ]);
     expect(root.querySelectorAll('.row')).toHaveLength(14);
+  });
+
+  it('groups custom server folders by date as well', async () => {
+    const RULE = 'f-UnVsZQ';
+    const mailbox = createSampleMailbox();
+    const today = new Date(2026, 11, 22, 9, 30, 0);
+    const yesterday = new Date(2026, 11, 21, 9, 30, 0);
+    const entries = [
+      { subject: 'Rule inbox today', date: today },
+      { subject: 'Rule inbox yesterday', date: yesterday },
+    ];
+    const modified = new Map();
+    for (const [index, entry] of entries.entries()) {
+      const name = `01900000-0000-7000-8000-0000000000b${index}--${b64url(entry.subject)}`;
+      const path = `${mailbox.mailPath}/${RULE}/${dayKey(entry.date)}/${name}`;
+      await mailbox.fs.write(path, new Blob([RAW(entry.subject, entry.date)]));
+      modified.set(path, Math.floor(entry.date.getTime() / 1000));
+    }
+    renderApp(root, {
+      ...mailbox,
+      fs: {
+        ...mailbox.fs,
+        readdir: async (path) => (await mailbox.fs.readdir(path)).map((item) =>
+          (modified.has(item.path) ? { ...item, modified: modified.get(item.path) } : item)),
+      },
+      sample: true,
+      account: { username: 'sample' },
+      customFolders: [{ box: RULE, name: 'Rule Inbox', path: 'Rule Inbox', depth: 0 }],
+    });
+    await settle(400);
+    await openFolder('Rule Inbox');
+    expect(labels()).toEqual(['Today', 'Yesterday']);
+    expect(rows().map((row) => row.querySelector('.row-subject').textContent))
+      .toEqual(['Rule inbox today', 'Rule inbox yesterday']);
+    expect(root.querySelectorAll('.msglist-options > .row')).toHaveLength(0);
   });
 
   it('keeps the same row nodes and keyboard place across the reader', async () => {

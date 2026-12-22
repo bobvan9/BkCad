@@ -15,7 +15,10 @@ async function wakeSnooze({ event, ctx, user }) {
     if (!record.path?.startsWith(`${ctx.mailPath}/snoozed/`) || record.name?.includes('/')) return;
     const woken = parse(await user.kv.get(`woken:${ctx.id}`));
     const now = Date.now();
-    const dir = `${ctx.mailPath}/objects/${new Date(now).toISOString().slice(0, 10)}`;
+    const origin = record.from?.box;
+    const segment = origin === 'inbox' ? 'objects'
+      : (typeof origin === 'string' && /^f-[A-Za-z0-9_-]+$/.test(origin) ? origin : 'objects');
+    const dir = `${ctx.mailPath}/${segment}/${new Date(now).toISOString().slice(0, 10)}`;
     try {
       await user.fs.mkdir(dir, { createMissingParents: true });
     } catch (error) {

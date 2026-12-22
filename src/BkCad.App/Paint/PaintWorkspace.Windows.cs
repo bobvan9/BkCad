@@ -39,6 +39,8 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     private readonly List<PictureWindow> _windows = new();
     private PictureWindow _active = null!;
     private WindowTabBar _tabs = null!;
+    private readonly IdleTabCloser<PictureWindow> _idleTabs;
+    private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.Pic);
     private bool _notifiedViewing;
 
     // The active window's state, so the single-window code paths keep reading and
@@ -94,6 +96,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     {
         var win = CreateWindow();
         _windows.Add(win);
+        _idleTabs.Track(win);
         SwitchTo(win);
         return win;
     }
@@ -101,8 +104,10 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     private void SwitchTo(PictureWindow target)
     {
         if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
+        _idleTabs.Touch(_active);
         SaveWindowView(_active);
         _active = target;
+        _idleTabs.Touch(target);
         RestoreWindow(target);
     }
 
@@ -152,6 +157,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         var index = _windows.IndexOf(w);
         if (index < 0 || _windows.Count <= 1) return;
         _windows.RemoveAt(index);
+        _idleTabs.Forget(w);
         if (ReferenceEquals(w, _active))
         {
             _active = _windows[Math.Min(index, _windows.Count - 1)];
@@ -202,6 +208,17 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     {
         foreach (var w in _windows.ToArray())
             if (!ReferenceEquals(w, keep) && _windows.Contains(w) && !CloseWindow(w)) return;
+    }
+
+    /// <summary>Closes every picture window after asking about unsaved changes; the last returns to its empty start screen.</summary>
+    public bool CloseAllWindows()
+    {
+        foreach (var w in _windows.ToArray())
+        {
+            if (!_windows.Contains(w)) continue;
+            if (!CloseWindow(w)) return false;
+        }
+        return true;
     }
 
     /// <summary>Asks about each window with unsaved changes before the app window closes.</summary>
@@ -271,5 +288,17 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     void IWindowTabSource.CloseOtherWindowTabs(int index)
     {
         if (index >= 0 && index < _windows.Count) CloseOtherWindows(_windows[index]);
+    }
+
+    void IWindowTabSource.CloseAllWindowTabs() => CloseAllWindows();
+
+    internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
+
+    internal void CheckIdleTabs(DateTime now) => _idleTabs.Check(now);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _idleTabs.Dispose();
+        base.Dispose(disposing);
     }
 }

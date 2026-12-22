@@ -207,7 +207,7 @@ describe('unread badges across folders', () => {
     await mountSample({ seedWork: true });
     await openFolder('Work');
     expect(rows()).toHaveLength(1);
-    expect(root.querySelectorAll('.date-section')).toHaveLength(0);
+    expect(root.querySelectorAll('.date-section')).toHaveLength(1);
     expect(badge('Work')).toBe('1');
     expect(badge('Inbox')).toBe('14');
 

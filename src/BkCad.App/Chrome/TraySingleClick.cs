@@ -23,8 +23,8 @@ internal static class TraySingleClick
     private static readonly TraySingleClickTarget[] Order =
     {
         TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
-        TraySingleClickTarget.Erp, TraySingleClickTarget.Pdf, TraySingleClickTarget.Pic,
-        TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD, TraySingleClickTarget.Mail,
+        TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
+        TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD,
         TraySingleClickTarget.Remote,
     };
 

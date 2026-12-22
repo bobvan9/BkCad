@@ -10,7 +10,7 @@ internal static class TrayDoubleClick
 {
     private static readonly ModuleKind[] Order =
     {
-        ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+        ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
         ModuleKind.Remote,
     };
 

@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderApp } from '../src/ui/app.js';
 import { createSampleMailbox } from '../src/lib/sample.js';
+import { createDraftStore } from '../src/lib/drafts.js';
+import { memoryStorage } from '../src/lib/readstate.js';
 
 /**
  * Dragging rows onto a folder in the sidebar. The drag events are dispatched
@@ -12,10 +14,18 @@ const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
 
-const mount = () => {
+const WORK = 'f-V29yaw';
+const LATER = 'f-TGF0ZQ';
+const FOLDERS = [
+  { box: WORK, name: 'Work', path: 'Work', depth: 0 },
+  { box: LATER, name: 'Later', path: 'Later', depth: 0 },
+];
+
+const mount = ({ customFolders = [] } = {}) => {
   const { fs, mailPath, objectsPath } = createSampleMailbox();
   renderApp(root, {
     fs, mailPath, objectsPath, sample: true, account: { username: 'sample' },
+    ...(customFolders.length ? { customFolders } : {}),
   });
 };
 
@@ -55,7 +65,7 @@ beforeEach(() => {
 
 afterEach(() => {
   root.remove();
-  document.querySelectorAll('.toast').forEach((node) => node.remove());
+  document.querySelectorAll('.toast, .modal-root').forEach((node) => node.remove());
 });
 
 describe('dragging a row onto a folder', () => {
@@ -155,5 +165,69 @@ describe('dragging a row onto a folder', () => {
     expect(nav('Inbox').classList.contains('is-drop-target')).toBe(false);
     rows()[0].dispatchEvent(dragEvent('dragend'));
     expect(nav('Trash').classList.contains('is-drop-target')).toBe(false);
+  });
+
+  it('moves mail between the inbox, trash and custom folders', async () => {
+    mount({ customFolders: FOLDERS });
+    await settle(400);
+    const subject = rows()[0].querySelector('.row-subject').textContent;
+    expect(await drag(rows()[0], 'Work')).toBe(true);
+    expect(lastToast()).toMatch(/Moved 1 message to Work\./);
+
+    await openFolder('Work');
+    const row = () => rows().find((entry) => entry.querySelector('.row-subject').textContent === subject);
+    expect(row()).toBeTruthy();
+    // The folder already on screen is not a destination.
+    expect(await drag(row(), 'Work')).toBe(false);
+    expect(await drag(row(), 'Later')).toBe(true);
+    expect(lastToast()).toMatch(/Moved 1 message to Later\./);
+
+    await openFolder('Later');
+    expect(row()).toBeTruthy();
+    expect(await drag(row(), 'Inbox')).toBe(true);
+    await openFolder('Inbox');
+    expect(row()).toBeTruthy();
+  });
+
+  it('takes a message from Snoozed to a custom folder', async () => {
+    mount({ customFolders: FOLDERS });
+    await settle(400);
+    const subject = rows()[0].querySelector('.row-subject').textContent;
+    [...rows()[0].querySelectorAll('.row-action')]
+      .find((button) => button.title === 'Snooze').click();
+    await settle(120);
+    document.querySelector('.snooze-preset').click();
+    await settle(400);
+
+    await openFolder('Snoozed');
+    const snoozed = rows().find((entry) => entry.querySelector('.row-subject').textContent === subject);
+    expect(snoozed).toBeTruthy();
+    expect(await drag(snoozed, 'Work')).toBe(true);
+    await openFolder('Work');
+    expect(rows().find((entry) => entry.querySelector('.row-subject').textContent === subject)).toBeTruthy();
+  });
+
+  it('does not make drafts draggable', async () => {
+    const { fs, mailPath, objectsPath } = createSampleMailbox();
+    const drafts = createDraftStore('sample', memoryStorage());
+    drafts.save({
+      id: 'd1', updated: Date.now(), attachments: 0, domain: 'puter.email',
+      to: '', cc: '', subject: 'Half done', body: 'soon',
+      html: '', inReplyTo: '', references: '',
+    });
+    renderApp(root, {
+      fs, mailPath, objectsPath, sample: true, account: { username: 'sample' },
+      drafts, onCompose: () => {},
+    });
+    await settle(400);
+    await openFolder('Drafts');
+    const draft = rows()[0];
+    expect(draft.draggable).not.toBe(true);
+    draft.dispatchEvent(dragEvent('dragstart'));
+    expect(draft.classList.contains('is-dragging')).toBe(false);
+    const over = dragEvent('dragover');
+    nav('Trash').dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(false);
+    draft.dispatchEvent(dragEvent('dragend'));
   });
 });

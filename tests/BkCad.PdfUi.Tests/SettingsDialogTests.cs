@@ -42,32 +42,33 @@ public sealed class SettingsDialogTests
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var targets = CheckMap(dialog, targetsField);
-                    Assert.Equal(new[] { "Erp", "Pdf", "Pic", "TwoD", "ThreeD", "Mail", "Remote" }, targets.Keys);
-                    Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE" },
+                    Assert.Equal(new[] { "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "ThreeD", "Remote" },
+                        targets.Keys);
+                    Assert.Equal(new[] { "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE" },
                         targets.Values.Select(c => c.Text));
-                    Assert.All(targets.Values, c =>
-                    {
-                        Assert.False(c.Checked);
-                        Assert.True(c.Enabled);
-                    });
+                    Assert.True(targets["MainWindow"].Checked);
+                    Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
+                    Assert.All(targets.Values, c => Assert.True(c.Enabled));
                     Assert.Equal("双击托盘图标打开", TranslationsZh.Map["Double-click tray icon opens"]);
-                    Assert.Equal("选择双击时要打开的单个工作区；全部不选则显示主窗口。",
-                        TranslationsZh.Map["Choose one workspace to open on double-click; leave all unchecked to show the main window."]);
+                    Assert.Equal("选择双击时打开的内容：主窗口或某个工作区。",
+                        TranslationsZh.Map["Choose what a double click opens: the main window or a workspace."]);
 
-                    // Checking one target clears the previous one.
+                    // Selecting one target clears the previous one.
                     targets["Mail"].Checked = true;
+                    Assert.False(targets["MainWindow"].Checked);
                     targets["TwoD"].Checked = true;
                     Assert.True(targets["TwoD"].Checked);
                     Assert.False(targets["Mail"].Checked);
 
-                    // Turning a module off disables and clears its target; turning it back on re-enables it.
+                    // Turning a module off disables its target and falls back to the main window; turning it back on re-enables it.
                     var modules = CheckMap(dialog, modulesField);
                     targets["Mail"].Checked = true;
                     modules["Mail"].Checked = false;
-                    Assert.False(targets["Mail"].Checked);
                     Assert.False(targets["Mail"].Enabled);
+                    Assert.True(targets["MainWindow"].Checked);
                     modules["Mail"].Checked = true;
                     Assert.True(targets["Mail"].Enabled);
+                    Assert.True(targets["MainWindow"].Checked);
                     targets["Mail"].Checked = true;
 
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
@@ -80,8 +81,9 @@ public sealed class SettingsDialogTests
                 {
                     var targets = CheckMap(dialog, targetsField);
                     Assert.True(targets["Mail"].Checked);
-                    Assert.False(targets["TwoD"].Checked);
-                    targets["Mail"].Checked = false;
+                    Assert.False(targets["MainWindow"].Checked);
+                    targets["MainWindow"].Checked = true;
+                    Assert.False(targets["Mail"].Checked);
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
                     ok.PerformClick();
                     Assert.Null(TrayDoubleClick.Target);
@@ -94,7 +96,7 @@ public sealed class SettingsDialogTests
                 {
                     var targets = CheckMap(dialog, targetsField);
                     Assert.False(targets.ContainsKey("Remote"));
-                    Assert.Equal(6, targets.Count);
+                    Assert.Equal(7, targets.Count);
                 }
             }
             finally
@@ -139,11 +141,11 @@ public sealed class SettingsDialogTests
                     var targets = CheckMap(dialog, targetsField);
                     Assert.Equal(new[]
                     {
-                        "RecentWindow", "MainWindow", "Erp", "Pdf", "Pic", "TwoD", "ThreeD", "Mail", "Remote",
+                        "RecentWindow", "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "ThreeD", "Remote",
                     }, targets.Keys);
                     Assert.Equal(new[]
                     {
-                        "Recent window", "Main window", "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE",
+                        "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE",
                     }, targets.Values.Select(c => c.Text));
                     Assert.True(targets["RecentWindow"].Checked);
                     Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
@@ -506,7 +508,7 @@ public sealed class SettingsDialogTests
         foreach (var entry in (System.Collections.IEnumerable)field.GetValue(dialog)!)
         {
             var type = entry.GetType();
-            string key = type.GetProperty("Key")!.GetValue(entry)!.ToString()!;
+            var key = type.GetProperty("Key")!.GetValue(entry)?.ToString() ?? "MainWindow";
             result[key] = (CheckBox)type.GetProperty("Value")!.GetValue(entry)!;
         }
         return result;

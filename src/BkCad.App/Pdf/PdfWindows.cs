@@ -13,6 +13,8 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     private readonly List<PdfWorkspace> _windows = new();
     private readonly WindowTabBar _tabs;
     private PdfWorkspace _active;
+    private readonly IdleTabCloser<PdfWorkspace> _idleTabs;
+    private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.Pdf);
     private ThemeMode _theme = ThemeMode.System;
     private string _lastDir = "";
 
@@ -25,6 +27,12 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         _tabs = new WindowTabBar(this) { Visible = false, AccessibleName = Loc.T("PDF windows"), Module = ModuleKind.Pdf };
         _active = CreateWindow();
         _windows.Add(_active);
+        _idleTabs = new IdleTabCloser<PdfWorkspace>(
+            () => _idleTabMinutes,
+            w => ReferenceEquals(w, _active),
+            w => !w.Dirty,
+            w => _ = CloseWindowAsync(w));
+        _idleTabs.Track(_active);
         _active.Visible = true;
         Controls.Add(_tabs);
         Controls.Add(_active);
@@ -62,6 +70,7 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     {
         var w = CreateWindow();
         _windows.Add(w);
+        _idleTabs.Track(w);
         Controls.Add(w);
         SwitchTo(w);
         return w;
@@ -73,8 +82,10 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     private void SwitchTo(PdfWorkspace target)
     {
         if (ReferenceEquals(target, _active) || !_windows.Contains(target)) return;
+        _idleTabs.Touch(_active);
         _active.Visible = false;
         _active = target;
+        _idleTabs.Touch(target);
         target.Visible = true;
         RefreshTabs();
         target.Activate();
@@ -192,6 +203,17 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         }
     }
 
+    /// <summary>Closes every PDF window after asking about unsaved changes; the last returns to blank. False when cancelled.</summary>
+    public async Task<bool> CloseAllAsync()
+    {
+        foreach (var w in _windows.ToArray())
+        {
+            if (!_windows.Contains(w)) continue;
+            if (!await CloseWindowAsync(w)) return false;
+        }
+        return true;
+    }
+
     private void RemoveWindow(PdfWorkspace w)
     {
         var index = _windows.IndexOf(w);
@@ -218,9 +240,20 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
 
     private void DropWindow(PdfWorkspace w)
     {
+        _idleTabs.Forget(w);
         w.Visible = false;
         Controls.Remove(w);
         w.Dispose();
+    }
+
+    internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
+
+    internal void CheckIdleTabs(DateTime now) => _idleTabs.Check(now);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _idleTabs.Dispose();
+        base.Dispose(disposing);
     }
 
     /// <summary>Asks about each window with unsaved changes before the app window closes.</summary>
@@ -285,4 +318,6 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     {
         if (index >= 0 && index < _windows.Count) _ = CloseOthersAsync(_windows[index]);
     }
+
+    void IWindowTabSource.CloseAllWindowTabs() => _ = CloseAllAsync();
 }

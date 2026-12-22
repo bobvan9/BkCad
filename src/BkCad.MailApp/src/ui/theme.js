@@ -23,6 +23,7 @@ export function applyTheme(mode) {
   } catch {}
   updateThemeColorMeta();
   syncUserMenuTheme();
+  notifyThemeChange();
 }
 
 export function currentTheme() {
@@ -30,9 +31,32 @@ export function currentTheme() {
   return t === 'light' || t === 'dark' ? t : 'system';
 }
 
+/** Whether the page is dark right now, whether chosen or from the host. */
+export function isDarkTheme() {
+  const mode = currentTheme();
+  if (mode === 'light') return false;
+  if (mode === 'dark') return true;
+  return matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+const themeListeners = new Set();
+
+/**
+ * Calls `listener(dark)` when the resolved light/dark choice changes. Returns
+ * an unsubscribe function. The host switches light/dark by changing the
+ * WebView's preferred colour scheme, which arrives here as a media change.
+ */
+export function onThemeChange(listener) {
+  themeListeners.add(listener);
+  return () => themeListeners.delete(listener);
+}
+
+function notifyThemeChange() {
+  for (const listener of [...themeListeners]) listener(isDarkTheme());
+}
+
 function updateThemeColorMeta() {
-  const dark = currentTheme() === 'dark' ||
-    (currentTheme() === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = isDarkTheme();
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
     m.setAttribute('content', dark ? '#131314' : '#f8fafd');
   }
@@ -47,4 +71,7 @@ function updateThemeColorMeta() {
  * (and dark behind a light one) until the theme menu was touched.
  */
 updateThemeColorMeta();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeColorMeta);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  updateThemeColorMeta();
+  notifyThemeChange();
+});

@@ -120,7 +120,7 @@ public sealed class ErpThemeTests
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, Actions(ErpThemeSettings.Default, calls) }))
                 {
                     var frame = frameField.GetValue(dialog)!;
-                    Assert.Equal(7, (int)frame.GetType().GetProperty("TabCount")!.GetValue(frame)!);
+                    Assert.Equal(9, (int)frame.GetType().GetProperty("TabCount")!.GetValue(frame)!);
                     var follow = (CheckBox)followField.GetValue(dialog)!;
                     var light = (ComboBox)lightField.GetValue(dialog)!;
                     var dark = (ComboBox)darkField.GetValue(dialog)!;

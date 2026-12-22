@@ -249,16 +249,26 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void TitleBarModeSwitchKeepsMailNextToErp()
+    {
+        using var scope = new ModuleScope();
+        var method = typeof(TitleBarControl).GetMethod("VisibleModeLabels",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var labels = (List<string>)method.Invoke(null, null)!;
+        Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "3D", "REMOTE" }, labels);
+    }
+
+    [Fact]
     public void TrayDoubleClickTargetPersistsAndRespectsAvailability()
     {
         using var scope = new ModuleScope();
         var all = new[]
         {
-            ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+            ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
             ModuleKind.Remote,
         };
         Assert.Equal(all, TrayDoubleClick.All);
-        Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE" },
+        Assert.Equal(new[] { "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE" },
             TrayDoubleClick.All.Select(TrayDoubleClick.Label));
         Assert.Null(TrayDoubleClick.Target);
         Assert.Null(TrayDoubleClick.ResolveTarget());
@@ -317,14 +327,14 @@ public sealed class ModuleTests
         var all = new[]
         {
             TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
-            TraySingleClickTarget.Erp, TraySingleClickTarget.Pdf, TraySingleClickTarget.Pic,
-            TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD, TraySingleClickTarget.Mail,
+            TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
+            TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD,
             TraySingleClickTarget.Remote,
         };
         Assert.Equal(all, TraySingleClick.All);
         Assert.Equal(new[]
         {
-            "Recent window", "Main window", "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE",
+            "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE",
         }, TraySingleClick.All.Select(TraySingleClick.Label));
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
@@ -502,29 +512,34 @@ public sealed class ModuleTests
         try
         {
             var fired = new List<ModuleKind>();
-            var menu = TrayIcon.BuildMenuItems(() => { }, fired.Add, () => { },
+            var closedTabs = 0;
+            var menu = TrayIcon.BuildMenuItems(() => { }, () => closedTabs++, fired.Add, () => { },
                 Array.Empty<(string Label, Action Run)>(), TrayIcon.AccessoryItems(() => { }, () => { }), ModuleKind.Pdf);
 
             Assert.DoesNotContain(menu, i => (i.Label ?? "").Contains("New window", StringComparison.OrdinalIgnoreCase));
             Assert.Equal("Show main window", menu[0].Label);
             Assert.NotNull(menu[0].Accent);
+            Assert.Equal("Close all tabs", menu[1].Label);
+            Assert.Equal("x", menu[1].Icon?.Name);
+            menu[1].Action!();
+            Assert.Equal(1, closedTabs);
             Assert.Contains(menu, i => i.Header == Loc.T("Workspaces"));
             Assert.DoesNotContain(menu, i => i.Header == Loc.T("Open windows"));
 
             var modules = menu.Where(i => i.Module != null).ToList();
             Assert.Equal(new ModuleKind?[]
             {
-                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
                 ModuleKind.Remote,
             }, modules.Select(i => i.Module));
-            Assert.Equal(new[] { "ERP", "PDF", "PIC", "2D", "3D", "MAIL", "REMOTE" }, modules.Select(i => i.Label));
-            Assert.Equal(new[] { "monitor", "file-text", "image", "pencil", "layers", "mail", "app-window" }, modules.Select(i => i.Icon?.Name));
-            Assert.Equal(new[] { false, true, false, false, false, false, false }, modules.Select(i => i.Checked));
+            Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "3D", "REMOTE" }, modules.Select(i => i.Label));
+            Assert.Equal(new[] { "monitor", "mail", "file-text", "image", "pencil", "layers", "app-window" }, modules.Select(i => i.Icon?.Name));
+            Assert.Equal(new[] { false, false, true, false, false, false, false }, modules.Select(i => i.Checked));
 
             foreach (var item in modules) item.Action!();
             Assert.Equal(new[]
             {
-                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
                 ModuleKind.Remote,
             }, fired);
 
@@ -549,7 +564,7 @@ public sealed class ModuleTests
             static List<ModuleKind?> Kinds() => TrayIcon.WorkspaceItems(_ => { }).Select(i => i.Module).ToList();
             Assert.Equal(new ModuleKind?[]
             {
-                ModuleKind.Erp, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Mail,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
                 ModuleKind.Remote,
             }, Kinds());
 
@@ -560,7 +575,7 @@ public sealed class ModuleTests
             Assert.Equal(new ModuleKind?[] { ModuleKind.TwoD }, Kinds());
 
             TrayTools.Save(TrayTools.All);
-            var menu = TrayIcon.BuildMenuItems(() => { }, _ => { }, () => { },
+            var menu = TrayIcon.BuildMenuItems(() => { }, () => { }, _ => { }, () => { },
                 new[] { ("First", (Action)(() => { })), ("Second", (Action)(() => { })) },
                 TrayIcon.AccessoryItems(() => { }, () => { }), ModuleKind.TwoD);
             Assert.Contains(menu, i => i.Header == Loc.T("Open windows"));
@@ -585,6 +600,8 @@ public sealed class ModuleTests
             Assert.Equal("已打开的窗口", Loc.T("Open windows"));
             Assert.Equal("工具", Loc.T("Tools"));
             Assert.Equal("显示主窗口", Loc.T("Show main window"));
+            Assert.Equal("关闭所有标签", Loc.T("Close all tabs"));
+            Assert.Equal("关闭所有", Loc.T("Close all"));
             Assert.Equal("退出", Loc.T("Exit"));
 
             var tools = TrayIcon.AccessoryItems(() => { }, () => { });
