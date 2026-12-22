@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.7":
+                return Loc.IsZh ? Zh_1_0_6_7 : En_1_0_6_7;
             case "1.0.6.6":
                 return Loc.IsZh ? Zh_1_0_6_6 : En_1_0_6_6;
             case "1.0.6.5":
@@ -99,6 +101,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_7 =
+        "• 邮件回复、全部回复与转发现在完整保留原邮件的 HTML 正文、格式和链接，内嵌图片（包括 Foxmail、阿里邮箱等下划线开头的 Content-ID）会随引用一起带入回信或转发；无法恢复的内嵌图片只移除该图片，不再把整封邮件降级为纯文本。\n" +
+        "• 所有外发邮件固定包含 HTML 正文（同时保留标准纯文本替代部分），即使只输入普通文字或以纯文本撰写回复、转发草稿；签名位于正文与 HTML 引用之间。";
+
+    private const string En_1_0_6_7 =
+        "• Mail replies, reply all and forwards now keep the original message's HTML body, formatting and links, and inline images (including underscore-prefixed Content-IDs used by Foxmail and Aliyun Mail) are carried into the reply or forward; an inline image that cannot be recovered is removed on its own instead of downgrading the whole message to plain text.\n" +
+        "• Every outgoing message now carries an HTML body (with the standard plain-text alternative), even when only plain text was typed or when composing a reply or forward draft from plain text; the signature sits between the writing area and the HTML quote.";
 
     private const string Zh_1_0_6_6 =
         "• 3D 导入保留装配体结构：Parasolid X_T 文本与 IGES 文件中的子装配、实例和变换现在会按装配体打开，保留零件名称、层级与位置，同一零件被多次引用时只构建一次并共享；此前这类文件会被压平成单个零件。IGES 的 308 子图定义 / 408 实例（含 124 变换矩阵）会转换为装配体，单件文件以及无法识别的非相似变换仍按原方式打开；.sldasm / .slddrw 现在会明确提示不支持，不再被当作单个零件静默打开。\n" +
