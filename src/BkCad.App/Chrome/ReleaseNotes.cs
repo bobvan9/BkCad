@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.8":
+                return Loc.IsZh ? Zh_1_0_6_8 : En_1_0_6_8;
             case "1.0.6.7":
                 return Loc.IsZh ? Zh_1_0_6_7 : En_1_0_6_7;
             case "1.0.6.6":
@@ -101,6 +103,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_8 =
+        "• 自动更新（启动检查、每日 03:00、手动“立即更新”及回退安装）在退出安装前先显示约 5 秒的倒计时提示：有新版本发布，软件将退出并重新安装，安装完成后会自动重新启动；提示无需确认，倒计时结束前不能关闭。\n" +
+        "• 安装完成后自动重新启动 BkCad，包括凌晨 03:00 应用未运行时由更新服务先在登录桌面显示提示再安装的情况；更新服务与通信协议随本版本同步升级。\n" +
+        "• 3D 关闭零件窗口后立即释放该零件的文档、几何与缓存并解除对模型所在文件夹的占用，可以马上移动或删除该文件夹。\n" +
+        "• “写邮件”窗口高度调整为接近软件主窗口高度，仍可拖动边框调整大小。";
+
+    private const string En_1_0_6_8 =
+        "• Automatic updates (startup check, daily 03:00, manual Update Now and fallback installs) now show a roughly 5-second countdown notice before exiting to install: a new version is available, the app will exit and reinstall it, and BkCad will restart automatically after installation; the notice needs no confirmation and cannot be closed before the countdown ends.\n" +
+        "• BkCad now restarts automatically after installation, including the 03:00 case when the app is not running and the update service first shows the notice on the signed-in desktop; the update service and protocol are upgraded alongside this release.\n" +
+        "• Closing a 3D part window now immediately releases its document, geometry and caches and unlocks the folder containing the model, so the folder can be moved or deleted right away.\n" +
+        "• The Compose window is now nearly as tall as the main window while remaining resizable.";
 
     private const string Zh_1_0_6_7 =
         "• 邮件回复、全部回复与转发现在完整保留原邮件的 HTML 正文、格式和链接，内嵌图片（包括 Foxmail、阿里邮箱等下划线开头的 Content-ID）会随引用一起带入回信或转发；无法恢复的内嵌图片只移除该图片，不再把整封邮件降级为纯文本。\n" +

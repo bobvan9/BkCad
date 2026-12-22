@@ -66,10 +66,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Resources\bkcad.ico</ApplicationIcon>
-    <Version>1.0.6.7</Version>
-    <AssemblyVersion>1.0.6.7</AssemblyVersion>
-    <FileVersion>1.0.6.7</FileVersion>
-    <InformationalVersion>1.0.6.7</InformationalVersion>
+    <Version>1.0.6.8</Version>
+    <AssemblyVersion>1.0.6.8</AssemblyVersion>
+    <FileVersion>1.0.6.8</FileVersion>
+    <InformationalVersion>1.0.6.8</InformationalVersion>
     <Product>BkCad</Product>
     <AssemblyTitle>BkCad</AssemblyTitle>
     <Company>BkCad contributors</Company>
