@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.6":
+                return Loc.IsZh ? Zh_1_0_6_6 : En_1_0_6_6;
             case "1.0.6.5":
                 return Loc.IsZh ? Zh_1_0_6_5 : En_1_0_6_5;
             case "1.0.6.4":
@@ -97,6 +99,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_6 =
+        "• 3D 导入保留装配体结构：Parasolid X_T 文本与 IGES 文件中的子装配、实例和变换现在会按装配体打开，保留零件名称、层级与位置，同一零件被多次引用时只构建一次并共享；此前这类文件会被压平成单个零件。IGES 的 308 子图定义 / 408 实例（含 124 变换矩阵）会转换为装配体，单件文件以及无法识别的非相似变换仍按原方式打开；.sldasm / .slddrw 现在会明确提示不支持，不再被当作单个零件静默打开。\n" +
+        "• 标签栏新增“关闭所有”按钮（2D 文档标签与 PDF / PIC / 3D 窗口标签），托盘菜单也提供“关闭所有标签”：一次关闭所有窗口中的文档标签，有未保存修改时仍逐个提示保存。\n" +
+        "• “选项”新增 PDF、PIC 页，并与 2D、3D 页一起提供“自动关闭不活动标签（分钟）”：默认 30 分钟，设为 0 不自动关闭；当前活动标签和未保存的标签不会被自动关闭。\n" +
+        "• 标题栏模式切换中 MAIL 移到 ERP 右侧（ERP | MAIL | PDF | PIC | 2D | 3D，安装远程协助组件后末尾还有 REMOTE）；“选项 → 通用”的“双击托盘图标打开”改为单选并新增明确的“主窗口”选项。\n" +
+        "• 邮件：所有文件夹（含草稿、垃圾箱和自定义文件夹）的列表按日期分组且日期标题更醒目（搜索结果保持平铺）；星标视图汇总收件箱和所有自定义文件夹的星标邮件与未读角标；邮件可拖到收件箱、垃圾箱或自定义文件夹，自定义文件夹中的邮件可稍后提醒或删除，从垃圾箱恢复、取消稍后提醒或稍后提醒到期时邮件会回到原来的文件夹（自定义文件夹的稍后提醒到期也回到该文件夹）；新邮件提示会显示自定义文件夹名称并可直接打开该文件夹。\n" +
+        "• 邮件深色主题下 HTML 正文自动适配深色画布：近白背景映射为深色表面、深色文字提亮并保留色相，发件人设计的彩色背景 / 文字和图片保持不变；切换浅色 / 深色主题时已打开的邮件立即重绘。";
+
+    private const string En_1_0_6_6 =
+        "• 3D import now keeps assemblies: sub-assemblies, instances and transforms in Parasolid X_T text and IGES files open as assemblies with part names, hierarchy and placements preserved, and a part referenced several times is built once and shared; previously these files were flattened into one part. IGES 308 subfigure definitions / 408 instances (and 124 transforms) become assemblies, while single-part files and unsupported non-similarity transforms still open the old way; .sldasm / .slddrw now give a clear unsupported message instead of opening silently as a single part.\n" +
+        "• Tab strips gain a Close all button (2D document tabs and PDF / PIC / 3D window tabs), and the tray menu adds Close all tabs: every document tab in every window closes at once, still prompting to save each tab with unsaved changes.\n" +
+        "• Options gains PDF and PIC pages with an Auto-close inactive tabs (minutes) setting, joined by 2D and 3D: default 30 minutes, 0 keeps tabs open, and active tabs or tabs with unsaved changes are never closed automatically.\n" +
+        "• In the title-bar mode switch MAIL now sits beside ERP (ERP | MAIL | PDF | PIC | 2D | 3D, with REMOTE at the end when remote assistance is installed); Double-click tray icon opens is now a single-choice list with an explicit Main window option.\n" +
+        "• Mail: every folder list (including Drafts, Trash and custom folders) is grouped by date with more prominent date headers (search results stay flat); Starred gathers starred mail and unread badges from the inbox and all custom folders; mail can be dragged to the inbox, Trash or custom folders, custom-folder mail can be snoozed or deleted, and restoring, unsnoozing or a snooze expiring returns mail to its original folder (including custom folders); new-mail notices name the custom folder and open it directly.\n" +
+        "• Mail HTML bodies adapt to the dark theme: near-white backgrounds map to the dark surface, dark text is lightened while keeping its hue, and sender-designed colours and images stay as sent; open messages repaint immediately when switching between light and dark themes.";
 
     private const string Zh_1_0_6_5 =
         "• 打开 3D 文件时自动尝试修补破面：STEP / IGES 导入的模型若存在未闭合的壳体，会自动修复缝隙、缝合开放面、封闭小的平面缺口并把闭合壳体转为实体；STL 网格会自动补上小的平面孔洞。修补失败或无需修补的模型保持原样打开。\n" +
