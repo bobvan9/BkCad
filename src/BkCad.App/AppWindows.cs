@@ -69,6 +69,7 @@ internal sealed class AppWindows : IDisposable
             _ = RefreshTranslateAccessAsync();
         }
         UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
+        LogUploadService.StartAutoUploader();
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -775,6 +776,7 @@ internal sealed class AppWindows : IDisposable
         if (_disposed) return;
         _disposed = true;
         UpdateService.StopAutoUpdater();
+        LogUploadService.StopAutoUploader();
         StopWireGuardMonitor();
         StopRemoteWatch();
         AppModules.Changed -= OnModulesChanged;

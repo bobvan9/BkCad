@@ -23,13 +23,16 @@ internal sealed class UpdateHostServer
     private readonly Action<string> _log;
     private readonly string _pipeName;
     private readonly Func<ReleaseInfo, CancellationToken, Task<bool>> _dailyNotice;
+    private readonly Func<CancellationToken, Task> _dailyLogUpload;
     private readonly SemaphoreSlim _updateGate = new(1, 1);
+    private readonly SemaphoreSlim _logUploadGate = new(1, 1);
     private NamedPipeServerStream? _listening;
 
     public UpdateHostServer(
         UpdateHostPaths paths, UpdateEngine engine, Action<string> log,
         Func<string>? currentVersion = null, Func<bool>? appRunning = null, string? pipeName = null,
-        Func<ReleaseInfo, CancellationToken, Task<bool>>? dailyNotice = null)
+        Func<ReleaseInfo, CancellationToken, Task<bool>>? dailyNotice = null,
+        Func<CancellationToken, Task>? dailyLogUpload = null)
     {
         _paths = paths;
         _engine = engine;
@@ -38,15 +41,17 @@ internal sealed class UpdateHostServer
         _appRunning = appRunning ?? AppProcess.IsRunning;
         _pipeName = string.IsNullOrEmpty(pipeName) ? UpdateServiceDefaults.PipeName : pipeName;
         _dailyNotice = dailyNotice ?? ShowDailyNoticeAsync;
+        _dailyLogUpload = dailyLogUpload ?? RunLogUploadProcessAsync;
     }
 
     public async Task RunAsync(CancellationToken ct)
     {
         var pipeTask = AcceptLoopAsync(ct);
         var dailyTask = DailyLoopAsync(ct);
+        var logUploadTask = LogUploadLoopAsync(ct);
         try
         {
-            await Task.WhenAll(pipeTask, dailyTask).ConfigureAwait(false);
+            await Task.WhenAll(pipeTask, dailyTask, logUploadTask).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -110,6 +115,93 @@ internal sealed class UpdateHostServer
             }
             await RunScheduledUpdateAsync(ct).ConfigureAwait(false);
         }
+    }
+
+    private async Task LogUploadLoopAsync(CancellationToken ct)
+    {
+        var next = UpdateSchedule.NextDailyAt(DateTime.Now, 5);
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            var now = DateTime.Now;
+            if (now < next) continue;
+            do
+            {
+                next = next.AddDays(1);
+            } while (next <= now);
+            if (_appRunning())
+            {
+                _log("daily log upload skipped: BkCad.App is running and handles its own log upload.");
+                continue;
+            }
+            await RunScheduledLogUploadAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    internal async Task RunScheduledLogUploadAsync(CancellationToken ct)
+    {
+        if (!await _logUploadGate.WaitAsync(0, ct).ConfigureAwait(false)) return;
+        try
+        {
+            _log("daily log upload starting.");
+            await _dailyLogUpload(ct).ConfigureAwait(false);
+            _log("daily log upload finished.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log("daily log upload failed: " + ex.Message);
+        }
+        finally
+        {
+            _logUploadGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// No app is running at 05:00. Start BkCad.App.exe --upload-logs in the user
+    /// session so it can read the user's log folder and upload it, then exit.
+    /// </summary>
+    private async Task RunLogUploadProcessAsync(CancellationToken ct)
+    {
+        string? appExe = InstalledAppVersion.LocateAppExe();
+        if (appExe == null)
+            throw new InvalidOperationException("BkCad.App.exe could not be located.");
+        string workDir = Path.GetDirectoryName(appExe) ?? "";
+        using var process = InteractiveLauncher.Launch(appExe, "--upload-logs", workDir, _log);
+        if (process == null)
+            throw new InvalidOperationException("BkCad.App.exe could not be started in the user session.");
+        _log($"log upload process started (pid {process.Id}).");
+        var deadline = DateTime.UtcNow.AddSeconds(180);
+        while (!process.HasExited)
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                process.Kill();
+                throw new TimeoutException("log upload process did not exit in time.");
+            }
+            try
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill();
+                throw;
+            }
+        }
+        int? code = process.ExitCode;
+        if (code != 0)
+            throw new InvalidOperationException($"log upload process exited with code {code?.ToString() ?? "unknown"}.");
     }
 
     private async Task RunScheduledUpdateAsync(CancellationToken ct)

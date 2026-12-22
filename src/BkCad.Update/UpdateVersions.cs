@@ -29,9 +29,12 @@ public static class UpdateVersions
 public static class UpdateSchedule
 {
     /// <summary>The next 03:00 local time strictly after <paramref name="now"/>.</summary>
-    public static DateTime NextDaily(DateTime now)
+    public static DateTime NextDaily(DateTime now) => NextDailyAt(now, 3);
+
+    /// <summary>The next occurrence of <paramref name="hour"/>:00 local time strictly after <paramref name="now"/>.</summary>
+    public static DateTime NextDailyAt(DateTime now, int hour)
     {
-        var due = now.Date.AddHours(3);
+        var due = now.Date.AddHours(hour);
         return now < due ? due : due.AddDays(1);
     }
 }
