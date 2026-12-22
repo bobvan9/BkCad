@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.5":
+                return Loc.IsZh ? Zh_1_0_6_5 : En_1_0_6_5;
             case "1.0.6.4":
                 return Loc.IsZh ? Zh_1_0_6_4 : En_1_0_6_4;
             case "1.0.6.3":
@@ -95,6 +97,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_5 =
+        "• 打开 3D 文件时自动尝试修补破面：STEP / IGES 导入的模型若存在未闭合的壳体，会自动修复缝隙、缝合开放面、封闭小的平面缺口并把闭合壳体转为实体；STL 网格会自动补上小的平面孔洞。修补失败或无需修补的模型保持原样打开。\n" +
+        "• 3D 导入支持 Parasolid X_T 文本格式的 V30 标准 schema（30000），此前提示 schema 无法读取的 V30 文件现在可以直接打开。\n" +
+        "• 修复旧版 R12 风格 DXF 文件中圆弧（ARC）圆心丢失的问题：导入后圆弧和圆角不再全部落在原点。\n" +
+        "• 邮件：写信时可直接把截图或图片粘贴到正文中作为内嵌图片随信发送，图片数据随草稿保存，撤销发送后也能完整恢复；所有文件夹（包括自定义文件夹）显示未读数量角标；收件箱按今天 / 昨天 / 前天 / 三天前 / 一周前 / 一个月前分组；查看邮件源码的预览限制长度并提示已省略；已打开的邮件始终提供“全部回复”；未读邮件的主题使用随浅色 / 深色主题变化的强调色。\n" +
+        "• “选项 → 通用”新增“单击托盘图标打开”：可选择最近使用的窗口、主窗口或直接打开某个工作区，与双击托盘图标的设置相互独立，并随云端配置同步。\n" +
+        "• 新增 3D 渲染诊断日志（默认写入 %AppData%\\BkCad\\logs\\app.log）：模型显示后记录显卡型号与显存、CPU / GPU 试用耗时与最终后端、模型面数以及视口与光栅尺寸；旋转或平移结束后记录交互帧耗时（平均 / 中位 / P95 / 最大）、GPU / CPU 帧数与缩放比例，便于排查卡顿。";
+
+    private const string En_1_0_6_5 =
+        "• Opening a 3D file now tries once to repair broken surfaces: STEP / IGES models with open shells have gaps fixed, open faces sewn, small planar holes capped and closed shells turned into solids; STL meshes get small planar holes filled. Models that need no repair or cannot be repaired open unchanged.\n" +
+        "• 3D import now supports the V30 standard Parasolid X_T text schema (30000), so V30 files that previously reported an unreadable schema open directly.\n" +
+        "• Fixed lost ARC centres in legacy R12-style DXF files: arcs and fillets no longer collapse onto the origin after import.\n" +
+        "• Mail: screenshots and images pasted while composing are inserted into the body as inline images (their bytes are kept with drafts and across Undo Send); every folder, including custom folders, shows an unread badge; the inbox is grouped by date (Today, Yesterday, Day before yesterday, 3 days ago, A week ago, A month ago); the raw source preview is bounded and notes when it is truncated; an open message always offers Reply all even when it matches Reply; and unread subjects use a theme-aware accent colour.\n" +
+        "• Options > General gains Single-click tray icon opens: choose the most recent window, the main window or a workspace to open on a single click, independent of the double-click setting and synced with cloud settings.\n" +
+        "• New 3D render diagnostics written to logs\\app.log under the data folder: once a model is on screen it records the graphics adapter and VRAM, CPU / GPU trial timings and final backend, model triangle count and viewport / raster size; after each orbit or pan gesture it records interactive frame times (mean / median / P95 / max), GPU / CPU frame counts and render scale to help diagnose stuttering.";
 
     private const string Zh_1_0_6_4 =
         "• ERP 登录改为所有登录方式共用：在 ERP 工作区登录后即可使用依赖 ERP 账号的功能，不再要求必须勾选“记住我”；未勾选“记住我”的登录只在本次运行期间有效、不写入磁盘，勾选“记住我”仍会保存会话供下次启动使用。\n" +
