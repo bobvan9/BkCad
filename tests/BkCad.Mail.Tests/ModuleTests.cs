@@ -24,6 +24,7 @@ public sealed class ModuleTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
             TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
@@ -37,6 +38,7 @@ public sealed class ModuleTests
         {
             AppModules.SetKeys(Array.Empty<string>());
             TrayTools.SetKeys(Array.Empty<string>());
+            TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
             TrayDoubleClick.SetForTests(null);
             RemoteComponent.SetInstalledForTests(null);
             TranslateAccess.Reset();
@@ -309,6 +311,89 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void TraySingleClickTargetPersistsAndRespectsAvailability()
+    {
+        using var scope = new ModuleScope();
+        var all = new[]
+        {
+            TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
+            TraySingleClickTarget.Erp, TraySingleClickTarget.Pdf, TraySingleClickTarget.Pic,
+            TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD, TraySingleClickTarget.Mail,
+            TraySingleClickTarget.Remote,
+        };
+        Assert.Equal(all, TraySingleClick.All);
+        Assert.Equal(new[]
+        {
+            "Recent window", "Main window", "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE",
+        }, TraySingleClick.All.Select(TraySingleClick.Label));
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
+        Assert.Null(TraySingleClick.ModuleOf(TraySingleClickTarget.RecentWindow));
+        Assert.Null(TraySingleClick.ModuleOf(TraySingleClickTarget.MainWindow));
+        Assert.Equal(AppModule.Mail, TraySingleClick.ModuleOf(TraySingleClickTarget.Mail));
+        Assert.True(TraySingleClick.TryParse("main", out var main));
+        Assert.Equal(TraySingleClickTarget.MainWindow, main);
+        Assert.True(TraySingleClick.TryParse("2D", out var twoD));
+        Assert.Equal(TraySingleClickTarget.TwoD, twoD);
+        Assert.False(TraySingleClick.TryParse("nope", out _));
+        Assert.Equal("recent", TraySingleClick.NormalizeKey(null));
+        Assert.Equal("recent", TraySingleClick.NormalizeKey("nope"));
+        Assert.Equal("main", TraySingleClick.NormalizeKey("MAIN"));
+        Assert.Equal("3d", TraySingleClick.NormalizeKey("3D"));
+
+        var file = Path.Combine(scope.Dir, "tray-single-click.txt");
+        TraySingleClick.Save(TraySingleClickTarget.MainWindow);
+        Assert.Equal("main", File.ReadAllText(file));
+        Assert.Equal(TraySingleClickTarget.MainWindow, TraySingleClick.ResolveTarget());
+
+        // A fresh process reads the target back; a missing or damaged file means "recent window".
+        TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
+        TraySingleClick.Load();
+        Assert.Equal(TraySingleClickTarget.MainWindow, TraySingleClick.Target);
+        File.WriteAllText(file, "nope");
+        TraySingleClick.Load();
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+        File.WriteAllText(file, "   ");
+        TraySingleClick.Load();
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+
+        // A turned-off module (or a missing Remote component) falls back to the recent window.
+        TraySingleClick.Save(TraySingleClickTarget.ThreeD);
+        AppModules.Save(new[] { AppModule.ThreeD });
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
+        AppModules.Save(Array.Empty<AppModule>());
+        Assert.Equal(TraySingleClickTarget.ThreeD, TraySingleClick.ResolveTarget());
+
+        TraySingleClick.Save(TraySingleClickTarget.Remote);
+        RemoteComponent.SetInstalledForTests(false);
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
+        RemoteComponent.SetInstalledForTests(true);
+        Assert.Equal(TraySingleClickTarget.Remote, TraySingleClick.ResolveTarget());
+
+        // An unknown enum value is saved as the default.
+        TraySingleClick.Save((TraySingleClickTarget)99);
+        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+        Assert.Equal("recent", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void TraySingleClickWaitsForDoubleClickOnlyWhenTheActionsDiffer()
+    {
+        using var scope = new ModuleScope();
+        // Default: single opens the recent window, double opens the main window.
+        Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, null, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, null, mainDiffersFromRecent: true));
+        Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.MainWindow, null, mainDiffersFromRecent: true));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.ThreeD, null, mainDiffersFromRecent: false));
+
+        // A configured double-click workspace only delays a different single-click target.
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, ModuleKind.ThreeD, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.MainWindow, ModuleKind.ThreeD, mainDiffersFromRecent: false));
+        Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.ThreeD, ModuleKind.ThreeD, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.Pdf, ModuleKind.ThreeD, mainDiffersFromRecent: false));
+    }
+
+    [Fact]
     public void TrayMenuShowsOnlySwitchedOnTools()
     {
         using var scope = new ModuleScope();
@@ -547,6 +632,52 @@ public sealed class ModuleTests
             var junkResult = RoamPayload.Apply(junk);
             Assert.True(junkResult.TrayTools);
             Assert.Equal("[\"calculator\"]", File.ReadAllText(Path.Combine(other, "traytools.json")));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", scope.Dir);
+            try { Directory.Delete(other, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void RoamPayloadCarriesTraySingleClickBothWays()
+    {
+        using var scope = new ModuleScope();
+        TraySingleClick.Save(TraySingleClickTarget.MainWindow);
+        var payload = RoamPayload.Build();
+        Assert.Equal("main", (string?)payload["traySingleClick"]);
+        var hash = RoamPayload.Hash(payload);
+
+        var other = Path.Combine(Path.GetTempPath(), "bkcad_module_tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(other);
+        try
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", other);
+            TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
+
+            var result = RoamPayload.Apply(payload);
+            Assert.True(result.TraySingleClick);
+            Assert.True(result.Any);
+            TraySingleClick.Load();
+            Assert.Equal(TraySingleClickTarget.MainWindow, TraySingleClick.Target);
+            Assert.Equal(hash, RoamPayload.Hash(RoamPayload.Build()));
+
+            var upper = new JsonObject { ["schema"] = 1, ["traySingleClick"] = "PDF" };
+            Assert.True(RoamPayload.Apply(upper).TraySingleClick);
+            Assert.Equal("pdf", File.ReadAllText(Path.Combine(other, "tray-single-click.txt")));
+
+            var junk = new JsonObject { ["schema"] = 1, ["traySingleClick"] = "nope" };
+            Assert.True(RoamPayload.Apply(junk).TraySingleClick);
+            TraySingleClick.Load();
+            Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+            Assert.Equal("recent", File.ReadAllText(Path.Combine(other, "tray-single-click.txt")));
+
+            var minimal = new JsonObject { ["schema"] = 1 };
+            Assert.False(RoamPayload.Apply(minimal).TraySingleClick);
+            TraySingleClick.SetForTests(TraySingleClickTarget.ThreeD);
+            Assert.False(RoamPayload.Apply(minimal).TraySingleClick);
+            Assert.Equal(TraySingleClickTarget.ThreeD, TraySingleClick.Target);
         }
         finally
         {

@@ -1,6 +1,6 @@
-// Notification-area icon: a left click brings the most recent window back;
-// the context menu offers the workspaces, the open windows, the Windows
-// accessory tools and Exit.
+// Notification-area icon: a left click opens the configured target (by default
+// the most recent window); the context menu offers the workspaces, the open
+// windows, the Windows accessory tools and Exit.
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -130,7 +130,7 @@ internal sealed class TrayIcon : IDisposable
 
         public Action? LeftClick;
         public Action? DoubleClick;
-        public Func<bool>? DoubleClickEnabled;
+        public Func<bool>? DelaySingleClick;
         public Action? RightClick;
         public Action? Hotkey;
         public Action? WindowHotkey;
@@ -180,7 +180,7 @@ internal sealed class TrayIcon : IDisposable
             return DefWindowProc(hwnd, msg, wParam, lParam);
         }
 
-        private bool HasDoubleClick => DoubleClick != null && (DoubleClickEnabled?.Invoke() ?? true);
+        private bool HasDelayedSingleClick => DelaySingleClick?.Invoke() ?? false;
 
         private void CancelPendingSingle()
         {
@@ -202,7 +202,7 @@ internal sealed class TrayIcon : IDisposable
                     {
                         _suppressNextUp = false;
                     }
-                    else if (HasDoubleClick)
+                    else if (HasDelayedSingleClick)
                     {
                         // Give the shell's double-click callback a chance to arrive first.
                         _singleClickPending = true;
@@ -219,12 +219,10 @@ internal sealed class TrayIcon : IDisposable
                 }
                 else if (ev == WM_LBUTTONDBLCLK)
                 {
-                    if (HasDoubleClick)
-                    {
-                        CancelPendingSingle();
-                        _suppressNextUp = true;
-                        DoubleClick!.Invoke();
-                    }
+                    var pending = _singleClickPending;
+                    CancelPendingSingle();
+                    _suppressNextUp = true;
+                    if (pending) DoubleClick?.Invoke();
                 }
                 else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU)
                 {
@@ -280,26 +278,30 @@ internal sealed class TrayIcon : IDisposable
     private static readonly Color CalculatorColor = UiTheme.Hex("#d6467f");
 
     private readonly TrayWindow _window;
-    private readonly Action _onShow, _onExit;
+    private readonly Action _onRecent, _onMain, _onExit;
     private readonly Action<ModuleKind> _onWorkspace;
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
     private readonly Func<ModuleKind?> _activeModule;
+    private readonly Func<bool> _mainDiffersFromRecent;
     private IntPtr _hIcon;
     private bool _iconAdded;
 
-    public TrayIcon(Action onShow, Action<ModuleKind> onWorkspace, Action onExit,
-        Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null)
+    public TrayIcon(Action onRecent, Action onMain, Action<ModuleKind> onWorkspace, Action onExit,
+        Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null,
+        Func<bool>? mainDiffersFromRecent = null)
     {
-        _onShow = onShow;
+        _onRecent = onRecent;
+        _onMain = onMain;
         _onWorkspace = onWorkspace;
         _onExit = onExit;
         _windows = windows;
         _activeModule = activeModule ?? (() => null);
+        _mainDiffersFromRecent = mainDiffersFromRecent ?? (() => false);
         _window = new TrayWindow
         {
-            LeftClick = _onShow,
+            LeftClick = OpenSingleClickTarget,
             DoubleClick = OpenDoubleClickTarget,
-            DoubleClickEnabled = () => TrayDoubleClick.ResolveTarget() != null,
+            DelaySingleClick = SingleClickNeedsDelay,
             RightClick = ShowMenu,
             Hotkey = ScreenTranslator.StartFromHotkey,
             WindowHotkey = ScreenTranslator.OpenWindowFromHotkey,
@@ -316,10 +318,31 @@ internal sealed class TrayIcon : IDisposable
         AddIcon();
     }
 
+    private void OpenSingleClickTarget()
+    {
+        var target = TraySingleClick.ResolveTarget();
+        switch (target)
+        {
+            case TraySingleClickTarget.RecentWindow:
+                _onRecent();
+                break;
+            case TraySingleClickTarget.MainWindow:
+                _onMain();
+                break;
+            default:
+                if (TraySingleClick.WorkspaceOf(target) is { } kind) _onWorkspace(kind);
+                break;
+        }
+    }
+
     private void OpenDoubleClickTarget()
     {
         if (TrayDoubleClick.ResolveTarget() is { } kind) _onWorkspace(kind);
+        else _onMain();
     }
+
+    private bool SingleClickNeedsDelay() =>
+        TraySingleClick.NeedsDelay(TraySingleClick.ResolveTarget(), TrayDoubleClick.ResolveTarget(), _mainDiffersFromRecent());
 
     private bool AddIcon()
     {
@@ -358,16 +381,16 @@ internal sealed class TrayIcon : IDisposable
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>
     internal List<MenuItem> BuildMenu() =>
-        BuildMenuItems(_onShow, _onWorkspace, _onExit, _windows(),
+        BuildMenuItems(_onMain, _onWorkspace, _onExit, _windows(),
             AccessoryItems(QuickTools.ScreenTranslate, OnlineTranslateWindow.ShowWindow), _activeModule());
 
-    internal static List<MenuItem> BuildMenuItems(Action onShow, Action<ModuleKind> onWorkspace, Action onExit,
+    internal static List<MenuItem> BuildMenuItems(Action onMain, Action<ModuleKind> onWorkspace, Action onExit,
         IReadOnlyList<(string Label, Action Run)> windows, IReadOnlyList<MenuItem> accessories,
         ModuleKind? activeModule = null)
     {
         var items = new List<MenuItem>
         {
-            new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("home"), Accent = BrandBlue, Action = onShow },
+            new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("home"), Accent = BrandBlue, Action = onMain },
         };
         if (windows.Count > 1)
         {

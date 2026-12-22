@@ -43,6 +43,7 @@ internal sealed class AppWindows : IDisposable
         // shortcut read them when they attach.
         AppModules.Load();
         TrayTools.Load();
+        TraySingleClick.Load();
         TrayDoubleClick.Load();
         Current = this;
         // A window-less control that lives as long as the process: the pipe
@@ -52,7 +53,7 @@ internal sealed class AppWindows : IDisposable
         _wgMonitor = new WireGuardConnectionMonitor(
             WireGuardTunnelController.Shared,
             ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
-        _tray = new TrayIcon(ShowLast, ShowWorkspace, ExitAll, WindowList, ActiveModule);
+        _tray = new TrayIcon(ShowLast, ShowMain, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent);
         AppModules.Changed += OnModulesChanged;
         TranslateAccess.Changed += OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
@@ -286,13 +287,42 @@ internal sealed class AppWindows : IDisposable
             chooser.BringUp();
             return;
         }
-        var target = _lastActive ?? _forms.LastOrDefault();
+        var target = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
         if (target != null)
         {
             target.RestoreFromTray();
             return;
         }
         HandleStartupChoice(PickStartup());
+    }
+
+    private void ShowMain()
+    {
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            chooser.BringUp();
+            return;
+        }
+        var target = _forms.FirstOrDefault(f => !f.IsDisposed);
+        if (target != null)
+        {
+            target.RestoreFromTray();
+            return;
+        }
+        HandleStartupChoice(PickStartup());
+    }
+
+    private bool MainDiffersFromRecent()
+    {
+        if (_chooser is { IsDisposed: false }) return false;
+        var main = _forms.FirstOrDefault(f => !f.IsDisposed);
+        if (main == null) return false;
+        var recent = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
+        return !ReferenceEquals(main, recent);
     }
 
     private IReadOnlyList<(string Label, Action Run)> WindowList() =>
@@ -587,6 +617,7 @@ internal sealed class AppWindows : IDisposable
         if (!applied.Any) return;
         if (applied.Modules) AppModules.Load();
         if (applied.TrayTools) TrayTools.Load();
+        if (applied.TraySingleClick) TraySingleClick.Load();
         if (applied.TrayDoubleClick) TrayDoubleClick.Load();
         if (applied.Language)
         {

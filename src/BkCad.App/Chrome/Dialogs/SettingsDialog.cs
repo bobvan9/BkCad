@@ -48,6 +48,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly bool _autoStartInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
+    private readonly Dictionary<TraySingleClickTarget, RadioButton> _singleClickTargets = new();
     private readonly Dictionary<ModuleKind, CheckBox> _doubleClickTargets = new();
     private bool _syncingDoubleClick;
     private readonly HotkeyBox _shotHotkey, _windowHotkey;
@@ -156,6 +157,33 @@ internal sealed class SettingsDialog : ShellDialog
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
         var toolHint = SettingsUi.Hint("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", SettingsUi.CardInnerWidth);
+        var singleTargetGrid = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 3,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        for (var c = 0; c < 3; c++) singleTargetGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        singleTargetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        singleTargetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        singleTargetGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var singleTargetIndex = 0;
+        var singleClickTarget = TraySingleClick.ResolveTarget();
+        foreach (var target in TraySingleClick.All)
+        {
+            if (TraySingleClick.WorkspaceOf(target) == ModuleKind.Remote && !RemoteComponent.IsInstalled) continue;
+            var available = TraySingleClick.IsAvailable(target);
+            var radio = Dlg.Radio(TraySingleClick.Label(target), available && target == singleClickTarget);
+            radio.Enabled = available;
+            radio.Margin = new Padding(0, 2, 8, 2);
+            _singleClickTargets[target] = radio;
+            singleTargetGrid.Controls.Add(radio, singleTargetIndex % 3, singleTargetIndex / 3);
+            singleTargetIndex++;
+        }
+        var singleClickHint = SettingsUi.Hint("Choose what a single click opens: the most recent window, the main window, or a workspace.", SettingsUi.CardInnerWidth);
         var targetGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -183,7 +211,10 @@ internal sealed class SettingsDialog : ShellDialog
             targetIndex++;
         }
         foreach (var (module, moduleCheck) in _modules)
+        {
             moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
+            moduleCheck.CheckedChanged += (_, _) => SyncSingleClickTargets(module);
+        }
         var doubleClickHint = SettingsUi.Hint("Choose one workspace to open on double-click; leave all unchecked to show the main window.", SettingsUi.CardInnerWidth);
         _downloadCloud = Dlg.SmallButton("Download cloud settings");
         _downloadCloud.Click += (_, _) =>
@@ -217,6 +248,7 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.Card("Startup", _autoStart, autoStartHint),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
+            SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
             SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),
             SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
 
@@ -385,6 +417,21 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var box in _doubleClickTargets.Values)
             if (!ReferenceEquals(box, changed) && box.Checked) box.Checked = false;
         _syncingDoubleClick = false;
+    }
+
+    private void SyncSingleClickTargets(AppModule module)
+    {
+        if (!_modules.TryGetValue(module, out var moduleCheck)) return;
+        foreach (var (target, radio) in _singleClickTargets)
+        {
+            if (TraySingleClick.ModuleOf(target) != module) continue;
+            var enabled = moduleCheck.Checked &&
+                          (target != TraySingleClickTarget.Remote || RemoteComponent.IsInstalled);
+            radio.Enabled = enabled;
+            if (!enabled && radio.Checked &&
+                _singleClickTargets.TryGetValue(TraySingleClickTarget.RecentWindow, out var recent))
+                recent.Checked = true;
+        }
     }
 
     private void SyncDoubleClickTargets(AppModule module)
@@ -860,6 +907,18 @@ internal sealed class SettingsDialog : ShellDialog
         TrayTools.Save(disabledTrayTools);
         var disabledModules = _modules.Where(kv => !kv.Value.Checked).Select(kv => kv.Key).ToList();
         AppModules.Save(disabledModules);
+        var singleClick = TraySingleClickTarget.RecentWindow;
+        foreach (var (target, radio) in _singleClickTargets)
+        {
+            if (!radio.Checked) continue;
+            singleClick = target;
+            break;
+        }
+        if (TraySingleClick.ModuleOf(singleClick) is { } singleModule && disabledModules.Contains(singleModule))
+            singleClick = TraySingleClickTarget.RecentWindow;
+        if (singleClick == TraySingleClickTarget.Remote && !RemoteComponent.IsInstalled)
+            singleClick = TraySingleClickTarget.RecentWindow;
+        TraySingleClick.Save(singleClick);
         ModuleKind? doubleClick = null;
         foreach (var (kind, box) in _doubleClickTargets)
         {

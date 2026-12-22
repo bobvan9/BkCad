@@ -110,6 +110,126 @@ public sealed class SettingsDialogTests
     }
 
     [Fact]
+    public void GeneralPageOffersTraySingleClickTargets()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            try
+            {
+                Loc.Set(Lang.En);
+                AppModules.SetKeys(Array.Empty<string>());
+                TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
+                TrayDoubleClick.SetForTests(null);
+                RemoteComponent.SetInstalledForTests(true);
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
+                var targetsField = typeof(SettingsDialog).GetField("_singleClickTargets", AnyInstance)!;
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.Equal(new[]
+                    {
+                        "RecentWindow", "MainWindow", "Erp", "Pdf", "Pic", "TwoD", "ThreeD", "Mail", "Remote",
+                    }, targets.Keys);
+                    Assert.Equal(new[]
+                    {
+                        "Recent window", "Main window", "ERP", "PDF", "PIC", "2D", "3D", "EMAIL", "REMOTE",
+                    }, targets.Values.Select(c => c.Text));
+                    Assert.True(targets["RecentWindow"].Checked);
+                    Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
+                    Assert.All(targets.Values, c => Assert.True(c.Enabled));
+                    Assert.Equal("单击托盘图标打开", TranslationsZh.Map["Single-click tray icon opens"]);
+                    Assert.Equal("选择单击时打开的内容：最近使用的窗口、主窗口或某个工作区。",
+                        TranslationsZh.Map["Choose what a single click opens: the most recent window, the main window, or a workspace."]);
+                    Assert.Equal("最近使用的窗口", TranslationsZh.Map["Recent window"]);
+                    Assert.Equal("主窗口", TranslationsZh.Map["Main window"]);
+
+                    // Selecting one target clears the previous one.
+                    targets["MainWindow"].Checked = true;
+                    Assert.True(targets["MainWindow"].Checked);
+                    Assert.False(targets["RecentWindow"].Checked);
+                    targets["Mail"].Checked = true;
+                    Assert.True(targets["Mail"].Checked);
+                    Assert.False(targets["MainWindow"].Checked);
+
+                    // Turning a module off disables its target and falls back to the recent window.
+                    var modules = CheckMap(dialog, modulesField);
+                    modules["Mail"].Checked = false;
+                    Assert.False(targets["Mail"].Enabled);
+                    Assert.False(targets["Mail"].Checked);
+                    Assert.True(targets["RecentWindow"].Checked);
+                    modules["Mail"].Checked = true;
+                    Assert.True(targets["Mail"].Enabled);
+                    Assert.True(targets["RecentWindow"].Checked);
+                    targets["Mail"].Checked = true;
+
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal(TraySingleClickTarget.Mail, TraySingleClick.Target);
+                    Assert.Equal("mail", File.ReadAllText(Path.Combine(dataDir, "tray-single-click.txt")));
+                }
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.True(targets["Mail"].Checked);
+                    Assert.False(targets["RecentWindow"].Checked);
+                    targets["MainWindow"].Checked = true;
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal(TraySingleClickTarget.MainWindow, TraySingleClick.Target);
+                    Assert.Equal("main", File.ReadAllText(Path.Combine(dataDir, "tray-single-click.txt")));
+                }
+
+                // REMOTE is offered only when its component is installed.
+                RemoteComponent.SetInstalledForTests(false);
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.False(targets.ContainsKey("Remote"));
+                    Assert.Equal(8, targets.Count);
+                }
+
+                // A stored workspace whose module is off starts on the recent-window fallback.
+                RemoteComponent.SetInstalledForTests(true);
+                AppModules.Save(new[] { AppModule.Mail });
+                TraySingleClick.SetForTests(TraySingleClickTarget.Mail);
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var targets = CheckMap(dialog, targetsField);
+                    Assert.True(targets["RecentWindow"].Checked);
+                    Assert.False(targets["Mail"].Checked);
+                    Assert.False(targets["Mail"].Enabled);
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
+                    Assert.Equal("recent", File.ReadAllText(Path.Combine(dataDir, "tray-single-click.txt")));
+                }
+            }
+            finally
+            {
+                TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
+                TrayDoubleClick.SetForTests(null);
+                AppModules.SetKeys(Array.Empty<string>());
+                RemoteComponent.SetInstalledForTests(null);
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
     public void GeneralPageOffersManualCloudDownloadAndUpload()
     {
         UiHost.Run(() =>

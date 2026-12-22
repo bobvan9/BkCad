@@ -3,7 +3,7 @@
 // translate defaults and window hotkey, plot defaults, mail accounts with
 // passwords, mail preferences including the attachment folder, mail storage
 // folder/limits, the feature-module switches, the tray-tool switches, the
-// tray double-click target and 3D settings).
+// tray single-click and double-click targets and 3D settings).
 // Webview profiles, window
 // sessions, recovery files, pending folder requests and the update cache stay
 // on the PC.
@@ -34,13 +34,14 @@ internal sealed class RoamApplyResult
     public bool Mail;
     public bool Modules;
     public bool TrayTools;
+    public bool TraySingleClick;
     public bool TrayDoubleClick;
     public bool ThreeDSettings;
 
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TrayDoubleClick || ThreeDSettings;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings;
 }
 
 internal static class RoamPayload
@@ -68,6 +69,7 @@ internal static class RoamPayload
             ["mail"] = BuildMail(),
             ["modules"] = BuildModules(),
             ["trayTools"] = BuildTrayTools(),
+            ["traySingleClick"] = TraySingleClick.NormalizeKey(AppStore.LoadTraySingleClick()),
             ["trayDoubleClick"] = TrayDoubleClick.NormalizeKey(AppStore.LoadTrayDoubleClick()),
             ["translateSettings"] = new JsonObject
             {
@@ -292,6 +294,13 @@ internal static class RoamPayload
                 if (node is JsonValue tv2 && tv2.TryGetValue<string>(out var key) && key != null) keys.Add(key);
             result.TrayTools = AppStore.SaveDisabledTrayTools(TrayTools.Normalize(keys));
             if (!result.TrayTools) failed = true;
+        }
+
+        if (payload.ContainsKey("traySingleClick"))
+        {
+            var key = TraySingleClick.NormalizeKey(ReadString(payload, "traySingleClick"));
+            result.TraySingleClick = AppStore.SaveTraySingleClick(key);
+            if (!result.TraySingleClick) failed = true;
         }
 
         if (payload.ContainsKey("trayDoubleClick"))

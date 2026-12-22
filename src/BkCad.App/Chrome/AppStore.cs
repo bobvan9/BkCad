@@ -235,6 +235,17 @@ internal static class AppStore
         return saved;
     }
 
+    /// <summary>The window or workspace that opens on a tray-icon single click, or null for the default.</summary>
+    public static string? LoadTraySingleClick()
+    {
+        if (!TryReadText("tray-single-click.txt", out var text)) return null;
+        var key = text.Trim().ToLowerInvariant();
+        return key.Length == 0 ? null : key;
+    }
+
+    public static bool SaveTraySingleClick(string? key) =>
+        Write("tray-single-click.txt", (key ?? "").Trim().ToLowerInvariant());
+
     /// <summary>The workspace that opens on a tray-icon double-click, or null for the default.</summary>
     public static string? LoadTrayDoubleClick()
     {

@@ -475,13 +475,16 @@ public class CheckBox : ButtonBase
         InvalidateVisual();
     }
 
+    protected virtual void ToggleCheckedFromUser()
+    {
+        if (AutoCheck) Checked = !Checked;
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
         if (e.Button == MouseButtons.Left && IsEnabled && e.X >= 0 && e.Y >= 0 && e.X < ActualWidth && e.Y < ActualHeight)
-        {
-            if (AutoCheck) Checked = !Checked;
-        }
+            ToggleCheckedFromUser();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -490,7 +493,7 @@ public class CheckBox : ButtonBase
         {
             if (IsEnabled && Visible)
             {
-                if (AutoCheck) Checked = !Checked;
+                ToggleCheckedFromUser();
                 OnClick(EventArgs.Empty);
             }
             e.Handled = true;
@@ -529,6 +532,11 @@ public class RadioButton : CheckBox
         // Uncheck without triggering a sibling sweep (the new checked one already is).
         if (!Checked) return;
         Checked = false;
+    }
+
+    protected override void ToggleCheckedFromUser()
+    {
+        if (AutoCheck && !Checked) Checked = true;
     }
 
     protected override void OnPaint(UiGraphics g)

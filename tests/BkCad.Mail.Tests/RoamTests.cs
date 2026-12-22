@@ -141,6 +141,7 @@ public sealed class RoamTests
             Quality = 2,
             DefaultUnits = "IPS",
         }));
+        Assert.True(AppStore.SaveTraySingleClick("main"));
         Assert.True(AppStore.SaveTrayDoubleClick("mail"));
     }
 
@@ -206,6 +207,7 @@ public sealed class RoamTests
         Assert.Equal(2, (int)threeD["quality"]!);
         Assert.Equal("IPS", (string?)threeD["defaultUnits"]);
         Assert.Equal("mail", (string?)payload["trayDoubleClick"]);
+        Assert.Equal("main", (string?)payload["traySingleClick"]);
 
         var hash1 = RoamPayload.Hash(payload);
         Assert.Matches("^[0-9A-F]{64}$", hash1);
@@ -232,13 +234,14 @@ public sealed class RoamTests
             Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
             Assert.Null(AppStore.LoadWindowHotkey());
             Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
+            Assert.Null(AppStore.LoadTraySingleClick());
             Assert.Null(AppStore.LoadTrayDoubleClick());
 
             var result = RoamPayload.Apply(payload);
             Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
                         result.Translate && result.TranslateSettings && result.WindowHotkey &&
                         result.Plot && result.Mail && result.ThreeDSettings &&
-                        result.TrayDoubleClick);
+                        result.TraySingleClick && result.TrayDoubleClick);
             Assert.False(result.Failed);
 
             Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
@@ -303,6 +306,7 @@ public sealed class RoamTests
                 DefaultUnits = "IPS",
             }, ThreeDDesktop.LoadThreeDSettings());
             Assert.Equal("mail", AppStore.LoadTrayDoubleClick());
+            Assert.Equal("main", AppStore.LoadTraySingleClick());
 
             // The restored profile rebuilds the exact same payload.
             Assert.Equal(RoamPayload.Hash(payload), RoamPayload.Hash(RoamPayload.Build()));
@@ -361,7 +365,7 @@ public sealed class RoamTests
         AppStore.SaveWindowHotkey("Alt+Q");
         var untouched = RoamPayload.Apply(new JsonObject { ["schema"] = 1 });
         Assert.False(untouched.TranslateSettings || untouched.WindowHotkey || untouched.ThreeDSettings ||
-                     untouched.TrayDoubleClick);
+                     untouched.TraySingleClick || untouched.TrayDoubleClick);
         Assert.Equal(new TranslateSettings("bing", "en", 12), AppStore.LoadTranslateSettings());
         Assert.Equal("Alt+Q", AppStore.LoadWindowHotkey());
     }
@@ -533,6 +537,45 @@ public sealed class RoamTests
         Assert.Equal(1, normalized.Quality);
         Assert.False(normalized.ShowPlanes);
         Assert.True(normalized.ShowOrigin);
+    }
+
+    [Fact]
+    public void TraySingleClickUploadsAndRestores()
+    {
+        var unset = BuildPayloadInFreshProfile(() => { });
+        Assert.True(unset.ContainsKey("traySingleClick"));
+        Assert.Equal("recent", (string?)unset["traySingleClick"]);
+
+        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveTraySingleClick("3d")));
+        Assert.Equal("3d", (string?)payload["traySingleClick"]);
+
+        using var scope = new DataDirScope();
+        Assert.True(AppStore.SaveTraySingleClick("pic"));
+        Assert.True(RoamPayload.Apply(unset).TraySingleClick);
+        Assert.Equal("recent", AppStore.LoadTraySingleClick());
+        Assert.Equal("recent", (string?)RoamPayload.Build()["traySingleClick"]);
+
+        var result = RoamPayload.Apply(payload);
+        Assert.True(result.TraySingleClick);
+        Assert.False(result.Failed);
+        Assert.Equal("3d", AppStore.LoadTraySingleClick());
+        Assert.Equal("3d", (string?)RoamPayload.Build()["traySingleClick"]);
+
+        var invalid = payload.DeepClone().AsObject();
+        invalid["traySingleClick"] = "nope";
+        Assert.True(RoamPayload.Apply(invalid).TraySingleClick);
+        Assert.Equal("recent", AppStore.LoadTraySingleClick());
+
+        var upper = payload.DeepClone().AsObject();
+        upper["traySingleClick"] = "PDF";
+        Assert.True(RoamPayload.Apply(upper).TraySingleClick);
+        Assert.Equal("pdf", AppStore.LoadTraySingleClick());
+
+        // Older payloads without the key leave this PC's choice alone.
+        Assert.True(AppStore.SaveTraySingleClick("main"));
+        var minimal = new JsonObject { ["schema"] = 1 };
+        Assert.False(RoamPayload.Apply(minimal).TraySingleClick);
+        Assert.Equal("main", AppStore.LoadTraySingleClick());
     }
 
     [Fact]
@@ -829,7 +872,8 @@ public sealed class RoamTests
         Assert.True(applied.Hotkey);
         Assert.True(applied.Plot);
         Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail ||
-                     applied.Modules || applied.TrayTools || applied.TrayDoubleClick || applied.ThreeDSettings);
+                     applied.Modules || applied.TrayTools || applied.TraySingleClick || applied.TrayDoubleClick ||
+                     applied.ThreeDSettings);
         Assert.Null(AppStore.LoadHotkey());
         Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
     }
@@ -957,6 +1001,7 @@ public sealed class RoamTests
         AppStore.SaveWindowHotkey("Ctrl+Shift+Y");
         AppStore.SaveDisabledModules(new[] { "pdf" });
         AppStore.SaveDisabledTrayTools(new[] { "calculator" });
+        AppStore.SaveTraySingleClick("3d");
         AppStore.SaveTrayDoubleClick("3d");
         PlotStore.Save(new PlotState { Paper = "A4" });
         var book = new MailAccountBook { ActiveEmail = "a@x.com" };
@@ -982,6 +1027,7 @@ public sealed class RoamTests
         Assert.Equal(new[] { "pdf" }, AppStore.LoadDisabledModules());
         Assert.Equal(new[] { "calculator" }, AppStore.LoadDisabledTrayTools());
         Assert.Equal("3d", AppStore.LoadTrayDoubleClick());
+        Assert.Equal("3d", AppStore.LoadTraySingleClick());
         Assert.Equal("A4", PlotStore.Load().Paper);
         Assert.Equal("secret", Assert.Single(MailAccountStore.Load().Accounts).Password);
         Assert.Equal("compact", MailPreferencesStore.Load().Density);
