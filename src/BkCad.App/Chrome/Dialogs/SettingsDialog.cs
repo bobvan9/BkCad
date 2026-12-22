@@ -49,6 +49,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly bool _autoStartInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
+    private readonly TextBox _pdfSaveDirectory;
+    private readonly Label? _pdfSaveHint;
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
     private readonly Dictionary<TraySingleClickTarget, RadioButton> _singleClickTargets = new();
     private readonly Dictionary<string, RadioButton> _doubleClickTargets = new();
@@ -78,6 +80,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly ComboBox _erpLight, _erpDark;
     private readonly ErpThemeSettings _erpInitial;
     private readonly SettingsFrame _frame;
+    private readonly int _pdfTabIndex;
     private readonly int _mailTabIndex;
 
     internal SettingsDialogOutcome Outcome { get; private set; }
@@ -344,9 +347,33 @@ internal sealed class SettingsDialog : ShellDialog
                 _zoom),
             IdleTabsCard(ModuleKind.ThreeD));
 
-        // PDF and PIC: the only shared option is how long an inactive tab stays open.
+        // PDF: save folder for documents without a local file, plus tab lifetime.
+        _pdfSaveDirectory = Dlg.Input(AppStore.LoadPdfSaveDirectory());
+        var browsePdfFolder = Dlg.SmallButton("Browse...");
+        browsePdfFolder.Margin = new Padding(6, 3, 0, 3);
+        browsePdfFolder.Click += (_, _) => PickPdfSaveDirectory();
+        var pdfFolderRow = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+        };
+        pdfFolderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        pdfFolderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pdfFolderRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _pdfSaveDirectory.Dock = DockStyle.Fill;
+        pdfFolderRow.Controls.Add(_pdfSaveDirectory, 0, 0);
+        pdfFolderRow.Controls.Add(browsePdfFolder, 1, 0);
+        var pdfSaveField = SettingsUi.Field("Default save folder", pdfFolderRow,
+            PdfSaveDirectoryHint, out var pdfSaveHint);
+        _pdfSaveHint = pdfSaveHint;
+        _pdfSaveDirectory.TextChanged += (_, _) => ResetPdfSaveHint();
         var pagePdf = SettingsUi.Page(
-            SettingsUi.PageHeader("PDF", "PDF tabs and windows."),
+            SettingsUi.PageHeader("PDF", "PDF save folder, tabs and windows."),
+            SettingsUi.Card("Save location", pdfSaveField),
             IdleTabsCard(ModuleKind.Pdf));
         var pagePic = SettingsUi.Page(
             SettingsUi.PageHeader("PIC", "Picture tabs and windows."),
@@ -406,6 +433,7 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("Translate", "languages", pageTranslate);
         _frame.AddPage("2D", "ruler", page2D);
         _frame.AddPage("3D", "layers", page3D);
+        _pdfTabIndex = _frame.TabCount;
         _frame.AddPage("PDF", "file-text", pagePdf);
         _frame.AddPage("PIC", "image", pagePic);
         _mailTabIndex = _frame.TabCount;
@@ -500,6 +528,9 @@ internal sealed class SettingsDialog : ShellDialog
 
     private const string CloudSyncHint =
         "Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.";
+
+    private const string PdfSaveDirectoryHint =
+        "A PDF opened from this computer saves beside its original file. A PDF opened from an online address or not yet saved uses this folder. Defaults to the Desktop.";
 
     private const string EngineHintKey =
         "Engines are assigned to your account by the server. Only the engines enabled for this account are listed.";
@@ -819,6 +850,49 @@ internal sealed class SettingsDialog : ShellDialog
         return Math.Clamp(value, TranslateSettings.MinFontPtLimit, TranslateSettings.MaxFontPtLimit);
     }
 
+    private void PickPdfSaveDirectory()
+    {
+        var initial = _pdfSaveDirectory.Text.Trim();
+        if (initial.Length > 0)
+        {
+            if (AppStore.TryNormalizePdfSaveDirectory(initial, out var normalized)) initial = normalized;
+            else initial = "";
+        }
+        if (initial.Length == 0 || !Directory.Exists(initial))
+        {
+            var desktop = AppStore.DefaultPdfSaveDirectory;
+            initial = Directory.Exists(desktop) ? desktop : AppStore.Dir;
+        }
+        using var folder = new FolderBrowserDialog
+        {
+            Description = Loc.T("Choose the default folder for saving PDFs"),
+            UseDescriptionForTitle = true,
+            SelectedPath = initial,
+        };
+        if (folder.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(folder.SelectedPath))
+        {
+            _pdfSaveDirectory.Text = folder.SelectedPath;
+            ResetPdfSaveHint();
+        }
+    }
+
+    private void ResetPdfSaveHint()
+    {
+        if (_pdfSaveHint == null) return;
+        _pdfSaveHint.Text = Loc.T(PdfSaveDirectoryHint);
+        _pdfSaveHint.ForeColor = ThemeManager.Active.FgMuted;
+    }
+
+    private void ShowPdfSaveError(string error)
+    {
+        if (_pdfSaveHint != null)
+        {
+            _pdfSaveHint.Text = error;
+            _pdfSaveHint.ForeColor = ThemeManager.Active.Danger;
+        }
+        _frame.Select(_pdfTabIndex);
+    }
+
     private SettingsCard IdleTabsCard(ModuleKind module)
     {
         var minutes = AppStore.LoadIdleTabMinutes(module);
@@ -873,6 +947,19 @@ internal sealed class SettingsDialog : ShellDialog
         }
         var mailPrefs = _mailPrefsPanel.HasChanges(mailPrefsResult) ? mailPrefsResult : null;
         if (mailPrefs == null) _mailPrefsPanel.ClearError();
+
+        if (!AppStore.TryNormalizePdfSaveDirectory(_pdfSaveDirectory.Text, out var pdfSaveDirectory))
+        {
+            ShowPdfSaveError(Loc.F("The PDF save folder cannot be used. {0}",
+                Loc.T("The folder path is not valid.")));
+            return false;
+        }
+        if (!string.Equals(pdfSaveDirectory, AppStore.DefaultPdfSaveDirectory, StringComparison.OrdinalIgnoreCase) &&
+            !LocalFolder.TryPrepare(pdfSaveDirectory, out pdfSaveDirectory, out var pdfFolderError))
+        {
+            ShowPdfSaveError(Loc.F("The PDF save folder cannot be used. {0}", pdfFolderError));
+            return false;
+        }
 
         if (ErpSessionUi.Connected)
         {
@@ -971,6 +1058,12 @@ internal sealed class SettingsDialog : ShellDialog
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
+        }
+
+        if (!AppStore.SavePdfSaveDirectory(pdfSaveDirectory))
+        {
+            ShowPdfSaveError(Loc.T("Could not save the PDF save folder."));
+            return false;
         }
 
         if (_idleTabMinutes.Count > 0)

@@ -172,17 +172,20 @@ export async function hostReadFile(path, { maxBytes = Infinity, signal } = {}) {
 
 /**
  * Write `bytes` through the host: over `path` itself when one is given and `saveAs` is false,
- * otherwise through the host's save dialog suggesting `name`. Resolves `{ path, name }`, or
- * null when the dialog was cancelled. `track: false` leaves the open document's own path alone.
+ * otherwise through the host's save dialog suggesting `name`. `source` is the open document's
+ * own path (or URL), so a dialog can start beside a local document or in the configured default
+ * folder. Resolves `{ path, name }`, or null when the dialog was cancelled. `track: false` leaves
+ * the open document's own path alone.
  */
 export async function hostSaveFile(
   name,
   bytes,
-  { path = null, saveAs = false, track = true } = {},
+  { path = null, source = null, saveAs = false, track = true } = {},
 ) {
   const started = await request('save-begin', {
     name,
     path: saveAs ? null : path,
+    source: source ?? path ?? '',
     ask: !!saveAs || !path,
     track: track !== false,
   });

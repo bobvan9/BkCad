@@ -247,6 +247,99 @@ internal sealed class PdfWorkspace : Panel
         }
     }
 
+    internal static bool TryGetLocalFilePath(string? raw, out string fullPath)
+    {
+        fullPath = "";
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0) return false;
+        try
+        {
+            if (text.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
+                text.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (text.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+                text.Contains("://", StringComparison.Ordinal))
+            {
+                if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || !uri.IsFile) return false;
+                text = uri.LocalPath;
+            }
+            text = Environment.ExpandEnvironmentVariables(text);
+            if (!Path.IsPathFullyQualified(text)) return false;
+            fullPath = Path.GetFullPath(text);
+            return true;
+        }
+        catch (Exception ex) when (ex is UriFormatException or ArgumentException or NotSupportedException
+            or PathTooLongException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryGetLocalDirectory(string? source, out string directory)
+    {
+        directory = "";
+        if (!TryGetLocalFilePath(source, out var local)) return false;
+        var dir = Path.GetDirectoryName(local);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+        directory = dir;
+        return true;
+    }
+
+    /// <summary>
+    /// Where a save dialog starts: beside a locally opened file; otherwise the configured
+    /// default folder (created when missing), then the Desktop, then the last used folder.
+    /// </summary>
+    internal static string ResolveInitialSaveDirectory(string? source, string? configuredDefault, string lastDir)
+    {
+        if (TryGetLocalDirectory(source, out var sourceDir)) return sourceDir;
+        if (TryEnsureDirectory(configuredDefault, out var configuredDir)) return configuredDir;
+        var desktop = AppStore.DefaultPdfSaveDirectory;
+        if (TryEnsureDirectory(desktop, out var desktopDir)) return desktopDir;
+        if (TryExistingDirectory(lastDir, out var last)) return last;
+        return desktop;
+    }
+
+    private static bool TryEnsureDirectory(string? raw, out string directory)
+    {
+        directory = "";
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        try
+        {
+            var text = Environment.ExpandEnvironmentVariables(raw.Trim());
+            if (!Path.IsPathFullyQualified(text)) return false;
+            var full = Path.GetFullPath(text);
+            if (!Directory.Exists(full)) Directory.CreateDirectory(full);
+            directory = full;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            AppLog.Warn($"PDF: save folder '{raw}' is not usable.", ex);
+            return false;
+        }
+    }
+
+    private static bool TryExistingDirectory(string? raw, out string directory)
+    {
+        directory = "";
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        try
+        {
+            var text = Environment.ExpandEnvironmentVariables(raw.Trim());
+            if (!Path.IsPathFullyQualified(text)) return false;
+            var full = Path.GetFullPath(text);
+            if (!Directory.Exists(full)) return false;
+            directory = full;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     internal static bool SamePath(string? a, string? b)
     {
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
@@ -442,7 +535,7 @@ internal sealed class PdfWorkspace : Panel
                 {
                     await Task.Yield();
                     ReplyOk(idRaw, BeginSave(ReadString(p, "name"), ReadString(p, "path"),
-                        ReadBool(p, "ask", true), ReadBool(p, "track", true)));
+                        ReadString(p, "source"), ReadBool(p, "ask", true), ReadBool(p, "track", true)));
                     break;
                 }
                 case "save-chunk":
@@ -593,15 +686,18 @@ internal sealed class PdfWorkspace : Panel
         return total == 0 ? "" : Convert.ToBase64String(buffer, 0, total);
     }
 
-    private object? BeginSave(string name, string path, bool ask, bool track)
+    private object? BeginSave(string name, string path, string source, bool ask, bool track)
     {
         string target;
-        if (!ask && path.Length > 0)
+        var hasDirectTarget = TryGetLocalFilePath(path, out var directTarget);
+        if (!ask && hasDirectTarget)
         {
-            target = path;
+            target = directTarget;
         }
         else
         {
+            var sourcePath = source.Length > 0 ? source : path;
+            var initialDirectory = ResolveInitialSaveDirectory(sourcePath, AppStore.LoadPdfSaveDirectory(), _lastDir);
             var isPdf = name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
             using var dlg = new SaveFileDialog
             {
@@ -611,7 +707,7 @@ internal sealed class PdfWorkspace : Panel
                 DefaultExt = Path.GetExtension(name).TrimStart('.'),
                 AddExtension = true,
                 OverwritePrompt = true,
-                InitialDirectory = path.Length > 0 ? Path.GetDirectoryName(path) ?? _lastDir : _lastDir,
+                InitialDirectory = initialDirectory,
             };
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return null;
             target = dlg.FileName;
@@ -691,14 +787,16 @@ internal sealed class PdfWorkspace : Panel
         if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || name is "." or ".." ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('\\'))
             throw new InvalidOperationException(Loc.T("The file name is not valid."));
-        var dir = Path.GetDirectoryName(path) ?? throw new InvalidOperationException(Loc.T("The file has no folder."));
+        if (!TryGetLocalFilePath(path, out var localPath))
+            throw new InvalidOperationException(Loc.T("The file has no folder."));
+        var dir = Path.GetDirectoryName(localPath) ?? throw new InvalidOperationException(Loc.T("The file has no folder."));
         var target = Path.Combine(dir, name);
-        if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
-            return new Dictionary<string, object> { ["path"] = path, ["name"] = Path.GetFileName(path) };
+        if (string.Equals(Path.GetFullPath(target), localPath, StringComparison.OrdinalIgnoreCase))
+            return new Dictionary<string, object> { ["path"] = localPath, ["name"] = Path.GetFileName(localPath) };
         if (File.Exists(target))
             throw new InvalidOperationException(Loc.F("A file named {0} already exists in that folder.", name));
-        File.Move(path, target);
-        if (SamePath(CurrentPath, path)) CurrentPath = target;
+        File.Move(localPath, target);
+        if (SamePath(CurrentPath, localPath)) CurrentPath = target;
         return new Dictionary<string, object> { ["path"] = target, ["name"] = name };
     }
 

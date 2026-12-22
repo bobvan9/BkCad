@@ -231,6 +231,13 @@ const loadPdf = (bytes) =>
     iccUrl: pdfAsset('pdfjs/iccs/'),
   });
 
+/** Whether a document path is a remote address rather than a local file (no local folder to save beside). */
+const isRemotePath = (value) =>
+  typeof value === 'string' &&
+  /^[a-z][a-z0-9+.-]*:/i.test(value) &&
+  !/^[a-z]:[\\/]/i.test(value) &&
+  !/^file:/i.test(value);
+
 /** Publish a completed bitmap in one task, so clearing/resizing never reaches the screen. */
 function paintCanvas(canvas, rendered, viewport) {
   if (canvas.width !== rendered.width) canvas.width = rendered.width;
@@ -454,7 +461,7 @@ export function createEditor({
       const nextName = next && safeName(next);
       if (!nextName || nextName === name || destroyed) return;
       if (saving || busy) return;
-      if (path && hostAvailable()) {
+      if (path && hostAvailable() && !isRemotePath(path)) {
         // A saved PDF is renamed where it is on disk, as the file manager would: saving it
         // under a new name used to leave the old file behind beside a second copy.
         saveGeneration++;
@@ -8797,13 +8804,18 @@ export function createEditor({
   async function writeFile(
     bytes,
     fileName,
-    { path: targetPath = null, saveAs = false, track = true, type = 'application/pdf' } = {},
+    { path: targetPath = null, source = null, saveAs = false, track = true, type = 'application/pdf' } = {},
   ) {
     if (!hostAvailable()) {
       download(bytes, fileName, type);
       return { path: targetPath || fileName, name: fileName };
     }
-    return hostSaveFile(fileName, bytes, { path: targetPath, saveAs, track });
+    return hostSaveFile(fileName, bytes, {
+      path: targetPath,
+      source: source === null ? path : source,
+      saveAs,
+      track,
+    });
   }
   let runningSave = null;
   function save() {
@@ -8834,7 +8846,7 @@ export function createEditor({
       const revision = session.revision,
         savedProtection = protection;
       let targetName = name,
-        targetPath = copy || saveAs ? null : path;
+        targetPath = copy || saveAs || isRemotePath(path) ? null : path;
       activity = protection ? 'Encrypting…' : null;
       updateStatus();
       let bytes;

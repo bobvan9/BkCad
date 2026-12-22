@@ -311,6 +311,62 @@ internal static class AppStore
     public const int DefaultIdleTabMinutes = 30;
     public const int MaxIdleTabMinutes = 7 * 24 * 60;
 
+    /// <summary>The default PDF save folder when the user has not picked one: the Desktop.</summary>
+    public static string DefaultPdfSaveDirectory
+    {
+        get
+        {
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (!string.IsNullOrWhiteSpace(desktop)) return desktop;
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(profile)) return Path.Combine(profile, "Desktop");
+            return Dir;
+        }
+    }
+
+    /// <summary>Expands and resolves a PDF save folder; empty means the default Desktop folder.</summary>
+    public static bool TryNormalizePdfSaveDirectory(string? folder, out string normalized)
+    {
+        normalized = "";
+        var trimmed = (folder ?? "").Trim();
+        if (trimmed.Length == 0)
+        {
+            normalized = DefaultPdfSaveDirectory;
+            return true;
+        }
+        try
+        {
+            var expanded = Environment.ExpandEnvironmentVariables(trimmed);
+            if (!Path.IsPathFullyQualified(expanded))
+            {
+                AppLog.Warn($"AppStore: PDF save folder '{trimmed}' is not a full path.");
+                return false;
+            }
+            normalized = Path.GetFullPath(expanded);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            AppLog.Warn($"AppStore: PDF save folder '{trimmed}' is not valid.", ex);
+            return false;
+        }
+    }
+
+    public static string LoadPdfSaveDirectory()
+    {
+        if (!TryReadText("pdf-save-dir.txt", out var text)) return DefaultPdfSaveDirectory;
+        if (TryNormalizePdfSaveDirectory(text, out var directory)) return directory;
+        AppLog.Warn("AppStore: pdf-save-dir.txt is not valid; the Desktop is used.");
+        return DefaultPdfSaveDirectory;
+    }
+
+    public static bool SavePdfSaveDirectory(string? folder)
+    {
+        if (!TryNormalizePdfSaveDirectory(folder, out var normalized)) return false;
+        return Write("pdf-save-dir.txt", normalized);
+    }
+
     public static int NormalizeIdleTabMinutes(int minutes) =>
         minutes <= 0 ? 0 : Math.Min(minutes, MaxIdleTabMinutes);
 

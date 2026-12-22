@@ -106,6 +106,14 @@ public static partial class TranslationsZh
         m["Drawing editor interaction and display."] = "二维绘图编辑器的交互与显示。";
         m["Default units, image quality and zoom direction."] = "默认单位、图像质量与缩放方向。";
         m["PDF tabs and windows."] = "PDF 标签页与窗口。";
+        m["PDF save folder, tabs and windows."] = "PDF 默认保存目录、标签页与窗口。";
+        m["Save location"] = "保存位置";
+        m["Default save folder"] = "默认保存目录";
+        m["A PDF opened from this computer saves beside its original file. A PDF opened from an online address or not yet saved uses this folder. Defaults to the Desktop."] =
+            "从本机打开的 PDF 默认保存到原文件所在目录；从在线地址打开或尚未保存的 PDF 使用此目录。默认为桌面。";
+        m["Choose the default folder for saving PDFs"] = "选择 PDF 默认保存目录";
+        m["The PDF save folder cannot be used. {0}"] = "无法使用 PDF 默认保存目录。{0}";
+        m["Could not save the PDF save folder."] = "无法保存 PDF 默认保存目录设置。";
         m["Picture tabs and windows."] = "图片标签页与窗口。";
         m["Tabs"] = "标签页";
         m["Auto-close inactive tabs (minutes)"] = "自动关闭未激活标签页（分钟）";

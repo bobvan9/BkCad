@@ -101,48 +101,8 @@ internal static class MailStorageSettingsStore
 internal static class MailFolderPreparation
 {
     /// <summary>Returns the normalized folder; an empty folder (the default location) always succeeds.</summary>
-    public static bool TryPrepare(string folder, out string normalized, out string error)
-    {
-        normalized = "";
-        error = "";
-        var trimmed = (folder ?? "").Trim();
-        if (trimmed.Length == 0) return true;
-        string path;
-        try
-        {
-            path = MailStorageLayout.NormalizeFolder(trimmed);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-            or NotSupportedException or System.Security.SecurityException)
-        {
-            AppLog.Warn($"Mail: storage folder path '{trimmed}' is not valid.", ex);
-            error = Loc.T("The folder path is not valid.");
-            return false;
-        }
-        var root = Path.GetPathRoot(path);
-        if (root is { Length: >= 2 } && char.IsLetter(root[0]) && root[1] == ':' && !Directory.Exists(root))
-        {
-            error = Loc.T("The drive is not available on this PC.");
-            return false;
-        }
-        try
-        {
-            Directory.CreateDirectory(path);
-            var probe = Path.Combine(path, ".bkcad-write-test-" + Guid.NewGuid().ToString("N"));
-            using (File.Create(probe, 1, FileOptions.DeleteOnClose)) { }
-            normalized = path;
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-            or NotSupportedException or System.Security.SecurityException)
-        {
-            AppLog.Warn($"Mail: storage folder '{path}' is not usable.", ex);
-            error = ex is UnauthorizedAccessException or System.Security.SecurityException
-                ? Loc.T("Access to the folder was denied.")
-                : Loc.T("The folder cannot be created.");
-            return false;
-        }
-    }
+    public static bool TryPrepare(string folder, out string normalized, out string error) =>
+        LocalFolder.TryPrepare(folder, out normalized, out error);
 
     public static bool TryLayout(MailStorageSettings settings, out MailStorageLayout layout)
     {
@@ -176,8 +136,7 @@ internal readonly record struct MailStorageLayout(string Root, bool IsCustom)
         return new MailStorageLayout(NormalizeFolder(folder), true);
     }
 
-    public static string NormalizeFolder(string folder) =>
-        Path.GetFullPath(Environment.ExpandEnvironmentVariables((folder ?? "").Trim()));
+    public static string NormalizeFolder(string folder) => LocalFolder.NormalizePath(folder);
 
     public string AccountsRoot => IsCustom ? Path.Combine(Root, "accounts") : Path.Combine(Root, "mail");
 
