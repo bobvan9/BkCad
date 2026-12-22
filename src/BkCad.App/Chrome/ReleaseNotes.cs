@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.9":
+                return Loc.IsZh ? Zh_1_0_6_9 : En_1_0_6_9;
             case "1.0.6.8":
                 return Loc.IsZh ? Zh_1_0_6_8 : En_1_0_6_8;
             case "1.0.6.7":
@@ -103,6 +105,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_9 =
+        "• PDF 图纸尺寸识别：阅读视图新增“尺寸识别”按钮，编辑功能区、菜单和命令搜索也可打开；调用公司 ERP 的尺寸识别服务识别当前页图纸的全部尺寸，在可编辑的确认对话框中核对、勾选、修改或删除后，生成带红色编号圆标、引线和数字的“原文件名_尺寸编号.pdf”，并在同目录保存 BKERP C “PartQcDimension”格式的 .json 文件（也可单独“复制 JSON”）；导出不会修改或切换当前打开的文档，原 PDF 保持不变。\n" +
+        "• PDF 默认保存目录：“选项 → PDF”新增“默认保存目录”（默认桌面，可浏览选择）。从本机打开的 PDF 默认保存到原文件所在目录；从在线地址打开或尚未保存的 PDF 使用该默认目录，编号 PDF 等另存文件同样适用。\n" +
+        "• 每日 03:00 自动更新不再检查未保存文档，到点直接显示提示、退出并静默安装新版；启动检查和手动“检查更新”仍会先检查未保存文档并推迟安装。\n" +
+        "• 运行日志自动上传：每天 05:00 将当前 app.log、上一份 app.1.log 和最近 10 份崩溃报告上传到公司 API 服务器；应用运行时由应用上传，应用未运行时由更新服务在登录桌面启动无界面上传进程。更新服务随本版升级到 1.0.0.2。";
+
+    private const string En_1_0_6_9 =
+        "• PDF drawing dimension recognition: the reading view now has a “Recognize dimensions” button, also available from the edit ribbon, menus and command search; it calls the company ERP dimension recognition service to recognize all dimensions on the current page, then opens an editable confirmation dialog to review, select, edit or delete them and generate a numbered PDF with red numbered circles, leader lines and numbers named “<original>_尺寸编号.pdf”, along with a BKERP C “PartQcDimension”-format .json file in the same folder (or copy the JSON separately); exporting neither modifies nor switches the open document, and the original PDF stays unchanged.\n" +
+        "• PDF default save folder: Options → PDF now has a “Default save folder” setting (Desktop by default, with Browse). PDFs opened from this computer still save beside their original file by default; PDFs opened from an online address or not yet saved use this default folder, including exported numbered PDFs.\n" +
+        "• The daily 03:00 automatic update no longer checks for unsaved documents and proceeds to the notice, exit and silent install at 03:00; startup checks and manual Check for Updates still check for unsaved documents and postpone the install.\n" +
+        "• Automatic runtime log upload: every day at 05:00 the current app.log, the previous app.1.log and the 10 most recent crash reports are uploaded to the company API server; the running app performs the upload itself, and when the app is not running the update service starts a headless upload process on the signed-in desktop. The update service is upgraded to 1.0.0.2 with this release.";
 
     private const string Zh_1_0_6_8 =
         "• 自动更新（启动检查、每日 03:00、手动“立即更新”及回退安装）在退出安装前先显示约 5 秒的倒计时提示：有新版本发布，软件将退出并重新安装，安装完成后会自动重新启动；提示无需确认，倒计时结束前不能关闭。\n" +
