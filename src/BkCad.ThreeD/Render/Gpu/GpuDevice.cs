@@ -49,6 +49,7 @@ internal sealed unsafe class GpuDevice : IDisposable
         this.device = device;
         this.ctx = ctx;
         Tier = tier;
+        AdapterInfo = DescribeAdapter(device, tier);
         // The resolve picks single texels; the FXAA pass' bilinear taps are the one place where the
         // hardware's filtering is wanted, and clamped addressing is what the rasteriser's own
         // border handling does.
@@ -69,6 +70,8 @@ internal sealed unsafe class GpuDevice : IDisposable
     }
 
     public GpuTier Tier { get; }
+    /// <summary>Adapter name, tier, D3D feature level, VRAM and PCI ids for the diagnostic log.</summary>
+    public string AdapterInfo { get; }
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int ResolveWidth { get; private set; }
@@ -86,7 +89,10 @@ internal sealed unsafe class GpuDevice : IDisposable
 
     /// <summary>Hardware adapter first, then WARP; null when D3D11 cannot be started at all.
     /// Pass a tier to pin one, which is how the tests get a deterministic software rasteriser.</summary>
-    public static GpuDevice? TryCreate(int width, int height, GpuTier? want = null)
+    public static GpuDevice? TryCreate(int width, int height, GpuTier? want = null) =>
+        TryCreate(width, height, want, out _);
+
+    internal static GpuDevice? TryCreate(int width, int height, GpuTier? want, out string? failure)
     {
         var ladder = want switch
         {
@@ -94,16 +100,44 @@ internal sealed unsafe class GpuDevice : IDisposable
             GpuTier.Warp => new[] { (DriverType.Warp, GpuTier.Warp) },
             _ => new[] { (DriverType.Hardware, GpuTier.Hardware), (DriverType.Warp, GpuTier.Warp) },
         };
+        var errors = new List<string>();
         foreach (var (driver, tier) in ladder)
         {
             var hr = D3D11.D3D11CreateDevice(IntPtr.Zero, driver, DeviceCreationFlags.BgraSupport, null!,
                 out ID3D11Device? device, out _, out ID3D11DeviceContext? ctx);
-            if (!hr.Success || device is null || ctx is null) continue;
+            if (!hr.Success || device is null || ctx is null)
+            {
+                errors.Add($"{tier.ToString().ToLowerInvariant()}: {hr}");
+                continue;
+            }
             var gpu = new GpuDevice(device, ctx, tier);
             gpu.Resize(width, height);
+            failure = null;
             return gpu;
         }
+        failure = errors.Count > 0 ? string.Join("; ", errors) : "no D3D11 driver";
         return null;
+    }
+
+    private static string DescribeAdapter(ID3D11Device device, GpuTier tier)
+    {
+        var tierText = tier == GpuTier.Warp ? "warp" : "hardware";
+        var level = device.FeatureLevel.ToString();
+        try
+        {
+            using var dxgiDevice = device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDevice.GetAdapter();
+            var desc = adapter.Description;
+            var name = (desc.Description ?? "").Trim('\0', ' ');
+            if (name.Length == 0) name = "unknown";
+            var vram = (ulong)desc.DedicatedVideoMemory;
+            var vramText = vram >= 1024UL * 1024 ? $"{vram / (1024UL * 1024)} MB" : $"{vram} B";
+            return $"{name} | {tierText}, D3D {level}, VRAM {vramText}, PCI {desc.VendorId:X4}:{desc.DeviceId:X4}";
+        }
+        catch (Exception)
+        {
+            return $"unknown | {tierText}, D3D {level}";
+        }
     }
 
     /// <summary>Reallocates the offscreen target; a no-op when the size is unchanged.</summary>

@@ -55,6 +55,8 @@ internal sealed class ThreeDViewport : Control
     private readonly List<CameraState> history = new();
     private System.Windows.Media.Imaging.WriteableBitmap? buffer;
     private int bufW, bufH;
+    private bool renderLogDirty, renderLogWatchTrial;
+    private string renderLogKey = "";
 
     private GestureKind kind = GestureKind.None;
     private double gx, gy, gox, goy;
@@ -130,7 +132,11 @@ internal sealed class ThreeDViewport : Control
         settle.Tick += (_, _) =>
         {
             settle.Stop();
-            if (kind == GestureKind.None && !renderer.Camera.Animating) renderer.SetInteractive(false);
+            if (kind == GestureKind.None && !renderer.Camera.Animating)
+            {
+                renderer.SetInteractive(false);
+                LogInteraction();
+            }
         };
         rehover.Tick += (_, _) =>
         {
@@ -183,8 +189,34 @@ internal sealed class ThreeDViewport : Control
         catch (Exception e) { if (e is not ObjectDisposedException and not InvalidOperationException) throw; }
     }
 
-    /// <summary>The pump finished a frame: repaint from the buffer it published.</summary>
-    private void FrameDone() => Post(repaint);
+    /// <summary>The pump finished a frame: repaint from the buffer it published, and write the
+    /// render diagnostics once the final model is on screen and again when the backend trial settles.</summary>
+    private void FrameDone() => Post(LogRender);
+
+    private void LogRender()
+    {
+        repaint();
+        if (!renderLogDirty && !renderLogWatchTrial) return;
+        var d = renderer.DiagnosticsSnapshot();
+        if (d.Partial) return;
+        if (d.Triangles <= 0)
+        {
+            renderLogDirty = false;
+            renderLogWatchTrial = false;
+            return;
+        }
+        renderLogDirty = false;
+        var key = d.ModelGeneration + ":" + d.TrialState;
+        if (key == renderLogKey) return;
+        renderLogKey = key;
+        renderLogWatchTrial = d.TrialState == "pending";
+        AppLog.Info(d.ToLogLine());
+    }
+
+    private void LogInteraction()
+    {
+        if (renderer.TakeInteractionDiagnostics() is { } stats) AppLog.Info(stats.ToLogLine());
+    }
 
     private void ArmLoop()
     {
@@ -264,6 +296,11 @@ internal sealed class ThreeDViewport : Control
     {
         ShowingCache = false;
         renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count, isPartial);
+        if (!isPartial)
+        {
+            renderLogDirty = true;
+            renderLogWatchTrial = false;
+        }
         var b = session.Bbox;
         var diag = b != null
             ? Math.Sqrt((b.Max.X - b.Min.X) * (b.Max.X - b.Min.X) + (b.Max.Y - b.Min.Y) * (b.Max.Y - b.Min.Y) + (b.Max.Z - b.Min.Z) * (b.Max.Z - b.Min.Z))
@@ -1076,6 +1113,7 @@ internal sealed class ThreeDViewport : Control
             loop.Stop();
             rehover.Stop();
             settle.Stop();
+            LogInteraction();
             selectionOff?.Invoke();
             selectionOff = null;
             loop.Dispose();

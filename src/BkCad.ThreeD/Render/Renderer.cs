@@ -160,6 +160,7 @@ public sealed partial class Renderer
     // ---- stored batches ----
 
     private MeshData? _modelMesh;
+    private int _modelFaceCount, _modelEdgeCount, _modelGeneration;
     private MeshData? _previewMesh;
     private string _previewKind = "tool";
     private byte[] _faceStateData = Array.Empty<byte>();
@@ -270,6 +271,10 @@ public sealed partial class Renderer
         {
             _partialModel = isPartial;
             _modelMesh = m != null && m.Indices.Length > 0 ? m : null;
+            _modelFaceCount = Math.Max(0, faceCount);
+            _modelEdgeCount = Math.Max(0, edgeCount);
+            _modelGeneration++;
+            ResetInteractionLocked();
             SetBox("model", _modelMesh?.Positions);
             _faceStateData = new byte[Math.Max(0, faceCount)];
             _edgeStateData = new byte[Math.Max(0, edgeCount)];
@@ -545,8 +550,10 @@ public sealed partial class Renderer
             return;
         }
         // The backend trial times whole frames, so both sides pay for the overlay equally.
+        var interactive = _interactive;
+        var renderScale = _renderScale;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var timed = Backend == BackendMode.Auto && _gpuFaster is null && !SkipGpuTrial && GpuEligible();
-        var started = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
         try
         {
             TryGpuFaces();
@@ -577,9 +584,10 @@ public sealed partial class Renderer
         finally
         {
             Volatile.Write(ref _drawing, 0);
-            if (timed)
-                TrialFrame((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
-                    / System.Diagnostics.Stopwatch.Frequency);
+            var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
+            if (timed) TrialFrame(ms);
+            if (interactive) RecordInteractionLocked(ms, renderScale);
         }
         // A pumped host paints the published buffer, not these arrays, which it may not read while
         // the next frame is being written into them.

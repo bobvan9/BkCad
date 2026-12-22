@@ -83,6 +83,9 @@ public sealed partial class Renderer
     private int _trialStage;
     private int _trialFrames;
     private double _cpuTrialMs, _gpuTrialMs;
+    private int _cpuTrialN, _gpuTrialN;
+    private bool _gpuAttempted;
+    private string? _gpuFailure;
     private MeshData? _faceCountMesh;
     private int _faceCount;
 
@@ -287,15 +290,18 @@ public sealed partial class Renderer
     private bool EnsureGpu()
     {
         if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null && _gpuGradient is not null;
+        _gpuAttempted = true;
         try
         {
             var want = GpuTierOverride ?? (GpuEnv == "warp" ? GpuTier.Warp : GpuTier.Hardware);
-            var gpu = GpuDevice.TryCreate(_width, _height, want);
+            var gpu = GpuDevice.TryCreate(_width, _height, want, out var failure);
             if (gpu is null)
             {
+                _gpuFailure = failure ?? "D3D11 device creation failed";
                 _gpuFaster ??= false;
                 return false;
             }
+            _gpuFailure = null;
             _gpu = gpu;
             _gpuPass = new GpuMeshPass(gpu);
             _gpuEdges = new GpuEdgePass(gpu);
@@ -304,6 +310,7 @@ public sealed partial class Renderer
         }
         catch (Exception err)
         {
+            _gpuFailure = err.Message;
             Diagnostics.Report("3D GPU: device initialisation failed; software rasteriser is used", err);
             ReleaseGpu();
             _gpuFaster ??= false;
@@ -370,6 +377,7 @@ public sealed partial class Renderer
             // otherwise bias the verdict toward whichever side happened to run second.
             if (++_trialFrames == 1) return;
             _cpuTrialMs += ms;
+            _cpuTrialN++;
             if (_trialFrames > TrialFrames)
             {
                 _trialStage = 1;
@@ -382,6 +390,7 @@ public sealed partial class Renderer
         {
             if (++_trialFrames == 1) return;
             _gpuTrialMs += ms;
+            _gpuTrialN++;
             if (_trialFrames > TrialFrames)
                 _gpuFaster = _gpuTrialMs <= _cpuTrialMs * GpuWinMargin;
         }
