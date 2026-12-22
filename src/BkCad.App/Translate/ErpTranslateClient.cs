@@ -1,5 +1,7 @@
 // Client for the company translation service (BkErp.Api /Translate endpoints):
 // Doubao screenshot translation and text translation / multi-engine compare.
+// Also carries the BkCad PDF drawing dimension recognition call (/BkCad/Post/DimensionRecognize),
+// which uses the same ERP token and server-side Doubao vision model.
 // Every call carries the ERP account's access token from the roaming session
 // (the user signs in to the ERP workspace with "Remember me"); engine keys
 // live on the server only. Do not send X-Client-Version: the API's client
@@ -48,6 +50,16 @@ internal sealed record TranslateTargetInfo(string Code, string Name);
 
 internal sealed record TranslateEnginesPayload(
     string Default, IReadOnlyList<TranslateEngineInfo> Engines, IReadOnlyList<TranslateTargetInfo> Targets);
+
+internal sealed record RecognizedDimension(
+    int Left, int Top, int Right, int Bottom,
+    int Type, string TypeName, bool IsNumeric, string NominalText,
+    decimal NominalValue, decimal UpperTolerance, decimal LowerTolerance,
+    int InspectTool, int Importance, bool IsActive,
+    string Remarks, string ChangeLog, string RawText);
+
+internal sealed record DimensionRecognitionResult(
+    IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs);
 
 /// <summary>The text translation engines the server offers; the names match the service settings page.</summary>
 internal static class TranslateEngines
@@ -165,15 +177,32 @@ internal sealed class ErpTranslateClient
         return ParseBlocks(body);
     }
 
-    private Task<string> PostAsync(string path, JsonObject payload, CancellationToken ct) =>
-        RequestAsync(HttpMethod.Post, path, payload.ToJsonString(), ct);
+    /// <summary>Drawing dimension recognition: one page PNG in, normalized dimensions in BKERP C PartQcDimension shape out.</summary>
+    public async Task<DimensionRecognitionResult> RecognizeDimensionsAsync(
+        byte[] png, int page, string fileName, CancellationToken ct = default)
+    {
+        var payload = new JsonObject
+        {
+            ["image"] = "data:image/png;base64," + Convert.ToBase64String(png),
+            ["page"] = page,
+            ["fileName"] = fileName,
+        };
+        var body = await PostAsync("/BkCad/Post/DimensionRecognize", payload, ct, "dimension").ConfigureAwait(false);
+        return ParseDimensions(body);
+    }
 
-    private async Task<string> RequestAsync(HttpMethod method, string path, string? json, CancellationToken ct)
+    private Task<string> PostAsync(string path, JsonObject payload, CancellationToken ct, string service = "translation") =>
+        RequestAsync(HttpMethod.Post, path, payload.ToJsonString(), ct, service);
+
+    private async Task<string> RequestAsync(
+        HttpMethod method, string path, string? json, CancellationToken ct, string service = "translation")
     {
         var token = _token();
         if (string.IsNullOrEmpty(token))
             throw new TranslateApiException("not_signed_in",
-                Loc.T("Sign in to the ERP workspace first to use translation."));
+                Loc.T(service == "dimension"
+                    ? "Sign in to the ERP workspace first to use dimension recognition."
+                    : "Sign in to the ERP workspace first to use translation."));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
@@ -192,9 +221,12 @@ internal sealed class ErpTranslateClient
             if (TryReadError(body, out var code, out var message))
                 throw new TranslateApiException(code, message);
             if (status == HttpStatusCode.Forbidden)
-                throw new TranslateApiException("forbidden", Loc.T("This ERP account cannot use translation."));
-            throw new TranslateApiException("http_" + (int)status,
-                Loc.F("The translation service returned HTTP {0}.", (int)status));
+                throw new TranslateApiException("forbidden", Loc.T(service == "dimension"
+                    ? "This ERP account cannot use dimension recognition."
+                    : "This ERP account cannot use translation."));
+            throw new TranslateApiException("http_" + (int)status, Loc.F(service == "dimension"
+                ? "The dimension recognition service returned HTTP {0}."
+                : "The translation service returned HTTP {0}.", (int)status));
         }
         return body;
     }
@@ -312,6 +344,52 @@ internal sealed class ErpTranslateClient
         return blocks;
     }
 
+    internal static DimensionRecognitionResult ParseDimensions(string body)
+    {
+        JsonObject root;
+        try
+        {
+            root = JsonNode.Parse(body) as JsonObject ?? throw new JsonException("Expected a JSON object.");
+        }
+        catch (JsonException)
+        {
+            throw new TranslateApiException("bad_response",
+                Loc.T("The dimension recognition service returned an unexpected response."));
+        }
+
+        if (root["dimensions"] is not JsonArray items)
+            throw new TranslateApiException("bad_response",
+                Loc.T("The dimension recognition service returned an unexpected response."));
+
+        var dimensions = new List<RecognizedDimension>();
+        foreach (var node in items)
+        {
+            if (node is not JsonObject item) continue;
+            dimensions.Add(new RecognizedDimension(
+                (int)Number(item, "left"),
+                (int)Number(item, "top"),
+                (int)Number(item, "right"),
+                (int)Number(item, "bottom"),
+                (int)Number(item, "type"),
+                Text(item, "typeName"),
+                Bool(item, "isNumeric"),
+                Text(item, "nominalText"),
+                Decimal(item, "nominalValue"),
+                Decimal(item, "upperTolerance"),
+                Decimal(item, "lowerTolerance"),
+                (int)Number(item, "inspectTool"),
+                (int)Number(item, "importance"),
+                Bool(item, "isActive", true),
+                Text(item, "remarks"),
+                Text(item, "changeLog"),
+                Text(item, "rawText")));
+        }
+
+        var truncated = Bool(root, "truncated");
+        var elapsedMs = (long)Number(root, "elapsedMs");
+        return new DimensionRecognitionResult(dimensions, truncated, elapsedMs);
+    }
+
     private static JsonObject ParseObject(string body)
     {
         try
@@ -332,6 +410,12 @@ internal sealed class ErpTranslateClient
 
     private static double Number(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<double>(out var d) ? d : 0;
+
+    private static decimal Decimal(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<decimal>(out var d) ? d : 0m;
+
+    private static bool Bool(JsonObject obj, string name, bool fallback = false) =>
+        obj[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
 
     private static int? NullableInt(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<double>(out var d) ? (int)d : null;

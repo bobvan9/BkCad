@@ -243,6 +243,14 @@ public static partial class TranslationsZh
         m["This ERP account cannot use translation."] = "当前 ERP 账号没有翻译权限。";
         m["The translation service returned HTTP {0}."] = "翻译服务返回 HTTP {0}。";
         m["The translation service returned an unexpected response."] = "翻译服务返回的数据无法识别。";
+        m["Recognize dimensions…"] = "尺寸识别…";
+        m["This ERP account cannot use dimension recognition."] = "当前 ERP 账号无法使用尺寸识别。";
+        m["The dimension recognition service returned HTTP {0}."] = "尺寸识别服务返回 HTTP {0}。";
+        m["The dimension recognition service returned an unexpected response."] = "尺寸识别服务返回的数据无法识别。";
+        m["Too many dimension recognition requests are open."] = "尺寸识别请求过多，请稍后再试。";
+        m["The dimension recognition request is no longer active."] = "尺寸识别请求已失效。";
+        m["The drawing image is too large (limit {0} MB)."] = "图纸图片过大（上限 {0} MB）。";
+        m["The drawing image is empty."] = "图纸图片为空。";
         m["Multi-engine translation"] = "多引擎翻译";
         m["Translate to"] = "翻译为";
         m["Engines"] = "引擎";

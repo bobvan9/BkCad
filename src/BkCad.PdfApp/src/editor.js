@@ -55,6 +55,19 @@ import {
   resolveFontSubstitution,
 } from './core/font-substitution.js';
 import { createAccessibilityReport } from './accessibility-report.js';
+import {
+  DIMENSION_TYPE_NAMES,
+  MAX_DIMENSION_IMAGE_BYTES,
+  annotateDimensions,
+  applyDimensionType,
+  dimensionIssues,
+  dimensionTypeName,
+  layoutBadges,
+  normalizeRecognizedDimensions,
+  orderedDimensions,
+  renumberDimensions,
+  serializePartQcDimensions,
+} from './core/dimension-recognition.js';
 import { createFormDesigner, fieldTypeLabel } from './form-designer.js';
 import {
   createAnnotationLayer,
@@ -142,6 +155,7 @@ import {
   hostAvailable,
   hostSaveFile,
   hostRenameFile,
+  hostRecognizeDimensions,
 } from './lib/host.js';
 import { t } from './lib/i18n.js';
 import { waitFor } from './lib/abort.js';
@@ -224,6 +238,14 @@ function paintCanvas(canvas, rendered, viewport) {
   canvas.style.width = `${viewport.width}px`;
   canvas.style.height = `${viewport.height}px`;
   canvas.getContext('2d').drawImage(rendered, 0, 0);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs))
+    if (value != null) node.setAttribute(key, String(value));
+  return node;
 }
 
 export function createEditor({
@@ -2509,6 +2531,18 @@ export function createEditor({
             ],
           },
           {
+            title: 'Recognize',
+            items: [
+              {
+                id: 'dimension-recognize',
+                label: 'Recognize dimensions',
+                icon: 'ocr',
+                disabled: () => busy || !pdf,
+                run: () => pageDialog(recognizeDimensionsDialog)(),
+              },
+            ],
+          },
+          {
             title: 'Edit',
             items: [
               {
@@ -3695,6 +3729,16 @@ export function createEditor({
     'btn primary viewer-edit',
     { title: 'Edit PDF', 'aria-label': 'Edit PDF' },
   );
+  const recognizeButton = button(
+    'Recognize dimensions',
+    toolIcon('ocr', 18),
+    () => {
+      pageDialog(recognizeDimensionsDialog)();
+    },
+    'btn viewer-recognize',
+    { title: 'Recognize dimensions', 'aria-label': 'Recognize dimensions' },
+  );
+  const viewerActions = el('div', { class: 'viewer-actions' }, recognizeButton, editButton);
   const editorRoot = el(
     'div',
     {
@@ -3723,7 +3767,7 @@ export function createEditor({
           'div',
           { class: 'document-view' },
           workspace,
-          editButton,
+          viewerActions,
           el(
             'div',
             { class: 'page-controls statusbar' },
@@ -3821,6 +3865,7 @@ export function createEditor({
     });
     setStepOff(zoomInButton, busy || !pdf || zoom >= ZOOM_LEVELS.at(-1) - 1e-9);
     setStepOff(zoomOutButton, busy || !pdf || zoom <= ZOOM_LEVELS[0] + 1e-9);
+    recognizeButton.disabled = busy || !pdf;
     setText(nameButton.querySelector('span'), name.replace(/\.pdf$/i, ''));
     nameButton.setAttribute('aria-label', t(`Rename ${name}`));
     // The name is clipped on narrow screens, so the tooltip carries it in full.
@@ -8749,12 +8794,16 @@ export function createEditor({
       .trim()
       .replace(/\.$/, '');
   /** Write `bytes` to disk: through the host, or as a browser download outside the desktop app. */
-  async function writeFile(bytes, fileName, { path: targetPath = null, saveAs = false } = {}) {
+  async function writeFile(
+    bytes,
+    fileName,
+    { path: targetPath = null, saveAs = false, track = true, type = 'application/pdf' } = {},
+  ) {
     if (!hostAvailable()) {
-      download(bytes, fileName);
+      download(bytes, fileName, type);
       return { path: targetPath || fileName, name: fileName };
     }
-    return hostSaveFile(fileName, bytes, { path: targetPath, saveAs });
+    return hostSaveFile(fileName, bytes, { path: targetPath, saveAs, track });
   }
   let runningSave = null;
   function save() {
@@ -9798,6 +9847,14 @@ export function createEditor({
         keywords: 'difference diff versions changes',
         description: 'Find the differences between two versions of a PDF.',
         run: () => pageDialog(compareDialog)(),
+      },
+      {
+        id: 'dimension-recognize',
+        label: 'Recognize dimensions',
+        icon: 'ocr',
+        description: 'Recognize drawing dimensions with the vision model and create a numbered PDF.',
+        keywords: 'dimension size drawing ocr recognize number annotation inspection qc bkerp',
+        run: () => pageDialog(recognizeDimensionsDialog)(),
       },
       {
         id: 'batch',
@@ -12106,6 +12163,833 @@ export function createEditor({
       updateStatus();
     }
   }
+  /* ---------- Drawing dimension recognition ---------- */
+  const DIMENSION_TARGET_PIXELS = 3200;
+  const DIMENSION_DPI_FACTORS = [1, 0.8, 0.65, 0.5];
+
+  /** Render the page as PNG for the vision model, lowering the resolution if it is too large. */
+  async function renderDimensionImage(pdfToRead, index, frame, signal) {
+    const longSide = Math.max(frame.width, frame.height);
+    const baseDpi = Math.min(
+      300,
+      Math.max(110, Math.round((72 * DIMENSION_TARGET_PIXELS) / longSide)),
+    );
+    let tried = -1;
+    for (const factor of DIMENSION_DPI_FACTORS) {
+      const dpi = Math.max(72, Math.round(baseDpi * factor));
+      if (dpi === tried) continue;
+      tried = dpi;
+      const blob = await pageImage(pdfToRead, index, {
+        dpi,
+        type: 'image/png',
+        signal,
+        annotations: false,
+        layers: documentLayers || undefined,
+      });
+      if (blob && blob.size > 0 && blob.size <= MAX_DIMENSION_IMAGE_BYTES) return blob;
+    }
+    throw new Error('The drawing is too large to send for dimension recognition.');
+  }
+
+  /** Recognize the current page with the company vision model, then let the user confirm the rows. */
+  async function recognizeDimensionsDialog() {
+    if (destroyed || busy || !pdf) return;
+    if (!hostAvailable())
+      throw new Error('Dimension recognition is available in the BkCad desktop app.');
+    requireAccess('copy');
+    const thisPdf = pdf;
+    const pageNumber = pageIndex + 1;
+    const controller = new AbortController();
+    const progress = el('p', { class: 'muted', role: 'status' }, `Rendering page ${pageNumber}…`);
+    const hint = el('p', { class: 'muted' }, 'This may take a while for a dense drawing.');
+    const progressDialog = modal(
+      'Recognize dimensions',
+      el('div', { class: 'stack' }, progress, hint),
+      [button('Cancel', null, () => controller.abort())],
+      dialogOptions,
+    );
+    let finished = false;
+    progressDialog.addEventListener('close', () => {
+      if (!finished) controller.abort();
+    });
+    busy = readingOnly = true;
+    updateStatus();
+    let result = null,
+      frame = null,
+      preview = null,
+      failure = null;
+    try {
+      const page = await waitFor(() => thisPdf.getPage(pageNumber), controller.signal);
+      controller.signal.throwIfAborted();
+      const natural = page.getViewport({ scale: 1 });
+      frame = { width: natural.width, height: natural.height };
+      const blob = await renderDimensionImage(thisPdf, pageNumber - 1, frame, controller.signal);
+      controller.signal.throwIfAborted();
+      progress.textContent = t('Sending the page to the vision model…');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      result = await hostRecognizeDimensions(bytes, {
+        page: pageNumber,
+        fileName: name,
+        signal: controller.signal,
+      });
+      controller.signal.throwIfAborted();
+      const items = normalizeRecognizedDimensions(result?.dimensions, { page: pageNumber });
+      if (!items.length) throw new Error('No dimensions were recognized on this page.');
+      preview = blob;
+    } catch (error) {
+      if (
+        !controller.signal.aborted &&
+        !['AbortError', 'RenderingCancelledException'].includes(error?.name)
+      )
+        failure = error;
+    } finally {
+      finished = true;
+      if (progressDialog.open) progressDialog.close();
+      busy = readingOnly = false;
+      if (!destroyed) updateStatus();
+    }
+    if (destroyed || pdf !== thisPdf) return;
+    if (failure) {
+      toast(failure.message || 'Dimension recognition failed.', { error: true });
+      return;
+    }
+    if (!result || !frame || !preview) return;
+    try {
+      openDimensionResultsDialog({
+        pageNumber,
+        frame,
+        previewBlob: preview,
+        initialItems: normalizeRecognizedDimensions(result.dimensions, { page: pageNumber }),
+        truncated: !!result.truncated,
+        elapsedMs: Number(result.elapsedMs) || 0,
+      });
+    } catch (error) {
+      toast(error?.message || 'Dimension recognition failed.', { error: true });
+    }
+  }
+
+  /** Confirm, correct and export recognized dimensions; exports never change the open document. */
+  function openDimensionResultsDialog({
+    pageNumber,
+    frame,
+    previewBlob,
+    initialItems,
+    truncated,
+    elapsedMs,
+  }) {
+    let items = initialItems;
+    let activeId = null;
+    let working = false;
+    let picker = null;
+    let dialog = null;
+    const previewUrl = URL.createObjectURL(previewBlob);
+
+    const partInput = el('input', {
+      id: 'dimension-part-number',
+      class: 'input',
+      type: 'text',
+      maxlength: 100,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      placeholder: 'Part number',
+    });
+    const previewImg = el('img', { src: previewUrl, draggable: 'false' });
+    previewImg.alt = t('Drawing preview');
+    const overlay = svgEl('svg', {
+      class: 'dimension-overlay',
+      viewBox: `0 0 ${frame.width} ${frame.height}`,
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true',
+    });
+    const preview = el('div', { class: 'dimension-preview' }, previewImg, overlay);
+    const previewPane = el(
+      'section',
+      { class: 'dimension-pane' },
+      el(
+        'div',
+        { class: 'dimension-pane-head' },
+        el('span', { class: 'dimension-pane-title' }, 'Drawing preview'),
+      ),
+      el('div', { class: 'dimension-preview-scroll' }, preview),
+    );
+
+    const list = el('div', { class: 'dimension-list' });
+    const selectToggle = button('Select all', 'ListChecks', () => {
+      if (!working) toggleSelectAll();
+    }, 'btn dimension-select-toggle');
+    const listPane = el(
+      'section',
+      { class: 'dimension-pane' },
+      el(
+        'div',
+        { class: 'dimension-pane-head' },
+        el('span', { class: 'dimension-pane-title' }, 'Recognized dimensions'),
+        selectToggle,
+      ),
+      list,
+    );
+
+    const meta = el(
+      'div',
+      { class: 'dimension-meta' },
+      el(
+        'span',
+        { class: 'dimension-title' },
+        `Page ${pageNumber} · ${items.length} dimensions recognized`,
+      ),
+      elapsedMs > 0
+        ? el('span', { class: 'muted' }, `Model time ${(elapsedMs / 1000).toFixed(1)} s`)
+        : null,
+    );
+    const metaRow = el(
+      'div',
+      { class: 'dimension-meta-row' },
+      meta,
+      el(
+        'div',
+        { class: 'dimension-part' },
+        el('label', { for: 'dimension-part-number' }, 'Part number'),
+        partInput,
+      ),
+    );
+    const warning = truncated
+      ? el(
+          'p',
+          { class: 'dimension-warning', role: 'status' },
+          'The model reached its output limit, so some dimensions may be missing from this list.',
+        )
+      : null;
+    const columns = el(
+      'div',
+      { class: 'dimension-columns' },
+      previewPane,
+      listPane,
+    );
+    const body = el('div', { class: 'dimension-dialog-body' }, metaRow, warning, columns);
+
+    const summary = el('span', { class: 'dimension-summary', role: 'status' });
+    const copyBtn = button('Copy JSON', 'Copy', safe(copyJson), 'btn dimension-copy');
+    const cancelBtn = button('Cancel', null, () => {
+      if (dialog?.open) dialog.close();
+    }, 'btn dimension-cancel');
+    const generateBtn = button(
+      'Generate numbered PDF',
+      null,
+      safe(generateNumberedPdf),
+      'btn primary dimension-generate',
+    );
+    const actions = el(
+      'div',
+      { class: 'dimension-actions-inner' },
+      summary,
+      el('div', { class: 'dimension-action-buttons' }, copyBtn, cancelBtn, generateBtn),
+    );
+
+    dialog = modal('Confirm recognized dimensions', body, [actions], dialogOptions);
+    dialog.classList.add('dimension-dialog');
+    const closeBtn = dialog.querySelector('.dialog-head .icon-btn');
+
+    partInput.addEventListener('input', () => partInput.removeAttribute('aria-invalid'));
+
+    dialog.addEventListener(
+      'cancel',
+      (event) => {
+        if (working) {
+          event.preventDefault();
+          return;
+        }
+        if (picker) {
+          event.preventDefault();
+          closePicker(true);
+        }
+      },
+    );
+    const blockWhileWorking = (event) => {
+      if (!working) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    dialog.addEventListener('pointerdown', blockWhileWorking, true);
+    dialog.addEventListener('click', blockWhileWorking, true);
+    dialog.addEventListener(
+      'close',
+      () => {
+        closePicker(false);
+        URL.revokeObjectURL(previewUrl);
+      },
+      { once: true },
+    );
+
+    function setButtonText(btn, label) {
+      const text = t(label);
+      const span = btn.querySelector('span');
+      if (span) span.textContent = text;
+      btn.setAttribute('aria-label', text);
+      btn.title = text;
+    }
+
+    function clearFeedback() {
+      const feedback = dialog.querySelector('.dialog-error');
+      if (!feedback) return;
+      feedback.hidden = true;
+      feedback.textContent = '';
+    }
+
+    function fieldWrap(label, control, extraClass = '') {
+      return el(
+        'div',
+        { class: `dimension-field${extraClass ? ` ${extraClass}` : ''}` },
+        el('span', {}, label),
+        control,
+      );
+    }
+
+    function textInput(item, field, label, { decimal = false } = {}) {
+      const input = el('input', {
+        type: 'text',
+        class: 'input',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': label,
+        'data-field': field,
+        value: item[field] ?? '',
+      });
+      if (decimal) input.setAttribute('inputmode', 'decimal');
+      input.addEventListener('input', () => {
+        item[field] = input.value;
+        input.removeAttribute('aria-invalid');
+      });
+      return input;
+    }
+
+    function focusRowControl(id, selector) {
+      const row = list.querySelector(`.dimension-row[data-id="${id}"]`);
+      const control = row?.querySelector(selector);
+      if (control) control.focus({ preventScroll: true });
+    }
+
+    function syncControls() {
+      const total = items.length;
+      const selected = items.filter((item) => item.included).length;
+      const allSelected = total > 0 && selected === total;
+      selectToggle.disabled = working || total === 0;
+      setButtonText(selectToggle, allSelected ? 'Unselect all' : 'Select all');
+      summary.textContent = t(`${selected} of ${total} selected`);
+    }
+
+    function toggleSelectAll() {
+      const allSelected = items.length > 0 && items.every((item) => item.included);
+      for (const item of items) item.included = !allSelected;
+      if (!allSelected) activeId = null;
+      clearFeedback();
+      renumberDimensions(items);
+      renderList();
+    }
+
+    function setActive(id) {
+      if (activeId === id) return;
+      activeId = id;
+      for (const row of list.querySelectorAll('.dimension-row'))
+        row.classList.toggle('active', Number(row.dataset.id) === id);
+      renderOverlay();
+    }
+
+    function renderOverlay() {
+      overlay.replaceChildren();
+      const active = items.find((item) => item.id === activeId && item.included);
+      if (active) {
+        overlay.append(
+          svgEl('rect', {
+            x: (active.left / 1000) * frame.width,
+            y: (active.top / 1000) * frame.height,
+            width: Math.max(1, ((active.right - active.left) / 1000) * frame.width),
+            height: Math.max(1, ((active.bottom - active.top) / 1000) * frame.height),
+            class: 'dimension-overlay-box',
+            'stroke-width': Math.max(1.2, frame.width / 500),
+          }),
+        );
+      }
+      for (const marker of layoutBadges(orderedDimensions(items), frame)) {
+        const x = marker.u;
+        const y = frame.height - marker.v;
+        const targetX = marker.targetU;
+        const targetY = frame.height - marker.targetV;
+        overlay.append(
+          svgEl('line', {
+            x1: x,
+            y1: y,
+            x2: targetX,
+            y2: targetY,
+            stroke: '#db2121',
+            'stroke-width': Math.min(1.2, Math.max(0.5, marker.radius * 0.11)),
+          }),
+          svgEl('circle', {
+            cx: x,
+            cy: y,
+            r: marker.radius,
+            fill: '#db2121',
+            stroke: '#ffffff',
+            'stroke-width': Math.min(1.6, Math.max(0.5, marker.radius * 0.13)),
+          }),
+        );
+        const label = String(marker.seqNo);
+        const scale = label.length <= 2 ? 1.12 : label.length === 3 ? 0.9 : 0.62;
+        const text = svgEl('text', {
+          x,
+          y,
+          fill: '#ffffff',
+          'text-anchor': 'middle',
+          'dominant-baseline': 'central',
+          'font-family': 'Arial, Helvetica, sans-serif',
+          'font-weight': '700',
+          'font-size': marker.radius * scale,
+        });
+        text.textContent = label;
+        overlay.append(text);
+      }
+    }
+
+    function closePicker(restoreFocus = false) {
+      if (!picker) return;
+      const current = picker;
+      picker = null;
+      current.listeners.abort();
+      current.pop.remove();
+      if (current.trigger?.isConnected)
+        current.trigger.setAttribute('aria-expanded', 'false');
+      dialog.classList.remove('picker-open');
+      if (restoreFocus && current.trigger?.isConnected)
+        current.trigger.focus({ preventScroll: true });
+    }
+
+    function openTypePicker(item, trigger) {
+      if (working) return;
+      closePicker(false);
+      trigger.setAttribute('aria-expanded', 'true');
+      dialog.classList.add('picker-open');
+      const search = el('input', {
+        type: 'text',
+        class: 'input dimension-type-search',
+        role: 'combobox',
+        'aria-expanded': 'true',
+        'aria-controls': 'dimension-type-options',
+        'aria-autocomplete': 'list',
+        'aria-label': 'Search dimension types',
+        placeholder: 'Search dimension types',
+        autocomplete: 'off',
+        spellcheck: 'false',
+      });
+      const options = el('div', {
+        id: 'dimension-type-options',
+        class: 'dimension-type-options',
+        role: 'listbox',
+        'aria-label': 'Dimension types',
+      });
+      const pop = el('div', { class: 'dimension-type-picker' }, search, options);
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      let filtered = [];
+      let activeIndex = Number.isInteger(item.type) ? item.type : 0;
+
+      function renderOptions(query = '') {
+        const needle = query.trim().toLowerCase();
+        filtered = DIMENSION_TYPE_NAMES.map((name, type) => ({ type, name })).filter(
+          (entry) => !needle || entry.name.toLowerCase().includes(needle),
+        );
+        activeIndex = Math.max(0, Math.min(activeIndex, filtered.length - 1));
+        if (!filtered.length) {
+          options.replaceChildren(
+            el('div', { class: 'dimension-type-empty' }, 'No matching types.'),
+          );
+          search.removeAttribute('aria-activedescendant');
+          return;
+        }
+        options.replaceChildren(
+          ...filtered.map((entry, index) => {
+            const option = el('button', {
+              type: 'button',
+              class: `dimension-type-option${entry.type === item.type ? ' selected' : ''}${index === activeIndex ? ' active' : ''}`,
+              id: `dimension-type-option-${entry.type}`,
+              role: 'option',
+              'aria-selected': String(entry.type === item.type),
+              tabindex: '-1',
+            });
+            option.append(el('span', {}, entry.name));
+            if (entry.type === item.type) option.append(icon('Check', 14, { plain: true }));
+            option.addEventListener('pointerdown', (event) => event.preventDefault());
+            option.addEventListener('click', () => choose(entry.type));
+            return option;
+          }),
+        );
+        const active = options.children[activeIndex];
+        if (active) {
+          search.setAttribute('aria-activedescendant', active.id);
+          active.scrollIntoView({ block: 'nearest' });
+        } else search.removeAttribute('aria-activedescendant');
+      }
+
+      function choose(type) {
+        closePicker(false);
+        clearFeedback();
+        applyDimensionType(item, type);
+        renderList();
+        focusRowControl(item.id, '.dimension-type-button');
+      }
+
+      search.addEventListener('input', () => {
+        activeIndex = 0;
+        renderOptions(search.value);
+      });
+      search.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (!filtered.length) return;
+          event.preventDefault();
+          activeIndex =
+            (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) %
+            filtered.length;
+          renderOptions(search.value);
+        } else if (event.key === 'Enter') {
+          if (filtered[activeIndex]) {
+            event.preventDefault();
+            event.stopPropagation();
+            choose(filtered[activeIndex].type);
+          }
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closePicker(true);
+        } else if (event.key === 'Tab') {
+          closePicker(false);
+        }
+      });
+      const onPointerDown = (event) => {
+        if (pop.contains(event.target) || trigger.contains(event.target)) return;
+        closePicker(false);
+      };
+      const onFocusIn = (event) => {
+        if (pop.contains(event.target) || trigger.contains(event.target)) return;
+        closePicker(false);
+      };
+      dialog.addEventListener('pointerdown', onPointerDown, { capture: true, signal });
+      dialog.addEventListener('focusin', onFocusIn, { capture: true, signal });
+      window.addEventListener('resize', () => closePicker(false), { signal });
+      list.addEventListener('scroll', () => closePicker(false), { capture: true, signal });
+
+      dialog.append(pop);
+      picker = { item, trigger, pop, search, listeners };
+      renderOptions('');
+      const rect = trigger.getBoundingClientRect();
+      pop.style.width = `${Math.min(Math.max(rect.width, 220), window.innerWidth - 16)}px`;
+      const popRect = pop.getBoundingClientRect();
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popRect.width - 8));
+      const below = rect.bottom + 4;
+      const above = rect.top - 4 - popRect.height;
+      const top =
+        below + popRect.height <= window.innerHeight - 8
+          ? below
+          : above >= 8
+            ? above
+            : Math.max(8, window.innerHeight - popRect.height - 8);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+      search.focus({ preventScroll: true });
+    }
+
+    function validate() {
+      clearFeedback();
+      dialog
+        .querySelectorAll('[aria-invalid="true"]')
+        .forEach((node) => node.removeAttribute('aria-invalid'));
+      const feedback = dialog.querySelector('.dialog-error');
+      const showError = (message) => {
+        if (feedback) {
+          feedback.textContent = t(message);
+          feedback.hidden = false;
+          feedback.scrollIntoView({ block: 'nearest' });
+        }
+        return null;
+      };
+      if (!partInput.value.trim()) {
+        partInput.setAttribute('aria-invalid', 'true');
+        partInput.focus({ preventScroll: true });
+        partInput.select();
+        return showError('Enter a part number.');
+      }
+      const issues = dimensionIssues(items);
+      if (!issues.length) {
+        try {
+          return { jsonText: serializePartQcDimensions(items, partInput.value) };
+        } catch (error) {
+          return showError(error?.message || 'Check the highlighted dimension fields.');
+        }
+      }
+      if (issues[0].field === 'selection') {
+        const first = items[0]
+          ? list.querySelector(
+              `.dimension-row[data-id="${items[0].id}"] .dimension-include`,
+            )
+          : null;
+        first?.focus({ preventScroll: true });
+        return showError('Select at least one dimension.');
+      }
+      for (const issue of issues) {
+        const field = list.querySelector(
+          `.dimension-row[data-id="${issue.id}"] [data-field="${issue.field}"]`,
+        );
+        if (field) field.setAttribute('aria-invalid', 'true');
+      }
+      const firstIssue = issues[0];
+      const firstItem = items.find((item) => item.id === firstIssue.id);
+      const firstField = list.querySelector(
+        `.dimension-row[data-id="${firstIssue.id}"] [data-field="${firstIssue.field}"]`,
+      );
+      firstField?.focus({ preventScroll: true });
+      if (firstField instanceof HTMLInputElement) firstField.select();
+      const seq = firstItem?.seqNo ?? 0;
+      const messages = {
+        nominalValue: `Dimension ${seq}: enter a valid nominal value.`,
+        upperTolerance: `Dimension ${seq}: enter a valid upper tolerance.`,
+        lowerTolerance: `Dimension ${seq}: enter a valid lower tolerance.`,
+        nominalText: `Dimension ${seq}: enter the nominal text.`,
+      };
+      return showError(
+        messages[firstIssue.field] || 'Check the highlighted dimension fields.',
+      );
+    }
+
+    async function copyJson() {
+      if (working) return;
+      closePicker(false);
+      const built = validate();
+      if (!built) return;
+      await copyText(built.jsonText);
+      toast('BKERP C dimension JSON copied.');
+    }
+
+    async function generateNumberedPdf() {
+      if (working) return;
+      closePicker(false);
+      const built = validate();
+      if (!built) return;
+      if (destroyed) return;
+      setWorking(true);
+      try {
+        const annotated = await annotateDimensions(session.bytes.slice(), items);
+        if (destroyed) return;
+        const output = await exportBytes(annotated, protection);
+        const base = safeName(name).replace(/\.pdf$/i, '').trim() || 'drawing';
+        const written = await writeFile(output, `${base}_尺寸编号.pdf`, {
+          saveAs: true,
+          track: false,
+        });
+        if (!written) return;
+        const jsonName = written.name.replace(/\.pdf$/i, '') + '.json';
+        const jsonPath = written.path.replace(/\.pdf$/i, '') + '.json';
+        try {
+          await writeFile(new TextEncoder().encode(built.jsonText), jsonName, {
+            path: jsonPath,
+            saveAs: false,
+            track: false,
+            type: 'application/json',
+          });
+        } catch (error) {
+          throw new Error(
+            `The numbered PDF was saved as ${written.name}, but the BKERP C JSON could not be saved: ${reasonOf(error)}.`,
+          );
+        }
+        if (dialog.open) dialog.close();
+        if (!destroyed) toast('Saved numbered PDF and BKERP C JSON.');
+      } catch (error) {
+        if (!destroyed && dialog.open) {
+          setWorking(false);
+          const feedback = dialog.querySelector('.dialog-error');
+          if (feedback) {
+            feedback.textContent = t(error?.message || 'The PDF could not be written.');
+            feedback.hidden = false;
+            feedback.scrollIntoView({ block: 'nearest' });
+          }
+        }
+      } finally {
+        if (dialog.open && working) setWorking(false);
+      }
+    }
+
+    function setWorking(on) {
+      working = on;
+      dialog.classList.toggle('dimension-working', on);
+      dialog.setAttribute('aria-busy', String(on));
+      body.inert = on;
+      if (closeBtn) closeBtn.disabled = on;
+      copyBtn.disabled = on;
+      cancelBtn.disabled = on;
+      generateBtn.disabled = on;
+      setButtonText(generateBtn, on ? 'Generating…' : 'Generate numbered PDF');
+      if (on) selectToggle.disabled = true;
+      else syncControls();
+    }
+
+    function dimensionRow(item) {
+      const include = el('input', {
+        type: 'checkbox',
+        class: 'dimension-include',
+        'aria-label': 'Include dimension',
+      });
+      include.checked = !!item.included;
+      include.addEventListener('change', () => {
+        item.included = include.checked;
+        if (!item.included && activeId === item.id) activeId = null;
+        clearFeedback();
+        renumberDimensions(items);
+        renderList();
+        focusRowControl(item.id, '.dimension-include');
+      });
+      const seq = el(
+        'span',
+        { class: `dimension-seq${item.included ? '' : ' none'}` },
+        item.included ? String(item.seqNo) : '—',
+      );
+      const raw = el('span', { class: 'dimension-raw' });
+      raw.textContent = item.rawText || dimensionTypeName(item.type) || '—';
+      raw.title = raw.textContent;
+      const remove = iconButton(
+        'Delete dimension',
+        'Trash2',
+        () => {
+          items = items.filter((entry) => entry.id !== item.id);
+          if (activeId === item.id) activeId = null;
+          clearFeedback();
+          renumberDimensions(items);
+          renderList();
+          const first = list.querySelector('.dimension-row .dimension-include');
+          first?.focus({ preventScroll: true });
+        },
+        { class: 'icon-btn dimension-delete' },
+      );
+      const head = el(
+        'div',
+        { class: 'dimension-row-head' },
+        include,
+        seq,
+        raw,
+        remove,
+      );
+
+      const typeLabel = el('span', {}, dimensionTypeName(item.type) || '—');
+      const typeButton = el(
+        'button',
+        {
+          type: 'button',
+          class: 'input dimension-type-button',
+          'aria-haspopup': 'listbox',
+          'aria-expanded': 'false',
+          'aria-label': 'Dimension type',
+          title: 'Dimension type',
+        },
+        typeLabel,
+        icon('ChevronDown', 14),
+      );
+      typeButton.addEventListener('click', () => {
+        if (picker?.trigger === typeButton) closePicker(true);
+        else openTypePicker(item, typeButton);
+      });
+      typeButton.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown' && !picker) {
+          event.preventDefault();
+          openTypePicker(item, typeButton);
+        }
+      });
+
+      const importance = selectInput(
+        `dimension-importance-${item.id}`,
+        [
+          ['0', 'General'],
+          ['1', 'Major'],
+          ['2', 'Critical'],
+        ],
+        String(item.importance),
+      );
+      importance.setAttribute('aria-label', t('Importance'));
+      importance.addEventListener('change', () => {
+        item.importance = Number(importance.value);
+      });
+
+      const remarks = el('input', {
+        type: 'text',
+        class: 'input',
+        maxlength: 500,
+        autocomplete: 'off',
+        'data-field': 'remarks',
+        'aria-label': 'Remarks',
+        value: item.remarks ?? '',
+      });
+      remarks.addEventListener('input', () => {
+        item.remarks = remarks.value;
+      });
+
+      const fields = el('div', { class: 'dimension-fields' });
+      fields.append(
+        fieldWrap('Dimension type', typeButton),
+        fieldWrap('Importance', importance),
+        fieldWrap('Remarks', remarks),
+      );
+      if (item.isNumeric) {
+        fields.append(
+          fieldWrap(
+            'Nominal value',
+            textInput(item, 'nominalValue', 'Nominal value', { decimal: true }),
+          ),
+          fieldWrap(
+            'Upper tolerance',
+            textInput(item, 'upperTolerance', 'Upper tolerance', { decimal: true }),
+          ),
+          fieldWrap(
+            'Lower tolerance',
+            textInput(item, 'lowerTolerance', 'Lower tolerance', { decimal: true }),
+          ),
+        );
+      } else {
+        fields.append(
+          fieldWrap(
+            'Nominal text',
+            textInput(item, 'nominalText', 'Nominal text'),
+            'span-all',
+          ),
+        );
+      }
+
+      const row = el(
+        'div',
+        {
+          class: `dimension-row${item.included ? '' : ' excluded'}${item.id === activeId ? ' active' : ''}`,
+          'data-id': String(item.id),
+        },
+        head,
+        fields,
+      );
+      row.addEventListener('pointerenter', () => setActive(item.id));
+      row.addEventListener('focusin', () => setActive(item.id));
+      return row;
+    }
+
+    function renderList() {
+      closePicker(false);
+      list.replaceChildren(...items.map((item) => dimensionRow(item)));
+      if (!items.length) {
+        list.append(
+          el(
+            'p',
+            { class: 'dimension-empty' },
+            'No dimensions left. Close this dialog and recognize again.',
+          ),
+        );
+      }
+      syncControls();
+      renderOverlay();
+    }
+
+    renderList();
+  }
+
   /* ---------- Comments drawn as annotations ---------- */
   /**
    * Ask for a comment's text and add the comment with `add(doc, text)`; resolves when the

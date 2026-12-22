@@ -6,7 +6,9 @@
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
 
@@ -22,17 +24,30 @@ internal sealed class PdfWorkspace : Panel
     private const string PdfFilter = "PDF documents (*.pdf)|*.pdf|" + PictureFilter;
     private const string SavePdfFilter = "PDF (*.pdf)|*.pdf|" + AllFilesFilter;
 
+    private const int MaxRecognitionBytes = 24 * 1024 * 1024;
+    private const int MaxRecognitionCount = 4;
+
     private sealed class PendingSave
     {
         public required string TempPath;
         public required string TargetPath;
         public required FileStream Stream;
+        public bool Track;
+    }
+
+    private sealed class PendingRecognition
+    {
+        public MemoryStream Stream = new();
+        public CancellationTokenSource? Cancel;
+        public bool Ended;
     }
 
     private readonly PdfWebView _webView;
     private readonly Label _fallback;
     private readonly Dictionary<string, PendingSave> _saves = new();
+    private readonly Dictionary<string, PendingRecognition> _recognitions = new();
     private readonly Queue<object> _pendingPosts = new();
+    private static readonly JsonSerializerOptions BridgeJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private string _lastDir = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _ready;
@@ -40,6 +55,57 @@ internal sealed class PdfWorkspace : Panel
     private bool _starting;
     private bool _wantFocus;
     private TaskCompletionSource<bool>? _saveWait;
+
+    private Dictionary<string, object> BeginRecognition()
+    {
+        if (_recognitions.Count >= MaxRecognitionCount)
+            throw new InvalidOperationException(Loc.T("Too many dimension recognition requests are open."));
+        var token = Guid.NewGuid().ToString("N");
+        _recognitions[token] = new PendingRecognition();
+        return new Dictionary<string, object> { ["token"] = token };
+    }
+
+    private void WriteRecognitionChunk(string token, string data)
+    {
+        if (!_recognitions.TryGetValue(token, out var entry) || entry.Ended)
+            throw new InvalidOperationException(Loc.T("The dimension recognition request is no longer active."));
+        var bytes = Convert.FromBase64String(data);
+        if (entry.Stream.Length + bytes.Length > MaxRecognitionBytes)
+            throw new InvalidOperationException(
+                Loc.F("The drawing image is too large (limit {0} MB).", MaxRecognitionBytes / 1024 / 1024));
+        entry.Stream.Write(bytes, 0, bytes.Length);
+    }
+
+    private MemoryStream EndRecognition(string token, out CancellationTokenSource cancel)
+    {
+        if (!_recognitions.TryGetValue(token, out var entry) || entry.Ended)
+            throw new InvalidOperationException(Loc.T("The dimension recognition request is no longer active."));
+        if (entry.Stream.Length == 0)
+        {
+            _recognitions.Remove(token);
+            entry.Stream.Dispose();
+            throw new InvalidOperationException(Loc.T("The drawing image is empty."));
+        }
+        entry.Ended = true;
+        cancel = new CancellationTokenSource();
+        entry.Cancel = cancel;
+        return entry.Stream;
+    }
+
+    private void AbortRecognition(string token)
+    {
+        if (!_recognitions.Remove(token, out var entry)) return;
+        if (!entry.Ended)
+        {
+            entry.Stream.Dispose();
+            return;
+        }
+        try { entry.Cancel?.Cancel(); }
+        catch (ObjectDisposedException)
+        {
+            // The recognition already finished.
+        }
+    }
 
     private static readonly object EnvGate = new();
     private static string? _envDir;
@@ -376,7 +442,7 @@ internal sealed class PdfWorkspace : Panel
                 {
                     await Task.Yield();
                     ReplyOk(idRaw, BeginSave(ReadString(p, "name"), ReadString(p, "path"),
-                        ReadBool(p, "ask", true)));
+                        ReadBool(p, "ask", true), ReadBool(p, "track", true)));
                     break;
                 }
                 case "save-chunk":
@@ -388,6 +454,41 @@ internal sealed class PdfWorkspace : Panel
                     break;
                 case "save-abort":
                     AbortSave(ReadString(p, "token"));
+                    ReplyOk(idRaw, null);
+                    break;
+                case "recognize-begin":
+                    ReplyOk(idRaw, BeginRecognition());
+                    break;
+                case "recognize-chunk":
+                    WriteRecognitionChunk(ReadString(p, "token"), ReadString(p, "data"));
+                    ReplyOk(idRaw, true);
+                    break;
+                case "recognize-end":
+                {
+                    var recognition = EndRecognition(ReadString(p, "token"), out var cancel);
+                    using (recognition)
+                    {
+                        var page = (int)Math.Clamp(ReadLong(p, "page", 1), 1, 100_000);
+                        var fileName = ReadString(p, "fileName");
+                        try
+                        {
+                            var result = await ErpTranslateClient.Shared
+                                .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName, cancel.Token)
+                                .ConfigureAwait(false);
+                            AppLog.Info($"PDF dimension recognition: {fileName} page {page}, " +
+                                $"{result.Dimensions.Count} dimension(s){(result.Truncated ? " (truncated)" : "")}, {result.ElapsedMs} ms.");
+                            ReplyOk(idRaw, JsonSerializer.SerializeToNode(result, BridgeJson));
+                        }
+                        finally
+                        {
+                            _recognitions.Remove(ReadString(p, "token"));
+                            cancel.Dispose();
+                        }
+                    }
+                    break;
+                }
+                case "recognize-abort":
+                    AbortRecognition(ReadString(p, "token"));
                     ReplyOk(idRaw, null);
                     break;
                 case "rename-file":
@@ -492,7 +593,7 @@ internal sealed class PdfWorkspace : Panel
         return total == 0 ? "" : Convert.ToBase64String(buffer, 0, total);
     }
 
-    private object? BeginSave(string name, string path, bool ask)
+    private object? BeginSave(string name, string path, bool ask, bool track)
     {
         string target;
         if (!ask && path.Length > 0)
@@ -521,7 +622,7 @@ internal sealed class PdfWorkspace : Panel
         var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536,
             FileOptions.Asynchronous);
         var token = Guid.NewGuid().ToString("N");
-        _saves[token] = new PendingSave { TempPath = temp, TargetPath = target, Stream = stream };
+        _saves[token] = new PendingSave { TempPath = temp, TargetPath = target, Stream = stream, Track = track };
         _lastDir = dir;
         return new Dictionary<string, object>
         {
@@ -561,7 +662,7 @@ internal sealed class PdfWorkspace : Panel
             AppLog.Warn($"PDF save failed; error rethrown to the caller for {save.TargetPath}.", ex);
             throw;
         }
-        CurrentPath = save.TargetPath;
+        if (save.Track) CurrentPath = save.TargetPath;
         AppLog.Info($"Saved PDF: {save.TargetPath}");
         return new Dictionary<string, object>
         {
@@ -615,6 +716,7 @@ internal sealed class PdfWorkspace : Panel
             _saveWait?.TrySetResult(false);
             _saveWait = null;
             foreach (var token in _saves.Keys.ToArray()) AbortSave(token);
+            foreach (var token in _recognitions.Keys.ToArray()) AbortRecognition(token);
             _webView.Dispose();
         }
         base.Dispose(disposing);

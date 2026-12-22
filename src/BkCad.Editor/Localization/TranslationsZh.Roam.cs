@@ -29,6 +29,7 @@ public static partial class TranslationsZh
         m["Configuration downloaded from the cloud."] = "已从云端下载配置。";
         m["Sign in to the ERP workspace first."] = "请先在 ERP 工作区登录。";
         m["Sign in to the ERP workspace first to use translation."] = "请先在 ERP 工作区登录后再使用翻译。";
+        m["Sign in to the ERP workspace first to use dimension recognition."] = "请先在 ERP 工作区登录后再使用尺寸识别。";
         m["Sign in to the ERP workspace first to use remote assistance."] = "请先在 ERP 工作区登录后再使用远程协助。";
         m["Sign in to the ERP workspace first to upload or download the configuration."] = "请先在 ERP 工作区登录后再上传或下载配置。";
         m["Sign in to the ERP workspace first to receive this PC's WireGuard configuration."] = "请先在 ERP 工作区登录后再领取本机的 WireGuard 配置。";

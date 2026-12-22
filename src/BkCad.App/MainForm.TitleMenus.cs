@@ -414,6 +414,7 @@ public sealed partial class MainForm
                 if (_pdf.Viewing)
                 {
                     items.Add(PdfItem("open", "Open", "folder-open"));
+                    items.Add(PdfItem("dimension-recognize", "Recognize dimensions…", "search"));
                     items.Add(Sep());
                     items.Add(PdfItem("print", "Print", "printer"));
                 }
@@ -428,6 +429,7 @@ public sealed partial class MainForm
                     items.Add(Sep());
                     items.Add(PdfItem("print", "Print…", "printer"));
                     items.Add(PdfItem("export", "Export a PDF", "download"));
+                    items.Add(PdfItem("dimension-recognize", "Recognize dimensions…", "search"));
                 }
                 items.Add(Sep());
                 items.Add(new() { Label = "Close PDF", Icon = MenuIcon.FromName("x"), Action = () => RunAppCommand("CLOSE") });

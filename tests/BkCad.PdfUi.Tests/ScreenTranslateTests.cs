@@ -293,6 +293,99 @@ public sealed class ScreenTranslateTests
         Assert.Empty(handler.Calls);
     }
 
+    [Fact]
+    public async Task RecognizeDimensionsAsync_PostsPageAndParsesDimensions()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, _) => Json(HttpStatusCode.OK, """
+                {"dimensions":[
+                  {"left":10,"top":20,"right":110,"bottom":44,"type":9,"typeName":"直径","isNumeric":true,
+                   "nominalText":"直径","nominalValue":25.4,"upperTolerance":0.05,"lowerTolerance":0.02,
+                   "inspectTool":101,"importance":2,"isActive":true,"remarks":"重点","changeLog":"","rawText":"Ø25.4"},
+                  {"left":5,"top":6,"right":7,"bottom":8,"type":1,"isNumeric":false,"nominalText":"Ra3.2","rawText":"Ra3.2"},
+                  "junk"
+                ],"truncated":true,"elapsedMs":1234}
+                """),
+        };
+        var png = new byte[] { 1, 2, 3, 4 };
+
+        var result = await Client(handler).RecognizeDimensionsAsync(png, 2, "图纸.pdf");
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/BkCad/Post/DimensionRecognize", call.Path);
+        Assert.Equal("Bearer tok-1", call.Authorization);
+        Assert.False(call.HasClientVersion);
+        var body = JsonNode.Parse(call.Body)!.AsObject();
+        Assert.Equal("data:image/png;base64," + Convert.ToBase64String(png), (string?)body["image"]);
+        Assert.Equal(2, (int?)body["page"]);
+        Assert.Equal("图纸.pdf", (string?)body["fileName"]);
+
+        Assert.True(result.Truncated);
+        Assert.Equal(1234, result.ElapsedMs);
+        Assert.Equal(2, result.Dimensions.Count);
+        var first = result.Dimensions[0];
+        Assert.Equal(10, first.Left);
+        Assert.Equal(20, first.Top);
+        Assert.Equal(110, first.Right);
+        Assert.Equal(44, first.Bottom);
+        Assert.Equal(9, first.Type);
+        Assert.Equal("直径", first.TypeName);
+        Assert.True(first.IsNumeric);
+        Assert.Equal(25.4m, first.NominalValue);
+        Assert.Equal(0.05m, first.UpperTolerance);
+        Assert.Equal(0.02m, first.LowerTolerance);
+        Assert.Equal(101, first.InspectTool);
+        Assert.Equal(2, first.Importance);
+        Assert.True(first.IsActive);
+        Assert.Equal("重点", first.Remarks);
+        Assert.Equal("Ø25.4", first.RawText);
+        var second = result.Dimensions[1];
+        Assert.False(second.IsNumeric);
+        Assert.Equal("Ra3.2", second.NominalText);
+        Assert.Equal(0m, second.NominalValue);
+        Assert.True(second.IsActive);
+    }
+
+    [Fact]
+    public void ParseDimensions_MalformedOrMissingArrayIsBadResponse()
+    {
+        foreach (var bad in new[] { "not json", "[]", "null", "{}", """{"dimensions":{}}""" })
+        {
+            var ex = Assert.Throws<TranslateApiException>(() => ErpTranslateClient.ParseDimensions(bad));
+            Assert.Equal("bad_response", ex.Code);
+            Assert.Equal(Loc.T("The dimension recognition service returned an unexpected response."), ex.Message);
+        }
+
+        var empty = ErpTranslateClient.ParseDimensions("""{"dimensions":[]}""");
+        Assert.Empty(empty.Dimensions);
+        Assert.False(empty.Truncated);
+        Assert.Equal(0, empty.ElapsedMs);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_UsesDimensionMessagesForErrorsAndMissingSignIn()
+    {
+        var missing = new FakeHandler();
+        var notSignedIn = await Assert.ThrowsAsync<TranslateApiException>(() =>
+            Client(missing, null).RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf"));
+        Assert.Equal("not_signed_in", notSignedIn.Code);
+        Assert.Equal(Loc.T("Sign in to the ERP workspace first to use dimension recognition."), notSignedIn.Message);
+
+        var forbidden = new FakeHandler { Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.Forbidden) };
+        var noPermission = await Assert.ThrowsAsync<TranslateApiException>(() =>
+            Client(forbidden).RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf"));
+        Assert.Equal("forbidden", noPermission.Code);
+        Assert.Equal(Loc.T("This ERP account cannot use dimension recognition."), noPermission.Message);
+
+        var failing = new FakeHandler { Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError) };
+        var http = await Assert.ThrowsAsync<TranslateApiException>(() =>
+            Client(failing).RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf"));
+        Assert.Equal("http_500", http.Code);
+        Assert.Equal(Loc.F("The dimension recognition service returned HTTP {0}.", 500), http.Message);
+    }
+
     // ---- Engine names and result formatting --------------------------------
 
     [Fact]

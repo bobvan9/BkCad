@@ -173,17 +173,18 @@ export async function hostReadFile(path, { maxBytes = Infinity, signal } = {}) {
 /**
  * Write `bytes` through the host: over `path` itself when one is given and `saveAs` is false,
  * otherwise through the host's save dialog suggesting `name`. Resolves `{ path, name }`, or
- * null when the dialog was cancelled.
+ * null when the dialog was cancelled. `track: false` leaves the open document's own path alone.
  */
 export async function hostSaveFile(
   name,
   bytes,
-  { path = null, saveAs = false } = {},
+  { path = null, saveAs = false, track = true } = {},
 ) {
   const started = await request('save-begin', {
     name,
     path: saveAs ? null : path,
     ask: !!saveAs || !path,
+    track: track !== false,
   });
   if (!started) return null;
   const { token } = started;
@@ -202,6 +203,42 @@ export async function hostSaveFile(
 /** Rename the open local file beside itself; resolves `{ path, name }`. */
 export function hostRenameFile(path, name) {
   return request('rename-file', { path, name });
+}
+
+/**
+ * Send one rendered drawing page to the host for dimension recognition with the company
+ * vision model; resolves `{ dimensions, truncated, elapsedMs }`. Cancelling aborts the upload
+ * and the server request.
+ */
+export async function hostRecognizeDimensions(png, { page = 1, fileName = '', signal } = {}) {
+  signal?.throwIfAborted();
+  const started = await request('recognize-begin');
+  const { token } = started;
+  let onAbort = null;
+  const aborted = new Promise((resolve, reject) => {
+    if (!signal) return;
+    onAbort = () => {
+      request('recognize-abort', { token }).catch(() => {});
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  aborted.catch(() => {});
+  try {
+    for (let offset = 0; offset < png.length; offset += CHUNK) {
+      signal?.throwIfAborted();
+      const chunk = png.subarray(offset, Math.min(png.length, offset + CHUNK));
+      await request('recognize-chunk', { token, data: bytesToBase64(chunk) });
+    }
+    signal?.throwIfAborted();
+    return await Promise.race([request('recognize-end', { token, page, fileName }), aborted]);
+  } catch (error) {
+    request('recognize-abort', { token }).catch(() => {});
+    throw error;
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 /** Open the third-party notices shipped with the PDF app in the desktop host's viewer. */

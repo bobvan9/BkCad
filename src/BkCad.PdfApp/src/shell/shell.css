@@ -937,19 +937,24 @@
   grid-column: 1;
   grid-row: 1;
 }
-.viewer-edit {
+.viewer-actions {
   position: absolute;
   z-index: 10;
   top: 16px;
   right: 22px;
   display: none;
-  box-shadow: var(--float-shadow);
+  align-items: center;
+  gap: 8px;
 }
-.editor.read-mode .viewer-edit {
-  display: inline-flex;
+.editor.read-mode .viewer-actions {
+  display: flex;
+}
+.viewer-actions .btn {
+  box-shadow: var(--float-shadow);
+  white-space: nowrap;
 }
 @media (max-width: 760px) {
-  .viewer-edit {
+  .viewer-actions {
     top: auto;
     right: 14px;
     bottom: 16px;
@@ -1086,6 +1091,7 @@
   .appbar,
   .quick-tools,
   .page-controls,
+  .viewer-actions,
   .viewer-edit,
   .page-slot:not(:has(.paper)) {
     display: none !important;
