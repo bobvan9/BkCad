@@ -3,7 +3,7 @@ using System.Net.Http;
 
 namespace BkCad.Update;
 
-public sealed record UpdateEngineOutcome(bool Updated, string? ReleaseVersion, string? Error);
+public sealed record UpdateEngineOutcome(bool Updated, string? ReleaseVersion, string? Error, bool Cancelled = false);
 
 /// <summary>
 /// One update cycle (check, download, silent install) with the privileges of
@@ -40,7 +40,8 @@ public sealed class UpdateEngine
         Action<UpdateMessage>? emit = null,
         CancellationToken ct = default,
         Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
-        Func<string, Task>? launch = null)
+        Func<string, Task>? launch = null,
+        Func<ReleaseInfo, CancellationToken, Task<bool>>? beforeInstall = null)
     {
         download ??= _download ?? ((release, progress, token) =>
             UpdateFeed.DownloadInstallerAsync(_downloadHttp, release, progress, token, _cacheDir, _log));
@@ -109,6 +110,29 @@ public sealed class UpdateEngine
 
         RemoveOldInstallers(installer);
 
+        if (beforeInstall != null)
+        {
+            bool proceed;
+            try
+            {
+                proceed = await beforeInstall(release, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"update ({reason}): could not prepare the installer for {release.Version}.", ex);
+                return new UpdateEngineOutcome(false, release.Version, "Could not prepare the installer: " + ex.Message);
+            }
+            if (!proceed)
+            {
+                _log?.Invoke($"update ({reason}): installing {release.Version} was cancelled before the installer started.", null);
+                return new UpdateEngineOutcome(false, release.Version, null, Cancelled: true);
+            }
+        }
+
         emit?.Invoke(new UpdateMessage
         {
             Type = UpdateMessageTypes.Status,
@@ -149,7 +173,7 @@ public sealed class UpdateEngine
                 _log?.Invoke("could not prepare the MSI log path.", ex);
             }
         }
-        var psi = new ProcessStartInfo(msiexec, BuildSilentInstallArguments(msiPath, logFile))
+        var psi = new ProcessStartInfo(msiexec, BuildSilentInstallArguments(msiPath, logFile, relaunchApp: true))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -162,9 +186,10 @@ public sealed class UpdateEngine
     }
 
     /// <summary>Fully silent MSI command line used by the LocalSystem update service (no UAC prompt).</summary>
-    public static string BuildSilentInstallArguments(string msiPath, string? logPath = null)
+    public static string BuildSilentInstallArguments(string msiPath, string? logPath = null, bool relaunchApp = false)
     {
         var args = $@"/i ""{msiPath}"" /qn /norestart";
+        if (relaunchApp) args += " BKRELAUNCHAPP=1";
         if (!string.IsNullOrWhiteSpace(logPath))
             args += $@" /l*v ""{logPath}""";
         return args;

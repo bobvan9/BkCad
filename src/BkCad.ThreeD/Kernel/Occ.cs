@@ -1030,24 +1030,30 @@ public static partial class Occ
 
     // ---------- STEP ----------
 
+    private static readonly object StepWriterLock = new();
+
     /// <summary>The shape in STEP text, optionally with its product named.</summary>
     public static byte[] WriteStepShape(Sh shape, string? name = null)
     {
-        var writer = new STEPControl_Writer();
-        Interface_Static.SetIVal("write.step.schema", 5);
-        Interface_Static.SetCVal("write.step.unit", "MM");
-        var progress = new Message_ProgressRange();
-        var tmp = TempPath("step");
-        try
+        // OCC's STEP writer and Interface_Static settings share global state and crash when called together.
+        lock (StepWriterLock)
         {
-            writer.Transfer(shape, STEPControl_StepModelType.STEPControl_AsIs, true, progress);
-            if (writer.Write(tmp) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("STEP export failed");
-            var data = File.ReadAllBytes(tmp);
-            return name != null ? NamedStep(data, name) : data;
-        }
-        finally
-        {
-            TryDelete(tmp);
+            var writer = new STEPControl_Writer();
+            Interface_Static.SetIVal("write.step.schema", 5);
+            Interface_Static.SetCVal("write.step.unit", "MM");
+            var progress = new Message_ProgressRange();
+            var tmp = TempPath("step");
+            try
+            {
+                writer.Transfer(shape, STEPControl_StepModelType.STEPControl_AsIs, true, progress);
+                if (writer.Write(tmp) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("STEP export failed");
+                var data = File.ReadAllBytes(tmp);
+                return name != null ? NamedStep(data, name) : data;
+            }
+            finally
+            {
+                TryDelete(tmp);
+            }
         }
     }
 

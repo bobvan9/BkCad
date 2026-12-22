@@ -39,6 +39,9 @@ public sealed partial class ModelBuilder
     private void ResetAssemblyCache()
     {
         assemblyOwner = null;
+        assemblyQuality = double.NaN;
+        assemblyRotation = Quat.Identity;
+        assemblyOffset = Vec3.Zero;
         assemblyScale = 1;
         assemblyLeaves.Clear();
     }

@@ -48,7 +48,10 @@ public sealed class UpdateServiceClient
     }
 
     public async Task<UpdateClientOutcome> UpdateNowAsync(string reason,
-        Action<UpdateMessage>? onMessage = null, CancellationToken ct = default)
+        Action<UpdateMessage>? onMessage = null, CancellationToken ct = default,
+        bool holdForProceed = false,
+        Func<string, CancellationToken, bool>? approveReady = null,
+        Action? afterProceed = null)
     {
         NamedPipeClientStream pipe;
         try
@@ -67,6 +70,8 @@ public sealed class UpdateServiceClient
         using (pipe)
         {
             var sawInstalling = false;
+            var proceeded = false;
+            var decidedReady = false;
             string? releaseVersion = null;
             try
             {
@@ -74,6 +79,7 @@ public sealed class UpdateServiceClient
                 {
                     Command = UpdateCommands.Update,
                     Reason = reason,
+                    Hold = holdForProceed,
                 }, ct).ConfigureAwait(false);
                 using var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
                 while (true)
@@ -83,7 +89,7 @@ public sealed class UpdateServiceClient
                     {
                         // The service closed the pipe. It stops itself when the MSI replaces the
                         // engine; an installing status means the install is already under way.
-                        return new UpdateClientOutcome(true, sawInstalling, releaseVersion, null);
+                        return new UpdateClientOutcome(true, sawInstalling || proceeded, releaseVersion, null);
                     }
                     UpdateMessage? message;
                     try
@@ -92,7 +98,7 @@ public sealed class UpdateServiceClient
                     }
                     catch (System.Text.Json.JsonException)
                     {
-                        return new UpdateClientOutcome(true, sawInstalling, releaseVersion, "Malformed response from the update service.");
+                        return new UpdateClientOutcome(true, sawInstalling || proceeded, releaseVersion, "Malformed response from the update service.");
                     }
                     if (message == null) continue;
                     if (message.Type == UpdateMessageTypes.Status)
@@ -102,6 +108,41 @@ public sealed class UpdateServiceClient
                             if (message.Phase == UpdatePhases.Installing) sawInstalling = true;
                             if (!string.IsNullOrEmpty(message.ReleaseVersion)) releaseVersion = message.ReleaseVersion;
                             onMessage?.Invoke(message);
+                            if (message.Phase == UpdatePhases.Ready && holdForProceed && !decidedReady)
+                            {
+                                decidedReady = true;
+                                bool proceed;
+                                try
+                                {
+                                    proceed = approveReady?.Invoke(releaseVersion ?? "", ct) ?? true;
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    proceed = false;
+                                }
+                                catch (Exception)
+                                {
+                                    proceed = false;
+                                }
+                                if (proceed)
+                                {
+                                    await WriteLineAsync(pipe, new UpdateRequest
+                                    {
+                                        Command = UpdateCommands.Proceed,
+                                        Reason = reason,
+                                    }, ct).ConfigureAwait(false);
+                                    proceeded = true;
+                                    afterProceed?.Invoke();
+                                }
+                                else
+                                {
+                                    await WriteLineAsync(pipe, new UpdateRequest
+                                    {
+                                        Command = UpdateCommands.Cancel,
+                                        Reason = reason,
+                                    }, ct).ConfigureAwait(false);
+                                }
+                            }
                         }
                     }
                     else if (message.Type == UpdateMessageTypes.Result)
@@ -111,17 +152,20 @@ public sealed class UpdateServiceClient
                     }
                     else if (message.Type == UpdateMessageTypes.Error)
                     {
+                        if (message.Error != null &&
+                            message.Error.StartsWith("Unsupported protocol version", StringComparison.OrdinalIgnoreCase))
+                            return UpdateClientOutcome.Unavailable;
                         return new UpdateClientOutcome(true, false, releaseVersion, message.Error ?? "The update service returned an error.");
                     }
                 }
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
-                return new UpdateClientOutcome(true, sawInstalling, releaseVersion, ex.Message);
+                return new UpdateClientOutcome(true, sawInstalling || proceeded, releaseVersion, ex.Message);
             }
             catch (OperationCanceledException)
             {
-                return new UpdateClientOutcome(true, sawInstalling, releaseVersion, "cancelled");
+                return new UpdateClientOutcome(true, sawInstalling || proceeded, releaseVersion, "cancelled");
             }
         }
     }

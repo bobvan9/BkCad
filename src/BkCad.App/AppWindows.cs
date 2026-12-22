@@ -32,6 +32,7 @@ internal sealed class AppWindows : IDisposable
     private ModuleKind? _pendingWorkspace;
     private bool _closingTabs;
     private bool _exiting;
+    private bool _updateExit;
     private bool _disposed;
 
     public AppWindows(System.Windows.Application app)
@@ -67,7 +68,7 @@ internal sealed class AppWindows : IDisposable
             _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
         }
-        UpdateService.StartAutoUpdater(HasUnsavedWork);
+        UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -76,7 +77,7 @@ internal sealed class AppWindows : IDisposable
     public int WindowCount => _forms.Count;
 
     /// <summary>The app stays alive with no windows after the start page is minimized to the tray.</summary>
-    public bool KeepRunning => _forms.Count > 0 || _trayOnly;
+    public bool KeepRunning => !_updateExit && (_forms.Count > 0 || _trayOnly);
 
     /// <summary>Opens the first window, or the chooser first when the launch named no file.</summary>
     public void Start(string[] args)
@@ -446,6 +447,69 @@ internal sealed class AppWindows : IDisposable
         var unsaved = false;
         RunOnUi(() => unsaved = _forms.Any(f => !f.IsDisposed && f.HasUnsavedWork));
         return unsaved;
+    }
+
+    /// <summary>Shows the countdown notice before an automatic update installs; blocks until it finishes.</summary>
+    private bool ShowUpdateNotice(string version)
+    {
+        var shown = false;
+        void Show()
+        {
+            if (_disposed || _updateExit) return;
+            Form? owner = null;
+            if (_chooser is { IsDisposed: false, Visible: true } chooser) owner = chooser;
+            else if (_lastActive is { IsDisposed: false, Visible: true } active) owner = active;
+            else owner = _forms.LastOrDefault(f => !f.IsDisposed && f.Visible);
+            AppLog.Info($"Showing update notice for BkCad {version}.");
+            using var dialog = UpdateNoticeDialog.For(version);
+            if (owner != null) dialog.ShowDialog(owner);
+            else dialog.ShowDialog();
+            shown = dialog.ResultValue == "ok";
+        }
+        try
+        {
+            if (_marshal.InvokeRequired) _marshal.Invoke((Action)Show);
+            else Show();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            AppLog.Warn("The update notice could not be shown.", ex);
+        }
+        return shown;
+    }
+
+    /// <summary>Closes the app cleanly after the update notice and installer launch.</summary>
+    private void RequestExitForUpdate()
+    {
+        try
+        {
+            if (_marshal.InvokeRequired) _marshal.BeginInvoke((Action)ExitForUpdateOnUi);
+            else ExitForUpdateOnUi();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            AppLog.Warn("Could not close BkCad for the update.", ex);
+        }
+    }
+
+    private void ExitForUpdateOnUi()
+    {
+        if (_disposed || _updateExit) return;
+        _exiting = true;
+        _updateExit = true;
+        _trayOnly = false;
+        AppLog.Info("Exiting for the installer; BkCad will start again after installation.");
+        var forms = _forms.ToArray();
+        foreach (var form in forms)
+        {
+            if (!form.IsDisposed) form.CloseForExit();
+        }
+        if (_chooser is { IsDisposed: false } chooser) chooser.Dismiss();
+        if (forms.Length == 0)
+        {
+            try { _app.Dispatcher.BeginInvoke(new Action(ExitThread)); }
+            catch (InvalidOperationException) { }
+        }
     }
 
     private void RunOnUi(Action action)

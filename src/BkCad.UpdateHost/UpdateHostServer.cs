@@ -22,12 +22,14 @@ internal sealed class UpdateHostServer
     private readonly Func<bool> _appRunning;
     private readonly Action<string> _log;
     private readonly string _pipeName;
+    private readonly Func<ReleaseInfo, CancellationToken, Task<bool>> _dailyNotice;
     private readonly SemaphoreSlim _updateGate = new(1, 1);
     private NamedPipeServerStream? _listening;
 
     public UpdateHostServer(
         UpdateHostPaths paths, UpdateEngine engine, Action<string> log,
-        Func<string>? currentVersion = null, Func<bool>? appRunning = null, string? pipeName = null)
+        Func<string>? currentVersion = null, Func<bool>? appRunning = null, string? pipeName = null,
+        Func<ReleaseInfo, CancellationToken, Task<bool>>? dailyNotice = null)
     {
         _paths = paths;
         _engine = engine;
@@ -35,6 +37,7 @@ internal sealed class UpdateHostServer
         _currentVersion = currentVersion ?? InstalledAppVersion.Resolve;
         _appRunning = appRunning ?? AppProcess.IsRunning;
         _pipeName = string.IsNullOrEmpty(pipeName) ? UpdateServiceDefaults.PipeName : pipeName;
+        _dailyNotice = dailyNotice ?? ShowDailyNoticeAsync;
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -121,7 +124,8 @@ internal sealed class UpdateHostServer
                 return;
             }
             _log($"daily update starting (installed {current}).");
-            var outcome = await _engine.RunAsync(current, "daily", emit: null, ct).ConfigureAwait(false);
+            var outcome = await _engine.RunAsync(current, "daily", emit: null, ct,
+                beforeInstall: _dailyNotice).ConfigureAwait(false);
             LogOutcome("daily", outcome);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -135,6 +139,60 @@ internal sealed class UpdateHostServer
         {
             _updateGate.Release();
         }
+    }
+
+    /// <summary>
+    /// No app is running at 03:00. Show the same countdown notice in the user's
+    /// window before installing silently; if it cannot be shown or another
+    /// instance owns the session, the update waits for the next check.
+    /// </summary>
+    private async Task<bool> ShowDailyNoticeAsync(ReleaseInfo release, CancellationToken ct)
+    {
+        string? appExe = InstalledAppVersion.LocateAppExe();
+        if (appExe == null)
+        {
+            _log("daily update skipped: BkCad.App.exe could not be located for the update notice.");
+            return false;
+        }
+        string workDir = Path.GetDirectoryName(appExe) ?? "";
+        string args = "--update-notice " + CommandLine.Quote(release.Version);
+        using var notice = InteractiveLauncher.Launch(appExe, args, workDir, _log);
+        if (notice == null)
+        {
+            _log("daily update skipped: the update notice could not be started in the user session.");
+            return false;
+        }
+        _log($"update notice started (pid {notice.Id}) for {release.Version}.");
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!notice.HasExited)
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                _log("daily update skipped: the update notice did not finish in time.");
+                notice.Kill();
+                return false;
+            }
+            try
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                notice.Kill();
+                throw;
+            }
+        }
+        int? code = notice.ExitCode;
+        if (code == UpdateNoticeExitCodes.Ok)
+        {
+            _log("update notice finished; installing.");
+            return true;
+        }
+        if (code == UpdateNoticeExitCodes.AlreadyRunning)
+            _log("daily update skipped: another BkCad instance owns the session.");
+        else
+            _log($"daily update skipped: the update notice exited with code {code?.ToString() ?? "unknown"}.");
+        return false;
     }
 
     private NamedPipeServerStream CreatePipe()
@@ -187,7 +245,7 @@ internal sealed class UpdateHostServer
                     await WriteMessageAsync(pipe, Error("Malformed request."), ct).ConfigureAwait(false);
                     return;
                 }
-                if (request.Version != UpdateProtocol.Version)
+                if (request.Version < UpdateProtocol.MinSupportedVersion || request.Version > UpdateProtocol.Version)
                 {
                     await WriteMessageAsync(pipe, Error($"Unsupported protocol version {request.Version}."), ct).ConfigureAwait(false);
                     return;
@@ -205,7 +263,7 @@ internal sealed class UpdateHostServer
                 }
                 if (string.Equals(command, UpdateCommands.Update, StringComparison.OrdinalIgnoreCase))
                 {
-                    await HandleUpdateAsync(pipe, request, ct).ConfigureAwait(false);
+                    await HandleUpdateAsync(pipe, reader, request, ct).ConfigureAwait(false);
                     return;
                 }
                 await WriteMessageAsync(pipe, Error($"Unknown command '{request.Command}'."), ct).ConfigureAwait(false);
@@ -217,7 +275,7 @@ internal sealed class UpdateHostServer
         }
     }
 
-    private async Task HandleUpdateAsync(NamedPipeServerStream pipe, UpdateRequest request, CancellationToken ct)
+    private async Task HandleUpdateAsync(NamedPipeServerStream pipe, StreamReader reader, UpdateRequest request, CancellationToken ct)
     {
         if (!await _updateGate.WaitAsync(0, ct).ConfigureAwait(false))
         {
@@ -266,8 +324,26 @@ internal sealed class UpdateHostServer
                 _log($"update requested ({reason}); installed version {current}.");
                 try
                 {
+                    Func<ReleaseInfo, CancellationToken, Task<bool>>? beforeInstall = null;
+                    if (request.Hold && request.Version >= 2)
+                    {
+                        beforeInstall = async (release, token) =>
+                        {
+                            channel.Writer.TryWrite(new UpdateMessage
+                            {
+                                Type = UpdateMessageTypes.Status,
+                                Phase = UpdatePhases.Ready,
+                                ReleaseVersion = release.Version,
+                                CurrentVersion = current,
+                                Received = release.AssetSize,
+                                Total = release.AssetSize,
+                            });
+                            return await WaitForProceedAsync(reader, reason, release, token).ConfigureAwait(false);
+                        };
+                    }
                     outcome = await _engine.RunAsync(current, reason,
-                        message => channel.Writer.TryWrite(message), ct).ConfigureAwait(false);
+                        message => channel.Writer.TryWrite(message), ct,
+                        beforeInstall: beforeInstall).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -293,6 +369,75 @@ internal sealed class UpdateHostServer
         }
     }
 
+    private async Task<bool> WaitForProceedAsync(StreamReader reader, string reason, ReleaseInfo release, CancellationToken ct)
+    {
+        string? line;
+        bool tooLarge;
+        using var decisionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        decisionCts.CancelAfter(TimeSpan.FromSeconds(60));
+        try
+        {
+            (line, tooLarge) = await ReadRequestLineAsync(reader, decisionCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            _log($"update ({reason}): the client did not answer the update notice in time; waiting for the next check.");
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            _log($"update ({reason}): the client disconnected at the update notice.");
+            return false;
+        }
+        if (tooLarge || line == null)
+        {
+            _log($"update ({reason}): the client cancelled at the update notice.");
+            return false;
+        }
+        UpdateRequest? decision = null;
+        try
+        {
+            decision = UpdateProtocol.Deserialize<UpdateRequest>(line);
+        }
+        catch (JsonException)
+        {
+        }
+        string command = (decision?.Command ?? "").Trim();
+        if (!string.Equals(command, UpdateCommands.Proceed, StringComparison.OrdinalIgnoreCase))
+        {
+            _log($"update ({reason}): the client cancelled installing {release.Version}.");
+            return false;
+        }
+        _log($"update ({reason}): client approved installing {release.Version}; waiting for BkCad.App to exit.");
+        await WaitForAppExitAsync(release, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task WaitForAppExitAsync(ReleaseInfo release, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_appRunning())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                _log($"update: BkCad.App is still running before installing {release.Version}; the installer will close it.");
+                return;
+            }
+            try
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
     private static UpdateMessage Result(UpdateEngineOutcome outcome) => new()
     {
         Type = UpdateMessageTypes.Result,
@@ -313,6 +458,8 @@ internal sealed class UpdateHostServer
     {
         if (outcome.Updated)
             _log($"update ({reason}): silent installer started for {outcome.ReleaseVersion}.");
+        else if (outcome.Cancelled)
+            _log($"update ({reason}): cancelled before installing {outcome.ReleaseVersion}.");
         else if (outcome.Error != null)
             _log($"update ({reason}) failed: {outcome.Error}");
         else

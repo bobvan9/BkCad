@@ -26,8 +26,41 @@ internal static class UpdateHostProgram
             case "--version":
                 Console.WriteLine(UpdateEngineVersion.Current);
                 return 0;
+            case "--relaunch-app":
+                return RelaunchApp();
             default:
                 return UsageError($"unknown option '{args[0]}'");
+        }
+    }
+
+    private static int RelaunchApp()
+    {
+        string? exe = InstalledAppVersion.LocateAppExe();
+        if (exe == null) return 1;
+        Action<string> log = SafeHostLog();
+        try
+        {
+            log($"relaunching BkCad from {exe}.");
+            using var launched = InteractiveLauncher.Launch(exe, "", Path.GetDirectoryName(exe) ?? "", log);
+            return launched != null ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            log("could not relaunch BkCad: " + ex.Message);
+            return 1;
+        }
+    }
+
+    private static Action<string> SafeHostLog()
+    {
+        try
+        {
+            var paths = UpdateHostPaths.Default();
+            return HostLog.ForFile(Path.Combine(paths.LogsDir, "update.log")).Write;
+        }
+        catch (Exception)
+        {
+            return _ => { };
         }
     }
 
@@ -78,5 +111,6 @@ internal static class UpdateHostProgram
         Console.WriteLine("  --install-service           install and start the update service (requires administrator)");
         Console.WriteLine("  --uninstall-service [--keep-config] [--forget-version]  stop and remove the update service");
         Console.WriteLine("  --version                   print the update engine version");
+        Console.WriteLine("  --relaunch-app              start BkCad in the signed-in user session");
     }
 }

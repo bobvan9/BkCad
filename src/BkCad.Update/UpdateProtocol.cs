@@ -8,13 +8,24 @@ public static class UpdateCommands
 {
     public const string Ping = "ping";
     public const string Update = "update";
+    public const string Proceed = "proceed";
+    public const string Cancel = "cancel";
 }
 
 public static class UpdatePhases
 {
     public const string Checking = "checking";
     public const string Downloading = "downloading";
+    public const string Ready = "ready";
     public const string Installing = "installing";
+}
+
+public static class UpdateNoticeExitCodes
+{
+    public const int Ok = 0;
+    public const int BadArguments = 2;
+    public const int AlreadyRunning = 3;
+    public const int Failed = 5;
 }
 
 public static class UpdateMessageTypes
@@ -27,7 +38,8 @@ public static class UpdateMessageTypes
 
 public static class UpdateProtocol
 {
-    public const int Version = 1;
+    public const int Version = 2;
+    public const int MinSupportedVersion = 1;
     public const int MaxRequestChars = 4096;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -47,6 +59,8 @@ public sealed class UpdateRequest
     public int Version { get; set; } = UpdateProtocol.Version;
     public string Command { get; set; } = "";
     public string? Reason { get; set; }
+    /// <summary>Protocol 2+: the service pauses at Ready until the client sends proceed or cancel.</summary>
+    public bool Hold { get; set; }
 }
 
 public sealed class UpdateMessage

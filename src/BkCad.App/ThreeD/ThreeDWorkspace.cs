@@ -587,6 +587,8 @@ internal sealed partial class ThreeDWorkspace : Control
                 // A fast merge finishes before the next tick and needs no intermediate GPU upload.
                 _rebuildClock.Tick += ShowPreview;
                 var lastProgress = 0L;
+                _buildingWin = win;
+                _buildingComponentSource = input.Component?.Source;
                 try
                 {
                     res = await Task.Run(() => session.RunBuild(input,
@@ -620,10 +622,14 @@ internal sealed partial class ThreeDWorkspace : Control
                 finally
                 {
                     _rebuildClock.Tick -= ShowPreview;
+                    if (ReferenceEquals(_buildingWin, win)) _buildingWin = null;
+                    _buildingComponentSource = null;
                     if (ReferenceEquals(_buildRequest, cts)) _buildRequest = null;
                     cts.Dispose();
+                    FlushPendingReleases();
                 }
                 if (IsDisposed) return;
+                if (win.Released) continue;
                 if (!ReferenceEquals(win, _active) || seq != win.RebuildRequest) continue;
                 if (canceled)
                 {
@@ -679,6 +685,7 @@ internal sealed partial class ThreeDWorkspace : Control
             _rebuildBusy = false;
             _buildRequest = null;
             _rebuildClock.Stop();
+            FlushPendingReleases();
             if (!IsDisposed) _viewport.SetLoading(_active.Stale);
         }
     }

@@ -18,6 +18,9 @@
          a launch condition on the Privileged property: that is not UAC-compliant and would block
          the standard elevation flow instead of letting Windows prompt. -->
     <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
+    <!-- Set by the in-app updater (BKUpdateService or fallback msiexec) so BkCad starts again
+         automatically after the update finishes. Not set for manual installs/uninstalls. -->
+    <Property Id="BKRELAUNCHAPP" Secure="yes" />
     <!-- Windows Installer compares only the first three ProductVersion fields (1.0.5.1 equals
          1.0.5.0), so same-band packages take AllowSameVersionUpgrades to still remove the old
          installation before installing this one. -->
@@ -150,6 +153,12 @@
       <CustomAction Id="InstallUpdateService" FileRef="UpdateEngineHostExeFile"
                     ExeCommand="--install-service"
                     Execute="deferred" Impersonate="no" Return="check" />
+      <!-- Starts BkCad again in the signed-in user session after an in-app update finishes.
+           Immediate after InstallFinalize (like CleanLegacyLeftovers); the helper locates the
+           installed app and uses the interactive session token when started as SYSTEM. -->
+      <CustomAction Id="RelaunchBkCad" FileRef="UpdateEngineHostExeFile"
+                    ExeCommand="--relaunch-app"
+                    Execute="immediate" Return="ignore" />
       <CustomAction Id="UninstallUpdateServiceClean" FileRef="UpdateEngineHostExeFile"
                     ExeCommand="--uninstall-service"
                     Execute="deferred" Impersonate="no" Return="ignore" />
@@ -228,6 +237,8 @@
         <Custom Action="ClearTunnelEngineVersion" After="RemoveTunnelEngineFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
         <Custom Action="CleanLegacyLeftovers" After="InstallFinalize" />
+        <Custom Action="RelaunchBkCad" After="CleanLegacyLeftovers"
+                Condition="BKRELAUNCHAPP = &quot;1&quot; AND NOT (REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
       </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">

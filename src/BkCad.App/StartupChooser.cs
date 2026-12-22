@@ -197,6 +197,7 @@ internal sealed class StartupChooserForm : Form
         var stage = status.Phase switch
         {
             AutoUpdatePhase.Downloading => UpdateStage.Downloading,
+            AutoUpdatePhase.Ready => UpdateStage.Installing,
             AutoUpdatePhase.Installing => UpdateStage.Installing,
             _ => UpdateStage.None,
         };

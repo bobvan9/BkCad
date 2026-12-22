@@ -187,6 +187,9 @@ public static partial class TranslationsZh
         m["Downloading..."] = "正在下载…";
         m["Downloading... {0}%"] = "正在下载… {0}%";
         m["Installing..."] = "正在安装…";
+        m["A new version of BkCad has been released. BkCad will exit, reinstall the new version, and start again automatically after installation."] =
+            "有新版本发布了。软件将退出并重新安装新版，安装完成后会自动重新启动。";
+        m["Installing in {0} seconds..."] = "{0} 秒后将自动退出并安装新版…";
         m["The update could not be downloaded. Check your network connection and try again."] =
             "更新下载失败，请检查网络连接后重试。";
         m["The installer could not be started."] = "无法启动安装程序。";

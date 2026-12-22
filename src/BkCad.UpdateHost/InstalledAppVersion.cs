@@ -24,7 +24,7 @@ internal static class InstalledAppVersion
         }
     }
 
-    private static string? LocateAppExe()
+    internal static string? LocateAppExe()
     {
         try
         {

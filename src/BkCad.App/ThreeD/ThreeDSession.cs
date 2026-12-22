@@ -85,7 +85,33 @@ internal sealed class ThreeDSession
         AssemblyVisible = null;
         Component = null;
         preparedImports.Clear();
+        builder.Reset();
+        evaluation.Reset();
         Store.Load(doc);
+    }
+
+    /// <summary>Lets go of the document and every shape, mesh and cache the closed window held.</summary>
+    internal void Release()
+    {
+        ModelBuilder.ReleaseReadCache(Store.Doc);
+        Selection.Clear();
+        Mesh = null;
+        MeshOnly = false;
+        Faces = new();
+        Edges = new();
+        Bbox = null;
+        BuildMs = 0;
+        statuses.Clear();
+        FitPending = true;
+        Assembly = null;
+        AssemblyVisible = null;
+        Component = null;
+        preparedImports.Clear();
+        Built = null;
+        BuildVersion++;
+        builder.Reset();
+        evaluation.Reset();
+        Store.Release();
     }
 
     /// <summary>Hands a shape read while checking an import to the next build of its feature.</summary>

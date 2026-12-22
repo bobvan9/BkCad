@@ -712,6 +712,291 @@ public sealed class UpdateTests
     }
 
     [Fact]
+    public void BuildInstallArguments_RequestAutomaticRelaunchForBothInstallers()
+    {
+        Assert.Equal("/i \"C:\\temp\\a.msi\" /qn /norestart BKRELAUNCHAPP=1",
+            UpdateEngine.BuildSilentInstallArguments(@"C:\temp\a.msi", relaunchApp: true));
+        Assert.Equal("/i \"C:\\temp\\a.msi\" /qn /norestart BKRELAUNCHAPP=1 /l*v \"C:\\temp\\install.log\"",
+            UpdateEngine.BuildSilentInstallArguments(@"C:\temp\a.msi", @"C:\temp\install.log", relaunchApp: true));
+        Assert.Equal("/i \"C:\\temp\\a.msi\" /passive /norestart BKRELAUNCHAPP=1",
+            UpdateService.BuildFallbackInstallArguments(@"C:\temp\a.msi"));
+    }
+
+    [Fact]
+    public async Task UpdateEngine_BeforeInstallCancelled_SkipsInstallingAndLaunch()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v98.0.0.0", "BkCad-98.0.0.0-win-x64-setup.msi", "", 4096)));
+        var messages = new List<UpdateMessage>();
+        var launched = false;
+        ReleaseInfo? prompted = null;
+        using var http = UpdateFeed.CreateClient("1.0.0.0");
+        using var downloadHttp = UpdateFeed.CreateDownloadClient("1.0.0.0");
+        var engine = new UpdateEngine(http, downloadHttp, Path.Combine(env.Dir, "cache"),
+            download: (_, _, _) => Task.FromResult(@"C:\temp\BkCad-98.0.0.0-win-x64-setup.msi"),
+            launch: _ => { launched = true; return Task.CompletedTask; });
+
+        var outcome = await engine.RunAsync("1.0.0.0", "startup", messages.Add, CancellationToken.None,
+            beforeInstall: (release, _) =>
+            {
+                prompted = release;
+                return Task.FromResult(false);
+            });
+
+        Assert.False(outcome.Updated);
+        Assert.True(outcome.Cancelled);
+        Assert.Equal("98.0.0.0", outcome.ReleaseVersion);
+        Assert.Null(outcome.Error);
+        Assert.NotNull(prompted);
+        Assert.Equal("98.0.0.0", prompted!.Version);
+        Assert.False(launched);
+        Assert.DoesNotContain(messages, m => m.Phase == UpdatePhases.Installing);
+    }
+
+    [Fact]
+    public async Task UpdateEngine_BeforeInstallApproved_EmitsInstallingAndLaunches()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v98.0.0.0", "BkCad-98.0.0.0-win-x64-setup.msi", "", 4096)));
+        var messages = new List<UpdateMessage>();
+        string? launched = null;
+        using var http = UpdateFeed.CreateClient("1.0.0.0");
+        using var downloadHttp = UpdateFeed.CreateDownloadClient("1.0.0.0");
+        var engine = new UpdateEngine(http, downloadHttp, Path.Combine(env.Dir, "cache"),
+            download: (_, _, _) => Task.FromResult(@"C:\temp\BkCad-98.0.0.0-win-x64-setup.msi"),
+            launch: path => { launched = path; return Task.CompletedTask; });
+
+        var outcome = await engine.RunAsync("1.0.0.0", "startup", messages.Add, CancellationToken.None,
+            beforeInstall: (_, _) => Task.FromResult(true));
+
+        Assert.True(outcome.Updated);
+        Assert.False(outcome.Cancelled);
+        Assert.Equal("98.0.0.0", outcome.ReleaseVersion);
+        Assert.Equal(@"C:\temp\BkCad-98.0.0.0-win-x64-setup.msi", launched);
+        var installing = Assert.Single(messages, m => m.Phase == UpdatePhases.Installing);
+        Assert.Equal("98.0.0.0", installing.ReleaseVersion);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_FallbackNoticeCancelled_DoesNotLaunchOrExit()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var launched = false;
+        var exited = false;
+        string? noticeVersion = null;
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) => Task.FromResult("installer.msi"),
+            launch: path => { launched = true; return Task.CompletedTask; },
+            installBlocked: () => false,
+            showUpdateNotice: version => { noticeVersion = version; return false; },
+            exitForUpdate: () => exited = true);
+
+        Assert.False(attempt.Updated);
+        Assert.True(attempt.Cancelled);
+        Assert.False(attempt.Postponed);
+        Assert.Null(attempt.Error);
+        Assert.Equal("97.0.0.0", noticeVersion);
+        Assert.False(launched);
+        Assert.False(exited);
+        Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_FallbackNoticeApproved_ShowsNoticeThenLaunchesAndExits()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var events = new List<string>();
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) => Task.FromResult("installer.msi"),
+            launch: path => { events.Add("launch"); return Task.CompletedTask; },
+            showUpdateNotice: version => { events.Add("notice:" + version); return true; },
+            exitForUpdate: () => events.Add("exit"));
+
+        Assert.True(attempt.Updated);
+        Assert.False(attempt.Cancelled);
+        Assert.Equal(new[] { "notice:97.0.0.0", "launch", "exit" }, events);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_UnsavedWorkAppearsDuringNotice_PostponesInstall()
+    {
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v97.0.0.0")));
+        var blocked = false;
+        var launched = false;
+        var exited = false;
+
+        var attempt = await UpdateService.RunManualUpdateAsync(
+            download: (release, progress, ct) => Task.FromResult("installer.msi"),
+            launch: path => { launched = true; return Task.CompletedTask; },
+            installBlocked: () => blocked,
+            showUpdateNotice: version => { blocked = true; return true; },
+            exitForUpdate: () => exited = true);
+
+        Assert.False(attempt.Updated);
+        Assert.True(attempt.Postponed);
+        Assert.False(attempt.Cancelled);
+        Assert.False(launched);
+        Assert.False(exited);
+        Assert.Equal(AutoUpdatePhase.Idle, UpdateService.AutoStatus.Phase);
+    }
+
+    [Fact]
+    public async Task UpdateServiceClient_OldServiceRejectsProtocol_ReportsUnavailableForFallback()
+    {
+        var pipeName = "BkCad.Test.OldService." + Guid.NewGuid().ToString("N");
+        var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        UpdateRequest? request = null;
+        var server = Task.Run(async () =>
+        {
+            try
+            {
+                await pipe.WaitForConnectionAsync();
+                using var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, leaveOpen: true);
+                var line = await reader.ReadLineAsync();
+                request = line == null ? null : UpdateProtocol.Deserialize<UpdateRequest>(line);
+                await WritePipeLineAsync(pipe, UpdateProtocol.Serialize(new UpdateMessage
+                {
+                    Type = UpdateMessageTypes.Error,
+                    Error = "Unsupported protocol version " + UpdateProtocol.Version + ".",
+                }));
+            }
+            finally
+            {
+                pipe.Dispose();
+            }
+        });
+        try
+        {
+            var client = new UpdateServiceClient(pipeName);
+            var outcome = await client.UpdateNowAsync("startup", holdForProceed: true);
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.NotNull(request);
+            Assert.Equal(UpdateProtocol.Version, request!.Version);
+            Assert.True(request.Hold);
+            Assert.False(outcome.Handled);
+            Assert.False(outcome.Updated);
+            Assert.Null(outcome.ReleaseVersion);
+            Assert.Null(outcome.Error);
+        }
+        finally
+        {
+            try { await server.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { }
+            pipe.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateHostServer_HoldWaitsForClientDecision(bool proceed)
+    {
+        var name = $"BkCad-{Guid.NewGuid():N}-win-x64-setup.msi";
+        var payload = Pattern(4096);
+        var digest = "sha256:" + Sha256(payload);
+        using var server = new MiniHttpServer();
+        using var env = new EnvScope(server.BaseUrl + "/latest.json");
+        server.Map("/latest.json", Route.OkText(FeedJson("v98.0.0.0", name, "", payload.Length, digest)));
+        var dataRoot = Path.Combine(env.Dir, "update-data");
+        var cache = Path.Combine(dataRoot, "cache");
+        Directory.CreateDirectory(cache);
+        var pipeName = "BkCad.Test.Hold." + Guid.NewGuid().ToString("N");
+        string? launched = null;
+        using var http = UpdateFeed.CreateClient("1.0.0.0");
+        using var downloadHttp = UpdateFeed.CreateDownloadClient("1.0.0.0");
+        var engine = new UpdateEngine(http, downloadHttp, cache,
+            download: (release, progress, ct) =>
+            {
+                progress?.Invoke(new UpdateProgress(payload.Length, payload.Length));
+                return Task.FromResult(Path.Combine(cache, name));
+            },
+            launch: path => { launched = path; return Task.CompletedTask; });
+        var logs = new List<string>();
+        var host = new UpdateHostServer(new UpdateHostPaths(dataRoot), engine,
+            msg => { lock (logs) logs.Add(msg); },
+            currentVersion: () => "1.0.0.0", appRunning: () => false, pipeName: pipeName);
+        using var cts = new CancellationTokenSource();
+        var run = host.RunAsync(cts.Token);
+        var client = new UpdateServiceClient(pipeName);
+        var seen = new List<UpdateMessage>();
+        var approveCount = 0;
+        var afterProceedCount = 0;
+        string? approvedVersion = null;
+        try
+        {
+            bool pong = false;
+            for (int i = 0; i < 50 && !pong; i++)
+            {
+                pong = await client.PingAsync(200);
+                if (!pong) await Task.Delay(50);
+            }
+            Assert.True(pong);
+
+            var outcome = await client.UpdateNowAsync("startup",
+                m => { lock (seen) seen.Add(m); },
+                holdForProceed: true,
+                approveReady: (version, token) =>
+                {
+                    Interlocked.Increment(ref approveCount);
+                    approvedVersion = version;
+                    return proceed;
+                },
+                afterProceed: () => Interlocked.Increment(ref afterProceedCount));
+
+            Assert.True(outcome.Handled);
+            Assert.Equal("98.0.0.0", outcome.ReleaseVersion);
+            Assert.Null(outcome.Error);
+            Assert.Equal(1, approveCount);
+            Assert.Equal("98.0.0.0", approvedVersion);
+            Assert.Equal(proceed ? 1 : 0, afterProceedCount);
+            if (proceed)
+            {
+                Assert.True(outcome.Updated);
+                Assert.Equal(Path.Combine(cache, name), launched);
+                lock (seen)
+                {
+                    var ready = seen.FindIndex(m => m.Phase == UpdatePhases.Ready);
+                    var installing = seen.FindIndex(m => m.Phase == UpdatePhases.Installing);
+                    Assert.True(ready >= 0);
+                    Assert.True(installing > ready);
+                }
+                lock (logs)
+                    Assert.Contains(logs, l => l.Contains("client approved installing 98.0.0.0", StringComparison.Ordinal));
+            }
+            else
+            {
+                Assert.False(outcome.Updated);
+                Assert.Null(launched);
+                lock (seen)
+                {
+                    Assert.Contains(seen, m => m.Phase == UpdatePhases.Ready);
+                    Assert.DoesNotContain(seen, m => m.Phase == UpdatePhases.Installing);
+                }
+                lock (logs)
+                    Assert.Contains(logs, l => l.Contains("cancelled installing 98.0.0.0", StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            try { await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { }
+        }
+    }
+
+    [Fact]
     public async Task UpdateEngine_DownloadsSilentlyAndEmitsStatuses()
     {
         var name = $"BkCad-{Guid.NewGuid():N}-win-x64-setup.msi";

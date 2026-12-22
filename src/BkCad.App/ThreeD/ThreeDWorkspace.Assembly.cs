@@ -204,7 +204,11 @@ internal sealed partial class ThreeDWorkspace
         var parent = ParentWindow;
         var show = _activated && _panel == null && (_assembly != null || parent != null);
         _tree.Visible = show;
-        if (!show) return;
+        if (!show)
+        {
+            if (_assembly == null) _tree.ClearModel();
+            return;
+        }
         if (_assembly != null)
             _tree.BindModel(_assembly, _hiddenLeaves, _expanded);
         else if (parent != null)

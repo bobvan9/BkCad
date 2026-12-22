@@ -139,11 +139,16 @@ public sealed partial class ModelBuilder
     public void Reset()
     {
         steps = new List<Step>();
+        current = EmptyState();
+        warning = null;
         meshKey = null;
         meshCache = null;
+        lock (boxes) boxes.Clear();
+        lock (volumes) volumes.Clear();
         importCache.Clear();
         meshImports.Clear();
         importVersions.Clear();
+        importSerial = 0;
         ResetAssemblyCache();
     }
 
@@ -174,12 +179,15 @@ public sealed partial class ModelBuilder
     /// <summary>Volume of a body, computed once per shape (each body is compared with the next one).</summary>
     private double VolumeOfBody(Sh shape)
     {
-        if (!volumes.TryGetValue(shape, out var v))
+        lock (volumes)
         {
-            v = Occ.VolumeOf(shape);
-            volumes[shape] = v;
+            if (!volumes.TryGetValue(shape, out var v))
+            {
+                v = Occ.VolumeOf(shape);
+                volumes[shape] = v;
+            }
+            return v;
         }
-        return v;
     }
 
     /// <summary>53-bit FNV-1a style hash of a string, as base36.</summary>
@@ -1008,6 +1016,87 @@ public sealed partial class ModelBuilder
         {
             return ErrorText(e);
         }
+    }
+
+    /// <summary>Drops the kernel shapes cached for a closed document's imports, so they can be collected.</summary>
+    public static void ReleaseReadCache(PartDocument doc)
+    {
+        foreach (var f in doc.Features.OfType<ImportFeature>())
+        {
+            if (f.Format == "stl") continue;
+            if (f.Format == "brep")
+            {
+                if (!string.IsNullOrEmpty(f.Blob) && doc.Blobs.TryGetValue(f.Blob, out var brep) && !string.IsNullOrEmpty(brep))
+                    ForgetBrepCache(HashString(brep) + ":" + brep.Length);
+                continue;
+            }
+            if (!string.IsNullOrEmpty(f.Blob) && doc.Blobs.TryGetValue(f.Blob, out var text) && !string.IsNullOrEmpty(text))
+                ForgetStepCache(HashString(text) + ":" + text.Length);
+            if (!string.IsNullOrEmpty(f.SourcePath)) ForgetStepSourceCache(f.SourcePath);
+        }
+    }
+
+    private static void ForgetStepCache(string key)
+    {
+        if (!Monitor.TryEnter(StepCacheLock))
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                lock (StepCacheLock) RemoveStepCacheKey(key);
+            });
+            return;
+        }
+        try { RemoveStepCacheKey(key); }
+        finally { Monitor.Exit(StepCacheLock); }
+    }
+
+    private static void RemoveStepCacheKey(string key)
+    {
+        if (StepCache.Remove(key)) StepOrder.Remove(key);
+    }
+
+    private static void ForgetStepSourceCache(string sourcePath)
+    {
+        var prefix = "f:" + sourcePath.ToUpperInvariant() + ":";
+        if (!Monitor.TryEnter(StepCacheLock))
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                lock (StepCacheLock) RemoveStepCachePrefix(prefix);
+            });
+            return;
+        }
+        try { RemoveStepCachePrefix(prefix); }
+        finally { Monitor.Exit(StepCacheLock); }
+    }
+
+    private static void RemoveStepCachePrefix(string prefix)
+    {
+        foreach (var key in StepCache.Keys.ToList())
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            StepCache.Remove(key);
+            StepOrder.Remove(key);
+        }
+    }
+
+    private static void ForgetBrepCache(string key)
+    {
+        if (!Monitor.TryEnter(BrepCacheLock))
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                lock (BrepCacheLock) RemoveBrepCacheKey(key);
+            });
+            return;
+        }
+        try { RemoveBrepCacheKey(key); }
+        finally { Monitor.Exit(BrepCacheLock); }
+    }
+
+    private static void RemoveBrepCacheKey(string key)
+    {
+        if (BrepCache.Remove(key)) BrepOrder.Remove(key);
     }
 
     public static string ErrorText(Exception e)

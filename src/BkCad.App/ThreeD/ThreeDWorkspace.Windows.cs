@@ -52,6 +52,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public string? TreeSelectedId;
         public bool TreeSelectionMuted;
         public bool ShowStart;
+        public bool ReleasePending;
+        public bool Released;
     }
 
     private readonly List<PartWindow> _windows = new();
@@ -60,6 +62,9 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     private readonly IdleTabCloser<PartWindow> _idleTabs;
     private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD);
     private PartWindow? _coarseWaitWin;
+    private PartWindow? _buildingWin;
+    private ModelBuilder? _buildingComponentSource;
+    private readonly List<PartWindow> _pendingReleases = new();
 
     // The active window's state, so the single-window code paths keep reading and
     // writing these names while every window holds its own copy.
@@ -316,6 +321,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             _idleTabs.Forget(w);
             DetachChildren(w);
             SwitchTo(next);
+            ReleaseWindow(w);
         }
         else
         {
@@ -323,6 +329,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             _windows.Remove(w);
             _idleTabs.Forget(w);
             DetachChildren(w);
+            ReleaseWindow(w);
         }
         RefreshWindowBar();
         LayoutTree();
@@ -356,17 +363,138 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             if (!ReferenceEquals(other.Parent, w)) continue;
             other.Parent = null;
             other.ParentLeafId = null;
+            other.Session.Component = null;
         }
     }
 
-    /// <summary>Closes the last window's part: the window stays on the start screen.</summary>
+    /// <summary>Closes the last window's part: a fresh window shows the start screen and the old one is released.</summary>
     private void ResetToStartScreen()
     {
+        var old = _active;
+        CancelReadRequests();
+        CancelBuildRequest();
+        ExitModes();
+        var fresh = CreateWindow();
+        _windows.Remove(old);
+        _idleTabs.Forget(old);
+        DetachChildren(old);
+        _windows.Add(fresh);
+        _active = fresh;
+        _idleTabs.Track(fresh);
+        _viewport.SetSession(fresh.Session);
         NewDocument("Part1");
+        ReleaseWindow(old);
         _statusTimer.Stop();
         _statusText = DefaultStatus();
         ShowStartCard();
+        RefreshWindowBar();
+        LayoutTree();
+        SyncChrome();
         Invalidate();
+    }
+
+    /// <summary>Drops a closed window's document, geometry and cached shapes. A background build of the
+    /// window (or a child build still reading its builder) releases it when that build finishes.</summary>
+    private void ReleaseWindow(PartWindow w)
+    {
+        if (w.Released) return;
+        ReleaseWorkingDirectory(w);
+        if (ReferenceEquals(w, _buildingWin) || ReferenceEquals(w.Session.Builder, _buildingComponentSource))
+        {
+            if (!w.ReleasePending)
+            {
+                w.ReleasePending = true;
+                _pendingReleases.Add(w);
+            }
+            return;
+        }
+        w.Released = true;
+        w.ReleasePending = false;
+        _pendingReleases.Remove(w);
+        if (ReferenceEquals(_coarseWaitWin, w))
+        {
+            _coarseWaitWin = null;
+            _coarseWait.Stop();
+        }
+        DisposePanel(w);
+        _tree?.ForgetModel(w.Assembly);
+        w.Parent = null;
+        w.ParentLeafId = null;
+        w.Location = null;
+        w.SourcePath = null;
+        w.Assembly = null;
+        w.HiddenLeaves.Clear();
+        w.Expanded.Clear();
+        w.TreeSelectedId = null;
+        w.TreeSelectionMuted = false;
+        w.Camera = null!;
+        w.HasCamera = false;
+        w.History.Clear();
+        w.Section = null;
+        w.Panel = null;
+        w.QueuedSave = null;
+        w.Stale = false;
+        w.ShowStart = false;
+        w.Session.Release();
+    }
+
+    private void FlushPendingReleases()
+    {
+        if (_pendingReleases.Count == 0) return;
+        foreach (var w in _pendingReleases.ToList())
+            if (!w.Released) ReleaseWindow(w);
+    }
+
+    private static void ReleaseWorkingDirectory(PartWindow w)
+    {
+        var dirs = new List<string>();
+        void AddFile(string? path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+                if (!string.IsNullOrEmpty(dir)) dirs.Add(dir);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+            {
+            }
+        }
+        if (w.Location is { IsFile: true } loc) AddFile(loc.Path);
+        AddFile(w.SourcePath);
+        foreach (var f in w.Session.Store.Doc.Features.OfType<ImportFeature>()) AddFile(f.SourcePath);
+        if (dirs.Count == 0) return;
+        try
+        {
+            var cwd = Environment.CurrentDirectory;
+            foreach (var dir in dirs)
+            {
+                if (!IsSameOrUnder(cwd, dir)) continue;
+                var baseDir = AppContext.BaseDirectory;
+                if (IsSameOrUnder(baseDir, dir)) baseDir = Path.GetTempPath();
+                try { Environment.CurrentDirectory = baseDir; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                break;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+        }
+    }
+
+    private static bool IsSameOrUnder(string path, string root)
+    {
+        try
+        {
+            var p = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var r = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(p, r, StringComparison.OrdinalIgnoreCase)) return true;
+            return p.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     private void DisposePanel(PartWindow w)
@@ -446,7 +574,25 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _idleTabs.Dispose();
+        if (disposing)
+        {
+            CancelReadRequests();
+            CancelBuildRequest();
+            _commands.Changed -= OnCommandsChanged;
+            Loc.Changed -= OnLanguageChanged;
+            _activated = false;
+            _idleTabs.Dispose();
+            _coarseWait.Stop();
+            _rebuildClock.Stop();
+            _statusTimer.Stop();
+            foreach (var w in _windows.ToList())
+            {
+                DisposePanel(w);
+                ReleaseWindow(w);
+            }
+            _windows.Clear();
+            FlushPendingReleases();
+        }
         base.Dispose(disposing);
     }
 }

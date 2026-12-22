@@ -99,6 +99,9 @@ internal abstract class ThreeDFormDialog : Form
     protected float ContentW => _w - BodyPadX * 2;
     protected float ContentH { get; set; }
     public string? ResultValue => _result;
+    protected bool HasFoot => _foot.Length > 0;
+    protected virtual bool Dismissible => true;
+    protected bool IsFinished => _finished;
 
     protected float ViewX(float x) => BodyPadX + x;
     protected float ViewY(float y) => _headH + BodyPadTop + y - _scrollY;
@@ -155,7 +158,7 @@ internal abstract class ThreeDFormDialog : Form
             spec.Hidden = true;
             spec.Rect = RectangleF.Empty;
         }
-        const float footH = FootPadTop + BtnH + FootPadBottom;
+        var footH = HasFoot ? FootPadTop + BtnH + FootPadBottom : 0f;
         var maxBody = Math.Max(40f, screen.Height / s - 32f - _headH - footH);
         var natural = ContentH + BodyPadTop + BodyPadBottom;
         _bodyH = Math.Min(natural, maxBody);
@@ -199,8 +202,9 @@ internal abstract class ThreeDFormDialog : Form
     {
         var s = ChromeStyle.Scale(this);
         var anchor = Owner?.Bounds ?? Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        var footH = HasFoot ? FootPadTop + BtnH + FootPadBottom : 0f;
         var x = anchor.X + (int)Math.Round((anchor.Width / s - _w) / 2 * s);
-        var y = anchor.Y + (int)Math.Round((anchor.Height / s - (_headH + _bodyH + FootPadTop + BtnH + FootPadBottom)) / 2 * s);
+        var y = anchor.Y + (int)Math.Round((anchor.Height / s - (_headH + _bodyH + footH)) / 2 * s);
         var wa = Screen.FromPoint(new Point(anchor.X + anchor.Width / 2, anchor.Y + anchor.Height / 2)).WorkingArea;
         x = Math.Max(wa.Left, Math.Min(wa.Right - Width, x));
         y = Math.Max(wa.Top, Math.Min(wa.Bottom - Height, y));
@@ -525,11 +529,15 @@ internal abstract class ThreeDFormDialog : Form
         using (var bg = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(bg, 0, 0, w, h);
         ChromeStyle.Stroke(g, new RectangleF(0, 0, w, h), RoundedCornerRadius, ThreeDTheme.Color("--border-strong"));
 
+        var titleRight = Dismissible ? w - 16 - 12 - 28 - 8 - 16 : w - 32;
         ChromeStyle.Text(g, _title, ChromeStyle.Ui(16, bold: true), ThreeDTheme.Color("--text"),
-            new RectangleF(16, 0, w - 16 - 12 - 28 - 8 - 16, _headH));
-        if (_hoverClose) ChromeStyle.Fill(g, _closeRect, 3, ThreeDTheme.Color("--hover"));
-        ChromeStyle.Icon(g, "3d:close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
-            ThreeDTheme.Color(_hoverClose ? "--text" : "--text-2"));
+            new RectangleF(16, 0, titleRight, _headH));
+        if (Dismissible)
+        {
+            if (_hoverClose) ChromeStyle.Fill(g, _closeRect, 3, ThreeDTheme.Color("--hover"));
+            ChromeStyle.Icon(g, "3d:close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
+                ThreeDTheme.Color(_hoverClose ? "--text" : "--text-2"));
+        }
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, 0, _headH - 0.5f, w, _headH - 0.5f);
 
@@ -546,11 +554,14 @@ internal abstract class ThreeDFormDialog : Form
             ChromeStyle.Fill(g, new RectangleF(w - 10, thumbY, 6, thumbH), 3, ThreeDTheme.Color("--border-strong"));
         }
 
-        var footTop = _headH + _bodyH;
-        using (var pen = new Pen(ThreeDTheme.Color("--border")))
-            g.DrawLine(pen, 0, footTop - 0.5f, w, footTop - 0.5f);
-        foreach (var (rect, index) in _footRects)
-            PaintFootButton(g, rect, _foot[index], index == _hoverFoot || index == _pressFoot);
+        if (HasFoot)
+        {
+            var footTop = _headH + _bodyH;
+            using (var pen = new Pen(ThreeDTheme.Color("--border")))
+                g.DrawLine(pen, 0, footTop - 0.5f, w, footTop - 0.5f);
+            foreach (var (rect, index) in _footRects)
+                PaintFootButton(g, rect, _foot[index], index == _hoverFoot || index == _pressFoot);
+        }
     }
 
     private static PointF Css(object c, MouseEventArgs e)
@@ -563,7 +574,7 @@ internal abstract class ThreeDFormDialog : Form
     {
         base.OnMouseMove(e);
         var p = Css(this, e);
-        var close = _closeRect.Contains(p);
+        var close = Dismissible && _closeRect.Contains(p);
         var foot = HitFoot(p);
         var hit = close || foot >= 0 ? null : HitId(p);
         if (close == _hoverClose && foot == _hoverFoot && hit == _hoverHit) return;
@@ -589,7 +600,7 @@ internal abstract class ThreeDFormDialog : Form
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         var p = Css(this, e);
-        _pressClose = _closeRect.Contains(p);
+        _pressClose = Dismissible && _closeRect.Contains(p);
         _pressFoot = HitFoot(p);
         _pressHit = _pressClose || _pressFoot >= 0 ? null : HitId(p);
         // Like a browser mousedown on a control, this takes focus off a text field (committing its change).
@@ -659,11 +670,12 @@ internal abstract class ThreeDFormDialog : Form
         {
             if (keyData == Keys.Escape)
             {
-                Finish(null);
+                if (Dismissible) Finish(null);
                 return true;
             }
             if (keyData == Keys.Enter)
             {
+                if (!HasFoot && !Dismissible) return true;
                 for (var i = 0; i < _foot.Length; i++)
                 {
                     if (!_foot[i].Primary) continue;

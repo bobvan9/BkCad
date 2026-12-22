@@ -31,6 +31,11 @@ static class Program
             Environment.ExitCode = Screenshot(args[1]);
             return;
         }
+        if (args.Length >= 1 && args[0] == "--update-notice")
+        {
+            Environment.ExitCode = UpdateNoticeHost.Run(args.Length >= 2 ? args[1] : "");
+            return;
+        }
         using var guard = SingleInstance.Acquire();
         if (guard == null)
         {

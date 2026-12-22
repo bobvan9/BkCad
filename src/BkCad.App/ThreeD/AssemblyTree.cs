@@ -170,6 +170,30 @@ internal sealed class AssemblyTreeControl : Control
         if (prev != _selectedId) SelectionChanged?.Invoke();
     }
 
+    /// <summary>Drops the bound model when its window closes so the tree does not keep it alive.</summary>
+    public void ForgetModel(AssemblyModel? model)
+    {
+        if (model == null || !ReferenceEquals(_model, model)) return;
+        ClearModel();
+    }
+
+    public void ClearModel()
+    {
+        if (_model == null && _partName == null && _backName == null && _selectedId == null) return;
+        _rows.Clear();
+        _model = null;
+        _hidden = new HashSet<string>();
+        _expanded = new HashSet<string>();
+        _selectedId = null;
+        _partName = null;
+        _backName = null;
+        _hotRow = -1;
+        _hotPart = Part.None;
+        _lastRowIndex = -1;
+        _scroll = 0;
+        Invalidate();
+    }
+
     public void ShowAll()
     {
         if (_model == null) return;

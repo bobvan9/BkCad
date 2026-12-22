@@ -12,12 +12,13 @@ internal enum AutoUpdatePhase
     Idle,
     Checking,
     Downloading,
+    Ready,
     Installing,
 }
 
 internal sealed record AutoUpdateStatus(AutoUpdatePhase Phase, ReleaseInfo? Release, long Received = 0, long Total = 0);
 
-internal sealed record AutoUpdateAttempt(bool Updated, bool Postponed = false, bool Busy = false, string? Error = null);
+internal sealed record AutoUpdateAttempt(bool Updated, bool Postponed = false, bool Busy = false, string? Error = null, bool Cancelled = false);
 
 internal sealed class UpdateState
 {
@@ -54,6 +55,8 @@ internal static class UpdateService
     private static int _autoStarted;
     private static bool _autoBusy;
     private static Func<bool>? _installBlocked;
+    private static Func<string, bool>? _showUpdateNotice;
+    private static Action? _exitForUpdate;
     private static volatile ReleaseInfo? _serviceRelease;
 
     public static event Action? AutoStatusChanged;
@@ -64,11 +67,16 @@ internal static class UpdateService
     }
 
     /// <summary>Starts the process-wide automatic updater: once at startup, then daily at 03:00 local time.
-    /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work).</summary>
-    public static void StartAutoUpdater(Func<bool>? installBlocked = null)
+    /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work).
+    /// <paramref name="showUpdateNotice"/> shows the countdown notice before installing and returns whether
+    /// to proceed; <paramref name="exitForUpdate"/> closes the app cleanly before the installer runs.</summary>
+    public static void StartAutoUpdater(Func<bool>? installBlocked = null,
+        Func<string, bool>? showUpdateNotice = null, Action? exitForUpdate = null)
     {
         if (Interlocked.Exchange(ref _autoStarted, 1) != 0) return;
         _installBlocked = installBlocked;
+        _showUpdateNotice = showUpdateNotice;
+        _exitForUpdate = exitForUpdate;
         lock (AutoGate)
             _nextDailyUpdate = NextDailyUpdate(DateTime.Now);
         _autoTimer = new System.Threading.Timer(_ => AutoUpdateTick(), null, AutoUpdateTimerInterval, AutoUpdateTimerInterval);
@@ -79,6 +87,8 @@ internal static class UpdateService
     {
         if (Interlocked.Exchange(ref _autoStarted, 0) == 0) return;
         _installBlocked = null;
+        _showUpdateNotice = null;
+        _exitForUpdate = null;
         _autoTimer?.Dispose();
         _autoTimer = null;
         bool changed;
@@ -147,9 +157,12 @@ internal static class UpdateService
         Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
         Func<string, Task>? launch = null,
         CancellationToken ct = default,
-        Func<bool>? installBlocked = null)
+        Func<bool>? installBlocked = null,
+        Func<string, bool>? showUpdateNotice = null,
+        Action? exitForUpdate = null)
     {
-        var attempt = await RunUpdateAttemptAsync(reason, download, launch, ct, installBlocked).ConfigureAwait(false);
+        var attempt = await RunUpdateAttemptAsync(reason, download, launch, ct, installBlocked,
+            showUpdateNotice, exitForUpdate).ConfigureAwait(false);
         return attempt.Updated;
     }
 
@@ -157,16 +170,38 @@ internal static class UpdateService
         Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
         Func<string, Task>? launch = null,
         CancellationToken ct = default,
-        Func<bool>? installBlocked = null) =>
-        RunUpdateAttemptAsync("manual", download, launch, ct, installBlocked);
+        Func<bool>? installBlocked = null,
+        Func<string, bool>? showUpdateNotice = null,
+        Action? exitForUpdate = null) =>
+        RunUpdateAttemptAsync("manual", download, launch, ct, installBlocked, showUpdateNotice, exitForUpdate);
 
     private static async Task<AutoUpdateAttempt> RunUpdateAttemptAsync(
         string reason,
         Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download,
         Func<string, Task>? launch,
         CancellationToken ct,
-        Func<bool>? installBlocked)
+        Func<bool>? installBlocked,
+        Func<string, bool>? showUpdateNotice,
+        Action? exitForUpdate)
     {
+        showUpdateNotice ??= _showUpdateNotice;
+        exitForUpdate ??= _exitForUpdate;
+        bool holdForProceed = showUpdateNotice != null || exitForUpdate != null;
+        var exitCalled = false;
+        void ExitOnce()
+        {
+            if (exitCalled) return;
+            exitCalled = true;
+            if (exitForUpdate == null) return;
+            try
+            {
+                exitForUpdate();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Automatic update ({reason}): exiting for the installer failed.", ex);
+            }
+        }
         bool useService = download == null && launch == null;
         download ??= (release, progress, token) => DownloadInstallerAsync(release, progress, token);
         lock (AutoGate)
@@ -186,10 +221,50 @@ internal static class UpdateService
                 }
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Checking, null));
                 _serviceRelease = null;
+                bool readyBlocked = false;
+                bool noticeDeclined = false;
+                bool ApproveReady(string version, CancellationToken token)
+                {
+                    if (IsInstallBlocked(installBlocked))
+                    {
+                        readyBlocked = true;
+                        AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
+                        return false;
+                    }
+                    if (showUpdateNotice != null)
+                    {
+                        bool proceed;
+                        try
+                        {
+                            proceed = showUpdateNotice(version);
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLog.Warn($"Automatic update ({reason}): the update notice failed.", ex);
+                            proceed = false;
+                        }
+                        if (!proceed)
+                        {
+                            noticeDeclined = true;
+                            AppLog.Info($"Automatic update ({reason}): installing {version} was cancelled at the update notice.");
+                            return false;
+                        }
+                    }
+                    if (IsInstallBlocked(installBlocked))
+                    {
+                        readyBlocked = true;
+                        AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
+                        return false;
+                    }
+                    return true;
+                }
                 UpdateClientOutcome outcome;
                 try
                 {
-                    outcome = await ServiceClient.UpdateNowAsync(reason, OnServiceUpdateMessage, ct).ConfigureAwait(false);
+                    outcome = await ServiceClient.UpdateNowAsync(reason, OnServiceUpdateMessage, ct,
+                        holdForProceed: holdForProceed,
+                        approveReady: holdForProceed ? ApproveReady : null,
+                        afterProceed: holdForProceed ? ExitOnce : null).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -200,6 +275,7 @@ internal static class UpdateService
                 {
                     if (outcome.Updated)
                     {
+                        if (holdForProceed) ExitOnce();
                         var serviceRelease = _serviceRelease ?? new ReleaseInfo(outcome.ReleaseVersion ?? "", "", "", "", "");
                         if (AutoStatus.Phase != AutoUpdatePhase.Installing)
                             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, serviceRelease, serviceRelease.AssetSize, serviceRelease.AssetSize));
@@ -214,7 +290,7 @@ internal static class UpdateService
                         return new AutoUpdateAttempt(false, Error: outcome.Error);
                     }
                     SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
-                    return new AutoUpdateAttempt(false);
+                    return new AutoUpdateAttempt(false, Postponed: readyBlocked, Cancelled: noticeDeclined);
                 }
                 AppLog.Info($"Automatic update ({reason}): update service is not available; using the built-in updater.");
             }
@@ -252,6 +328,32 @@ internal static class UpdateService
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
                 return new AutoUpdateAttempt(false, Postponed: true);
             }
+            if (showUpdateNotice != null)
+            {
+                SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Ready, release, release.AssetSize, release.AssetSize));
+                bool proceed;
+                try
+                {
+                    proceed = showUpdateNotice(release.Version);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"Automatic update ({reason}): the update notice failed.", ex);
+                    proceed = false;
+                }
+                if (!proceed)
+                {
+                    AppLog.Info($"Automatic update ({reason}): installing {release.Version} was cancelled at the update notice.");
+                    SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                    return new AutoUpdateAttempt(false, Cancelled: true);
+                }
+                if (IsInstallBlocked(installBlocked))
+                {
+                    AppLog.Info($"Automatic update ({reason}): install postponed until no document has unsaved changes.");
+                    SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
+                    return new AutoUpdateAttempt(false, Postponed: true);
+                }
+            }
             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Installing, release, release.AssetSize, release.AssetSize));
             try
             {
@@ -272,6 +374,7 @@ internal static class UpdateService
                 SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Idle, null));
                 return new AutoUpdateAttempt(false, Error: ex.Message);
             }
+            if (exitForUpdate != null) ExitOnce();
             AppLog.Info($"Automatic update ({reason}): installer started ({installer}).");
             _ = ResetInstallingStatusLater(release);
             return new AutoUpdateAttempt(true);
@@ -295,6 +398,12 @@ internal static class UpdateService
         {
             var release = ServiceRelease(message.ReleaseVersion ?? "", message.Total);
             SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Downloading, release, message.Received, release.AssetSize));
+            return;
+        }
+        if (message.Phase == UpdatePhases.Ready)
+        {
+            var release = ServiceRelease(message.ReleaseVersion ?? "", message.Total);
+            SetAutoStatus(new AutoUpdateStatus(AutoUpdatePhase.Ready, release, release.AssetSize, release.AssetSize));
             return;
         }
         if (message.Phase == UpdatePhases.Installing)
@@ -332,7 +441,8 @@ internal static class UpdateService
         bool reset;
         lock (AutoGate)
         {
-            reset = _autoStatus.Phase == AutoUpdatePhase.Installing && ReferenceEquals(_autoStatus.Release, release);
+            reset = (_autoStatus.Phase == AutoUpdatePhase.Installing || _autoStatus.Phase == AutoUpdatePhase.Ready)
+                && ReferenceEquals(_autoStatus.Release, release);
             if (reset) _autoStatus = new AutoUpdateStatus(AutoUpdatePhase.Idle, null);
         }
         if (reset) RaiseAutoStatusChanged();
@@ -483,13 +593,16 @@ internal static class UpdateService
     public static void LaunchInstaller(string msiPath)
     {
         var msiexec = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
-        var psi = new ProcessStartInfo(msiexec, $"/i \"{msiPath}\" /passive /norestart")
+        var psi = new ProcessStartInfo(msiexec, BuildFallbackInstallArguments(msiPath))
         {
             UseShellExecute = true,
             Verb = "runas",
         };
         Process.Start(psi)?.Dispose();
     }
+
+    internal static string BuildFallbackInstallArguments(string msiPath) =>
+        $"/i \"{msiPath}\" /passive /norestart BKRELAUNCHAPP=1";
 
     /// <summary>Runs once after the main window appears and shows the post-update notice.</summary>
     public static Task OnStartupAsync(Form owner)
@@ -582,7 +695,7 @@ internal static class UpdateService
             attempt = new AutoUpdateAttempt(false, Error: ex.Message);
         }
         if (owner.IsDisposed) return;
-        if (attempt.Updated) return;
+        if (attempt.Updated || attempt.Cancelled) return;
         if (attempt.Postponed)
         {
             ShowSaveFirst(owner);

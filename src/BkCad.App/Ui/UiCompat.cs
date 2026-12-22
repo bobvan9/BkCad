@@ -813,10 +813,30 @@ public class FileDialogBase : IDisposable
     public bool CheckPathExists { get; set; } = true;
     public bool OverwritePrompt { get; set; } = true;
     public bool AddExtension { get; set; } = true;
-    public bool RestoreDirectory { get; set; }
+    public bool RestoreDirectory { get; set; } = true;
     public bool Multiselect { get; set; }
     public int FilterIndex { get; set; } = 1;
     public string[] FileNames { get; protected set; } = Array.Empty<string>();
+}
+
+internal static class DialogWorkingDirectory
+{
+    public static string Capture()
+    {
+        try { return Environment.CurrentDirectory; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return ""; }
+    }
+
+    public static void Restore(string directory)
+    {
+        if (string.IsNullOrEmpty(directory)) return;
+        try
+        {
+            if (!string.Equals(Environment.CurrentDirectory, directory, StringComparison.OrdinalIgnoreCase))
+                Environment.CurrentDirectory = directory;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+    }
 }
 
 public sealed class OpenFileDialog : FileDialogBase
@@ -839,7 +859,10 @@ public sealed class OpenFileDialog : FileDialogBase
             Multiselect = Multiselect,
             FilterIndex = Math.Max(1, FilterIndex),
         };
-        var ok = d.ShowDialog(MessageBox.WindowOf(owner));
+        var cwd = DialogWorkingDirectory.Capture();
+        bool? ok;
+        try { ok = d.ShowDialog(MessageBox.WindowOf(owner)); }
+        finally { DialogWorkingDirectory.Restore(cwd); }
         if (ok != true)
         {
             FileNames = Array.Empty<string>();
@@ -871,7 +894,10 @@ public sealed class SaveFileDialog : FileDialogBase
             RestoreDirectory = RestoreDirectory,
             FilterIndex = Math.Max(1, FilterIndex),
         };
-        var ok = d.ShowDialog(MessageBox.WindowOf(owner));
+        var cwd = DialogWorkingDirectory.Capture();
+        bool? ok;
+        try { ok = d.ShowDialog(MessageBox.WindowOf(owner)); }
+        finally { DialogWorkingDirectory.Restore(cwd); }
         if (ok != true)
         {
             FileNames = Array.Empty<string>();
@@ -903,7 +929,10 @@ public sealed class FolderBrowserDialog : IDisposable
             InitialDirectory = SelectedPath,
             Multiselect = false,
         };
-        var ok = d.ShowDialog(MessageBox.WindowOf(owner));
+        var cwd = DialogWorkingDirectory.Capture();
+        bool? ok;
+        try { ok = d.ShowDialog(MessageBox.WindowOf(owner)); }
+        finally { DialogWorkingDirectory.Restore(cwd); }
         if (ok != true) return DialogResult.Cancel;
         SelectedPath = d.FolderName;
         return DialogResult.OK;

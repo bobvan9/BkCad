@@ -428,6 +428,23 @@ public sealed class DocStore
         Emit("load");
     }
 
+    /// <summary>Drops the document, history and listeners for a window that closed.</summary>
+    public void Release()
+    {
+        Doc = Document.NewDocument();
+        Dirty = false;
+        historyFilters.Clear();
+        undoStack.Clear();
+        redoStack.Clear();
+        dropped = 0;
+        batchDepth = 0;
+        batchSnap = null;
+        batchLabel = "";
+        batchChanged = false;
+        batchEnds.Clear();
+        listeners.Clear();
+    }
+
     /// <summary>Excludes a transient preview from history without changing the visible document.
     /// The filter receives an isolated copy without import blobs; unsubscribe before applying the preview.
     /// </summary>

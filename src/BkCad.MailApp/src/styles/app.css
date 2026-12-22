@@ -1113,6 +1113,9 @@ puter-user-menu::part(apps-panel) {
   width: 80vw;
   min-width: 80vw;
   max-width: calc(100vw - 32px);
+  /* The composer opens nearly as tall as the window; the user can still
+     drag it shorter, and the remembered size takes over once they do. */
+  height: calc(100dvh - 48px);
   min-height: min(360px, calc(100dvh - 48px));
   display: flex;
   flex-direction: column;
