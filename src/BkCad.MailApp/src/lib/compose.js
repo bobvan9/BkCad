@@ -8,7 +8,9 @@
  * functions over strings and bytes, like mime.js.
  */
 
-import { parseAddressList } from './mime.js';
+import {
+  parseAddressList, inlineImageType, isRasterImageType, isInlineCid,
+} from './mime.js';
 import { formatSize } from './format.js';
 import { t, tf } from './i18n.js';
 
@@ -292,10 +294,19 @@ const multipartBody = (boundary, sections) =>
  * `multipart/mixed`. Nesting rather than putting the html part beside the
  * attachments matters: a flat mixed part with two bodies in it is a message
  * with two bodies, and clients disagree about which to show.
+ *
+ * Inline images referenced by `cid:` in the HTML travel in a
+ * `multipart/related` around the alternative, with `Content-ID` matching the
+ * reference. When there are also regular attachments, that related part is
+ * nested as the first section of the mixed part, so recipients see the image
+ * in the body instead of a file beside it. Images are only sent when there is
+ * HTML to refer to them; missing bytes, unsafe ids and non-raster types are
+ * skipped rather than written into the message.
  */
 export const buildMessage = ({
   from, to = [], cc = [], subject, body, html = '', messageId, date,
-  attachments = [], boundary = makeBoundary(), altBoundary = makeBoundary(),
+  attachments = [], inlineImages = [], boundary = makeBoundary(),
+  altBoundary = makeBoundary(), relatedBoundary = makeBoundary(),
   inReplyTo = '', references = [],
 }) => {
   // Validate at the serialization boundary too: drafts and reply headers are
@@ -305,10 +316,40 @@ export const buildMessage = ({
   }
   const parts = attachments.filter((a) => a.bytes);
 
+  const related = [];
+  if (html) {
+    const seen = new Set();
+    for (const image of inlineImages) {
+      if (!image?.bytes || !isInlineCid(image.cid) || seen.has(image.cid)) continue;
+      let type = inlineImageType(image.type, image.bytes, image.filename);
+      if (!isRasterImageType(type)) type = inlineImageType('', image.bytes, image.filename);
+      if (!isRasterImageType(type)) continue;
+      seen.add(image.cid);
+      related.push({ ...image, type });
+    }
+  }
+
   // The two shapes the message body can take: a text part on its own, or the
   // sections of an alternative holding the text and the markup. Which one it
   // is decides the Content-Type and the assembly below.
   const alternative = html && [textPart('text/plain', body), textPart('text/html', html)];
+  const alternativeSection = alternative
+    ? [
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      '',
+      multipartBody(altBoundary, alternative),
+    ].join(CRLF)
+    : textPart('text/plain', body);
+  const inlineParts = related.map((image) => [
+    foldHeader('Content-Type',
+      [image.type, ...nameParams('name', image.filename || 'image')], '; '),
+    foldHeader('Content-Disposition',
+      ['inline', ...nameParams('filename', image.filename || 'image')], '; '),
+    'Content-Transfer-Encoding: base64',
+    `Content-ID: <${image.cid}>`,
+    '',
+    base64Lines(image.bytes),
+  ].join(CRLF));
 
   const headers = [
     foldHeader('From', [from], ', '),
@@ -333,9 +374,11 @@ export const buildMessage = ({
     'MIME-Version: 1.0',
     ...(parts.length
       ? [`Content-Type: multipart/mixed; boundary="${boundary}"`]
-      : alternative
-        ? [`Content-Type: multipart/alternative; boundary="${altBoundary}"`]
-        : textHeaders('text/plain')),
+      : related.length
+        ? [`Content-Type: multipart/related; type="multipart/alternative"; boundary="${relatedBoundary}"`]
+        : alternative
+          ? [`Content-Type: multipart/alternative; boundary="${altBoundary}"`]
+          : textHeaders('text/plain')),
   ];
 
   const head = `${headers.join(CRLF)}${CRLF}${CRLF}`;
@@ -343,22 +386,27 @@ export const buildMessage = ({
   // One text body and nothing else -- the shape every message from this app
   // had before there was an editor. The headers above already say text/plain
   // and base64, so the encoded body follows them directly.
-  if (!parts.length && !alternative) return `${head}${encodeText(body)}${CRLF}`;
+  if (!parts.length && !alternative && !related.length) return `${head}${encodeText(body)}${CRLF}`;
 
-  if (!parts.length) return `${head}${multipartBody(altBoundary, alternative)}${CRLF}`;
+  if (!parts.length && !related.length) return `${head}${multipartBody(altBoundary, alternative)}${CRLF}`;
+
+  if (!parts.length) {
+    return `${head}${multipartBody(relatedBoundary, [alternativeSection, ...inlineParts])}${CRLF}`;
+  }
+
+  const relatedSection = related.length
+    ? [
+      `Content-Type: multipart/related; type="multipart/alternative"; boundary="${relatedBoundary}"`,
+      '',
+      multipartBody(relatedBoundary, [alternativeSection, ...inlineParts]),
+    ].join(CRLF)
+    : alternativeSection;
 
   // With attachments, the body becomes the first section of the mixed part:
-  // the alternative headed by its own Content-Type, or the text part as it is.
-  const bodySection = alternative
-    ? [
-      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
-      '',
-      multipartBody(altBoundary, alternative),
-    ].join(CRLF)
-    : textPart('text/plain', body);
-
+  // the related/alternative section headed by its own Content-Type, or the
+  // text part as it is.
   return head + multipartBody(boundary, [
-    bodySection,
+    relatedSection,
     ...parts.map((attachment) => [
       foldHeader('Content-Type',
         [safeMediaType(attachment.type), ...nameParams('name', attachment.filename)], '; '),
@@ -403,7 +451,7 @@ export const mentionsAttachment = (body = '') => {
 // The one place a draft is judged. Returns { field, message } so the dialog
 // can put the message on the control that has to change, or null when the
 // draft is sendable.
-const firstProblem = ({ to, cc, subject, attachments = [] }) => {
+const firstProblem = ({ to, cc, subject, attachments = [], inlineImages = [] }) => {
   if (to.length === 0 && cc.length === 0) {
     return { field: 'to', message: t('Add at least one recipient.') };
   }
@@ -419,10 +467,11 @@ const firstProblem = ({ to, cc, subject, attachments = [] }) => {
     }
   }
   if (!subject.trim()) return { field: 'subject', message: t('Add a subject.') };
-  // Attachments are judged here rather than at send time so a 25 MB photo is
-  // reported in the dialog, next to the file it is about, instead of arriving
-  // as a rejected POST after a long upload.
-  const unreadable = attachments.find((a) => a.error);
+  // Attachments and inline images are judged here rather than at send time so
+  // a 25 MB photo is reported in the dialog, next to the file it is about,
+  // instead of arriving as a rejected POST after a long upload.
+  const files = [...attachments, ...inlineImages];
+  const unreadable = files.find((a) => a.error);
   if (unreadable) {
     return {
       field: 'attachments',
@@ -431,11 +480,11 @@ const firstProblem = ({ to, cc, subject, attachments = [] }) => {
         : tf('{x} could not be read. Remove it and try again.', safeFilename(unreadable.filename)),
     };
   }
-  const pending = attachments.find((a) => !a.bytes);
+  const pending = files.find((a) => !a.bytes);
   if (pending) {
     return { field: 'attachments', message: t('Wait for the attachments to finish loading.') };
   }
-  const total = attachments.reduce((sum, a) => sum + a.bytes.length, 0);
+  const total = files.reduce((sum, a) => sum + a.bytes.length, 0);
   if (total > MAX_ATTACHMENT_BYTES) {
     return {
       field: 'attachments',

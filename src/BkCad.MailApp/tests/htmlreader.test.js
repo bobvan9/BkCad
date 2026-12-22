@@ -63,6 +63,47 @@ describe('reading a message in its original formatting', () => {
     expect(root.querySelector('.msg-format')).toBe(null);
   });
 
+  it('shows a pasted inline image even when its MIME part says application/octet-stream', async () => {
+    const mailbox = createSampleMailbox();
+    const subject = 'RFQ with pasted drawing';
+    const boundary = 'aliyun-related';
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+    const raw = [
+      'From: Mike <mike@example.com>',
+      'To: sample@puter.com',
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/related; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset=UTF-8',
+      '',
+      '<p>thx</p><div><img data-alimail-uploaded-src="true" src="cid:__aliyun123" style="max-width: 1582px;"></div>',
+      `--${boundary}`,
+      'Content-Type: application/octet-stream',
+      'Content-ID: <__aliyun123>',
+      'Content-Disposition: inline; filename="pasted-image-1797819251238-hex0af.png"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      png,
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const name = `01900000-0000-7000-8000-000000000077--${btoa(subject).replace(/=+$/, '')}`;
+    await mailbox.fs.write(`${mailbox.objectsPath}/${day}/${name}`, new Blob([raw]));
+    renderApp(root, { ...mailbox, sample: true, account: { username: 'sample' } });
+    await settle(400);
+    await open(subject);
+
+    const frame = root.querySelector('.msg-html iframe.msg-frame');
+    expect(frame).not.toBe(null);
+    expect(frame.srcdoc).toContain(`src="data:image/png;base64,${png}"`);
+    expect(root.querySelector('.msg-attachments')).toBe(null);
+  });
+
   it('prefers the HTML alternative over a plain-text copy of the same message', async () => {
     mount();
     await open('[HeyPuter/puter] Pull request #4821: Fix window snapping on multi-monitor setups');
@@ -83,6 +124,58 @@ describe('reading a message in its original formatting', () => {
     expect(root.querySelector('.msg-body').hidden).toBe(false);
     expect(root.querySelector('.msg-body').textContent)
       .toContain('This inbox lives entirely in your Puter account.');
+  });
+
+  it('previews a large source without embedding the whole raw message', async () => {
+    const mailbox = createSampleMailbox();
+    const subject = 'Large attachment source';
+    const boundary = 'big-boundary';
+    const marker = 'TAIL-MARKER-7f3a';
+    const raw = [
+      'From: Mike <mike@example.com>',
+      'To: sample@puter.com',
+      `Subject: ${subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/plain; charset=UTF-8',
+      '',
+      'See the attached data.',
+      `--${boundary}`,
+      'Content-Type: application/octet-stream; name="blob.bin"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      'QUJD'.repeat(40000),
+      `--${boundary}--`,
+      marker,
+      '',
+    ].join('\r\n');
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const name = `01900000-0000-7000-8000-000000000078--${btoa(subject).replace(/=+$/, '')}`;
+    await mailbox.fs.write(`${mailbox.objectsPath}/${day}/${name}`, new Blob([raw]));
+    renderApp(root, { ...mailbox, sample: true, account: { username: 'sample' } });
+    await settle(400);
+    await open(subject);
+
+    const note = root.querySelector('.msg-source-note');
+    expect(note.hidden).toBe(true);
+
+    sourceButton().click();
+    await settle(30);
+    const source = root.querySelector('.msg-body.msg-source').textContent;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain('Showing the first 128 KB');
+    expect(note.textContent).toContain('Download original (.eml)');
+    expect(source.startsWith('From: Mike <mike@example.com>')).toBe(true);
+    expect(source.length).toBeLessThanOrEqual(128 * 1024);
+    expect(source).not.toContain(marker);
+
+    sourceButton().click();
+    await settle(30);
+    expect(note.hidden).toBe(true);
   });
 
   it('switches an HTML message to its raw source and back', async () => {

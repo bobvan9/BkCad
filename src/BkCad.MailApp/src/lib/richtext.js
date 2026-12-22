@@ -15,10 +15,11 @@
  *
  * **The vocabulary is deliberately small.** Bold, italic, underline,
  * strikethrough, one of a few fonts, one of a few sizes, a colour, lists,
- * quotes, links. No tables, no images, no floats, no positioning. Everything
- * on that list survives in Gmail, Apple Mail, Outlook and mutt; the things
- * left off it are where HTML mail turns into something that renders one way
- * here and another way everywhere else. `cleanHtml` is the definition of that
+ * quotes, links, and inline pictures referenced by Content-ID. No tables, no
+ * floats, no positioning, no remote or embedded-data images. Everything on
+ * that list survives in Gmail, Apple Mail, Outlook and mutt; the things left
+ * off it are where HTML mail turns into something that renders one way here
+ * and another way everywhere else. `cleanHtml` is the definition of that
  * vocabulary, and it is an allowlist -- of elements, of style properties, and
  * of the values each property may take.
  *
@@ -33,7 +34,7 @@
  */
 
 import { linkify } from './linkify.js';
-import { showsTarget } from './mime.js';
+import { isInlineCid, showsTarget } from './mime.js';
 
 // -- the choices the toolbar offers ------------------------------------------------
 
@@ -92,8 +93,8 @@ export const COLORS = [
  * each pair depending on the browser, and a paste can bring either.
  */
 const ELEMENTS = new Set([
-  'a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'hr', 'i', 'li', 'ol', 'p',
-  's', 'span', 'strike', 'strong', 'u', 'ul',
+  'a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'hr', 'i', 'img', 'li',
+  'ol', 'p', 's', 'span', 'strike', 'strong', 'u', 'ul',
 ]);
 
 /**
@@ -218,13 +219,26 @@ const collectComments = (root) => {
   return found;
 };
 
+const inlineImageCid = (element) => {
+  const marked = (element.getAttribute('data-inline-id') || '').trim();
+  if (isInlineCid(marked)) return marked;
+  const match = /^cid:([^\s"'<>)]+)$/i.exec((element.getAttribute('src') || '').trim());
+  return match && isInlineCid(match[1]) ? match[1] : '';
+};
+
+const inlineImageAlt = (value) => String(value ?? '')
+  .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+  .trim()
+  .slice(0, 200);
+
 /**
  * cleanHtml(html) -> the same content, reduced to the editor's vocabulary.
  *
  * Runs on paste, on every read of the editor, and over a draft coming back
  * from storage. Attributes are not filtered one by one but dropped wholesale
- * and the two that are allowed -- `style` and, on a link, `href` -- put back,
- * so an attribute nobody thought of cannot survive by not being on a list.
+ * and the ones that are allowed -- `style`, `href` on a link, and a
+ * Content-ID `src` and `alt` on an inline image -- put back, so an attribute
+ * nobody thought of cannot survive by not being on a list.
  */
 export const cleanHtml = (html) => {
   const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
@@ -241,6 +255,19 @@ export const cleanHtml = (html) => {
     const tag = element.tagName?.toLowerCase();
     if (DROP_WITH_CONTENT.has(tag)) {
       element.remove();
+      continue;
+    }
+    if (tag === 'img') {
+      const cid = inlineImageCid(element);
+      if (!cid) {
+        element.remove();
+        continue;
+      }
+      const alt = inlineImageAlt(element.getAttribute('alt'));
+      for (const attr of [...element.attributes]) element.removeAttribute(attr.name);
+      element.setAttribute('src', `cid:${cid}`);
+      if (alt) element.setAttribute('alt', alt);
+      element.setAttribute('style', 'max-width: 100%; height: auto');
       continue;
     }
     // Not a block, and not on the allowlist: an `<abbr>` or a `<font>` is its
@@ -295,7 +322,7 @@ export const cleanHtml = (html) => {
 export const hasFormatting = (html) => {
   const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
   return Boolean(doc.body?.querySelector(
-    'a[href], b, strong, i, em, u, s, strike, del, ul, ol, [style]'));
+    'a[href], b, strong, i, em, u, s, strike, del, ul, ol, [style], img[data-inline-id], img[src^="cid:"]'));
 };
 
 // -- HTML in, text out ----------------------------------------------------------------
@@ -389,6 +416,13 @@ function render(node) {
 
     if (tag === 'hr') {
       out = `${atLineStart(out) ? out : `${out}\n`}${RULE}\n`;
+      continue;
+    }
+
+    if (tag === 'img') {
+      if (!inlineImageCid(child)) continue;
+      const alt = inlineImageAlt(child.getAttribute('alt'));
+      out += `[${alt || 'image'}]`;
       continue;
     }
 

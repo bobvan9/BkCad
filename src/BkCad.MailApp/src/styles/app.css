@@ -507,6 +507,23 @@ puter-user-menu::part(apps-panel) {
   overflow-y: auto;
 }
 
+.date-section { display: block; }
+.date-section[hidden] { display: none; }
+.date-sep {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--hairline);
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -547,8 +564,8 @@ puter-user-menu::part(apps-panel) {
   gap: 2px;
 }
 .row.unread .row-sender,
-.row.unread .row-subject,
 .row.unread .row-when { font-weight: 700; color: var(--ink); }
+.row.unread .row-subject { font-weight: 700; color: var(--accent); }
 
 .star-btn {
   flex: none;
@@ -1041,6 +1058,23 @@ puter-user-menu::part(apps-panel) {
   overflow-wrap: anywhere;
 }
 
+.msg-source-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.msg-source-note[hidden] { display: none; }
+.msg-source-note-text { flex: 1 1 220px; min-width: 0; }
+
 /* Reply, Reply all and Forward stand in the reader's top row, beside the
    message actions. */
 .msg-reply {
@@ -1514,6 +1548,13 @@ puter-user-menu::part(apps-panel) {
 .rte-body ul,
 .rte-body ol { margin: 0; padding-left: 26px; }
 .rte-body a { color: var(--accent); }
+.rte-body img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 4px 0;
+  vertical-align: middle;
+}
 
 /* A separate footer cannot obscure the editor or its focus indicator. */
 .compose-footer {
@@ -2199,6 +2240,7 @@ puter-user-menu::part(apps-panel) {
   font-size: 13px;
 }
 .density-compact .row-action { width: 26px; height: 26px; }
+.density-compact .date-sep { height: 26px; font-size: 11px; }
 .density-compact .list-toolbar { min-height: 40px; }
 .density-compact .nav-item { height: 30px; }
 .density-compact .msg-item-head { padding-block: 6px; }
@@ -2386,6 +2428,7 @@ puter-user-menu::part(apps-panel) {
 
   .list-toolbar { padding-inline: 12px; }
   .row { gap: 6px; padding: 0 12px; }
+  .date-sep { padding-inline: 12px; }
   .row-people { width: 140px; }
   .row-end { min-width: 78px; justify-content: flex-end; }
   .msg-scroll { padding: 20px 32px 48px; }
@@ -2410,6 +2453,7 @@ puter-user-menu::part(apps-panel) {
     min-height: 56px;
     padding: 7px 12px 7px 10px;
   }
+  .date-sep { padding-inline: 10px; }
   .row-marks { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
   .row-people { grid-column: 2; grid-row: 1; width: auto; overflow: hidden; }
   .row-end { grid-column: 3; grid-row: 1; justify-self: end; min-width: 100px; }

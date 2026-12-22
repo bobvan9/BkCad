@@ -6,7 +6,7 @@ import {
 } from '../src/lib/compose.js';
 import {
   splitMessage, parseHeaders, parseAddress, decodeWords, extractText,
-  extractHtml, listAttachments,
+  extractHtml, listAttachments, listInlineParts,
 } from '../src/lib/mime.js';
 
 const headersOf = (lines) => parseHeaders(lines.join('\r\n'));
@@ -428,6 +428,112 @@ describe('buildMessage with attachments', () => {
   it('defaults a missing content type to application/octet-stream', () => {
     const { attachments } = roundTrip(withFiles([{ filename: 'blob', type: '', bytes: csv }]));
     expect(attachments[0].type).toBe('application/octet-stream');
+  });
+});
+
+describe('buildMessage with inline images', () => {
+  const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+    + '<body><div>Look <img src="cid:shot-1@puter.email" alt="image.png" style="max-width: 100%; height: auto"></div></body></html>';
+  const inline = (over = {}) => ({
+    cid: 'shot-1@puter.email', filename: 'image.png', type: 'image/png', bytes: PNG, ...over,
+  });
+  const sent = (over = {}) => build({ html: HTML, body: 'Look [image.png]', inlineImages: [inline()], ...over });
+
+  it('uses multipart/related around the alternative when there are only inline images', () => {
+    const message = sent();
+    const { head, body } = splitMessage(message);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type')).toMatch(/^multipart\/related; type="multipart\/alternative"; boundary="/);
+    expect(body).toContain('Content-Type: multipart/alternative; boundary="');
+    const outer = /boundary="([^"]+)"/.exec(head)[1];
+    const inner = /multipart\/alternative; boundary="([^"]+)"/.exec(message)[1];
+    expect(inner).not.toBe(outer);
+    expect(roundTrip(message).text).toBe('Look [image.png]');
+    expect(roundTrip(message).html).toBe(HTML);
+  });
+
+  it('serializes the inline part with Content-ID, inline disposition and the exact bytes', () => {
+    const message = sent();
+    const { head, body } = splitMessage(message);
+    const headers = parseHeaders(head);
+    const inlineParts = listInlineParts(body, headers);
+    expect(inlineParts).toHaveLength(1);
+    expect(inlineParts[0]).toMatchObject({
+      cid: 'shot-1@puter.email', type: 'image/png', filename: 'image.png',
+    });
+    expect([...inlineParts[0].bytes()]).toEqual([...PNG]);
+    expect(body).toMatch(/Content-Disposition: inline; filename="image\.png"/);
+    expect(body).toContain('Content-ID: <shot-1@puter.email>');
+    expect(listAttachments(body, headers)).toEqual([]);
+  });
+
+  it('nests the related part inside mixed when there is also an attachment', () => {
+    const message = sent({
+      attachments: [{ filename: 'a.csv', type: 'text/csv', bytes: bytesOf('a,b\n') }],
+    });
+    const { head, body } = splitMessage(message);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type')).toMatch(/^multipart\/mixed; boundary="/);
+    expect(body).toContain('Content-Type: multipart/related; type="multipart/alternative"; boundary="');
+    expect(roundTrip(message).html).toBe(HTML);
+    expect(listAttachments(body, headers).map((a) => a.filename)).toEqual(['a.csv']);
+    expect(listInlineParts(body, headers).map((p) => p.cid)).toEqual(['shot-1@puter.email']);
+  });
+
+  it('ignores inline images without HTML, without bytes, or with a bad or repeated cid', () => {
+    const noHtml = build({ html: '', inlineImages: [inline()] });
+    expect(parseHeaders(splitMessage(noHtml).head).get('content-type')).toBe('text/plain; charset=utf-8');
+    const noBytes = sent({ inlineImages: [inline({ bytes: null })] });
+    expect(parseHeaders(splitMessage(noBytes).head).get('content-type')).toMatch(/^multipart\/alternative;/);
+    const badCid = sent({ inlineImages: [inline({ cid: 'bad id' })] });
+    expect(listInlineParts(splitMessage(badCid).body, parseHeaders(splitMessage(badCid).head))).toEqual([]);
+    const repeats = sent({ inlineImages: [inline(), inline({ bytes: Uint8Array.of(9, 9) })] });
+    const parts = listInlineParts(splitMessage(repeats).body, parseHeaders(splitMessage(repeats).head));
+    expect(parts).toHaveLength(1);
+    expect([...parts[0].bytes()]).toEqual([...PNG]);
+  });
+
+  it('drops a non-raster inline image', () => {
+    const svg = bytesOf('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const message = sent({ inlineImages: [inline({ filename: 'x.svg', type: 'image/svg+xml', bytes: svg })] });
+    expect(parseHeaders(splitMessage(message).head).get('content-type')).toMatch(/^multipart\/alternative;/);
+    expect(message).not.toContain('cid:shot-1@puter.email');
+  });
+
+  it('sniffs the type when the declared one is missing or generic', () => {
+    const message = sent({ inlineImages: [inline({ type: 'application/octet-stream' })] });
+    const { head, body } = splitMessage(message);
+    const [part] = listInlineParts(body, parseHeaders(head));
+    expect(part.type).toBe('image/png');
+  });
+});
+
+describe('draftProblem for inline images', () => {
+  const valid = { to: ['a@b.co'], cc: [], subject: 'Hi' };
+  const image = (over = {}) => ({ filename: 'shot.png', cid: 'a@b', bytes: new Uint8Array(10), error: null, ...over });
+
+  it('accepts inline images within the cap', () => {
+    expect(draftProblem({ ...valid, inlineImages: [image()] })).toBeNull();
+  });
+
+  it('reports a failed or pending inline image in the attachments field', () => {
+    const broken = { ...valid, inlineImages: [image({ bytes: null, error: true })] };
+    expect(draftProblem(broken)).toBe('shot.png could not be read. Remove it and try again.');
+    expect(draftProblemField(broken)).toBe('attachments');
+    const pending = { ...valid, inlineImages: [image({ bytes: null })] };
+    expect(draftProblem(pending)).toBe('Wait for the attachments to finish loading.');
+    expect(draftProblemField(pending)).toBe('attachments');
+  });
+
+  it('counts inline bytes together with attachments against the cap', () => {
+    const draft = {
+      ...valid,
+      attachments: [image({ bytes: new Uint8Array(MAX_ATTACHMENT_BYTES - 1) })],
+      inlineImages: [image({ bytes: new Uint8Array(2) })],
+    };
+    expect(draftProblem(draft)).toBe('Attachments are 18.0 MB. The limit is 18.0 MB.');
+    expect(draftProblemField(draft)).toBe('attachments');
   });
 });
 

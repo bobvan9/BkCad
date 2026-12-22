@@ -311,3 +311,35 @@ describe('messageHtml', () => {
       .toBe('<div>at <a href="https://example.com/">https://example.com</a>.</div>');
   });
 });
+
+describe('inline images', () => {
+  it('keeps only Content-ID images and normalizes their attributes', () => {
+    expect(cleanHtml('<div><img src="cid:abc@x" alt="shot.png" onerror="x" style="position: fixed; max-width: 50%"></div>'))
+      .toBe('<div><img src="cid:abc@x" alt="shot.png" style="max-width: 100%; height: auto"></div>');
+    expect(cleanHtml('<img src="blob:http://localhost/x" data-inline-id="a@b">'))
+      .toBe('<img src="cid:a@b" style="max-width: 100%; height: auto">');
+  });
+
+  it('drops pasted remote, data and malformed images', () => {
+    expect(cleanHtml('<img src="https://tracker.test/x.png" alt="x">')).toBe('');
+    expect(cleanHtml('<img src="data:image/png;base64,AAAA">')).toBe('');
+    expect(cleanHtml('<img src="cid:bad id">')).toBe('');
+  });
+
+  it('cleans alt text and makes inline images count as formatting', () => {
+    expect(cleanHtml('<img data-inline-id="a@b" alt="a\u0007b">'))
+      .toBe('<img src="cid:a@b" alt="a b" style="max-width: 100%; height: auto">');
+    expect(hasFormatting('<div>look</div><img src="cid:a@b">')).toBe(true);
+    expect(hasFormatting('<img data-inline-id="a@b" src="blob:x">')).toBe(true);
+  });
+
+  it('gives the text part a readable placeholder for inline images', () => {
+    expect(htmlToText('<div>See <img src="cid:a@b" alt="shot.png"> now</div>')).toBe('See [shot.png] now');
+    expect(htmlToText('<div><img src="cid:a@b"></div>')).toBe('[image]');
+  });
+
+  it('keeps a Content-ID reference through messageHtml', () => {
+    const html = messageHtml('<div><img src="cid:a@b" alt="shot.png"></div>');
+    expect(bodyOf(html)).toBe('<div><img src="cid:a@b" alt="shot.png" style="max-width: 100%; height: auto"></div>');
+  });
+});

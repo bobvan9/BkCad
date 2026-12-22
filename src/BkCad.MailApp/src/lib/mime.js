@@ -839,6 +839,76 @@ const partBytes = (body, headers) => {
   return typeof body === 'string' ? new TextEncoder().encode(body) : body;
 };
 
+const IMAGE_NAME_TYPES = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+};
+
+const asciiAt = (bytes, offset, text) => {
+  if (!bytes || bytes.length < offset + text.length) return false;
+  for (let i = 0; i < text.length; i++) {
+    if (bytes[offset + i] !== text.charCodeAt(i)) return false;
+  }
+  return true;
+};
+
+const sniffImageType = (bytes) => {
+  if (!bytes || bytes.length < 4) return '';
+  if (bytes[0] === 0x89 && asciiAt(bytes, 1, 'PNG')
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return 'image/png';
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (asciiAt(bytes, 0, 'GIF87a') || asciiAt(bytes, 0, 'GIF89a')) return 'image/gif';
+  if (asciiAt(bytes, 0, 'RIFF') && asciiAt(bytes, 8, 'WEBP')) return 'image/webp';
+  if (asciiAt(bytes, 0, 'BM')) return 'image/bmp';
+  if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0) return 'image/x-icon';
+  if (asciiAt(bytes, 4, 'ftyp') && (asciiAt(bytes, 8, 'avif') || asciiAt(bytes, 8, 'avis'))) {
+    return 'image/avif';
+  }
+  return '';
+};
+
+// Raster formats safe to place inline in a message body. SVG is deliberately
+// absent: it can carry script and animation, and a screenshot never needs it.
+const RASTER_IMAGE_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp',
+  'image/x-icon', 'image/avif',
+]);
+
+export const isRasterImageType = (type = '') => {
+  const normalized = String(type).trim().toLowerCase();
+  return RASTER_IMAGE_TYPES.has(normalized === 'image/jpg' ? 'image/jpeg' : normalized);
+};
+
+const INLINE_CID = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$/;
+
+/** A Content-ID safe to put in a header and a `cid:` URL. */
+export const isInlineCid = (value) => INLINE_CID.test(String(value ?? '').trim());
+
+/**
+ * The image type an inline part should be served as. Most senders declare one,
+ * but some mail services upload a pasted image as `application/octet-stream`
+ * (with a `.png` filename and a Content-ID the HTML points at). Passing that
+ * declared type through made the data: URL non-image and the sanitizer stripped
+ * the `<img src>`, while `listAttachments` still treated the referenced part as
+ * shown -- so the picture disappeared without a trace.
+ */
+export const inlineImageType = (declared, bytes, filename = '') => {
+  const type = String(declared || '').trim().toLowerCase();
+  if (type.startsWith('image/')) return type === 'image/jpg' ? 'image/jpeg' : type;
+  const sniffed = sniffImageType(bytes);
+  if (sniffed) return sniffed;
+  const extension = /\.([a-z0-9]+)$/i.exec(String(filename || '').trim())?.[1]?.toLowerCase();
+  return IMAGE_NAME_TYPES[extension] || '';
+};
+
 /**
  * Parts an HTML body can refer to by `cid:` -- inline images, usually. Keyed
  * by Content-ID with the angle brackets stripped, since that is the form the
@@ -857,9 +927,13 @@ export const listInlineParts = (body, headers, depth = 0) => {
     }
     const id = (part.headers.get('content-id') || '').trim().replace(/^<|>$/g, '');
     if (!id) continue;
+    const disposition = parseContentType(part.headers.get('content-disposition') || '');
+    const filename = paramValue(disposition.attrs, 'filename')
+      || paramValue(contentType.attrs, 'name');
     found.push({
       cid: id,
       type: contentType.type || 'application/octet-stream',
+      filename,
       bytes: () => partBytes(part.body, part.headers),
     });
   }

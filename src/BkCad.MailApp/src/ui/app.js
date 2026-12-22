@@ -34,13 +34,14 @@ import { mergeContacts } from '../lib/contacts.js';
 import { createSettings } from '../lib/settings.js';
 import {
   splitMessage, parseHeaders, parseAddress, parseAddressList, decodeWords, decodeBytes, subjectFromFilename,
-  extractBodyText, extractHtml, listAttachments, listInlineParts, parseListUnsubscribe, referencedCids, listCalendarInvites,
+  extractBodyText, extractHtml, listAttachments, listInlineParts, inlineImageType, parseListUnsubscribe, referencedCids, listCalendarInvites,
 } from '../lib/mime.js';
 import { sanitizeHtml } from '../lib/sanitize.js';
 import { parseSenderAuth, senderNotice } from '../lib/senderauth.js';
 import { linkify } from '../lib/linkify.js';
 import {
   formatWhen, formatFullDate, initialFor, hueFor, formatSize,
+  dateGroupFor, DATE_GROUPS, DATE_GROUP_LABELS,
 } from '../lib/format.js';
 import {
   replyRecipients, replySubject, forwardSubject, forwardBlock, bytesToBase64, safeFilename,
@@ -1082,14 +1083,169 @@ export function renderApp(root, ctx) {
     renderList();
   };
 
+  // Complete per-folder message ids behind the sidebar unread badges. In the
+  // desktop host the index answers for every folder at once, including ones
+  // never paged in; locally loaded, moved or removed messages fill the same
+  // map when there is no host.
+  const folderIds = new Map();
+  let folderIdsRevision = 0;
+  let hostFolderIdsTimer = null;
+  let hostFolderIdsRunning = false;
+  let hostFolderIdsAgain = false;
+
+  const folderIdsFor = (box) => {
+    let set = folderIds.get(box);
+    if (!set) {
+      set = new Set();
+      folderIds.set(box, set);
+    }
+    return set;
+  };
+
+  const rememberFolderIds = (box, ids) => {
+    if (!box || OUTGOING.has(box)) return false;
+    const set = folderIdsFor(box);
+    let changed = false;
+    for (const raw of ids ?? []) {
+      const id = flagId(typeof raw === 'string' ? raw : raw?.name ?? '');
+      if (id && !set.has(id)) {
+        set.add(id);
+        changed = true;
+      }
+    }
+    return changed;
+  };
+
+  const rememberFolderMessages = (box, messages) =>
+    rememberFolderIds(box, (messages ?? []).map((message) => message?.name));
+
+  const forgetFolderIds = (box, ids) => {
+    if (!box || OUTGOING.has(box)) return false;
+    const set = folderIds.get(box);
+    if (!set) return false;
+    let changed = false;
+    for (const raw of ids ?? []) {
+      const id = flagId(typeof raw === 'string' ? raw : raw?.name ?? '');
+      if (id && set.delete(id)) changed = true;
+    }
+    return changed;
+  };
+
+  const forgetFolderMessages = (box, messages) =>
+    forgetFolderIds(box, (messages ?? []).map((message) => message?.name));
+
+  const replaceFolderIds = (box, ids) => {
+    if (!box || OUTGOING.has(box)) return;
+    const set = new Set();
+    for (const raw of ids ?? []) {
+      const id = flagId(typeof raw === 'string' ? raw : raw?.name ?? '');
+      if (id) set.add(id);
+    }
+    folderIds.set(box, set);
+  };
+
+  const syncLoadedFolderIds = (box, messages, complete = false) => {
+    if (!box || OUTGOING.has(box)) return;
+    if (complete && (ctx.sample || !hostAvailable())) {
+      replaceFolderIds(box, (messages ?? []).map((message) => message?.name));
+    } else {
+      rememberFolderMessages(box, messages);
+    }
+  };
+
+  const applyHostFolderIds = (map) => {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return;
+    for (const [box, ids] of Object.entries(map)) {
+      if (!box || OUTGOING.has(box) || !Array.isArray(ids)) continue;
+      const set = new Set();
+      for (const raw of ids) {
+        const id = flagId(typeof raw === 'string' ? raw : raw?.id ?? '');
+        if (id) set.add(id);
+      }
+      folderIds.set(box, set);
+    }
+    updateNavCounts();
+  };
+
+  const syncFolderIdsFromHost = () => {
+    if (ctx.sample || !hostAvailable()) return;
+    const run = async () => {
+      if (hostFolderIdsRunning) {
+        hostFolderIdsAgain = true;
+        return;
+      }
+      hostFolderIdsRunning = true;
+      try {
+        do {
+          hostFolderIdsAgain = false;
+          if (!frame.isConnected) return;
+          const revision = folderIdsRevision;
+          const map = await hostRequest('mail.folderIds').catch(() => null);
+          if (!frame.isConnected) return;
+          if (!map) continue;
+          if (revision !== folderIdsRevision) {
+            hostFolderIdsAgain = true;
+            continue;
+          }
+          applyHostFolderIds(map);
+        } while (hostFolderIdsAgain);
+      } finally {
+        hostFolderIdsRunning = false;
+      }
+    };
+    run();
+  };
+
+  const HOST_FOLDER_IDS_SETTLE_MS = 250;
+  const scheduleFolderIdsSync = (delay = HOST_FOLDER_IDS_SETTLE_MS) => {
+    if (ctx.sample || !hostAvailable()) return;
+    clearTimeout(hostFolderIdsTimer);
+    hostFolderIdsTimer = setTimeout(() => {
+      hostFolderIdsTimer = null;
+      syncFolderIdsFromHost();
+    }, delay);
+  };
+
+  const folderIdsChanged = () => {
+    folderIdsRevision++;
+    scheduleFolderIdsSync();
+  };
+
+  const countUnreadIds = (ids) => {
+    let count = 0;
+    for (const id of ids) if (!readState.isRead(id)) count++;
+    return count;
+  };
+
   const updateNavCounts = () => {
-    const unread = readState.unreadCount(boxes.inbox.messages.map((m) => m.name));
-    navs[0].count.textContent = unread ? String(unread) : '';
+    const inboxIds = folderIds.get('inbox');
+    const inboxUnread = inboxIds
+      ? countUnreadIds(inboxIds)
+      : readState.unreadCount(boxes.inbox.messages.map((m) => m.name));
+    for (const nav of navs) {
+      const v = VIEWS.find((item) => item.id === nav.id);
+      let count = 0;
+      if (nav.id === 'drafts') {
+        count = draftStore.count || 0;
+      } else if (nav.id === 'starred') {
+        const ids = folderIds.get('inbox');
+        if (ids) {
+          for (const id of ids) if (!readState.isRead(id) && starState.isStarred(id)) count++;
+        } else {
+          count = readState.unreadCount(boxes.inbox.messages
+            .filter((m) => m.box === 'inbox' && starState.isStarred(m.name))
+            .map((m) => m.name));
+        }
+      } else if (!v || OUTGOING.has(v.box)) {
+        count = 0;
+      } else {
+        count = countUnreadIds(folderIds.get(v.box) ?? []);
+      }
+      nav.count.textContent = count > 0 ? String(count) : '';
+    }
     // The tab is the only part of the app a user sees while working in
-    // another one.
-    document.title = unread ? tf('{x} ({x})', t(BASE_TITLE), unread) : t(BASE_TITLE);
-    const drafts = navs.find((n) => n.id === 'drafts');
-    if (drafts) drafts.count.textContent = draftStore.count ? String(draftStore.count) : '';
+    // another one, and counts the inbox alone.
+    document.title = inboxUnread ? tf('{x} ({x})', t(BASE_TITLE), inboxUnread) : t(BASE_TITLE);
   };
 
   // The desktop host refreshes the server's folder list in the background and
@@ -1109,6 +1265,7 @@ export function renderApp(root, ctx) {
       boxes[f.box]?.cancelLoad?.();
       listed.delete(f.box);
       delete boxes[f.box];
+      if (folderIds.delete(f.box)) folderIdsRevision++;
     }
     for (const f of next)
       if (!Object.prototype.hasOwnProperty.call(boxes, f.box)) boxes[f.box] = customMailbox(f);
@@ -1686,6 +1843,7 @@ export function renderApp(root, ctx) {
   const toggleStar = (unit) => {
     starState.set(unit.latest.name, !unitStarred(unit));
     updateRow(unit);
+    updateNavCounts();
     if (opened === unit) syncCardStars();
     if (folder === 'starred' || searching()) {
       // Unstarring in Starred hides the row under the star that did it, and
@@ -1969,6 +2127,10 @@ export function renderApp(root, ctx) {
     }
     // The folder changed under the listing, or the selection did.
     if (box !== mailbox() || !selected.size) return;
+    if (!searching()) {
+      syncLoadedFolderIds(box.box, folderEntries, true);
+      updateNavCounts();
+    }
     wholeFolder = true;
     syncSelection();
   };
@@ -2224,9 +2386,11 @@ export function renderApp(root, ctx) {
         boxes[from].remove(message);
         moved.push({ unit, message, from, was, restoring, oldDay, previousSnooze, fallback });
         gone.get(unit).push(message);
+        forgetFolderIds(from, [message.name]);
         message.path = path;
         message.box = to;
         message.day = targetDay;
+        rememberFolderMessages(to, [message]);
         if (unsnoozing) message.wakeAt = Date.now();
         else delete message.wakeAt;
         // Restoring should put a message back where it came from, not
@@ -2248,11 +2412,13 @@ export function renderApp(root, ctx) {
       waiting.set(unit, left);
       if (left === 0) shrink(unit, gone.get(unit), fromOf.get(unit));
     });
+    if (moved.length) folderIdsChanged();
     return { moved, failed };
   };
 
   const undo = async (moved) => {
     let failed = 0;
+    let restored = 0;
     const restoredSnoozes = [];
     const onProgress = progressLine('Restoring', moved.length);
     // Which messages belong to which row, so one is put back once rather than
@@ -2293,6 +2459,9 @@ export function renderApp(root, ctx) {
         message.day = oldDay ?? message.day;
         delete message.wakeAt;
         boxes[from].insert(message);
+        forgetFolderIds(landed, [message.name]);
+        rememberFolderMessages(from, [message]);
+        restored++;
         // Undoing a delete forgets the origin the delete recorded. Undoing a
         // restore puts the message back in Trash, and it came from wherever
         // the restore had just returned it to -- the origin the restore
@@ -2312,6 +2481,7 @@ export function renderApp(root, ctx) {
     });
     const owners = new Map(units.flatMap((other) => other.messages.map((message) => [message.name, other])));
     for (const [unit, messages] of back) grow(unit, messages, owners);
+    if (restored) folderIdsChanged();
     renderAfterChange();
     toast(
       (failed ? tf('Could not restore {x}.', describe(failed))
@@ -2581,14 +2751,17 @@ export function renderApp(root, ctx) {
       messages = markAllShown();
       if (!messages) {
         // The folder, not the page of it that happens to be loaded.
+        const box = mailbox();
         try {
-          messages = await mailbox().listAll();
+          messages = await box.listAll();
         } catch (error) {
           // A failed listing is not permission to mark a partial page, or
           // the different folder the user opened while this one was loading.
           toast(tf('Could not mark all as read: {x}', error?.message ?? error), { iconName: 'alert' });
           return;
         }
+        syncLoadedFolderIds(box.box, messages, true);
+        updateNavCounts();
       }
     } finally {
       markingAll = false;
@@ -2643,6 +2816,7 @@ export function renderApp(root, ctx) {
   );
 
   const searching = () => !query.empty;
+  const inboxGrouped = () => folder === 'inbox' && !searching();
 
   let hostStateKey = null;
   const publishHostState = () => {
@@ -2732,6 +2906,9 @@ export function renderApp(root, ctx) {
       // should quietly include.
       if (!matches(unit) && selected.has(unit)) setSelected(unit, false);
     }
+    for (const section of optionsEl.querySelectorAll('.date-section')) {
+      section.hidden = ![...section.querySelectorAll('.row')].some((row) => !row.hidden);
+    }
     const rows = visibleRows();
     settleTabStops(rows);
 
@@ -2782,20 +2959,30 @@ export function renderApp(root, ctx) {
         onclick: () => go(folderOffset + FOLDER_WINDOW_SIZE) }, 'Older loaded messages')));
   };
 
+  const dropUnwantedRows = (keep) => {
+    for (const row of [...optionsEl.querySelectorAll('.row')]) {
+      if (keep.has(row)) continue;
+      observer.unobserve(row);
+      const old = rowUnit.get(row);
+      if (old && resultUnits.get(old.latest) === old) old.row = null;
+      row.remove();
+    }
+  };
+
   /**
    * Make the options list hold exactly these rows, in this order. The rows are
    * moved into place rather than cleared and re-appended: emptying the
    * scroller puts its scroll position back to the top, and something is being
    * read in there.
    */
-  const syncRows = (wanted) => {
+  const syncFlatRows = (wanted) => {
     const rows = wanted.map((unit) => unit.row ?? buildRow(unit));
-    const keep = new Set(rows);
-    for (const row of [...optionsEl.children]) if (!keep.has(row)) {
-      observer.unobserve(row);
-      const old = rowUnit.get(row);
-      if (old && resultUnits.get(old.latest) === old) old.row = null;
-      row.remove();
+    dropUnwantedRows(new Set(rows));
+    for (const section of [...optionsEl.querySelectorAll('.date-section')]) {
+      for (const row of [...section.querySelectorAll('.row')]) {
+        optionsEl.insertBefore(row, section);
+      }
+      section.remove();
     }
     rows.forEach((row, i) => {
       // A row built while the folder was on screen may have been hidden by
@@ -2809,8 +2996,63 @@ export function renderApp(root, ctx) {
     return rows;
   };
 
+  const syncGroupedRows = (wanted) => {
+    const rows = wanted.map((unit) => unit.row ?? buildRow(unit));
+    dropUnwantedRows(new Set(rows));
+    const now = new Date();
+    const buckets = new Map(DATE_GROUPS.map((group) => [group, []]));
+    for (let i = 0; i < rows.length; i++) {
+      const group = dateGroupFor(wanted[i].latest, now);
+      (buckets.get(group) ?? buckets.get('today')).push(rows[i]);
+    }
+    const existing = new Map();
+    for (const child of [...optionsEl.children]) {
+      if (!child.classList?.contains('date-section') || !child.dataset.dateGroup) continue;
+      const group = child.dataset.dateGroup;
+      if (existing.has(group)) child.remove();
+      else existing.set(group, child);
+    }
+    const used = [];
+    for (const group of DATE_GROUPS) {
+      const bucket = buckets.get(group);
+      if (!bucket?.length) continue;
+      let section = existing.get(group);
+      if (!section) {
+        section = el('div.date-section', { role: 'group', dataset: { dateGroup: group } });
+        section.append(el('div.date-sep', { 'aria-hidden': 'true' }));
+      }
+      const label = t(DATE_GROUP_LABELS[group]);
+      const head = section.querySelector('.date-sep');
+      if (!head) section.prepend(el('div.date-sep', { 'aria-hidden': 'true' }));
+      section.querySelector('.date-sep').textContent = label;
+      section.setAttribute('aria-label', label);
+      section.hidden = false;
+      used.push(section);
+      bucket.forEach((row, index) => {
+        row.hidden = false;
+        const at = index + 1;
+        if (section.children[at] !== row) {
+          section.insertBefore(row, section.children[at] ?? null);
+        }
+      });
+    }
+    used.forEach((section, index) => {
+      if (optionsEl.children[index] !== section) {
+        optionsEl.insertBefore(section, optionsEl.children[index] ?? null);
+      }
+    });
+    const keepSections = new Set(used);
+    for (const child of [...optionsEl.children]) {
+      if (!keepSections.has(child)) child.remove();
+    }
+    settleTabStops(rows);
+    return rows;
+  };
+
+  const syncRows = (wanted) => (inboxGrouped() ? syncGroupedRows(wanted) : syncFlatRows(wanted));
+
   const releaseResultRows = () => {
-    for (const row of optionsEl.children) {
+    for (const row of optionsEl.querySelectorAll('.row')) {
       const unit = rowUnit.get(row);
       if (unit && resultUnits.get(unit.latest) === unit) {
         observer.unobserve(row);
@@ -3173,6 +3415,8 @@ export function renderApp(root, ctx) {
     }
     // A newer query, or another folder, has taken over.
     if (signal.aborted || token !== searchToken || box !== mailbox()) return;
+    syncLoadedFolderIds(box.box, entries, true);
+    updateNavCounts();
 
     // Everything the index already knows costs nothing to fill in. A row may
     // already exist for one of these -- built by the folder listing before it
@@ -3318,6 +3562,8 @@ export function renderApp(root, ctx) {
       more.setAttribute('aria-busy', 'true');
       try {
         const added = await box.loadMore();
+        syncLoadedFolderIds(box.box, box.messages, !box.hasMore && !box.listError);
+        updateNavCounts();
         await readHeads(added, {
           active: () => box === mailbox() && revision === folderLoadRevision && !searching(),
         });
@@ -3793,6 +4039,15 @@ export function renderApp(root, ctx) {
   };
 
   /**
+   * A message with attachments is mostly base64, and putting the whole raw
+   * source into a pre-wrapped text node made WebView2 lay out a document tens
+   * of thousands of lines tall -- the UI froze the moment View source opened.
+   * The inspector shows a bounded prefix instead; the full bytes stay one
+   * click away through Download original (.eml).
+   */
+  const SOURCE_PREVIEW_BYTES = 128 * 1024;
+
+  /**
    * One message in the reader.
    */
   const messageCard = (message, onRead = () => {}) => {
@@ -3812,6 +4067,7 @@ export function renderApp(root, ctx) {
         starState.toggle(message.name);
         card.syncStar();
         for (const other of message.units ?? []) if (other.row) updateRow(other);
+        updateNavCounts();
         if (folder === 'starred' || searching()) refreshList();
       },
     });
@@ -3945,9 +4201,8 @@ export function renderApp(root, ctx) {
       card.data = {
         raw: source, headers, subject, from, date, attachments, text, html,
         to: headers.get('to') ? decodeWords(headers.get('to')) : '',
-        // Who else it went to. Reply all is offered on the strength of this
-        // line, and until it was shown the reader had no way of seeing who
-        // that would answer short of View source.
+        // Who else it went to. The header shows it once the message is open;
+        // Reply all also answers these recipients, not only the sender.
         cc: headers.get('cc') ? decodeWords(headers.get('cc')) : '',
         // The way out of the list this came from, if it names one. Mail the
         // user sent names none, whatever its headers say.
@@ -3955,6 +4210,33 @@ export function renderApp(root, ctx) {
       };
 
       const bodyPre = el('pre.msg-body');
+      const sourceNote = el('div.msg-source-note', { hidden: true });
+      let cachedSourcePreview = null;
+      const previewSource = () => {
+        if (!cachedSourcePreview) {
+          const bytes = source instanceof Uint8Array ? source : new TextEncoder().encode(String(source));
+          const truncated = bytes.length > SOURCE_PREVIEW_BYTES;
+          let preview = decodeBytes(truncated ? bytes.subarray(0, SOURCE_PREVIEW_BYTES) : bytes);
+          // A cut through a multi-byte character leaves one replacement mark at
+          // the end; the notice already says the rest is omitted.
+          if (truncated && preview.endsWith('\uFFFD')) preview = preview.slice(0, -1);
+          cachedSourcePreview = { text: preview, truncated, total: bytes.length };
+        }
+        return cachedSourcePreview;
+      };
+      const paintSourceNote = (preview) => {
+        clear(sourceNote);
+        sourceNote.hidden = !preview?.truncated;
+        if (sourceNote.hidden) return;
+        append(sourceNote, [
+          el('span.msg-source-note-text', {},
+            tf('Showing the first {x} of this {x} message. The rest is omitted from this preview.',
+              formatSize(SOURCE_PREVIEW_BYTES), formatSize(preview.total))),
+          el('button.btn.btn-small.msg-source-download', {
+            type: 'button', onclick: () => downloadMessage(card),
+          }, el('span.btn-icon', { html: icon('fileDown', 14) }), 'Download original (.eml)'),
+        ]);
+      };
 
       // -- the HTML view ------------------------------------------------------
       //
@@ -3976,7 +4258,13 @@ export function renderApp(root, ctx) {
           inline ??= listInlineParts(body, headers);
           const part = inline.find((item) => item.cid === cid);
           try {
-            dataUrls.set(cid, part ? `data:${part.type};base64,${bytesToBase64(part.bytes())}` : null);
+            if (!part) {
+              dataUrls.set(cid, null);
+            } else {
+              const bytes = part.bytes();
+              const type = inlineImageType(part.type, bytes, part.filename);
+              dataUrls.set(cid, type ? `data:${type};base64,${bytesToBase64(bytes)}` : null);
+            }
           } catch {
             dataUrls.set(cid, null);
           }
@@ -4071,8 +4359,11 @@ export function renderApp(root, ctx) {
         // The source view stays raw and unlinkified: it is there to show what
         // actually arrived.
         if (showingSource) {
-          bodyPre.append(document.createTextNode(decodeBytes(source)));
+          const preview = previewSource();
+          bodyPre.append(document.createTextNode(preview.text));
+          paintSourceNote(preview);
         } else {
+          paintSourceNote(null);
           // The note that stands in for a message with nothing in it. Said
           // here, where it is read, rather than in `text`, which is what an
           // answer to this message quotes.
@@ -4149,6 +4440,7 @@ export function renderApp(root, ctx) {
             return el('span.attachment-group', {}, download, actions);
           }),
         ]),
+        sourceNote,
         bodyPre,
         htmlWrap,
       ]);
@@ -4273,16 +4565,12 @@ export function renderApp(root, ctx) {
       })),
     });
 
-    // Reply all only earns a place when it would do something Reply does not.
-    const alsoCopied = replyRecipients(headers, own, { all: true }).cc.length > 0;
-
-    // `replyAll` is null on a message with nobody else on it, for the same
-    // reason the button is absent: reply-all there is reply, and a control
-    // that silently does something other than what it says is worse than one
-    // that does nothing.
+    // Reply all is always offered for an open message: it answers the sender
+    // and every original recipient (To and Cc), even when that happens to be
+    // the same set Reply would use.
     return {
       reply: () => reply(false),
-      replyAll: alsoCopied ? () => reply(true) : null,
+      replyAll: () => reply(true),
       forward,
     };
   };
@@ -4304,7 +4592,7 @@ export function renderApp(root, ctx) {
     clear(node);
     append(node, [
       actionBtn('Reply', 'reply', answers.reply),
-      answers.replyAll && actionBtn('Reply all', 'replyAll', answers.replyAll),
+      actionBtn('Reply all', 'replyAll', answers.replyAll),
       actionBtn('Forward', 'forward', answers.forward),
     ]);
     node.hidden = false;
@@ -4455,6 +4743,8 @@ export function renderApp(root, ctx) {
     if (!active()) return false;
     // A folder that could not be read at all is listed again when next opened.
     if (!box.listError || box.messages.length) listed.add(box.box);
+    syncLoadedFolderIds(box.box, box.messages, !box.hasMore && !box.listError);
+    updateNavCounts();
     // A listing that could not be read leaves the previous one in place, so
     // there is still something to render; the caller reports the failure.
     // Both paths carry the selection across the rebuild themselves: a
@@ -4489,10 +4779,12 @@ export function renderApp(root, ctx) {
     const notice = event.detail;
     if (notice?.kind === 'mail-folders') {
       applyCustomFolders(notice.folders);
+      scheduleFolderIdsSync();
       return;
     }
     if (notice?.kind === 'storage-trimmed') {
       if (!frame.isConnected) return;
+      scheduleFolderIdsSync();
       messageReads.forget();
       for (const boxId of Object.keys(boxes)) if (boxId !== 'drafts') outdate(boxId);
       if (searching()) {
@@ -4508,6 +4800,7 @@ export function renderApp(root, ctx) {
     if (notice?.kind !== 'mail-sync' || typeof notice.box !== 'string') return;
     const boxId = notice.box;
     scheduleRepliedScan();
+    scheduleFolderIdsSync();
     if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
     outdate(boxId);
     if (view().box !== boxId || searching()) return;
@@ -4854,7 +5147,6 @@ export function renderApp(root, ctx) {
     for (const message of [...added].reverse()) {
       const unit = track(makeRow(message));
       units.unshift(unit);
-      optionsEl.prepend(buildRow(unit));
     }
     applyFilter();
   };
@@ -4863,6 +5155,8 @@ export function renderApp(root, ctx) {
   const receive = async (added) => {
     await readHeads(added);
     if (!frame.isConnected) return;
+    rememberFolderMessages('inbox', added);
+    scheduleFolderIdsSync();
     if (view().box === 'inbox') {
       if (searching()) {
         // A search is on screen, not the folder: new mail joins the results
@@ -4924,6 +5218,10 @@ export function renderApp(root, ctx) {
         syncAgain = false;
         const unread = boxes.inbox.unread;
         const added = await boxes.inbox.sync();
+        if (frame.isConnected) {
+          const complete = !boxes.inbox.hasMore && !boxes.inbox.listError;
+          syncLoadedFolderIds('inbox', boxes.inbox.messages, complete);
+        }
         if (added.length && frame.isConnected) await receive(added);
         // Read for the first time, quietly: its count is news to the folders.
         else if (unread && !boxes.inbox.unread) updateNavCounts();
@@ -4986,6 +5284,7 @@ export function renderApp(root, ctx) {
     if (gone.length < paths.length) boxes[box].forget();
     if (!gone.length) return false;
     for (const message of gone) boxes[box].remove(message);
+    if (forgetFolderMessages(box, gone)) folderIdsChanged();
     if (view().box === box) {
       for (const unit of units.filter((unit) => unit.messages.some((m) => gone.includes(m)))) {
         shrink(unit, unit.messages.filter((m) => gone.includes(m)));
@@ -5258,6 +5557,7 @@ export function renderApp(root, ctx) {
     pullFlags(true);
     syncRepliedFromHost();
     syncServerFromHost(true);
+    scheduleFolderIdsSync();
     const box = mailbox();
     // Captured with the mailbox: the folder can change while the listing is
     // read, and the toast is about the folder that was refreshed.
@@ -5303,7 +5603,10 @@ export function renderApp(root, ctx) {
     working();
     try {
       if (!frame.isConnected) return;
-      if (!failure) applyHostReplied(replied);
+      if (!failure) {
+        applyHostReplied(replied);
+        syncFolderIdsFromHost();
+      }
       pullFlags(true);
       const label = viewLabel(view());
       const ok = await loadFolder();
@@ -5325,6 +5628,11 @@ export function renderApp(root, ctx) {
   const checkSnoozes = async () => {
     const returned = await snooze.wakeDue().catch(() => []);
     if (!frame.isConnected || !returned.length) return;
+    for (const { name } of returned) {
+      forgetFolderIds('snoozed', [name]);
+      rememberFolderIds('inbox', [name]);
+    }
+    folderIdsChanged();
     invalidate('snoozed');
     invalidate('inbox');
     for (const { id, name, record } of returned) {
@@ -5342,6 +5650,7 @@ export function renderApp(root, ctx) {
   Promise.resolve(setFolder('inbox')).then(() => { if (frame.isConnected) startWatching(); });
   pullFlags(true);
   syncRepliedFromHost();
+  syncFolderIdsFromHost();
   // Notifications are on unless turned off. Where this browser already allows
   // them, pushes are turned on without asking; where it hasn't decided, it is
   // asked once, from the first click or key press.

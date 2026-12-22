@@ -812,6 +812,12 @@ internal sealed class MailWorkspace : Panel
                     ReplyOk(idRaw, replied);
                     break;
                 }
+                case "mail.folderIds":
+                {
+                    var ids = await RequireSession().FolderMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, ids);
+                    break;
+                }
                 case "kv.get":
                 {
                     var value = RequireSession().KvGet(ReadString(p, "key"));

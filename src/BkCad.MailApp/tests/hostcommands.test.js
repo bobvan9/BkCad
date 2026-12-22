@@ -100,17 +100,21 @@ describe('host toolbar state and commands', () => {
     root.querySelector('.row').click();
     expect(await waitFor(() => {
       const state = lastState();
-      return state?.reading && state.canReply && state.canForward;
+      return state?.reading && state.canReply && state.canReplyAll && state.canForward;
     }, 4000)).toBe(true);
     const opened = lastState();
-    expect(opened).toMatchObject({ reading: true, canReply: true, canForward: true });
+    expect(opened).toMatchObject({
+      reading: true, canReply: true, canReplyAll: true, canForward: true,
+    });
     expect(opened.canSelectAll).toBe(false);
 
     app.handleCommand('forward');
     expect(onCompose).toHaveBeenCalledTimes(1);
 
     app.handleCommand('back');
-    expect(await waitFor(() => lastState()?.reading === false && lastState()?.canReply === false)).toBe(true);
+    expect(await waitFor(() => lastState()?.reading === false
+      && lastState()?.canReply === false
+      && lastState()?.canReplyAll === false)).toBe(true);
   });
 
   it('leaves page shortcuts to the browser', async () => {

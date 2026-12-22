@@ -8,7 +8,9 @@ import { t, tf } from '../lib/i18n.js';
 import {
   PUTER_DOMAINS, ADDRESS_RE, parseAddresses, draftProblem, draftProblemField, buildMessage,
   safeFilename, withSignature, isSignatureOnly, MAX_ATTACHMENT_BYTES, mentionsAttachment,
+  bytesToBase64,
 } from '../lib/compose.js';
+import { inlineImageType, isInlineCid, isRasterImageType, referencedCids } from '../lib/mime.js';
 import { htmlToText, hasFormatting, messageHtml } from '../lib/richtext.js';
 import { mergeContacts, rankContacts } from '../lib/contacts.js';
 import { readClipboard } from '../lib/clipboard.js';
@@ -276,6 +278,8 @@ export function openCompose({
   let filesRevision = 0;
   let missingFiles = draft?.attachments || 0;
   let restoreGeneration = 0;
+  let restoreCancelledRegular = false;
+  let restoreSnapshotDirty = false;
   let warnedOnClose = false;
   let reviewed = null;
   let dockItem = null;
@@ -296,7 +300,9 @@ export function openCompose({
    * started here: a resumed draft was written already, by definition.
    */
   let untouchedKey = null;
-  const keyOf = (entry) => JSON.stringify([entry.to, entry.cc, entry.subject, entry.body, entry.attachments]);
+  const keyOf = (entry) => JSON.stringify([
+    entry.to, entry.cc, entry.subject, entry.body, entry.attachments, entry.inlineImages ?? 0,
+  ]);
 
   // A draft with nothing in it but the signature every message starts with is
   // a draft with nothing in it: opening Compose and closing it again has
@@ -832,9 +838,14 @@ export function openCompose({
   const editor = createEditor({
     label: 'Message body',
     placeholder: 'Write your message…',
-    onInput: () => queueSave(),
-    // No inline images here, so a pasted screenshot becomes an attachment.
-    // Dropping it on the floor would be the only worse answer.
+    onInput: () => {
+      if (syncInlineImages(editor.getHtml())) saveFiles();
+      syncDraftNote();
+      queueSave();
+    },
+    onImages: (files) => addInlineImages(files.map((file) => ({
+      filename: file.name, type: file.type, size: file.size, read: () => readBlob(file),
+    }))),
     onFiles: (files) => addFiles(files),
   });
 
@@ -854,6 +865,7 @@ export function openCompose({
 
   const currentDraft = () => {
     const html = editor.getHtml();
+    syncInlineImages(html);
     return {
       id: draftId,
       domain: sendingDomain,
@@ -870,6 +882,7 @@ export function openCompose({
       repliedId: start.repliedId,
       // The count detects missing files if attachment storage is unavailable.
       attachments: attachments.length + missingFiles,
+      inlineImages: inlineImages.length + missingInlineCount(html),
     };
   };
 
@@ -892,7 +905,8 @@ export function openCompose({
     saveState.textContent = saveFailed ? t('Draft could not be saved')
       : restoringFiles ? t('Loading attachments…')
       : filesSaving ? t('Saving attachments…')
-      : attachments.length && !filesSaved ? (stored ? t('Text saved · attachments not saved') : t('Attachments not saved'))
+      : (attachments.length || inlineImages.length) && !filesSaved
+        ? (stored ? t('Text saved · attachments not saved') : t('Attachments not saved'))
       : stored ? t('Draft saved on this device') : '';
     saveState.classList.toggle('error', saveFailed);
   };
@@ -967,17 +981,112 @@ export function openCompose({
   // One entry per attached file: bytes stay null until the read resolves,
   // which is what the "Reading…" chip and the send-time wait are about.
   const attachments = [];
+  // Inline pictures live in the body, not the attachment box, but their bytes
+  // are snapshotted alongside attachments so drafts keep them across reloads.
+  const inlineImages = [];
+  const discardedInline = new Map();
+  const inlineDomain = /^[A-Za-z0-9.-]+$/.test(sendingDomain) ? sendingDomain : 'bkcad.local';
+  const newInlineCid = () => `${crypto.randomUUID()}@${inlineDomain}`;
+  const inlineMime = (declared, bytes, filename) => {
+    let type = inlineImageType(declared, bytes, filename);
+    if (!isRasterImageType(type)) type = inlineImageType('', bytes, filename);
+    return isRasterImageType(type) ? type : '';
+  };
+  const releaseInline = (image) => {
+    if (image?.url) {
+      try { URL.revokeObjectURL(image.url); } catch {}
+    }
+    if (image) {
+      image.url = null;
+      image.src = null;
+    }
+  };
+  const inlineSrc = (image) => {
+    if (image.src) return image.src;
+    try {
+      if (typeof URL?.createObjectURL === 'function' && typeof Blob === 'function') {
+        image.url = URL.createObjectURL(new Blob([image.bytes], { type: image.type }));
+        image.src = image.url;
+        return image.src;
+      }
+    } catch { /* fall back to an inline data URL */ }
+    image.src = `data:${image.type};base64,${bytesToBase64(image.bytes)}`;
+    return image.src;
+  };
+  const syncInlineImages = (html) => {
+    const refs = referencedCids(html);
+    let changed = false;
+    for (let i = inlineImages.length - 1; i >= 0; i--) {
+      const image = inlineImages[i];
+      if (refs.has(image.cid)) continue;
+      if (image.bytes) discardedInline.set(image.cid, {
+        cid: image.cid, filename: image.filename, type: image.type, bytes: image.bytes,
+      });
+      releaseInline(image);
+      inlineImages.splice(i, 1);
+      changed = true;
+    }
+    for (const cid of refs) {
+      const held = discardedInline.get(cid);
+      if (!held || inlineImages.some((image) => image.cid === cid)) continue;
+      const image = inlineRecord(held);
+      if (!image) continue;
+      discardedInline.delete(cid);
+      editor.resolveInlineImages([{ cid: image.cid, src: inlineSrc(image) }]);
+      changed = true;
+    }
+    return changed;
+  };
+  const missingInlineCount = (html = editor.getHtml()) => {
+    const refs = referencedCids(html);
+    if (!refs.size) return 0;
+    const known = new Set(inlineImages.filter((image) => image.bytes).map((image) => image.cid));
+    let missing = 0;
+    for (const cid of refs) if (!known.has(cid)) missing += 1;
+    return missing;
+  };
+  const inlineRecord = ({ cid, filename, type, bytes }) => {
+    if (!isInlineCid(cid) || !(bytes instanceof Uint8Array)) return null;
+    if (inlineImages.some((image) => image.cid === cid)) return null;
+    const safeType = inlineMime(type, bytes, filename);
+    if (!safeType) return null;
+    const image = {
+      id: ++nextId,
+      cid,
+      filename: safeFilename(filename || 'image'),
+      type: safeType,
+      bytes,
+      size: bytes.length,
+      src: null,
+      url: null,
+    };
+    inlineImages.push(image);
+    discardedInline.delete(cid);
+    return image;
+  };
+  const reservedFileBytes = () => [
+    ...attachments.filter((item) => !item.error),
+    ...inlineImages.filter((item) => !item.error),
+  ].reduce((sum, item) => sum + (item.bytes?.length ?? item.size ?? 0), 0);
+
   const saveFiles = () => {
     if (closed || sent || discarded || restoringFiles) return;
     const revision = ++filesRevision;
     filesSaving = false;
     filesSaved = false;
-    if (!drafts?.saveAttachments || attachments.some((item) => !item.bytes || item.error)) {
+    const pending = attachments.some((item) => !item.bytes || item.error)
+      || inlineImages.some((item) => !item.bytes || item.error);
+    if (!drafts?.saveAttachments || pending) {
       updateSaveState();
       return;
     }
     filesSaving = true;
-    const snapshot = attachments.map(({ filename, type, bytes }) => ({ filename, type, bytes }));
+    const snapshot = [
+      ...attachments.map(({ filename, type, bytes }) => ({ filename, type, bytes })),
+      ...inlineImages.map(({ filename, type, bytes, cid }) => ({
+        filename, type, bytes, inline: true, cid,
+      })),
+    ];
     updateSaveState();
     Promise.resolve(drafts.saveAttachments(draftId, snapshot))
       .then((ok) => { if (revision === filesRevision) filesSaved = ok !== false; })
@@ -1098,8 +1207,7 @@ export function openCompose({
     // What the files already accepted take up. A file refused for its size
     // is not going anywhere, and counting it refused every file after it --
     // still, after it had been removed, since they kept the mark.
-    const reserved = attachments.filter((item) => !item.error)
-      .reduce((sum, item) => sum + (item.bytes?.length ?? item.size ?? 0), 0);
+    const reserved = reservedFileBytes();
     const item = {
       id: ++nextId,
       filename: filename || 'attachment',
@@ -1135,6 +1243,93 @@ export function openCompose({
     for (const file of files) {
       attach({ filename: file.name, type: file.type, size: file.size, read: () => readBlob(file) });
     }
+  };
+
+  /**
+   * Read pasted images into the body as inline pictures. Each gets a
+   * Content-ID that the editor shows as a short local preview URL and the
+   * outgoing HTML references as `cid:`; the bytes are saved with the draft
+   * and sent as `multipart/related` parts. A file that turns out not to be a
+   * raster image falls back to an ordinary attachment rather than vanishing.
+   */
+  const addInlineImages = async (entries) => {
+    if (closed || sending || sent || discarded) return 0;
+    if (restoringFiles) { setStatus(t('Wait for draft attachments to load.'), 'error'); return 0; }
+    let inserted = 0;
+    for (const entry of entries) {
+      if (closed || sending || sent || discarded) break;
+      const filename = safeFilename(entry?.filename || 'image.png');
+      const declared = String(entry?.type || '');
+      const size = Number(entry?.size) || 0;
+      if (size > MAX_ATTACHMENT_BYTES || reservedFileBytes() + size > MAX_ATTACHMENT_BYTES) {
+        setStatus(tf('Attachments exceed {x}. Remove a file to continue.', formatSize(MAX_ATTACHMENT_BYTES)), 'error');
+        continue;
+      }
+      let raw;
+      try {
+        raw = await entry.read();
+      } catch {
+        setStatus(t('Could not add the pasted image.'), 'error');
+        continue;
+      }
+      if (closed || sending || sent || discarded) break;
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+      const type = inlineMime(declared, bytes, filename);
+      if (!type) {
+        attach({
+          filename,
+          type: declared || 'application/octet-stream',
+          size: bytes.length,
+          read: async () => bytes,
+        });
+        continue;
+      }
+      if (bytes.length > MAX_ATTACHMENT_BYTES || reservedFileBytes() + bytes.length > MAX_ATTACHMENT_BYTES) {
+        setStatus(tf('Attachments exceed {x}. Remove a file to continue.', formatSize(MAX_ATTACHMENT_BYTES)), 'error');
+        continue;
+      }
+      const image = inlineRecord({ cid: newInlineCid(), filename, type, bytes });
+      if (!image) continue;
+      const src = inlineSrc(image);
+      if (!editor.insertImage({ cid: image.cid, src, alt: image.filename })) {
+        inlineImages.splice(inlineImages.indexOf(image), 1);
+        releaseInline(image);
+        setStatus(t('Could not add the pasted image.'), 'error');
+        continue;
+      }
+      inserted += 1;
+    }
+    if (inserted) {
+      reviewed = null;
+      clearProblem();
+      setStatus('');
+      ++filesRevision;
+      filesSaving = false;
+      filesSaved = false;
+      updateSaveState();
+      saveFiles();
+      queueSave();
+    }
+    return inserted;
+  };
+
+  // Undo Send and Reopen draft hand inline bytes back through a prefill, with
+  // the body HTML already referring to their Content-IDs.
+  const adoptPrefillInline = (entry) => {
+    if (!entry || !isInlineCid(entry.cid)) return;
+    Promise.resolve().then(() => entry.read?.())
+      .then((raw) => {
+        if (closed || sent || discarded) return;
+        if (!referencedCids(editor.getHtml()).has(entry.cid)) return;
+        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+        const image = inlineRecord({
+          cid: entry.cid, filename: entry.filename, type: entry.type, bytes,
+        });
+        if (!image) return;
+        editor.resolveInlineImages([{ cid: image.cid, src: inlineSrc(image) }]);
+        saveFiles();
+      })
+      .catch(() => {});
   };
 
   // Forwarding carries the original attachments over. They are already
@@ -1189,10 +1384,15 @@ export function openCompose({
     if (!status.isConnected || dockItem) toast(message, { iconName: 'alert', duration: 15000, action: {
       label: 'Reopen draft',
       onSelect: () => openCompose({ ...reopenWith,
-        draft: { ...currentDraft(), attachments: missingFiles },
-        prefill: { attachments: attachments.filter((item) => item.bytes).map((item) => ({
-          filename: item.filename, type: item.type, read: async () => item.bytes,
-        })) },
+        draft: { ...currentDraft(), attachments: missingFiles, inlineImages: missingInlineCount() },
+        prefill: {
+          attachments: attachments.filter((item) => item.bytes).map((item) => ({
+            filename: item.filename, type: item.type, read: async () => item.bytes,
+          })),
+          inlineImages: inlineImages.filter((item) => item.bytes).map((item) => ({
+            cid: item.cid, filename: item.filename, type: item.type, read: async () => item.bytes,
+          })),
+        },
       }),
     } });
   };
@@ -1258,8 +1458,12 @@ export function openCompose({
     'aria-label': 'Discard draft', title: 'Discard draft',
     onclick: () => {
       const gone = currentDraft();
-      const keptFiles = attachments.filter((item) => item.bytes)
-        .map(({ filename, type, bytes }) => ({ filename, type, bytes }));
+      const keptFiles = [
+        ...attachments.filter((item) => item.bytes)
+          .map(({ filename, type, bytes }) => ({ filename, type, bytes })),
+        ...inlineImages.filter((item) => item.bytes)
+          .map(({ filename, type, bytes, cid }) => ({ filename, type, bytes, inline: true, cid })),
+      ];
       modal.discard();
       if (blank(gone)) return;
       toast('Draft discarded.', {
@@ -1278,11 +1482,28 @@ export function openCompose({
 
   // Older drafts and unavailable attachment storage need an explicit warning.
   // It is removed once the asynchronous file restore succeeds.
-  const draftNote = draft?.attachments
-    ? el('p.compose-note', {}, draft.attachments === 1
-      ? t('One attachment was not saved with this draft. Add it again before sending.')
-      : tf('{x} attachments were not saved with this draft. Add them again before sending.', draft.attachments))
-    : null;
+  const attachmentNote = (count) => (count === 1
+    ? t('One attachment was not saved with this draft. Add it again before sending.')
+    : tf('{x} attachments were not saved with this draft. Add them again before sending.', count));
+  const imageNote = (count) => (count === 1
+    ? t('One image was not saved with this draft. Insert it again before sending.')
+    : tf('{x} images were not saved with this draft. Insert them again before sending.', count));
+  const draftNote = draft && (draft.attachments || draft.inlineImages) ? el('p.compose-note') : null;
+  const syncDraftNote = () => {
+    if (!draftNote) return;
+    const missingInline = missingInlineCount();
+    if (!missingFiles && !missingInline) {
+      draftNote.remove();
+      return;
+    }
+    draftNote.hidden = restoringFiles;
+    draftNote.textContent = missingFiles && missingInline
+      ? tf('{x} attachments or images were not saved with this draft. Add them again before sending.', missingFiles + missingInline)
+      : missingInline
+        ? imageNote(missingInline)
+        : attachmentNote(missingFiles);
+  };
+  if (draftNote) syncDraftNote();
 
   const form = el('form.compose-form', {},
     el('div.compose-content', {},
@@ -1350,6 +1571,14 @@ export function openCompose({
     composeMenu = null;
   };
 
+  const IMAGE_CLIPBOARD_NAME = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
+  const clipboardImageFile = (file) => {
+    const type = String(file?.type || '').trim().toLowerCase();
+    if (isRasterImageType(type)) return true;
+    if (type && type !== 'application/octet-stream') return false;
+    return IMAGE_CLIPBOARD_NAME.test(String(file?.name || ''));
+  };
+
   let pastePending = false;
   const pasteClipboard = async () => {
     if (pastePending || closed || discarded || sending || holding || sent) return;
@@ -1371,13 +1600,23 @@ export function openCompose({
         }
         clearProblem();
         setStatus('');
-        for (const file of files) {
+        const images = files.filter(clipboardImageFile);
+        const rest = files.filter((file) => !clipboardImageFile(file));
+        for (const file of rest) {
           attach({
             filename: file.name,
             type: file.type,
             size: file.size,
             read: file.read,
           });
+        }
+        if (images.length) {
+          await addInlineImages(images.map((file) => ({
+            filename: file.name,
+            type: file.type,
+            size: file.size,
+            read: file.read,
+          })));
         }
         return;
       }
@@ -1394,9 +1633,18 @@ export function openCompose({
   const clearBody = () => {
     if (closed || discarded || sending || holding || sent) return;
     closeComposeMenu();
+    const hadInline = inlineImages.length > 0 || missingInlineCount() > 0;
+    for (const image of inlineImages) releaseInline(image);
+    inlineImages.length = 0;
+    discardedInline.clear();
+    if (hadInline && restoringFiles) restoreSnapshotDirty = true;
     // Only the body is emptied: recipients, subject, attachments and the
     // stored draft stay as they are.
     editor.setHtml('');
+    if (hadInline) {
+      syncDraftNote();
+      if (!restoringFiles) saveFiles();
+    }
     reviewed = null;
     clearProblem();
     setStatus('');
@@ -1407,15 +1655,24 @@ export function openCompose({
   const clearAttachments = () => {
     if (closed || discarded || sending || holding || sent) return;
     closeComposeMenu();
-    if (!attachments.length && !missingFiles && !restoringFiles) return;
-    // A draft whose attachments are still being restored must not put them
-    // back after they have been taken off.
-    restoreGeneration++;
-    restoringFiles = false;
-    missingFiles = 0;
-    draftNote?.remove();
+    if (!attachments.length && !missingFiles) return;
     const had = attachments.length > 0;
-    attachments.length = 0;
+    const keepInlineLoading = restoringFiles && missingInlineCount() > 0;
+    if (keepInlineLoading) {
+      // The regular files are gone, but inline pictures still being restored
+      // are part of the body and must be allowed to finish.
+      restoreCancelledRegular = true;
+      missingFiles = 0;
+      attachments.length = 0;
+    } else {
+      // A draft whose attachments are still being restored must not put them
+      // back after they have been taken off.
+      restoreGeneration++;
+      restoreCancelledRegular = false;
+      restoringFiles = false;
+      missingFiles = 0;
+      attachments.length = 0;
+    }
     // Reads and saves still in flight belong to files that are gone now.
     ++filesRevision;
     filesSaving = false;
@@ -1425,6 +1682,7 @@ export function openCompose({
     warnedOnClose = false;
     clearProblem();
     setStatus('');
+    syncDraftNote();
     saveFiles();
     queueSave();
     if (had) attachBtn.focus();
@@ -1474,7 +1732,7 @@ export function openCompose({
       if (blank(currentDraft())) return true;
       const cost = saveFailed
         ? t('This draft could not be saved, so closing loses it. Close again to discard it.')
-        : attachments.length && !filesSaved
+        : (attachments.length || inlineImages.length) && !filesSaved
           ? filesSaving
             ? t('Attachments are still saving. Wait, or close again to keep just the text.')
             : t('Attachments could not be saved with this draft. Close again to keep just the text.')
@@ -1487,6 +1745,8 @@ export function openCompose({
     onClose: () => {
       closeComposeMenu();
       closed = true;
+      for (const image of inlineImages) releaseInline(image);
+      discardedInline.clear();
       composeResizeLifecycle?.abort();
       composeResizeLifecycle = null;
       openDrafts.delete(pendingKey(draftId));
@@ -1740,27 +2000,62 @@ export function openCompose({
     storeComposeSize();
   });
   for (const attachment of prefill.attachments ?? []) attach(attachment);
+  for (const image of prefill.inlineImages ?? []) adoptPrefillInline(image);
   if (!draft) untouchedKey = keyOf(currentDraft());
-  if (missingFiles && drafts?.loadAttachments) {
+  if ((missingFiles || missingInlineCount()) && drafts?.loadAttachments) {
     restoringFiles = true;
-    if (draftNote) draftNote.hidden = true;
+    syncDraftNote();
     updateSaveState();
     const generation = ++restoreGeneration;
+    restoreCancelledRegular = false;
+    restoreSnapshotDirty = false;
     drafts.loadAttachments(draftId).then((files) => {
       if (closed || generation !== restoreGeneration) return;
-      const valid = files.filter((file) => file.bytes instanceof Uint8Array && typeof file.filename === 'string');
-      for (const file of valid) {
-        attachments.push({ ...file, id: ++nextId, error: null });
+      const valid = (Array.isArray(files) ? files : [])
+        .filter((file) => file && file.bytes instanceof Uint8Array && typeof file.filename === 'string');
+      const regular = valid.filter((file) => !file.inline);
+      const inlineFiles = valid.filter((file) => file.inline && isInlineCid(file.cid));
+      if (restoreCancelledRegular) {
+        restoreSnapshotDirty = true;
+      } else {
+        for (const file of regular) {
+          attachments.push({ ...file, id: ++nextId, error: null });
+        }
+        missingFiles = Math.max(0, missingFiles - regular.length);
       }
-      missingFiles = Math.max(0, missingFiles - valid.length);
+      const refs = referencedCids(editor.getHtml());
+      const updates = [];
+      for (const file of inlineFiles) {
+        if (!refs.has(file.cid)) {
+          restoreSnapshotDirty = true;
+          continue;
+        }
+        const image = inlineRecord({
+          cid: file.cid,
+          filename: file.filename,
+          type: file.type,
+          bytes: file.bytes,
+        });
+        if (!image) {
+          restoreSnapshotDirty = true;
+          continue;
+        }
+        updates.push({ cid: image.cid, src: inlineSrc(image) });
+      }
+      if (updates.length) editor.resolveInlineImages(updates);
       filesSaved = true;
-      if (!missingFiles) draftNote?.remove();
+      syncDraftNote();
       renderAttachments();
     }).catch(() => {}).finally(() => {
       if (closed || generation !== restoreGeneration) return;
       restoringFiles = false;
-      if (draftNote) draftNote.hidden = missingFiles === 0;
+      syncDraftNote();
       updateSaveState();
+      if (restoreSnapshotDirty) {
+        restoreSnapshotDirty = false;
+        saveFiles();
+        queueSave();
+      }
     });
   }
   if (draft) {
@@ -1859,7 +2154,9 @@ export function openCompose({
   const hold = (message, outgoing, sentAt) => {
     flushSave({ keep: true });
     const entry = currentDraft();
+    const missingInline = missingInlineCount(entry.html);
     const kept = attachments.filter((item) => item.bytes);
+    const keptInline = inlineImages.filter((item) => item.bytes);
     holding = true;
     pendingDrafts.set(pendingKey(draftId), modal);
     modal.close(true);
@@ -1904,10 +2201,13 @@ export function openCompose({
             ...reopenWith,
             // The store holds the text; the bytes come back from here, so the
             // count that would say they were lost is left off.
-            draft: { ...entry, attachments: 0 },
+            draft: { ...entry, attachments: 0, inlineImages: missingInline },
             prefill: {
               attachments: kept.map((item) => ({
                 filename: item.filename, type: item.type, read: async () => item.bytes,
+              })),
+              inlineImages: keptInline.map((item) => ({
+                cid: item.cid, filename: item.filename, type: item.type, read: async () => item.bytes,
               })),
             },
           });
@@ -1932,11 +2232,20 @@ export function openCompose({
     // and shadowing it here would be a trap.
     const primary = parseAddresses(to.value());
     const addressed = new Set(primary.map((address) => address.toLowerCase()));
+    const html = editor.getHtml();
+    syncInlineImages(html);
+    const refs = referencedCids(html);
+    const outgoingInline = inlineImages
+      .filter((image) => image.bytes && refs.has(image.cid))
+      .map(({ cid, filename, type, bytes }) => ({ cid, filename, type, bytes }));
+    const missingInlineRefs = [...refs]
+      .filter((cid) => !outgoingInline.some((image) => image.cid === cid)).length;
     const outgoing = {
       to: primary,
       cc: parseAddresses(cc.value()).filter((address) => !addressed.has(address.toLowerCase())),
       subject: subject.input.value,
       attachments,
+      inlineImages: outgoingInline,
     };
 
     const problem = draftProblem(outgoing);
@@ -1946,19 +2255,24 @@ export function openCompose({
     }
     clearProblem();
 
-    const body = htmlToText(editor.getHtml());
-    const reviewKey = JSON.stringify([outgoing.to, outgoing.cc, outgoing.subject, body, attachments.length, missingFiles]);
-    if ((missingFiles || (!attachments.length && mentionsAttachment(body))) && reviewed !== reviewKey) {
+    const body = htmlToText(html);
+    const reviewKey = JSON.stringify([
+      outgoing.to, outgoing.cc, outgoing.subject, body, attachments.length, missingFiles,
+      outgoingInline.length, missingInlineRefs,
+    ]);
+    if ((missingFiles || missingInlineRefs
+      || (!attachments.length && mentionsAttachment(body))) && reviewed !== reviewKey) {
       reviewed = reviewKey;
       setStatus(missingFiles
         ? t('This draft has missing attachments. Add them again, or press Send again to send without them.')
-        : t('Your message mentions an attachment, but no files are attached. Add a file, or press Send again to send anyway.'), 'error');
+        : missingInlineRefs
+          ? t('This draft has missing images. Insert them again, or press Send again to send without them.')
+          : t('Your message mentions an attachment, but no files are attached. Add a file, or press Send again to send anyway.'), 'error');
       attachBtn.focus();
       return;
     }
 
     const sentAt = new Date();
-    const html = editor.getHtml();
     let message;
     try { message = buildMessage({
       from: fromAddress,

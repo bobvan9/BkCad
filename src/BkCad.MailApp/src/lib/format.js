@@ -15,6 +15,59 @@ export const formatWhen = (message, now = new Date()) => {
 };
 
 // Reader timestamp: the full moment, e.g. "Tue, Aug 19, 2026, 9:24 AM".
+export const DATE_GROUPS = [
+  'today', 'yesterday', 'dayBeforeYesterday', 'threeDaysAgo', 'weekAgo', 'monthAgo',
+];
+
+export const DATE_GROUP_LABELS = {
+  today: 'Today',
+  yesterday: 'Yesterday',
+  dayBeforeYesterday: 'Day before yesterday',
+  threeDaysAgo: '3 days ago',
+  weekAgo: 'A week ago',
+  monthAgo: 'A month ago',
+};
+
+const localDayNumber = (date) =>
+  Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+
+const groupDate = (message) => {
+  // Delivery time first: a message's Date header can be old or skewed while
+  // the inbox is about when it arrived.
+  const sources = [
+    message?.modified ? new Date(message.modified * 1000) : null,
+    message?.date ?? null,
+  ];
+  for (const source of sources) {
+    if (source == null) continue;
+    const value = source instanceof Date ? source : new Date(source);
+    if (!Number.isNaN(value.valueOf())) return value;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(message?.day ?? '');
+  if (match) {
+    const value = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    if (!Number.isNaN(value.valueOf())) return value;
+  }
+  return null;
+};
+
+// Inbox date sections: today, yesterday, the day before, 3–6 days, 1–4 weeks,
+// then a month or more. Calendar days are counted locally so DST never makes a
+// day 23 or 25 hours long.
+export const dateGroupFor = (message, now = new Date()) => {
+  const when = groupDate(message);
+  if (!when) return 'today';
+  const reference = now instanceof Date ? now : new Date(now);
+  const base = Number.isNaN(reference.valueOf()) ? new Date() : reference;
+  const days = localDayNumber(base) - localDayNumber(when);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days === 2) return 'dayBeforeYesterday';
+  if (days < 7) return 'threeDaysAgo';
+  if (days < 30) return 'weekAgo';
+  return 'monthAgo';
+};
+
 export const formatFullDate = (date) => {
   if (!date || Number.isNaN(date.valueOf())) return '';
   return date.toLocaleString(locale(), {

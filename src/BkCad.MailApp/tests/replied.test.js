@@ -53,7 +53,7 @@ const mount = async () => {
   document.body.append(root);
   calls = [];
   renderApp(root, {
-    fs, mailPath, objectsPath, sample: true, account: { username: 'replied-test' },
+    fs, mailPath, objectsPath, sample: true, account: { username: 'sample@puter.email' },
     onCompose: (prefill, hooks) => calls.push({ prefill, hooks }),
   });
   await settle(500);
@@ -106,6 +106,8 @@ describe('replied marker', () => {
     button('Reply all').click();
     expect(calls[0].prefill.kind).toBe('replyAll');
     expect(calls[0].prefill.repliedId).toBe(NAME);
+    expect(calls[0].prefill.to).toBe('ana@meridianlabs.example');
+    expect(calls[0].prefill.cc).toBe('bob@meridianlabs.example');
 
     button('Forward').click();
     expect(calls[1].prefill.kind).toBe('forward');

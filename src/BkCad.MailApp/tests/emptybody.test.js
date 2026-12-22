@@ -86,6 +86,17 @@ describe('a message with no text', () => {
     expect(prefills[0].body).toContain('Ana Petrova wrote:');
   });
 
+  it('still offers Reply all with only the sender on the message', () => {
+    expect(button('Reply all')).toBeTruthy();
+    button('Reply all').click();
+    expect(prefills).toHaveLength(1);
+    expect(prefills[0]).toMatchObject({
+      kind: 'replyAll',
+      to: 'ana@meridianlabs.example',
+      cc: '',
+    });
+  });
+
   it('is forwarded without the note', () => {
     button('Forward').click();
     expect(prefills).toHaveLength(1);

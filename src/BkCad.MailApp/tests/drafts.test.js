@@ -28,6 +28,8 @@ describe('isEmptyDraft', () => {
     expect(isEmptyDraft({ body: 'x' })).toBe(false);
     expect(isEmptyDraft({ to: 'a@b.co' })).toBe(false);
     expect(isEmptyDraft({ subject: 'Hi' })).toBe(false);
+    expect(isEmptyDraft({ inlineImages: 1 })).toBe(false);
+    expect(isEmptyDraft({ attachments: 1 })).toBe(false);
   });
 });
 
@@ -129,8 +131,9 @@ describe('createDraftStore', () => {
 
   it('records how many attachments a draft had, since their bytes are not kept', () => {
     const { drafts } = store();
-    drafts.save(draft({ attachments: 2 }));
+    drafts.save(draft({ attachments: 2, inlineImages: 1 }));
     expect(drafts.get('a').attachments).toBe(2);
+    expect(drafts.get('a').inlineImages).toBe(1);
   });
 });
 

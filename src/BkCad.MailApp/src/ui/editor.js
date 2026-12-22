@@ -5,6 +5,16 @@ import { t } from '../lib/i18n.js';
 import {
   FONTS, SIZES, COLORS, cleanHtml, textToHtml, normalizeLink,
 } from '../lib/richtext.js';
+import { isRasterImageType } from '../lib/mime.js';
+
+const IMAGE_FILE_NAME = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
+
+const isRasterFile = (file) => {
+  const type = String(file?.type || '').trim().toLowerCase();
+  if (isRasterImageType(type)) return true;
+  if (type && type !== 'application/octet-stream') return false;
+  return IMAGE_FILE_NAME.test(String(file?.name || ''));
+};
 
 /**
  * The formatting editor in the compose dialog: a `contenteditable` region and
@@ -52,15 +62,16 @@ const sameColor = (computed, hex) => {
 };
 
 /**
- * createEditor({ label, placeholder, onInput, onFiles }) ->
+ * createEditor({ label, placeholder, onInput, onFiles, onImages }) ->
  *   { root, body, getHtml, setHtml, focusStart, focusEnd }
  *
  * `onInput` fires whenever the content changes, from typing or from the
- * toolbar; the compose dialog uses it to autosave. `onFiles` receives files
- * pasted or dropped into the message -- there are no inline images here, so a
- * pasted screenshot becomes an attachment rather than nothing at all.
+ * toolbar; the compose dialog uses it to autosave. `onImages` receives pasted
+ * raster image files (a Windows screenshot, a copied picture) so they can be
+ * placed in the body; `onFiles` receives every other pasted file, and all
+ * pasted files when no `onImages` handler is given.
  */
-export function createEditor({ label = 'Message', placeholder = '', onInput, onFiles } = {}) {
+export function createEditor({ label = 'Message', placeholder = '', onInput, onFiles, onImages } = {}) {
   const body = el('div.rte-body', {
     contenteditable: 'true',
     role: 'textbox',
@@ -219,12 +230,28 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   const caretToOwnEnd = () => {
     const blocks = [...body.children];
     const line = (block) => block.textContent.replace(/\u00a0/g, ' ').trim();
+    const hasContent = (block) => Boolean(line(block) || block.tagName === 'IMG' || block.querySelector?.('img'));
     const tail = blocks.findIndex((block, index) => line(block) === '--'
       || /^-{10} Forwarded message -{10}$/.test(line(block))
       || (/ wrote:$/.test(line(block)) && blocks[index + 1]?.tagName === 'BLOCKQUOTE'));
     if (tail < 0) return caretTo(false);
-    const own = blocks.slice(0, tail).reverse().find((block) => line(block));
-    return own ? caretTo(false, own) : caretTo(true);
+    const own = blocks.slice(0, tail).reverse().find(hasContent);
+    if (!own) return caretTo(true);
+    if (own.tagName === 'IMG') {
+      body.focus({ preventScroll: true });
+      try {
+        const range = document.createRange();
+        range.setStartAfter(own);
+        range.collapse(true);
+        const selection = document.getSelection?.();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        remember();
+        refresh();
+      } catch { /* no selection API worth using here */ }
+      return;
+    }
+    return caretTo(false, own);
   };
 
   // The element the caret is in, which is what the toolbar reads to show what
@@ -250,8 +277,12 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   // The placeholder is CSS on a class rather than an attribute the platform
   // honours, because a contenteditable has no placeholder of its own. A body
   // holding only the filler `<br>` a browser keeps an empty block alive with
-  // is still empty, which is why this asks the text and not the markup.
-  const markEmpty = () => body.classList.toggle('is-empty', !body.textContent.trim());
+  // is still empty, which is why this asks the text and not the markup; an
+  // image with no words around it is still content.
+  const markEmpty = () => body.classList.toggle(
+    'is-empty',
+    !body.textContent.trim() && !body.querySelector('img'),
+  );
 
   const changed = () => {
     markEmpty();
@@ -615,9 +646,9 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   /**
    * Content arriving from outside. Markup is cleaned and inserted as markup;
    * plain text is inserted as text, so the browser breaks the lines the way it
-   * would if they had been typed. Files become attachments: this editor has no
-   * inline images, and silently dropping a pasted screenshot would be worse
-   * than attaching it.
+   * would if they had been typed. Pasted raster images (a Windows screenshot,
+   * a copied picture) go to `onImages` so they land in the body; other files,
+   * and all files when there is no image handler, become attachments.
    */
   const receive = (transfer, { atCaret = true, at = null } = {}) => {
     if (!transfer) return false;
@@ -634,7 +665,19 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
       return probe.content.textContent.trim() !== '';
     };
     if (files.length && !(html && words())) {
-      onFiles?.(files);
+      if (onImages) {
+        const images = files.filter(isRasterFile);
+        const rest = files.filter((file) => !images.includes(file));
+        if (images.length) {
+          // Reading the image is asynchronous; keep the caret now, before
+          // focus can drift, so the picture lands where it was pasted.
+          remember();
+          onImages(images);
+        }
+        if (rest.length) onFiles?.(rest);
+      } else {
+        onFiles?.(files);
+      }
       return true;
     }
     if (!html && !text) return false;
@@ -764,6 +807,73 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
       remember();
       changed();
       return true;
+    },
+
+    /**
+     * Put an inline image at the caret (or at the end of the writer's own
+     * text, when nothing is remembered). `cid` is what the sent message's
+     * HTML and MIME part share; `src` is the local preview URL shown while
+     * editing. `cleanHtml` turns the live node back into `cid:` on read.
+     */
+    insertImage({ cid, src, alt = '' } = {}) {
+      if (!cid || !src) return false;
+      if (!restore()) caretToOwnEnd();
+      const image = document.createElement('img');
+      image.setAttribute('src', String(src));
+      image.setAttribute('data-inline-id', String(cid));
+      image.setAttribute('alt', String(alt || ''));
+      image.setAttribute('style', 'max-width: 100%; height: auto');
+      const insertHere = () => {
+        const selection = document.getSelection?.();
+        if (!selection?.rangeCount) return false;
+        const range = selection.getRangeAt(0);
+        if (!body.contains(range.commonAncestorContainer)) return false;
+        range.deleteContents();
+        range.insertNode(image);
+        return true;
+      };
+      exec('styleWithCSS', 'false');
+      const inserted = exec('insertHTML', image.outerHTML) || insertHere();
+      if (!inserted) return false;
+      const placed = [...body.querySelectorAll('img')]
+        .find((node) => node.getAttribute('data-inline-id') === cid || node.getAttribute('src') === String(src));
+      if (placed) {
+        try {
+          const after = document.createRange();
+          after.setStartAfter(placed);
+          after.collapse(true);
+          const selection = document.getSelection?.();
+          selection?.removeAllRanges();
+          selection?.addRange(after);
+        } catch { /* keep whatever selection the platform left */ }
+      }
+      remember();
+      changed();
+      return true;
+    },
+
+    /**
+     * Give the `<img src="cid:...">` nodes loaded from a draft their local
+     * preview URL again. Deliberately does not fire `onInput`: this is
+     * restoring stored content, not an edit.
+     */
+    resolveInlineImages(entries = []) {
+      let touched = false;
+      for (const entry of entries) {
+        if (!entry?.cid || !entry.src) continue;
+        for (const img of body.querySelectorAll('img')) {
+          const marked = img.getAttribute('data-inline-id') || '';
+          const src = img.getAttribute('src') || '';
+          if (marked !== entry.cid && src !== `cid:${entry.cid}`) continue;
+          if (img.getAttribute('src') !== entry.src) img.setAttribute('src', entry.src);
+          if (img.getAttribute('data-inline-id') !== entry.cid) img.setAttribute('data-inline-id', entry.cid);
+          if (img.getAttribute('alt') == null) img.setAttribute('alt', '');
+          if (!img.getAttribute('style')) img.setAttribute('style', 'max-width: 100%; height: auto');
+          touched = true;
+        }
+      }
+      if (touched) markEmpty();
+      return touched;
     },
 
     /**

@@ -43,11 +43,17 @@ const MAX_DRAFTS = 50;
 
 /** A draft with nothing in it is not worth keeping, or restoring. */
 export const isEmptyDraft = (draft = {}) =>
-  !draft.attachments && !TEXT_FIELDS.some((field) => (draft[field] ?? '').trim());
+  !draft.attachments && !draft.inlineImages
+  && !TEXT_FIELDS.some((field) => (draft[field] ?? '').trim());
 
 const clean = (draft) => {
   if (!draft || typeof draft !== 'object' || typeof draft.id !== 'string') return null;
-  const entry = { id: draft.id, updated: Number(draft.updated) || 0, attachments: Number(draft.attachments) || 0 };
+  const entry = {
+    id: draft.id,
+    updated: Number(draft.updated) || 0,
+    attachments: Number(draft.attachments) || 0,
+    inlineImages: Number(draft.inlineImages) || 0,
+  };
   for (const field of FIELDS) entry[field] = typeof draft[field] === 'string' ? draft[field] : '';
   return entry;
 };

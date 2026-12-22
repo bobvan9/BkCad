@@ -134,6 +134,32 @@ internal sealed class MailSession : IAsyncDisposable
     public Task<IReadOnlyList<string>> RepliedMessageIdsAsync(CancellationToken ct = default) =>
         Task.Run<IReadOnlyList<string>>(() => RepliedMessageIds(ct), ct);
 
+    /// <summary>
+    /// Every message id the local index holds for each folder, so the page can
+    /// show unread counts for folders it has not listed yet.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> FolderMessageIdsAsync(CancellationToken ct = default) =>
+        Local<IReadOnlyDictionary<string, IReadOnlyList<string>>>(() => FolderMessageIds(ct));
+
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> FolderMessageIds(CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ct.ThrowIfCancellationRequested();
+        return _index.Read(d =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            foreach (var pair in d.Boxes)
+            {
+                var ids = new List<string>(pair.Value.Entries.Count);
+                foreach (var entry in pair.Value.Entries)
+                    if (!string.IsNullOrEmpty(entry.Id)) ids.Add(entry.Id);
+                result[pair.Key] = ids;
+            }
+            return (IReadOnlyDictionary<string, IReadOnlyList<string>>)result;
+        });
+    }
+
     private IReadOnlyList<string> RepliedMessageIds(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

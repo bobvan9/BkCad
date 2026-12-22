@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   formatWhen, formatFullDate, initialFor, hueFor, cleanSnippet, formatSize,
+  dateGroupFor, DATE_GROUPS, DATE_GROUP_LABELS,
 } from '../src/lib/format.js';
 
 // A fixed "now" keeps assertions stable regardless of when the suite runs.
@@ -46,6 +47,62 @@ describe('formatFullDate', () => {
   it('returns empty for missing or invalid dates', () => {
     expect(formatFullDate(null)).toBe('');
     expect(formatFullDate(new Date('nope'))).toBe('');
+  });
+});
+
+describe('dateGroupFor', () => {
+  const at = (year, month, day, hour = 12) => new Date(year, month - 1, day, hour, 0, 0);
+
+  it('names the sections from newest to oldest', () => {
+    expect(DATE_GROUPS).toEqual([
+      'today', 'yesterday', 'dayBeforeYesterday', 'threeDaysAgo', 'weekAgo', 'monthAgo',
+    ]);
+    expect(DATE_GROUP_LABELS).toMatchObject({
+      today: 'Today',
+      yesterday: 'Yesterday',
+      dayBeforeYesterday: 'Day before yesterday',
+      threeDaysAgo: '3 days ago',
+      weekAgo: 'A week ago',
+      monthAgo: 'A month ago',
+    });
+  });
+
+  it('buckets by local calendar day, including the edges of each bucket', () => {
+    const messageOn = (date) => ({ date });
+    expect(dateGroupFor(messageOn(at(2026, 8, 19, 15)), NOW)).toBe('today');
+    expect(dateGroupFor(messageOn(at(2026, 8, 19, 0, 1)), NOW)).toBe('today');
+    expect(dateGroupFor(messageOn(at(2026, 8, 20)), NOW)).toBe('today');
+    expect(dateGroupFor(messageOn(at(2026, 8, 18, 23, 59)), NOW)).toBe('yesterday');
+    expect(dateGroupFor(messageOn(at(2026, 8, 17, 0, 1)), NOW)).toBe('dayBeforeYesterday');
+    expect(dateGroupFor(messageOn(at(2026, 8, 16, 23, 59)), NOW)).toBe('threeDaysAgo');
+    expect(dateGroupFor(messageOn(at(2026, 8, 13, 0, 1)), NOW)).toBe('threeDaysAgo');
+    expect(dateGroupFor(messageOn(at(2026, 8, 12, 23, 59)), NOW)).toBe('weekAgo');
+    expect(dateGroupFor(messageOn(at(2026, 7, 21, 0, 1)), NOW)).toBe('weekAgo');
+    expect(dateGroupFor(messageOn(at(2026, 7, 20, 23, 59)), NOW)).toBe('monthAgo');
+    expect(dateGroupFor(messageOn(at(2025, 1, 1)), NOW)).toBe('monthAgo');
+  });
+
+  it('counts calendar days across a month boundary and a DST change', () => {
+    const springForward = new Date(2026, 2, 9, 12);
+    expect(dateGroupFor({ date: new Date(2026, 2, 7, 12) }, springForward)).toBe('dayBeforeYesterday');
+    const fallBack = new Date(2026, 10, 2, 12);
+    expect(dateGroupFor({ date: new Date(2026, 9, 31, 12) }, fallBack)).toBe('dayBeforeYesterday');
+    const firstOfMonth = new Date(2026, 8, 1, 12);
+    expect(dateGroupFor({ date: new Date(2026, 7, 31, 12) }, firstOfMonth)).toBe('yesterday');
+  });
+
+  it('prefers delivery time, then the Date header, then the day folder, then today', () => {
+    const deliveredToday = Math.floor(new Date(2026, 7, 19, 8).getTime() / 1000);
+    expect(dateGroupFor({ modified: deliveredToday, date: at(2026, 6, 1) }, NOW)).toBe('today');
+    expect(dateGroupFor({ date: at(2026, 8, 17) }, NOW)).toBe('dayBeforeYesterday');
+    expect(dateGroupFor({ day: '2026-08-15' }, NOW)).toBe('threeDaysAgo');
+    expect(dateGroupFor({}, NOW)).toBe('today');
+  });
+
+  it('ignores invalid delivery and Date values', () => {
+    const bad = new Date('nope');
+    expect(dateGroupFor({ modified: NaN, date: bad, day: '2026-08-18' }, NOW)).toBe('yesterday');
+    expect(dateGroupFor({ modified: NaN, date: bad, day: 'nonsense' }, NOW)).toBe('today');
   });
 });
 

@@ -3,6 +3,7 @@ import {
   subjectFromFilename, decodeWords, decodeQuotedPrintable, splitMessage,
   parseHeaders, parseContentType, parseAddress, parseAddressList, decodeBody,
   extractText, extractHtml, extractBodyText, previewText, listAttachments, parseListUnsubscribe, unflow,
+  listInlineParts, referencedCids, inlineImageType,
 } from '../src/lib/mime.js';
 
 const CRLF = '\r\n';
@@ -839,6 +840,37 @@ describe('attachment-only messages', () => {
     const alone = parseHeaders('Content-Type: image/png; name=logo.png\r\n'
       + 'Content-Disposition: inline\r\nContent-ID: <logo>');
     expect(listAttachments('data', alone).map((a) => a.filename)).toEqual(['logo.png']);
+  });
+
+  it('recognises an inline pasted image whose part claims application/octet-stream', () => {
+    const headers = parseHeaders('Content-Type: multipart/related; boundary="rel"; type="text/html"');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+    const body = [
+      '--rel',
+      'Content-Type: text/html; charset=UTF-8',
+      '',
+      '<p>thx</p><div><img data-alimail-uploaded-src="true" src="cid:__aliyun123" style="max-width: 1582px;"></div>',
+      '--rel',
+      'Content-Type: application/octet-stream',
+      'Content-ID: <__aliyun123>',
+      'Content-Disposition: inline; filename="=?UTF-8?B?cGFzdGVkLWltYWdlLTE3OTc4MTkyNTEyMzgtaGV4MGFmLnBuZw==?="',
+      'Content-Transfer-Encoding: base64',
+      '',
+      png,
+      '--rel--',
+    ].join(CRLF);
+    const html = extractHtml(body, headers);
+    // The id is referenced by the HTML, so it is layout rather than a file...
+    expect(listAttachments(body, headers, 0, referencedCids(html))).toEqual([]);
+    // ...and its declared generic type is resolved from the actual bytes/name.
+    const [part] = listInlineParts(body, headers);
+    expect(part.cid).toBe('__aliyun123');
+    expect(part.type).toBe('application/octet-stream');
+    expect(part.filename).toBe('pasted-image-1797819251238-hex0af.png');
+    expect(inlineImageType(part.type, part.bytes(), part.filename)).toBe('image/png');
+    expect(inlineImageType('application/octet-stream', new TextEncoder().encode('not an image'))).toBe('');
+    expect(inlineImageType('image/jpg', new Uint8Array())).toBe('image/jpeg');
+    expect(inlineImageType('application/octet-stream', new Uint8Array(), 'drawing.JPG')).toBe('image/jpeg');
   });
 
   it('lists the photo Apple Mail puts inline in a plain text message', () => {
