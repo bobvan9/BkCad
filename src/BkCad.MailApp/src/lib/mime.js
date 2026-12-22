@@ -3,8 +3,9 @@
  * extension. Each file is a raw RFC 822 message; everything here is a pure
  * function over bytes or text so the module is testable without Puter.
  *
- * HTML bodies are flattened to plain text rather than rendered: this app
- * holds the Puter auth token, and mail bodies are attacker-supplied.
+ * HTML bodies are flattened to text only for search, list previews and the
+ * `text/plain` fallback; the reader renders sanitized HTML in a sandboxed
+ * frame. Mail bodies are attacker-supplied, so nothing unsanitized is shown.
  */
 
 import { parseCalendar } from './calendar.js';
@@ -887,7 +888,11 @@ export const isRasterImageType = (type = '') => {
   return RASTER_IMAGE_TYPES.has(normalized === 'image/jpg' ? 'image/jpeg' : normalized);
 };
 
-const INLINE_CID = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$/;
+// Legacy mailers use ids such as `_Foxmail.1@...` and `__aliyun123`, so a
+// leading underscore (or sign) is valid even though the rest of the grammar
+// stays deliberately narrow. Everything allowed here is safe in a header and
+// in a `cid:` URL.
+const INLINE_CID = /^[A-Za-z0-9_+-][A-Za-z0-9._@+-]{0,127}$/;
 
 /** A Content-ID safe to put in a header and a `cid:` URL. */
 export const isInlineCid = (value) => INLINE_CID.test(String(value ?? '').trim());

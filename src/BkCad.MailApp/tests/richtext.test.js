@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  cleanHtml, hasFormatting, htmlToText, textToHtml, messageHtml,
-  FONTS, SIZES, COLORS,
+  cleanHtml, htmlToText, textToHtml, messageHtml,
+  replyQuoteHtml, inlineImageCids, withoutInlineImages, FONTS, SIZES, COLORS,
 } from '../src/lib/richtext.js';
 
 const bodyOf = (document_) => /<body>([\s\S]*)<\/body>/.exec(document_)?.[1] ?? '';
@@ -58,8 +58,8 @@ describe('cleanHtml: the editor vocabulary', () => {
     // Chrome's own insertHTML sprinkles these over every paste.
     expect(cleanHtml('<span style="font-family: inherit; font-weight: inherit">x</span>'))
       .toBe('x');
-    expect(hasFormatting(cleanHtml('<div><span style="font-size: inherit">x</span></div>')))
-      .toBe(false);
+    expect(cleanHtml('<div><span style="font-size: inherit">x</span></div>'))
+      .toBe('<div>x</div>');
   });
 
   it('unwraps a link that points somewhere a message may not', () => {
@@ -118,28 +118,6 @@ describe('cleanHtml: the editor vocabulary', () => {
     for (const color of COLORS) {
       expect(cleanHtml(`<span style="color: ${color.value}">x</span>`)).toContain('color');
     }
-  });
-});
-
-describe('hasFormatting', () => {
-  it('is false for a message that was only typed', () => {
-    expect(hasFormatting('<div>hello</div><div><br></div><div>bye</div>')).toBe(false);
-    expect(hasFormatting('')).toBe(false);
-  });
-
-  it('is false for a quote alone, which plain text can carry', () => {
-    expect(hasFormatting('<div>yes</div><blockquote><div>asked</div></blockquote>')).toBe(false);
-    expect(hasFormatting('<div>yes</div><hr><div>On Monday, Ana wrote:</div><blockquote><div>asked</div></blockquote>'))
-      .toBe(false);
-  });
-
-  it('is true once anything is actually marked up', () => {
-    expect(hasFormatting('<div><b>hi</b></div>')).toBe(true);
-    expect(hasFormatting('<div><span style="color: #c5221f">hi</span></div>')).toBe(true);
-    expect(hasFormatting('<ul><li>hi</li></ul>')).toBe(true);
-    expect(hasFormatting('<div><i>hi</i></div>')).toBe(true);
-    expect(hasFormatting('<div><u>hi</u></div>')).toBe(true);
-    expect(hasFormatting('<div><s>hi</s></div>')).toBe(true);
   });
 });
 
@@ -326,11 +304,9 @@ describe('inline images', () => {
     expect(cleanHtml('<img src="cid:bad id">')).toBe('');
   });
 
-  it('cleans alt text and makes inline images count as formatting', () => {
+  it('cleans alt text without dropping the inline image', () => {
     expect(cleanHtml('<img data-inline-id="a@b" alt="a\u0007b">'))
       .toBe('<img src="cid:a@b" alt="a b" style="max-width: 100%; height: auto">');
-    expect(hasFormatting('<div>look</div><img src="cid:a@b">')).toBe(true);
-    expect(hasFormatting('<img data-inline-id="a@b" src="blob:x">')).toBe(true);
   });
 
   it('gives the text part a readable placeholder for inline images', () => {
@@ -341,5 +317,27 @@ describe('inline images', () => {
   it('keeps a Content-ID reference through messageHtml', () => {
     const html = messageHtml('<div><img src="cid:a@b" alt="shot.png"></div>');
     expect(bodyOf(html)).toBe('<div><img src="cid:a@b" alt="shot.png" style="max-width: 100%; height: auto"></div>');
+  });
+
+  it('counts only actual images as Content-ID references', () => {
+    expect([...inlineImageCids(
+      '<div>see cid:in-text</div><img src="cid:a@b"><img src="CID:_Foxmail.1@x"><img src="https://x/y.png">',
+    )]).toEqual(['a@b', '_Foxmail.1@x']);
+    expect(inlineImageCids('<div>cid:not-an-image</div>').size).toBe(0);
+    expect(inlineImageCids('').size).toBe(0);
+  });
+
+  it('removes only the inline images named, leaving the rest of the markup', () => {
+    const html = '<div>a <img src="cid:one@x" alt="one"> b</div><div><img src="cid:two@x"></div>';
+    expect(withoutInlineImages(html, new Set(['two@x'])))
+      .toBe('<div>a <img src="cid:one@x" alt="one"> b</div><div></div>');
+    expect(withoutInlineImages(html, new Set())).toBe(html);
+  });
+
+  it('quotes as a blockquote under a plain-text attribution', () => {
+    expect(replyQuoteHtml('A <b> & co wrote:', '<div>Hi<img src="cid:a@b"></div><script>x</script>'))
+      .toBe('<div>A &lt;b&gt; &amp; co wrote:</div>'
+        + '<blockquote><div>Hi<img src="cid:a@b" style="max-width: 100%; height: auto"></div></blockquote>');
+    expect(replyQuoteHtml('x', '<script>only</script>')).toBe('');
   });
 });

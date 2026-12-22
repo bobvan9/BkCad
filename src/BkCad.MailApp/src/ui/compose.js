@@ -7,11 +7,11 @@ import { createEditor } from './editor.js';
 import { t, tf } from '../lib/i18n.js';
 import {
   PUTER_DOMAINS, ADDRESS_RE, parseAddresses, draftProblem, draftProblemField, buildMessage,
-  safeFilename, withSignature, isSignatureOnly, MAX_ATTACHMENT_BYTES, mentionsAttachment,
-  bytesToBase64,
+  safeFilename, withSignature, withHtmlSignature, isSignatureOnly, MAX_ATTACHMENT_BYTES,
+  mentionsAttachment, bytesToBase64,
 } from '../lib/compose.js';
 import { inlineImageType, isInlineCid, isRasterImageType, referencedCids } from '../lib/mime.js';
-import { htmlToText, hasFormatting, messageHtml } from '../lib/richtext.js';
+import { htmlToText, messageHtml } from '../lib/richtext.js';
 import { mergeContacts, rankContacts } from '../lib/contacts.js';
 import { readClipboard } from '../lib/clipboard.js';
 import { formatSize, initialFor, hueFor } from '../lib/format.js';
@@ -254,14 +254,21 @@ export function openCompose({
   };
   if (typeof start.repliedId !== 'string') start.repliedId = '';
   // A message being started is signed; a draft was signed when it was
-  // started, or was not, and either way that is what it says now. Only a text
-  // body is signed -- a prefill that arrives as markup has been laid out by
-  // whoever built it, and a signature spliced into the middle of that is not.
-  // Nor is an unsubscribe request: its body is whatever the list asked to
-  // see, often a token on its own, and it is read by a machine that may
-  // want exactly that and nothing above it.
-  if (!draft && !start.html && prefill.kind !== 'unsubscribe') {
-    start.body = withSignature(start.body, signature);
+  // started, or was not, and either way that is what it says now. A prefill
+  // that arrives as markup has been laid out by whoever built it, except a
+  // reply quote built from the original HTML: that starts at the attribution
+  // line and gets the same blank lines and signature slot as a text reply.
+  // A forward quote does the same above its forwarded header. Nor is an
+  // unsubscribe request signed: its body is whatever the list asked to see,
+  // often a token on its own, and it is read by a machine that may want
+  // exactly that and nothing above it.
+  if (!draft && prefill.kind !== 'unsubscribe') {
+    const quotedHtml = prefill.kind === 'reply' || prefill.kind === 'replyAll' || prefill.kind === 'forward';
+    if (start.html && quotedHtml) {
+      start.html = withHtmlSignature(start.html, signature);
+    } else if (!start.html) {
+      start.body = withSignature(start.body, signature);
+    }
   }
   // References travel as a string in the draft store and as an array from a
   // reply; buildMessage takes either.
@@ -849,8 +856,8 @@ export function openCompose({
     onFiles: (files) => addFiles(files),
   });
 
-  // A draft written before there was an editor -- and every reply and forward,
-  // whose quoted text is built as text -- arrives with a body and no markup.
+  // A draft written before there was an editor -- and a reply or forward
+  // whose quoted text was built as text -- arrives with a body and no markup.
   if (start.html) editor.setHtml(start.html);
   else editor.setText(start.body);
   editor.separateQuote();
@@ -1313,23 +1320,28 @@ export function openCompose({
     return inserted;
   };
 
-  // Undo Send and Reopen draft hand inline bytes back through a prefill, with
-  // the body HTML already referring to their Content-IDs.
+  // Replies, Undo Send and Reopen draft hand inline bytes back through a
+  // prefill, with the body HTML already referring to their Content-IDs. Reply
+  // bytes are already decoded and are adopted at once; stored snapshots arrive
+  // through `read`.
   const adoptPrefillInline = (entry) => {
     if (!entry || !isInlineCid(entry.cid)) return;
-    Promise.resolve().then(() => entry.read?.())
-      .then((raw) => {
-        if (closed || sent || discarded) return;
-        if (!referencedCids(editor.getHtml()).has(entry.cid)) return;
-        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
-        const image = inlineRecord({
-          cid: entry.cid, filename: entry.filename, type: entry.type, bytes,
-        });
-        if (!image) return;
-        editor.resolveInlineImages([{ cid: image.cid, src: inlineSrc(image) }]);
-        saveFiles();
-      })
-      .catch(() => {});
+    const adopt = (raw) => {
+      if (closed || sent || discarded) return;
+      if (!referencedCids(editor.getHtml()).has(entry.cid)) return;
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+      const image = inlineRecord({
+        cid: entry.cid, filename: entry.filename, type: entry.type, bytes,
+      });
+      if (!image) return;
+      editor.resolveInlineImages([{ cid: image.cid, src: inlineSrc(image) }]);
+      saveFiles();
+    };
+    if (entry.bytes instanceof Uint8Array) {
+      adopt(entry.bytes);
+      return;
+    }
+    Promise.resolve().then(() => entry.read?.()).then(adopt).catch(() => {});
   };
 
   // Forwarding carries the original attachments over. They are already
@@ -2278,10 +2290,9 @@ export function openCompose({
       from: fromAddress,
       ...outgoing,
       body: htmlToText(html),
-      // Only where there is something an HTML part would actually carry. A
-      // message that was typed and not formatted goes out as one text/plain
-      // part, which is smaller, plainer, and what this app always sent.
-      html: hasFormatting(html) ? messageHtml(html) : '',
+      // Every message is sent with an HTML part. A plain-looking message is
+      // still HTML, so quoting, forwarding and formatting never downgrade it.
+      html: messageHtml(html),
       messageId: `<${crypto.randomUUID()}@${sendingDomain}>`,
       date: sentAt,
       inReplyTo: start.inReplyTo,

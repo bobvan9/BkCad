@@ -3,7 +3,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { openCompose, closeComposers } from '../src/ui/compose.js';
 import { createDraftStore } from '../src/lib/drafts.js';
 import { memoryStorage } from '../src/lib/readstate.js';
-import { splitMessage, parseHeaders, listInlineParts, listAttachments } from '../src/lib/mime.js';
+import {
+  splitMessage, parseHeaders, extractHtml, listInlineParts, listAttachments,
+} from '../src/lib/mime.js';
 
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8,
@@ -456,5 +458,142 @@ describe('missing inline images and undo send', () => {
     expect(snapshot[0]).toMatchObject({ inline: true, filename: 'image.png' });
     expect([...snapshot[0].bytes]).toEqual([...PNG]);
     closeComposers();
+  });
+});
+
+describe('replying to an HTML message with inline images', () => {
+  const CID = '_Foxmail.1@b3baf688-99eb-9ba7-d3ad-2c3e7d64d568';
+  const replyPrefill = () => ({
+    kind: 'reply',
+    to: 'letty@boke3d.example',
+    subject: 'Re: Drawing complaint',
+    html: `<div>On Tuesday, Letty wrote:</div><blockquote><div>Hi Bob</div><div><img src="cid:${CID}" style="max-width: 100%; height: auto"></div><div>THX</div></blockquote>`,
+    inlineImages: [{
+      cid: CID, filename: 'drawing.png', type: 'image/png', bytes: PNG, read: async () => PNG,
+    }],
+  });
+
+  it('shows the original image in the quote and sends it as a related part', async () => {
+    const modal = ready({ prefill: replyPrefill() });
+    const editor = editorOf(modal);
+    const quote = editor.querySelector('blockquote');
+    expect(quote).not.toBeNull();
+    expect(quote.textContent).toContain('Hi Bob');
+    expect(quote.textContent).toContain('THX');
+    expect(editor.querySelector('hr')).not.toBeNull();
+    const img = quote.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('data-inline-id')).toBe(CID);
+    expect(img.getAttribute('src')).toMatch(/^(blob:|data:image\/png;base64,)/);
+    expect(modal.panel.querySelector('.compose-note')).toBeNull();
+    expect(attachChips(modal)).toHaveLength(0);
+
+    submit(modal);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const body = fetch.mock.calls[0][1].body;
+    const { head, body: mimeBody } = splitMessage(body);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type'))
+      .toMatch(/^multipart\/related; type="multipart\/alternative"; boundary="/);
+    const parts = listInlineParts(mimeBody, headers);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ cid: CID, type: 'image/png', filename: 'drawing.png' });
+    expect([...parts[0].bytes()]).toEqual([...PNG]);
+    expect(listAttachments(mimeBody, headers)).toEqual([]);
+    const htmlPart = extractHtml(mimeBody, headers);
+    expect(htmlPart).toContain(`cid:${CID}`);
+    expect(htmlPart).toContain('Hi Bob');
+    expect(htmlPart).toContain('Letty wrote:');
+    await vi.waitFor(() => expect(modal.panel.isConnected).toBe(false));
+  });
+
+  it('places the signature between the writing area and the HTML quote', () => {
+    const modal = ready({ prefill: replyPrefill(), signature: 'Ana' });
+    const editor = editorOf(modal);
+    const lines = [...editor.querySelectorAll(':scope > div')].map((node) => node.textContent);
+    expect(lines).toEqual(['', '', '-- ', 'Ana', '', 'On Tuesday, Letty wrote:']);
+    const quote = editor.querySelector('blockquote');
+    expect(quote.textContent).toContain('Hi Bob');
+    expect(quote.querySelector('img')?.getAttribute('data-inline-id')).toBe(CID);
+    modal.close(true);
+  });
+
+  it('sends an HTML quote with no formatting marks as HTML, not just text', async () => {
+    const modal = ready({
+      prefill: {
+        kind: 'reply',
+        to: 'letty@boke3d.example',
+        subject: 'Re: Plain HTML',
+        html: '<div>On Tuesday, Letty wrote:</div><blockquote><div>Hi Bob</div></blockquote>',
+        inlineImages: [],
+      },
+    });
+    submit(modal);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const body = fetch.mock.calls[0][1].body;
+    const { head, body: mimeBody } = splitMessage(body);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type')).toMatch(/^multipart\/alternative; boundary="/);
+    const html = extractHtml(mimeBody, headers);
+    expect(html).toContain('<blockquote>');
+    expect(html).toContain('Hi Bob');
+    expect(html).toContain('Letty wrote:');
+    await vi.waitFor(() => expect(modal.panel.isConnected).toBe(false));
+  });
+
+  it('keeps an HTML forward in HTML through a saved and reopened draft', async () => {
+    const modal = ready({
+      prefill: {
+        kind: 'forward',
+        to: '',
+        subject: 'Fwd: Plain HTML',
+        html: '<div>---------- Forwarded message ----------</div><div>From: Letty</div>'
+          + '<blockquote><div>Hi Bob</div></blockquote>',
+        inlineImages: [],
+      },
+    });
+    const editor = editorOf(modal);
+    expect(editor.textContent).toContain('---------- Forwarded message ----------');
+    expect(editor.querySelector('blockquote').textContent).toBe('Hi Bob');
+    editor.firstChild.textContent = 'FYI';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(drafts.count).toBe(1));
+    modal.close(true);
+
+    const reopened = openCompose({
+      username: 'me', mailPath: '/me/.mail', drafts, draft: drafts.list()[0],
+    });
+    modals.push(reopened);
+    expect(editorOf(reopened).textContent).toContain('---------- Forwarded message ----------');
+    const to = reopened.panel.querySelector('#compose-to');
+    to.value = 'ana@example.com';
+    to.dispatchEvent(new Event('input'));
+    to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    submit(reopened);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const body = fetch.mock.calls[0][1].body;
+    const { head, body: mimeBody } = splitMessage(body);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type')).toMatch(/^multipart\/alternative; boundary="/);
+    const html = extractHtml(mimeBody, headers);
+    expect(html).toContain('FYI');
+    expect(html).toContain('---------- Forwarded message ----------');
+    expect(html).toContain('Hi Bob');
+    await vi.waitFor(() => expect(reopened.panel.isConnected).toBe(false));
+  });
+
+  it('sends a plain-looking message with an HTML part too', async () => {
+    const modal = ready({
+      prefill: { to: 'ana@example.com', subject: 'Hello', body: 'Just checking in.' },
+    });
+    submit(modal);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const body = fetch.mock.calls[0][1].body;
+    const { head, body: mimeBody } = splitMessage(body);
+    const headers = parseHeaders(head);
+    expect(headers.get('content-type')).toMatch(/^multipart\/alternative; boundary="/);
+    const html = extractHtml(mimeBody, headers);
+    expect(html).toContain('Just checking in.');
+    await vi.waitFor(() => expect(modal.panel.isConnected).toBe(false));
   });
 });

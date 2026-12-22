@@ -13,6 +13,7 @@ import {
 } from './mime.js';
 import { formatSize } from './format.js';
 import { t, tf } from './i18n.js';
+import { textToHtml } from './richtext.js';
 
 // The domains a sender may claim in `From:`. Recipients are unrestricted;
 // these only decide what this user is allowed to send *as*.
@@ -529,6 +530,19 @@ export const withSignature = (body = '', signature = '') => {
   const text = String(body ?? '');
   if (!text.trim()) return block;
   return `${block}${text.startsWith('\n') ? '' : '\n'}${text}`;
+};
+
+/**
+ * The markup counterpart of withSignature for an HTML reply quote: two empty
+ * paragraphs for the writer to type in, with the signature between them and
+ * the attribution when there is one. `html` starts at the attribution line.
+ */
+export const withHtmlSignature = (html = '', signature = '') => {
+  const body = String(html ?? '');
+  if (!body) return body;
+  const block = signatureBlock(signature);
+  const prefix = block ? textToHtml(`${block}\n`) : '<div><br></div><div><br></div>';
+  return `${prefix}${body}`;
 };
 
 /**

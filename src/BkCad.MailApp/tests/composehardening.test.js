@@ -4,7 +4,7 @@ import { openCompose, closeComposers } from '../src/ui/compose.js';
 import { createDraftStore, isEmptyDraft } from '../src/lib/drafts.js';
 import { memoryStorage } from '../src/lib/readstate.js';
 import { ADDRESS_RE, buildMessage, mentionsAttachment, MAX_ATTACHMENT_BYTES } from '../src/lib/compose.js';
-import { normalizeLink, hasFormatting } from '../src/lib/richtext.js';
+import { normalizeLink } from '../src/lib/richtext.js';
 
 let drafts;
 let modals;
@@ -238,6 +238,5 @@ describe('outgoing content boundaries', () => {
     expect(normalizeLink('javascript:alert(1)')).toBe('');
     expect(normalizeLink('data:text/html,hi')).toBe('');
     expect(normalizeLink('https://user:pass@example.com')).toBe('');
-    expect(hasFormatting('<a href="https://example.com">Our report</a>')).toBe(true);
   });
 });

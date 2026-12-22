@@ -3,7 +3,7 @@ import {
   subjectFromFilename, decodeWords, decodeQuotedPrintable, splitMessage,
   parseHeaders, parseContentType, parseAddress, parseAddressList, decodeBody,
   extractText, extractHtml, extractBodyText, previewText, listAttachments, parseListUnsubscribe, unflow,
-  listInlineParts, referencedCids, inlineImageType,
+  listInlineParts, referencedCids, inlineImageType, isInlineCid,
 } from '../src/lib/mime.js';
 
 const CRLF = '\r\n';
@@ -871,6 +871,15 @@ describe('attachment-only messages', () => {
     expect(inlineImageType('application/octet-stream', new TextEncoder().encode('not an image'))).toBe('');
     expect(inlineImageType('image/jpg', new Uint8Array())).toBe('image/jpeg');
     expect(inlineImageType('application/octet-stream', new Uint8Array(), 'drawing.JPG')).toBe('image/jpeg');
+  });
+
+  it('accepts the Content-ID forms legacy mailers write', () => {
+    expect(isInlineCid('_Foxmail.1@b3baf688-99eb-9ba7-d3ad-2c3e7d64d568')).toBe(true);
+    expect(isInlineCid('__aliyun123')).toBe(true);
+    expect(isInlineCid('image001.png@example.com')).toBe(true);
+    expect(isInlineCid('bad id')).toBe(false);
+    expect(isInlineCid('bad>id')).toBe(false);
+    expect(isInlineCid('id\r\nBcc: x@y.z')).toBe(false);
   });
 
   it('lists the photo Apple Mail puts inline in a plain text message', () => {

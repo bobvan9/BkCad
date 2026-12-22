@@ -4,14 +4,11 @@
  *
  * Three rules shape everything here.
  *
- * **A message is still text.** Every rich message goes out as
- * `multipart/alternative`: a `text/plain` part built by `htmlToText` and a
- * `text/html` part built by `messageHtml`. A recipient reading in a terminal,
- * a screen reader, or a client that refuses HTML gets a real message rather
- * than a note saying they need a better client. That is also why `hasFormatting`
- * exists: a message with nothing marked up in it is sent as plain text alone,
- * exactly as before, instead of carrying an HTML part that says the same thing
- * twice.
+ * **A message is HTML.** Every message goes out as `multipart/alternative`
+ * with a `text/html` part built by `messageHtml` and a readable `text/plain`
+ * part built by `htmlToText` before it, for a recipient reading in a terminal
+ * or a client that refuses HTML. Nothing here decides a message should go out
+ * without its HTML part.
  *
  * **The vocabulary is deliberately small.** Bold, italic, underline,
  * strikethrough, one of a few fonts, one of a few sizes, a colour, lists,
@@ -166,8 +163,7 @@ const safeStyle = (value) => {
     // `inherit` and its relatives say "do what you would have done anyway".
     // Chrome's own `insertHTML` sprinkles half a dozen of them over every
     // paste, and keeping them would fill drafts with declarations that mean
-    // nothing -- and, because a style attribute is what `hasFormatting` looks
-    // for, would send an HTML part for a message nobody formatted.
+    // nothing.
     if (CSS_WIDE.test(setting)) continue;
     const shape = Object.prototype.hasOwnProperty.call(STYLE_VALUES, property)
       && STYLE_VALUES[property];
@@ -297,32 +293,13 @@ export const cleanHtml = (html) => {
     // has been formatted and unformatted a few times from filling up with
     // empty nesting.
     // A styled span with no words in it is what Undo leaves of a font, a
-    // size or a colour: it styles nothing, and must not make a message that
-    // has no formatting left go out as HTML mail.
+    // size or a colour: it styles nothing and only clutters the markup.
     if ((tag === 'span' && (!style || !element.textContent.trim())) || (tag === 'a' && !href)) {
       element.replaceWith(...element.childNodes);
     }
   }
 
   return doc.body.innerHTML;
-};
-
-/**
- * Whether a body actually uses any of this. A message the writer never
- * formatted is sent as `text/plain` and nothing else, the way this app sent
- * every message before there was an editor -- so the common case does not
- * quietly become HTML mail.
- *
- * Blockquote is not on the list on purpose: a reply's quoted text survives
- * `htmlToText` as the `> ` lines it came from, so quoting alone -- and the
- * `<hr>` that separates it from the answer -- is not a reason to send an HTML
- * part. Explicit links do count, so custom link text
- * remains clickable rather than turning into a label followed by a URL.
- */
-export const hasFormatting = (html) => {
-  const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
-  return Boolean(doc.body?.querySelector(
-    'a[href], b, strong, i, em, u, s, strike, del, ul, ol, [style], img[data-inline-id], img[src^="cid:"]'));
 };
 
 // -- HTML in, text out ----------------------------------------------------------------
@@ -600,4 +577,46 @@ export const messageHtml = (html) => {
   autoLink(doc.body);
   return '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
     + `${doc.body.innerHTML}</body></html>`;
+};
+
+/**
+ * replyQuoteHtml(attribution, html) -> an attribution line followed by the
+ * original message as a blockquote, reduced to the editor's vocabulary so
+ * inline `cid:` images survive and remote images and sender styles do not.
+ * The attribution is text, not markup -- names can contain anything.
+ */
+export const replyQuoteHtml = (attribution, html) => {
+  const cleaned = cleanHtml(html);
+  if (!cleaned) return '';
+  return `<div>${escapeText(String(attribution ?? ''))}</div><blockquote>${cleaned}</blockquote>`;
+};
+
+/**
+ * The Content-IDs of actual inline images in a message's HTML. Unlike scanning
+ * the markup for `cid:` -- which also matches ordinary text that happens to
+ * spell it -- this looks only at `<img>` elements.
+ */
+export const inlineImageCids = (html) => {
+  const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
+  const ids = new Set();
+  for (const img of doc.body?.querySelectorAll('img[src]') ?? []) {
+    const cid = inlineImageCid(img);
+    if (cid) ids.add(cid);
+  }
+  return ids;
+};
+
+/**
+ * Drop the inline images whose Content-IDs are in `cids`, keeping everything
+ * else in the markup. Used when an image part cannot be recovered, so a quote
+ * keeps its HTML instead of falling back to plain text or carrying a broken
+ * picture.
+ */
+export const withoutInlineImages = (html, cids) => {
+  if (!cids?.size) return String(html ?? '');
+  const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
+  for (const img of doc.body?.querySelectorAll('img[src]') ?? []) {
+    if (cids.has(inlineImageCid(img))) img.remove();
+  }
+  return doc.body?.innerHTML ?? '';
 };

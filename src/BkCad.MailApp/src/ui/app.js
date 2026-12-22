@@ -34,10 +34,14 @@ import { mergeContacts } from '../lib/contacts.js';
 import { createSettings } from '../lib/settings.js';
 import {
   splitMessage, parseHeaders, parseAddress, parseAddressList, decodeWords, decodeBytes, subjectFromFilename,
-  extractBodyText, extractHtml, listAttachments, listInlineParts, inlineImageType, parseListUnsubscribe, referencedCids, listCalendarInvites,
+  extractBodyText, extractHtml, listAttachments, listInlineParts, inlineImageType, isRasterImageType,
+  parseListUnsubscribe, referencedCids, listCalendarInvites,
 } from '../lib/mime.js';
 import { sanitizeHtml } from '../lib/sanitize.js';
 import { adaptHtmlForDark } from '../lib/darkmail.js';
+import {
+  cleanHtml, replyQuoteHtml, inlineImageCids, withoutInlineImages, textToHtml,
+} from '../lib/richtext.js';
 import { parseSenderAuth, senderNotice } from '../lib/senderauth.js';
 import { linkify } from '../lib/linkify.js';
 import {
@@ -4655,7 +4659,9 @@ export function renderApp(root, ctx) {
    * the open message.
    */
   const answersFor = (card) => {
-    const { headers, subject, from, date, text, attachments } = card.data;
+    const {
+      headers, subject, from, date, text, html, raw, attachments,
+    } = card.data;
     const when = formatFullDate(date);
 
     // What the user may not be replied to as: their own addresses on the
@@ -4671,44 +4677,102 @@ export function renderApp(root, ctx) {
       references: messageId ? [...chain, messageId] : chain,
     };
 
-    const quoted = `\n\n${when ? `On ${when}, ` : ''}`
-      + `${from.name || from.email || 'unknown sender'} wrote:\n`
+    const attribution = `${when ? `On ${when}, ` : ''}`
+      + `${from.name || from.email || 'unknown sender'} wrote:`;
+    const quoted = `\n\n${attribution}\n`
       + text.split('\n').map((line) => `> ${line}`).join('\n');
+
+    // A message written in HTML is quoted as HTML, reply or forward, with the
+    // inline image parts handed over alongside it so the answer carries them
+    // too. An image part that cannot be recovered is removed from the quote
+    // instead of flattening the whole message to text.
+    const richQuote = () => {
+      if (!html) return null;
+      let quotedHtml = cleanHtml(html);
+      if (!quotedHtml) return null;
+      const refs = inlineImageCids(quotedHtml);
+      const inlineImages = [];
+      if (refs.size) {
+        const { body } = splitMessage(raw ?? '');
+        const parts = new Map(listInlineParts(body, headers).map((part) => [part.cid, part]));
+        const missing = new Set();
+        for (const cid of refs) {
+          const part = parts.get(cid);
+          if (!part) { missing.add(cid); continue; }
+          try {
+            const bytes = part.bytes();
+            const type = inlineImageType(part.type, bytes, part.filename);
+            if (!isRasterImageType(type)) { missing.add(cid); continue; }
+            inlineImages.push({
+              cid,
+              filename: part.filename || 'image',
+              type,
+              bytes,
+              read: async () => bytes,
+            });
+          } catch {
+            missing.add(cid);
+          }
+        }
+        if (missing.size) {
+          quotedHtml = withoutInlineImages(quotedHtml, missing);
+          if (!quotedHtml.replace(/<[^>]*>/g, '').trim() && !/<img\b/i.test(quotedHtml)) {
+            return null;
+          }
+        }
+      }
+      return { html: quotedHtml, inlineImages };
+    };
 
     const repliedId = !OUTGOING.has(card.message?.box) ? card.message?.name ?? '' : '';
 
     const reply = (all) => {
       const { to: recipients, cc } = replyRecipients(headers, own, { all });
+      const rich = richQuote();
       compose({
         kind: all ? 'replyAll' : 'reply',
         to: recipients.join(', '),
         cc: cc.join(', '),
         subject: replySubject(subject),
-        body: quoted,
+        ...(rich
+          ? {
+            html: replyQuoteHtml(attribution, rich.html),
+            inlineImages: rich.inlineImages,
+          }
+          : { body: quoted }),
         repliedId,
         ...replyHeaders,
       });
     };
 
-    const forward = () => compose({
-      kind: 'forward',
-      to: '',
-      subject: forwardSubject(subject),
-      body: `\n\n${forwardBlock({
+    const forward = () => {
+      const block = forwardBlock({
         from: decodeWords(headers.get('from') || '') || from.email,
         date: when,
         subject,
         to: decodeWords(headers.get('to') || ''),
         cc: decodeWords(headers.get('cc') || ''),
-      })}\n\n${text}`,
-      // The bytes are already decoded here, so the forward carries the
-      // original files rather than losing them.
-      attachments: attachments.map((attachment) => ({
-        filename: attachment.filename,
-        type: attachment.type,
-        read: async () => attachment.bytes(),
-      })),
-    });
+      });
+      const rich = richQuote();
+      compose({
+        kind: 'forward',
+        to: '',
+        subject: forwardSubject(subject),
+        ...(rich
+          ? {
+            html: `${textToHtml(`${block}\n`)}${rich.html}`,
+            inlineImages: rich.inlineImages,
+          }
+          : { body: `\n\n${block}\n\n${text}` }),
+        // The bytes are already decoded here, so the forward carries the
+        // original files rather than losing them.
+        attachments: attachments.map((attachment) => ({
+          filename: attachment.filename,
+          type: attachment.type,
+          read: async () => attachment.bytes(),
+        })),
+      });
+    };
 
     // Reply all is always offered for an open message: it answers the sender
     // and every original recipient (To and Cc), even when that happens to be

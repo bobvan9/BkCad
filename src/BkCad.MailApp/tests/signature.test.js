@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { signatureBlock, withSignature, isSignatureOnly } from '../src/lib/compose.js';
+import {
+  signatureBlock, withSignature, withHtmlSignature, isSignatureOnly,
+} from '../src/lib/compose.js';
 import { openCompose } from '../src/ui/compose.js';
 import { openSignatureDialog } from '../src/ui/signature.js';
 
@@ -41,6 +43,25 @@ describe('withSignature', () => {
   it('separates itself from a body that does not start on a new line', () => {
     expect(withSignature('---------- Forwarded message ----------', 'Ana'))
       .toBe('\n\n-- \nAna\n---------- Forwarded message ----------');
+  });
+});
+
+describe('withHtmlSignature', () => {
+  const quote = '<div>On Monday, Leo wrote:</div><blockquote>hi</blockquote>';
+
+  it('opens with two blank paragraphs and no signature when there is none', () => {
+    expect(withHtmlSignature(quote, ''))
+      .toBe(`<div><br></div><div><br></div>${quote}`);
+  });
+
+  it('puts the signature below the blank paragraphs and above the quote', () => {
+    expect(withHtmlSignature(quote, 'Ana'))
+      .toBe(`<div><br></div><div><br></div><div>-- </div><div>Ana</div><div><br></div>${quote}`);
+  });
+
+  it('escapes the signature as text', () => {
+    expect(withHtmlSignature(quote, 'A <b>&</b>'))
+      .toContain('<div>A &lt;b&gt;&amp;&lt;/b&gt;</div>');
   });
 });
 
@@ -115,6 +136,22 @@ describe('the compose dialog with a signature', () => {
     });
     expect(lines(modal)).toEqual(['', '', '-- ', 'Ana', '', 'On Monday, Leo wrote:']);
     // The quoted line itself is a blockquote, under the signature.
+    expect(modal.panel.querySelector('.rte-body blockquote').textContent).toBe('hi');
+    modal.close(true);
+  });
+
+  it('puts the signature above an HTML forward header', () => {
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail',
+      prefill: {
+        kind: 'forward', to: '', subject: 'Fwd: hi',
+        html: '<div>---------- Forwarded message ----------</div><div>From: Leo</div>'
+          + '<blockquote><div>hi</div></blockquote>',
+      },
+      drafts: draftStore(),
+      signature: 'Ana',
+    });
+    expect(lines(modal)).toEqual(['', '', '-- ', 'Ana', '', '---------- Forwarded message ----------', 'From: Leo']);
     expect(modal.panel.querySelector('.rte-body blockquote').textContent).toBe('hi');
     modal.close(true);
   });
