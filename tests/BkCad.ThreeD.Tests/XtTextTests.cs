@@ -602,6 +602,40 @@ public class XtTextTests
 
     private static byte[] Fixture(string name) => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "sldprt", name));
 
+    private static XtTransmit FixtureBody(string file)
+    {
+        var ts = Container.FindTransmits(Container.ReadStreams(Fixture(file)).Streams)
+            .Where(t => t.Kind != "deltas" && !Regex.IsMatch(t.Stream, "GhostPartition|ResolvedFeatures")).ToList();
+        var cands = new List<(int Config, bool Partition, XtTransmit X)>();
+        foreach (var t in ts)
+        {
+            XtTransmit x;
+            try { x = Xt.ParseTransmit(t.Data); } catch { continue; }
+            if (x.Nodes.Values.Any(n => n.Name == "FACE"))
+            {
+                var m = Regex.Match(t.Stream, "Config-([0-9]+)-");
+                cands.Add((m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0, t.Stream.EndsWith("Partition"), x));
+            }
+        }
+        var config = cands.Min(c => c.Config);
+        var chosen = cands.Where(c => c.Config == config).ToList();
+        if (chosen.Any(c => c.Partition)) chosen = chosen.Where(c => c.Partition).ToList();
+        return chosen[0].X;
+    }
+
+    private static BuildResult ImportStepResult(string step)
+    {
+        var b = new ModelBuilder();
+        var res = b.Build(new BuildRequest
+        {
+            Features = new List<Feature> { new ImportFeature { Id = "i", Name = "i", Format = "step", Blob = "b", FileName = "" } },
+            Blobs = new() { ["b"] = step },
+            Quality = 0,
+        });
+        Assert.True(res.Status[0].Ok);
+        return res;
+    }
+
     private static (double Volume, int Faces) ImportStep(string step)
     {
         var b = new ModelBuilder();
@@ -695,5 +729,132 @@ public class XtTextTests
             Assert.Equal(faces, got.Faces);
             H.CloseTo(volume, got.Volume, 2);
         }
+    }
+
+    [Fact]
+    public void OpensParasolidAssemblyAsPlacedProductsWithNames()
+    {
+        var x = FixtureBody("cube-hole-sw2022.sldprt");
+        var bodyId = x.Nodes.Values.First(n => n.Name == "BODY").Id;
+
+        var baseText = WriteTextTransmit(x);
+        var baseImport = Parasolid.XtToStep(Encoding.ASCII.GetBytes(baseText), "cube.x_t");
+        var baseRes = ImportStepResult(baseImport.Step);
+        var local = baseRes.Bbox!;
+
+        var catalog = LoadBaseCatalog();
+        int TypeOf(string typeName) => catalog.Single(kv => kv.Value.Name == typeName).Key;
+        var attributes = x.Nodes.Values.First(n => n.Name == "ATTRIBUTE");
+        var attribDefs = x.Nodes.Values.First(n => n.Name == "ATTRIB_DEF");
+        var nextId = x.Nodes.Keys.Max() + 1;
+
+        XtNode Add(string typeName, Dictionary<string, object?> fields)
+        {
+            var node = new XtNode { Type = TypeOf(typeName), Name = typeName, Id = nextId++, F = fields };
+            x.Nodes[node.Id] = node;
+            return node;
+        }
+
+        XtNode AddLike(XtNode template, string typeName, params (string Key, object? Value)[] overrides)
+        {
+            var fields = new Dictionary<string, object?>(template.F);
+            foreach (var (key, value) in overrides) fields[key] = value;
+            return Add(typeName, fields);
+        }
+
+        var asmRoot = Add("ASSEMBLY", new() { ["ref_instance"] = null, ["sub_instance"] = null });
+        var asmSub = Add("ASSEMBLY", new() { ["ref_instance"] = null, ["sub_instance"] = null });
+        var identity = new object?[] { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
+        var trSub = Add("TRANSFORM", new()
+        {
+            ["rotation_matrix"] = identity,
+            ["translation_vector"] = new double[] { 0.125, 0, 0 },
+        });
+        var trFirst = Add("TRANSFORM", new()
+        {
+            ["rotation_matrix"] = identity,
+            ["translation_vector"] = new double[] { 0, 0, 0 },
+        });
+        var trSecond = Add("TRANSFORM", new()
+        {
+            ["rotation_matrix"] = new object?[] { 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 },
+            ["translation_vector"] = new double[] { 0.0625, 0.03125, 0.015625 },
+        });
+        var instSub = Add("INSTANCE", new()
+        {
+            ["part"] = (double)asmSub.Id,
+            ["transform"] = (double)trSub.Id,
+            ["assembly"] = (double)asmRoot.Id,
+            ["next_in_part"] = null,
+        });
+        var instFirst = Add("INSTANCE", new()
+        {
+            ["part"] = (double)bodyId,
+            ["transform"] = (double)trFirst.Id,
+            ["assembly"] = (double)asmSub.Id,
+            ["next_in_part"] = null,
+        });
+        var instSecond = Add("INSTANCE", new()
+        {
+            ["part"] = (double)bodyId,
+            ["transform"] = (double)trSecond.Id,
+            ["assembly"] = (double)asmSub.Id,
+            ["next_in_part"] = null,
+        });
+        instFirst.F["next_in_part"] = (double)instSecond.Id;
+        asmRoot.F["sub_instance"] = (double)instSub.Id;
+        asmSub.F["ref_instance"] = (double)instSub.Id;
+        asmSub.F["sub_instance"] = (double)instFirst.Id;
+
+        var nameId = Add("ATT_DEF_ID", new() { ["string"] = "SDL/TYSA_NAME" });
+        var nameDef = AddLike(attribDefs, "ATTRIB_DEF", ("identifier", (double)nameId.Id));
+        var cubeChars = Add("CHAR_VALUES", new() { ["values"] = "Cube" });
+        AddLike(attributes, "ATTRIBUTE",
+            ("definition", (double)nameDef.Id),
+            ("owner", (double)bodyId),
+            ("fields", new object?[] { (double)cubeChars.Id }));
+        var subChars = Add("CHAR_VALUES", new() { ["values"] = "Sub" });
+        AddLike(attributes, "ATTRIBUTE",
+            ("definition", (double)nameDef.Id),
+            ("owner", (double)asmSub.Id),
+            ("fields", new object?[] { (double)subChars.Id }));
+
+        var r = Parasolid.XtToStep(Encoding.ASCII.GetBytes(WriteTextTransmit(x)), "sample.x_t");
+        Assert.True(AssemblyModel.MayContainAssembly(r.Step));
+        Assert.Equal(1, r.Solids);
+        Assert.Equal(0, r.Sheets);
+        Assert.Equal(baseImport.Faces, r.Faces);
+        Assert.Equal(0, r.Skipped);
+
+        var model = AssemblyModel.Read(r.Step);
+        Assert.NotNull(model);
+        Assert.True(model!.IsAssembly);
+        Assert.Equal("sample", model.RootName);
+        var sub = Assert.Single(model.Root.Children);
+        Assert.True(sub.IsAssembly);
+        Assert.Equal("Sub", sub.Name);
+        Assert.Equal(2, sub.Children.Count);
+        Assert.All(sub.Children, leaf =>
+        {
+            Assert.False(leaf.IsAssembly);
+            Assert.Equal("Cube", leaf.Name);
+            Assert.True(leaf.HasGeometry);
+        });
+        Assert.Equal(2, model.Leaves.Count);
+
+        var builder = new ModelBuilder();
+        var res = builder.BuildAssembly(model, _ => true, 0, Quat.Identity, Vec3.Zero, "f1");
+        Assert.True(res.Status[0].Ok);
+        Assert.Equal(baseRes.Faces.Count * 2, res.Faces.Count);
+        var box = res.Bbox!;
+        // Subassembly offsets by (125, 0, 0) mm; the second cube is rotated 90° about Z
+        // (x, y) -> (-y, x) and offset by (62.5, 31.25, 15.625) mm in the subassembly.
+        double x0 = local.Min.X, x1 = local.Max.X, y0 = local.Min.Y, y1 = local.Max.Y, z0 = local.Min.Z, z1 = local.Max.Z;
+        H.CloseTo(Math.Min(x0 + 125, -y1 + 187.5), box.Min.X, 3);
+        H.CloseTo(Math.Max(x1 + 125, -y0 + 187.5), box.Max.X, 3);
+        H.CloseTo(Math.Min(y0, x0 + 31.25), box.Min.Y, 3);
+        H.CloseTo(Math.Max(y1, x1 + 31.25), box.Max.Y, 3);
+        H.CloseTo(Math.Min(z0, z0 + 15.625), box.Min.Z, 3);
+        H.CloseTo(Math.Max(z1, z1 + 15.625), box.Max.Z, 3);
     }
 }

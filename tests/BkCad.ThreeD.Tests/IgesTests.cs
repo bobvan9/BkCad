@@ -305,6 +305,68 @@ public class IgesTests
     }
 
     [Fact]
+    public void ImportsSubfigureInstancesAsAnAssemblyWithSharedPlacedProducts()
+    {
+        var w = new IgesWrite.IgesWriter();
+        int PlanePart(string name, double size)
+        {
+            var loop = w.Add(102, Join(4, Lines(w, Z0((0, 0), (size, 0), (size, size), (0, size)))), status: "00010000");
+            var face = w.Add(108, A(0, 0, 1, 0, loop, 0, 0, 0, 0), form: 1, status: "00010000");
+            return w.Add(308, A(0, $"{name.Length}H{name}", 1, face), status: "00010200");
+        }
+        var defA = PlanePart("PartA", 10);
+        var defB = PlanePart("PartB", 4);
+        // 124: a quarter turn about z, then up 5.
+        var tr = w.Add(124, A(0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 5));
+        var inst1 = w.Add(408, A(defA, 0, 0, 0, 1), status: "00010000");
+        var inst2 = w.Add(408, A(defA, 20, 0, 0, 1), status: "00010000");
+        var subDef = w.Add(308, A(0, "6HSubAsm", 2, inst1, inst2), status: "00010200");
+        var rootSub = w.Add(408, A(subDef, 100, 0, 0, 1));
+        w.Add(408, A(defB, 0, 30, 0, 2));
+        // The root instance's directory entry names the transformation (field 7).
+        var text = string.Join(((char)10).ToString(), w.ToString(new IgesWriteOptions { Name = "t", FileName = "t.igs", Resolution = 1e-6 }).Split((char)10)
+            .Select(l => l.Length > 72 && l[72] == 'D' && int.Parse(l.Substring(73), CultureInfo.InvariantCulture) == rootSub
+                ? l.Substring(0, 48) + tr.ToString(CultureInfo.InvariantCulture).PadLeft(8) + l.Substring(56)
+                : l));
+        var r = Iges.Import(text, "Asm");
+        Assert.Equal(0, r.Skipped);
+        Assert.Equal(0, r.Solids);
+        Assert.Equal(3, r.Sheets);
+        Assert.Equal(3, r.Faces);
+        Assert.Contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE", r.Step);
+        Assert.Equal(1, Regex.Matches(r.Step, @"PRODUCT\('PartA'").Count);
+        Assert.Equal(1, Regex.Matches(r.Step, @"PRODUCT\('SubAsm'").Count);
+        Assert.Equal(1, Regex.Matches(r.Step, @"PRODUCT\('PartB'").Count);
+        Assert.Equal(4, Regex.Matches(r.Step, "NEXT_ASSEMBLY_USAGE_OCCURRENCE").Count);
+        var model = AssemblyModel.Read(r.Step);
+        Assert.NotNull(model);
+        Assert.Equal("Asm", model!.RootName);
+        Assert.Equal(3, model.Leaves.Count);
+        Assert.Equal(2, model.Root.Children.Count);
+        var sub = model.Root.Children[0];
+        Assert.Equal("SubAsm", sub.Name);
+        Assert.True(sub.IsAssembly);
+        Assert.Equal(2, sub.Children.Count);
+        Assert.Equal("PartA", sub.Children[0].Name);
+        Assert.Equal("PartA", sub.Children[1].Name);
+        Assert.Equal("PartB", model.Root.Children[1].Name);
+        (double X0, double Y0, double Z0, double X1, double Y1, double Z1) BoxOf(Sh shape)
+        {
+            var b = Occ.Bbox(shape)!.Value;
+            return (b.Min.X, b.Min.Y, b.Min.Z, b.Max.X, b.Max.Y, b.Max.Z);
+        }
+        void Check(AssemblyNode leaf, double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            var b = BoxOf(leaf.WorldShape!);
+            H.CloseTo(x0, b.X0, 6); H.CloseTo(y0, b.Y0, 6); H.CloseTo(z0, b.Z0, 6);
+            H.CloseTo(x1, b.X1, 6); H.CloseTo(y1, b.Y1, 6); H.CloseTo(z1, b.Z1, 6);
+        }
+        Check(model.Leaves[0], -10, 100, 5, 0, 110, 5);
+        Check(model.Leaves[1], -10, 120, 5, 0, 130, 5);
+        Check(model.Leaves[2], 0, 30, 0, 8, 38, 0);
+    }
+
+    [Fact]
     public void ReadsConicsAndThreeDSplinesExactly()
     {
         var w = new IgesWrite.IgesWriter();

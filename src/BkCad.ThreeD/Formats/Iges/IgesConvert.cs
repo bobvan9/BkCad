@@ -86,10 +86,30 @@ public sealed class Brep
     public List<List<BrepFace>> Shells { get; set; } = new();
 }
 
+public sealed class IgesAssemblyOccurrence
+{
+    public string Name { get; set; } = "";
+    public IgesAssemblyNode Target { get; set; } = null!;
+    /// <summary>Row-major 3x4 similarity placement in millimetres: [R | T].</summary>
+    public double[] Matrix { get; set; } = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+}
+
+public sealed class IgesAssemblyNode
+{
+    public string Name { get; set; } = "";
+    public List<TrimmedFace> Faces { get; } = new();
+    public List<Brep> Breps { get; } = new();
+    public List<IgesAssemblyOccurrence> Occurrences { get; } = new();
+    public bool HasGeometry => Faces.Count > 0 || Breps.Count > 0;
+    public bool IsAssembly => Occurrences.Count > 0;
+}
+
 public sealed class IgesModel
 {
     public List<TrimmedFace> Faces { get; set; } = new();
     public List<Brep> Breps { get; set; } = new();
+    /// <summary>Product structure for files whose 308/408 subfigures form an assembly.</summary>
+    public IgesAssemblyNode? Assembly { get; set; }
     /// <summary>Faces that could not be read.</summary>
     public int Skipped { get; set; }
     public List<string> Problems { get; set; } = new();
@@ -261,6 +281,9 @@ public static class IgesConvert
     // ---------- conversion ----------
 
     public static IgesModel ConvertIges(IgesFile file) => new Converter(file).Run();
+
+    /// <summary>Converts for import, keeping 308/408 subfigure structure as an assembly when present.</summary>
+    internal static IgesModel ConvertIgesForImport(IgesFile file, string name) => new Converter(file).Run(true, name);
 
     // ---------- recognising exact geometry ----------
 
@@ -579,9 +602,15 @@ public static class IgesConvert
 
     private sealed class Converter
     {
+        private sealed class GeometrySource
+        {
+            public List<IgesEntity> Entities { get; init; } = new();
+            public double[] BaseTransform { get; init; } = IDENT;
+        }
+
         private readonly IgesFile file;
-        private readonly List<TrimmedFace> faces = new();
-        private readonly List<Brep> breps = new();
+        private List<TrimmedFace> faces = new();
+        private List<Brep> breps = new();
         private int skipped;
         private readonly List<string> problems = new();
         private readonly double tol;
@@ -628,7 +657,7 @@ public static class IgesConvert
             foreach (var x in pt) size = Math.Max(size, Math.Abs(x));
         }
 
-        public IgesModel Run()
+        public IgesModel Run(bool keepAssembly = false, string fallbackName = "")
         {
             var all = file.Entities.Values.ToList();
             var units = ScaleMat(file.Unit);
@@ -636,6 +665,26 @@ public static class IgesConvert
             var visible = all.Where(e => IsRoot(e) && !e.Blank).ToList();
             // Everything blanked: take what there is (some systems blank whole models).
             var roots = (visible.Any(e => FaceTypes.Contains(e.Type)) ? visible : all.Where(IsRoot).ToList()).Where(e => e.Use != 5).ToList();
+            if (keepAssembly)
+            {
+                IgesAssemblyNode? assembly = null;
+                try { assembly = BuildAssembly(roots, units, fallbackName); }
+                catch (Exception err) when (err is not OutOfMemoryException) { assembly = null; }
+                if (assembly != null)
+                {
+                    return new IgesModel
+                    {
+                        Assembly = assembly, Skipped = skipped, Problems = problems,
+                        Resolution = OrZero(file.Resolution) * file.Unit, Size = size,
+                    };
+                }
+                // An unreadable or non-similarity assembly is read flat; drop what the attempt recorded.
+                faces.Clear();
+                breps.Clear();
+                skipped = 0;
+                problems.Clear();
+                size = 0;
+            }
             foreach (var e in roots) root(e, units, 0);
             if (faces.Count == 0 && breps.Count == 0)
             {
@@ -649,6 +698,199 @@ public static class IgesConvert
                 Faces = faces, Breps = breps, Skipped = skipped, Problems = problems,
                 Resolution = OrZero(file.Resolution) * file.Unit, Size = size,
             };
+        }
+
+        /// <summary>
+        /// Builds the product tree from 408 instances and 308 definitions. Returns null when
+        /// the file is not a real assembly, or when a placement cannot be a stepped similarity.
+        /// </summary>
+        private IgesAssemblyNode? BuildAssembly(List<IgesEntity> roots, double[] units, string fallbackName)
+        {
+            if (!roots.Any(e => e.Type == 408)) return null;
+            var invUnits = ScaleMat(1.0 / file.Unit);
+            var owned = new HashSet<int>();
+            foreach (var d in file.Entities.Values)
+            {
+                if (d.Type != 308) continue;
+                var count = ip(d, 2);
+                for (var i = 0; i < count; i++) owned.Add(ip(d, 3 + i));
+            }
+            var synthetic = new IgesAssemblyNode { Name = CleanName(fallbackName, "Assembly") };
+            var defs = new Dictionary<int, IgesAssemblyNode>();
+            var sources = new Dictionary<IgesAssemblyNode, GeometrySource>();
+            var active = new HashSet<int>();
+
+            string DefName(IgesEntity def)
+            {
+                var raw = def.Params.Length > 1 ? def.Params[1] : "";
+                var name = IgesParse.Holleriths(raw).Replace('\0', ' ').Trim();
+                if (name.Length == 0 && raw.Length > 0) name = raw.Replace('\0', ' ').Trim();
+                if (name.Length == 0) name = def.Label.Replace('\0', ' ').Trim();
+                return name;
+            }
+
+            IgesAssemblyNode? BuildDef(int defId, int depth)
+            {
+                if (depth > 64 || !active.Add(defId)) return null;
+                try
+                {
+                    if (defs.TryGetValue(defId, out var cached)) return cached;
+                    if (!file.Entities.TryGetValue(defId, out var def) || def.Type != 308) return null;
+                    var name = DefName(def);
+                    var defD = placed(def, IDENT);
+                    var baseTransform = Compose(units, defD);
+                    var direct = new List<IgesEntity>();
+                    var nested = new List<IgesEntity>();
+                    var count = ip(def, 2);
+                    for (var i = 0; i < count; i++)
+                    {
+                        if (!file.Entities.TryGetValue(ip(def, 3 + i), out var child)) continue;
+                        if (child.Type == 408) nested.Add(child);
+                        else if (child.Type != 308 && FaceTypes.Contains(child.Type)) direct.Add(child);
+                    }
+                    var occurrences = new List<IgesAssemblyOccurrence>();
+                    foreach (var inst in nested)
+                    {
+                        var target = BuildDef(ip(inst, 0), depth + 1);
+                        if (target == null) continue;
+                        var place = InstancePlacement(inst, defD, units, invUnits);
+                        occurrences.Add(new IgesAssemblyOccurrence { Name = target.Name, Target = target, Matrix = place });
+                    }
+                    IgesAssemblyNode node;
+                    if (occurrences.Count == 0)
+                    {
+                        if (direct.Count == 0) return null;
+                        node = new IgesAssemblyNode { Name = name.Length > 0 ? name : $"Part {defId}" };
+                        sources[node] = new GeometrySource { Entities = direct, BaseTransform = baseTransform };
+                    }
+                    else
+                    {
+                        node = new IgesAssemblyNode { Name = name.Length > 0 ? name : $"Assembly {defId}" };
+                        if (direct.Count > 0)
+                        {
+                            var part = new IgesAssemblyNode { Name = name.Length > 0 ? name : $"Part {defId}" };
+                            sources[part] = new GeometrySource { Entities = direct, BaseTransform = baseTransform };
+                            node.Occurrences.Add(new IgesAssemblyOccurrence { Name = part.Name, Target = part, Matrix = (double[])IDENT.Clone() });
+                        }
+                        node.Occurrences.AddRange(occurrences);
+                    }
+                    defs[defId] = node;
+                    return node;
+                }
+                finally
+                {
+                    active.Remove(defId);
+                }
+            }
+
+            var directRoots = new List<IgesEntity>();
+            foreach (var e in roots)
+            {
+                if (owned.Contains(e.De)) continue;
+                if (e.Type == 408)
+                {
+                    var target = BuildDef(ip(e, 0), 0);
+                    if (target == null) continue;
+                    var place = InstancePlacement(e, IDENT, units, invUnits);
+                    synthetic.Occurrences.Add(new IgesAssemblyOccurrence { Name = target.Name, Target = target, Matrix = place });
+                }
+                else if (e.Type != 308 && FaceTypes.Contains(e.Type))
+                {
+                    directRoots.Add(e);
+                }
+            }
+            if (directRoots.Count > 0)
+            {
+                var leaf = new IgesAssemblyNode { Name = CleanName(fallbackName, "Part") };
+                sources[leaf] = new GeometrySource { Entities = directRoots, BaseTransform = units };
+                synthetic.Occurrences.Add(new IgesAssemblyOccurrence { Name = leaf.Name, Target = leaf, Matrix = (double[])IDENT.Clone() });
+            }
+            if (synthetic.Occurrences.Count == 0) return null;
+            if (synthetic.Occurrences.Count == 1 && !synthetic.Occurrences[0].Target.IsAssembly) return null;
+            FillGeometry(synthetic, sources);
+            return PruneAssembly(synthetic) ? synthetic : null;
+        }
+
+        private double[] InstancePlacement(IgesEntity inst, double[] parentDef, double[] units, double[] invUnits)
+        {
+            var sc = p(inst, 4, 1);
+            if (sc == 0 || double.IsNaN(sc)) sc = 1;
+            var local = new double[] { sc, 0, 0, p(inst, 1), 0, sc, 0, p(inst, 2), 0, 0, sc, p(inst, 3) };
+            var rel = Compose(placed(inst, IDENT), local);
+            var place = Compose(Compose(Compose(units, parentDef), rel), invUnits);
+            if (!UsablePlacement(place)) throw new IgesError($"subfigure instance {inst.De} has a transform that is not a uniform positive scale with rotation");
+            return place;
+        }
+
+        private static bool UsablePlacement(double[] m)
+        {
+            for (var i = 0; i < 12; i++) if (!double.IsFinite(m[i])) return false;
+            var n0 = m[0] * m[0] + m[4] * m[4] + m[8] * m[8];
+            var n1 = m[1] * m[1] + m[5] * m[5] + m[9] * m[9];
+            var n2 = m[2] * m[2] + m[6] * m[6] + m[10] * m[10];
+            if (!(n0 > 1e-24) || !(n1 > 1e-24) || !(n2 > 1e-24)) return false;
+            var s0 = Math.Sqrt(n0); var s1 = Math.Sqrt(n1); var s2 = Math.Sqrt(n2);
+            var hi = Math.Max(s0, Math.Max(s1, s2)); var lo = Math.Min(s0, Math.Min(s1, s2));
+            if (hi - lo > 1e-5 * hi) return false;
+            var d01 = m[0] * m[1] + m[4] * m[5] + m[8] * m[9];
+            var d02 = m[0] * m[2] + m[4] * m[6] + m[8] * m[10];
+            var d12 = m[1] * m[2] + m[5] * m[6] + m[9] * m[10];
+            if (Math.Abs(d01) > 1e-5 * s0 * s1 || Math.Abs(d02) > 1e-5 * s0 * s2 || Math.Abs(d12) > 1e-5 * s1 * s2) return false;
+            var det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+            return det > 0;
+        }
+
+        private void FillGeometry(IgesAssemblyNode assembly, Dictionary<IgesAssemblyNode, GeometrySource> sources)
+        {
+            var done = new HashSet<IgesAssemblyNode>();
+            void Walk(IgesAssemblyNode node)
+            {
+                if (!done.Add(node)) return;
+                if (sources.TryGetValue(node, out var src))
+                {
+                    var savedFaces = faces;
+                    var savedBreps = breps;
+                    faces = node.Faces;
+                    breps = node.Breps;
+                    try
+                    {
+                        foreach (var e in src.Entities) root(e, src.BaseTransform, 0);
+                    }
+                    finally
+                    {
+                        faces = savedFaces;
+                        breps = savedBreps;
+                    }
+                }
+                foreach (var occ in node.Occurrences) Walk(occ.Target);
+            }
+            Walk(assembly);
+        }
+
+        private static bool PruneAssembly(IgesAssemblyNode node)
+        {
+            var memo = new Dictionary<IgesAssemblyNode, bool>();
+            bool Prune(IgesAssemblyNode n)
+            {
+                if (memo.TryGetValue(n, out var hit)) return hit;
+                bool ok;
+                if (!n.IsAssembly) ok = n.HasGeometry;
+                else
+                {
+                    for (var i = n.Occurrences.Count - 1; i >= 0; i--)
+                        if (!Prune(n.Occurrences[i].Target)) n.Occurrences.RemoveAt(i);
+                    ok = n.Occurrences.Count > 0;
+                }
+                memo[n] = ok;
+                return ok;
+            }
+            return Prune(node);
+        }
+
+        private static string CleanName(string? s, string fallback)
+        {
+            var t = (s ?? "").Replace('\0', ' ').Trim();
+            return t.Length > 0 ? t : fallback;
         }
 
         private void fail(IgesEntity e, Exception err)

@@ -310,6 +310,147 @@ public static class SldprtStep
         return res;
     }
 
+    private static string StepString(string s)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < s.Length; i++)
+        {
+            var ch = s[i];
+            if (ch == '\'') { sb.Append("''"); continue; }
+            if (ch == '\\') { sb.Append("\\\\"); continue; }
+            if (ch >= 0x20 && ch <= 0x7e) { sb.Append(ch); continue; }
+            if (ch < 0x20) { sb.Append(' '); continue; }
+            sb.Append("\\X2\\");
+            while (i < s.Length && s[i] > 0x7e)
+            {
+                sb.Append(((int)s[i]).ToString("X4", CultureInfo.InvariantCulture));
+                i++;
+            }
+            sb.Append("\\X0\\");
+            i--;
+        }
+        return sb.ToString();
+    }
+
+    private sealed record AssemblyProduct(int Product, int Pd, int Pds, int Rep);
+
+    public static StepResult WriteAssembly(StepAssemblyNode root, Graph graph, string name, string source = "a Parasolid X_T file")
+    {
+        var w = new StepWriter();
+        var res = new StepResult();
+
+        var lo = new Vec3(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+        var hi = new Vec3(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+        foreach (var n in graph.Nodes.Values)
+        {
+            if (n.Name != "POINT") continue;
+            if (n["pvec"] is not double[] p || p.Length != 3 || !p.All(double.IsFinite)) continue;
+            lo = new Vec3(Math.Min(lo.X, p[0]), Math.Min(lo.Y, p[1]), Math.Min(lo.Z, p[2]));
+            hi = new Vec3(Math.Max(hi.X, p[0]), Math.Max(hi.Y, p[1]), Math.Max(hi.Z, p[2]));
+        }
+        var diag = double.IsFinite(lo.X) ? Math.Max(Vec.Dist(lo, hi), 1e-3) : 0.1;
+        var tol = Math.Max(diag * 1e-6, 1e-9);
+
+        foreach (var problem in graph.Problems)
+            if (!res.Problems.Contains(problem)) res.Problems.Add(problem);
+
+        var sb = new System.Text.StringBuilder();
+        foreach (var ch in name)
+        {
+            var c = ch < 0x20 || ch > 0x7e ? '_' : ch;
+            if (c == '\'') sb.Append("''"); else sb.Append(c);
+        }
+        var safe = sb.ToString();
+
+        var appCtx = w.Add("APPLICATION_CONTEXT('automotive design')");
+        w.Add($"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,{Ref(appCtx)})");
+        var origin = w.Axis2(new Vec3(0, 0, 0), new Vec3(0, 0, 1), new Vec3(1, 0, 0));
+
+        var memo = new Dictionary<StepAssemblyNode, AssemblyProduct>();
+        var occurrenceIndex = 0;
+
+        AssemblyProduct EmitProduct(StepAssemblyNode node)
+        {
+            if (memo.TryGetValue(node, out var cached)) return cached;
+
+            var productName = StepString(node.Name);
+            var prodCtx = w.Add($"PRODUCT_CONTEXT('',{Ref(appCtx)},'mechanical')");
+            var prod = w.Add($"PRODUCT('{productName}','{productName}','',({Ref(prodCtx)}))");
+            var pdf = w.Add($"PRODUCT_DEFINITION_FORMATION('','',{Ref(prod)})");
+            var pdc = w.Add($"PRODUCT_DEFINITION_CONTEXT('part definition',{Ref(appCtx)},'design')");
+            var pd = w.Add($"PRODUCT_DEFINITION('design','',{Ref(pdf)},{Ref(pdc)})");
+            var pds = w.Add($"PRODUCT_DEFINITION_SHAPE('','',{Ref(pd)})");
+
+            var axes = new List<(string OccName, AssemblyProduct Child, int Axis)>();
+            foreach (var occ in node.Occurrences)
+            {
+                var child = EmitProduct(occ.Target);
+                var z = new Vec3(occ.Rotation[2], occ.Rotation[5], occ.Rotation[8]);
+                var x = new Vec3(occ.Rotation[0], occ.Rotation[3], occ.Rotation[6]);
+                if (Vec.Len(z) < 1e-6) { z = new Vec3(0, 0, 1); x = new Vec3(1, 0, 0); }
+                if (Vec.Len(Vec.Sub(x, Vec.Scale(z, Vec.Dot(x, z) / Vec.Dot(z, z)))) < 1e-6)
+                    x = Vec.Perpendicular(z);
+                var axis = w.Axis2(
+                    new Vec3(occ.Translation[0], occ.Translation[1], occ.Translation[2]), z, x);
+                axes.Add((occ.Name, child, axis));
+            }
+
+            var lu = w.Add("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+            var au = w.Add("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
+            var su = w.Add("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
+            var unc = w.Add($"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({Real(Math.Max(tol * MM, 1e-6))}),{Ref(lu)},'distance_accuracy_value','')");
+            var gctx = w.Add($"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({Ref(unc)}))GLOBAL_UNIT_ASSIGNED_CONTEXT(({Ref(lu)},{Ref(au)},{Ref(su)}))REPRESENTATION_CONTEXT('',''))");
+
+            int rep;
+            if (node.Body != null)
+            {
+                var items = new List<int> { origin };
+                items.AddRange(EmitBodies(w, graph, new List<XtNode> { node.Body }, tol, res));
+                rep = w.Add($"ADVANCED_BREP_SHAPE_REPRESENTATION('',{IdList(items)},{Ref(gctx)})");
+            }
+            else
+            {
+                var items = new List<int> { origin };
+                items.AddRange(axes.Select(a => a.Axis));
+                rep = w.Add($"SHAPE_REPRESENTATION('',{IdList(items)},{Ref(gctx)})");
+            }
+            w.Add($"SHAPE_DEFINITION_REPRESENTATION({Ref(pds)},{Ref(rep)})");
+
+            var info = new AssemblyProduct(prod, pd, pds, rep);
+            memo[node] = info;
+
+            foreach (var (occName, child, axis) in axes)
+            {
+                var tr = w.Add($"ITEM_DEFINED_TRANSFORMATION('','',{Ref(origin)},{Ref(axis)})");
+                var rel = w.Add($"(REPRESENTATION_RELATIONSHIP('','',{Ref(child.Rep)},{Ref(rep)}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({Ref(tr)}) SHAPE_REPRESENTATION_RELATIONSHIP())");
+                var iid = occurrenceIndex++;
+                var nauo = w.Add($"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{iid}','{StepString(occName)}','',{Ref(pd)},{Ref(child.Pd)},$)");
+                var occPds = w.Add($"PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item',{Ref(nauo)})");
+                w.Add($"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION({Ref(rel)},{Ref(occPds)})");
+            }
+            w.Add($"PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,({Ref(prod)}))");
+            return info;
+        }
+
+        EmitProduct(root);
+
+        res.Text = string.Join("\n", new[]
+        {
+            "ISO-10303-21;",
+            "HEADER;",
+            $"FILE_DESCRIPTION(('Converted from {source}'),'2;1');",
+            $"FILE_NAME('{safe}','{DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)}',(''),(''),'3D','3D','');",
+            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
+            "ENDSEC;",
+            "DATA;",
+            w.Body,
+            "ENDSEC;",
+            "END-ISO-10303-21;",
+            "",
+        });
+        return res;
+    }
+
     private static double[] EvalRows(Fit fit, double t)
     {
         var n = fit.Ctrl.Length;

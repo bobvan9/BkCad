@@ -28,11 +28,20 @@ using OCC.Core.GeomAbs;
 using OCC.Core.GeomConvert;
 using OCC.Core.GProp;
 using OCC.Core.gp;
+using OCC.Core.IFSelect;
 using OCC.Core.Message;
 using OCC.Core.ShapeFix;
+using OCC.Core.STEPCAFControl;
+using OCC.Core.STEPControl;
+using OCC.Core.TDataStd;
+using OCC.Core.TDF;
+using OCC.Core.TDocStd;
 using OCC.Core.TopAbs;
 using OCC.Core.TopExp;
+using OCC.Core.TopLoc;
 using OCC.Core.TopoDS;
+using OCC.Core.XCAFApp;
+using OCC.Core.XCAFDoc;
 using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace BkCad.ThreeD.Kernel;
@@ -805,14 +814,14 @@ public static class Iges
     /// <summary>
     /// Reads an IGES file into STEP text: its faces are read by the kernel's STEP
     /// reader (which repairs small gaps), sewn into shells, and closed shells
-    /// become solids.
+    /// become solids. Subfigure assemblies keep their product tree and placements.
     /// </summary>
     public static IgesImport Import(string text, string name)
     {
         IgesModel model;
         try
         {
-            model = IgesConvert.ConvertIges(IgesParse.ParseIges(text));
+            model = IgesConvert.ConvertIgesForImport(IgesParse.ParseIges(text), name);
         }
         catch (IgesError e)
         {
@@ -825,7 +834,25 @@ public static class Iges
         // close to the size of its smaller edges, which would then be merged away.
         var coarse = Math.Min(0.1, size * 1e-3);
         var fine = Math.Min(Math.Min(Math.Max(model.Resolution, 1e-4), 0.01), coarse);
-        var read = Occ.ReadStep(IgesStep.ModelToStep(model, name, fine));
+        if (model.Assembly != null) return ImportAssembly(model, model.Assembly, name, fine, coarse);
+        var built = TryBuildShape(model.Faces, model.Breps, name, fine, coarse);
+        if (built == null) throw new FeatureError("The IGES file contains no geometry that could be read");
+        var (shape, solidCount, sheets, faceCount) = built.Value;
+        return new IgesImport
+        {
+            Step = Encoding.UTF8.GetString(Occ.WriteStepShape(shape, name)),
+            Solids = solidCount,
+            Sheets = sheets,
+            Faces = faceCount,
+            Skipped = model.Skipped,
+            Problems = model.Problems,
+        };
+    }
+
+    private static (Sh Shape, int Solids, int Sheets, int Faces)? TryBuildShape(
+        IReadOnlyList<TrimmedFace> modelFaces, IReadOnlyList<Brep> modelBreps, string name, double fine, double coarse)
+    {
+        var read = Occ.ReadStep(IgesStep.GeometryToStep(modelFaces, modelBreps, name, fine));
         var solids = Occ.SubShapes(read, TopoKind.solid);
         // Faces with no area (slivers some modellers leave where blends meet) bound
         // nothing: kept, they would come in as surfaces or specks of solid of their own.
@@ -857,7 +884,7 @@ public static class Iges
             }
             parts.InsertRange(0, NestSolids(closed, fine));
         }
-        if (parts.Count == 0) throw new FeatureError("The IGES file contains no geometry that could be read");
+        if (parts.Count == 0) return null;
         Sh result = parts.Count == 1 ? parts[0] : Occ.Compound(parts);
         var solidCount = parts.Count - sheets;
         var repair = Occ.Repair(result);
@@ -869,15 +896,109 @@ public static class Iges
             sheets = openShells + looseFaces;
             solidCount = Occ.SubShapes(result, TopoKind.solid).Count;
         }
-        var step = Encoding.UTF8.GetString(Occ.WriteStepShape(result, name));
+        return (result, solidCount, sheets, Occ.SubShapes(result, TopoKind.face).Count);
+    }
+
+    private static IgesImport ImportAssembly(IgesModel model, IgesAssemblyNode root, string name, double fine, double coarse)
+    {
+        var leafShapes = new Dictionary<IgesAssemblyNode, Sh>();
+        var leafStats = new Dictionary<IgesAssemblyNode, (int Solids, int Sheets, int Faces)>();
+        var available = new Dictionary<IgesAssemblyNode, bool>();
+        bool Prepare(IgesAssemblyNode n)
+        {
+            if (available.TryGetValue(n, out var known)) return known;
+            bool ok;
+            if (!n.IsAssembly)
+            {
+                var built = n.HasGeometry ? TryBuildShape(n.Faces, n.Breps, n.Name, fine, coarse) : null;
+                ok = built != null;
+                if (built is { } b)
+                {
+                    leafShapes[n] = b.Shape;
+                    leafStats[n] = (b.Solids, b.Sheets, b.Faces);
+                }
+            }
+            else
+            {
+                for (var i = n.Occurrences.Count - 1; i >= 0; i--)
+                    if (!Prepare(n.Occurrences[i].Target)) n.Occurrences.RemoveAt(i);
+                ok = n.Occurrences.Count > 0;
+            }
+            available[n] = ok;
+            return ok;
+        }
+        if (!Prepare(root)) throw new FeatureError("The IGES file contains no geometry that could be read");
+        (int Solids, int Sheets, int Faces) Totals(IgesAssemblyNode n)
+        {
+            if (!n.IsAssembly) return leafStats[n];
+            (int Solids, int Sheets, int Faces) sum = (0, 0, 0);
+            foreach (var occ in n.Occurrences)
+            {
+                var s = Totals(occ.Target);
+                sum = (sum.Solids + s.Solids, sum.Sheets + s.Sheets, sum.Faces + s.Faces);
+            }
+            return sum;
+        }
+        var totals = Totals(root);
         return new IgesImport
         {
-            Step = step,
-            Solids = solidCount,
-            Sheets = sheets,
-            Faces = Occ.SubShapes(result, TopoKind.face).Count,
+            Step = WriteAssemblyStep(root, leafShapes),
+            Solids = totals.Solids,
+            Sheets = totals.Sheets,
+            Faces = totals.Faces,
             Skipped = model.Skipped,
             Problems = model.Problems,
         };
+    }
+
+    private static string WriteAssemblyStep(IgesAssemblyNode root, Dictionary<IgesAssemblyNode, Sh> leafShapes)
+    {
+        var app = XCAFApp_Application.GetApplication();
+        var doc = new TDocStd_Document("MDTV-XCAF");
+        app.InitDocument(doc);
+        var shapeTool = XCAFDoc_DocumentTool.ShapeTool(doc.Main());
+        var labels = new Dictionary<IgesAssemblyNode, TDF_Label>();
+        TDF_Label LabelOf(IgesAssemblyNode n)
+        {
+            if (labels.TryGetValue(n, out var hit)) return hit;
+            if (!n.IsAssembly)
+            {
+                var label = shapeTool.AddShape(leafShapes[n]);
+                TDataStd_Name.Set(label, CleanStepName(n.Name, "Part"));
+                labels[n] = label;
+                return label;
+            }
+            var assemblyLabel = shapeTool.NewShape();
+            labels[n] = assemblyLabel;
+            TDataStd_Name.Set(assemblyLabel, CleanStepName(n.Name, "Assembly"));
+            foreach (var occ in n.Occurrences)
+            {
+                var child = LabelOf(occ.Target);
+                shapeTool.AddComponent(assemblyLabel, child, LocationOf(occ.Matrix));
+            }
+            return assemblyLabel;
+        }
+        LabelOf(root);
+        shapeTool.UpdateAssemblies();
+        var writer = new STEPCAFControl_Writer();
+        writer.SetNameMode(true);
+        writer.SetColorMode(false);
+        if (!writer.Transfer(doc, STEPControl_StepModelType.STEPControl_AsIs)) throw new FeatureError("STEP export failed");
+        using var ms = new MemoryStream();
+        if (writer.WriteStream(ms) != IFSelect_ReturnStatus.IFSelect_RetDone) throw new FeatureError("STEP export failed");
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static string CleanStepName(string? s, string fallback)
+    {
+        var t = (s ?? "").Replace('\0', ' ').Trim();
+        return t.Length > 0 ? t : fallback;
+    }
+
+    private static TopLoc_Location LocationOf(double[] m)
+    {
+        var t = new gp_Trsf();
+        t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+        return new TopLoc_Location(t);
     }
 }

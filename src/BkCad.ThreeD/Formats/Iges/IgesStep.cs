@@ -232,7 +232,11 @@ public static class IgesStep
     }
 
     /// <summary>STEP text of the converted model, in millimetres.</summary>
-    public static string ModelToStep(IgesModel model, string name, double tol)
+    public static string ModelToStep(IgesModel model, string name, double tol) =>
+        GeometryToStep(model.Faces, model.Breps, name, tol);
+
+    /// <summary>STEP text of one geometry set, in millimetres.</summary>
+    public static string GeometryToStep(IReadOnlyList<TrimmedFace> modelFaces, IReadOnlyList<Brep> modelBreps, string name, double tol)
     {
         var w = new StepWriter();
         var appCtx = w.Add("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
@@ -249,10 +253,10 @@ public static class IgesStep
         var unc = w.Add($"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({IgesWrite.IgesReal(tol)}),{Ref(lu)},'distance_accuracy_value','')");
         var gctx = w.Add($"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({Ref(unc)}))GLOBAL_UNIT_ASSIGNED_CONTEXT(({Ref(lu)},{Ref(au)},{Ref(su)}))REPRESENTATION_CONTEXT('',''))");
         var items = new List<int> { w.Axis2(new double[] { 0, 0, 0 }, new double[] { 0, 0, 1 }, new double[] { 1, 0, 0 }) };
-        foreach (var b in model.Breps) items.Add(BrepSolid(w, b));
-        if (model.Faces.Count > 0)
+        foreach (var b in modelBreps) items.Add(BrepSolid(w, b));
+        if (modelFaces.Count > 0)
         {
-            var faces = model.Faces.Select(f => TrimmedFace(w, f.Surface, f.Sense, f.Loops, tol)).ToList();
+            var faces = modelFaces.Select(f => TrimmedFace(w, f.Surface, f.Sense, f.Loops, tol)).ToList();
             items.Add(w.Add($"SHELL_BASED_SURFACE_MODEL('',({Ref(w.Add($"OPEN_SHELL('',{List(faces)})"))}))"));
         }
         var rep = w.Add($"ADVANCED_BREP_SHAPE_REPRESENTATION('',{List(items)},{Ref(gctx)})");

@@ -28,8 +28,18 @@ public static class Parasolid
         var x = XtText.ParseTransmit(data);
         var bodies = x.Nodes.Values.Where(n => n.Name == "BODY").ToList();
         if (bodies.Count == 0) throw new XtError("No solid geometry was found in this Parasolid file.");
-        var parts = new List<StepPart> { new() { Graph = new Graph(x.Nodes), Bodies = bodies } };
-        var r = SldprtStep.WriteStep(parts, Regex.Replace(name, "[.][^.]+$", ""), "a Parasolid X_T file");
+        var baseName = Regex.Replace(name, "[.][^.]+$", "");
+        StepResult r;
+        var assembly = XtAssembly.Build(x, baseName);
+        if (assembly != null)
+        {
+            r = SldprtStep.WriteAssembly(assembly, new Graph(x.Nodes), baseName, "a Parasolid X_T file");
+        }
+        else
+        {
+            var parts = new List<StepPart> { new() { Graph = new Graph(x.Nodes), Bodies = bodies } };
+            r = SldprtStep.WriteStep(parts, baseName, "a Parasolid X_T file");
+        }
         if (r.Faces == 0) throw new XtError("The solid in this Parasolid file could not be converted.");
         return new ParasolidImport
         {
