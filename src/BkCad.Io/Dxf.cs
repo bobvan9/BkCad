@@ -42,14 +42,25 @@ public static class Dxf
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension == ".dwg" && Dwg12.TryImportFile(path, out var drawing, report))
             return drawing!;
-        using var reader = extension switch
+        CadDocument doc;
+        lock (AcadSharpLegacyMaps.Gate)
         {
-            ".dwg" => new DwgReader(path, null),
-            ".dxf" => new DxfReader(path, null),
-            _ => CadReaderFactory.CreateReader(path),
-        };
-        var doc = reader.Read();
-        if (doc == null) throw new InvalidDataException("The file could not be read.");
+            using var reader = extension switch
+            {
+                ".dwg" => new DwgReader(path, null),
+                ".dxf" => new DxfReader(path, null),
+                _ => CadReaderFactory.CreateReader(path),
+            };
+            if (extension == ".dxf") AcadSharpLegacyMaps.Patch();
+            try
+            {
+                doc = reader.Read() ?? throw new InvalidDataException("The file could not be read.");
+            }
+            finally
+            {
+                if (extension == ".dxf") AcadSharpLegacyMaps.Restore();
+            }
+        }
         return Import(doc, report, Path.GetDirectoryName(Path.GetFullPath(path)));
     }
 
@@ -508,16 +519,19 @@ public static class Dxf
 
     public static void ExportFile(Drawing d, string path)
     {
-        var doc = Export(d);
-        if (path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase))
+        lock (AcadSharpLegacyMaps.Gate)
         {
-            using var writer = new DwgWriter(path, doc);
-            writer.Write();
-        }
-        else
-        {
-            using var writer = new DxfWriter(path, doc);
-            writer.Write();
+            var doc = Export(d);
+            if (path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase))
+            {
+                using var writer = new DwgWriter(path, doc);
+                writer.Write();
+            }
+            else
+            {
+                using var writer = new DxfWriter(path, doc);
+                writer.Write();
+            }
         }
     }
 

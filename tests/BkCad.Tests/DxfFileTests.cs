@@ -386,5 +386,49 @@ public class DxfFileTests
         }
     }
 
+    [Fact]
+    public void ImportsLegacyR12ArcsWithTheirCentres()
+    {
+        // R12-style export (no $ACADVER, no subclass markers): ACadSharp 3.8.67
+        // only looks codes up in the entity's own subclass map, so the ARC
+        // centre (parent map AcDbCircle) came back as (0,0) and every fillet
+        // collapsed onto the origin.
+        var dxf = string.Join("\r\n",
+            "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
+            "0", "SECTION", "2", "ENTITIES",
+            "0", "ARC", "8", "0", "10", "-147.0", "20", "-150.0", "40", "3.0", "50", "180.0", "51", "270.0",
+            "0", "LINE", "8", "0", "10", "-147.0", "20", "-153.0", "11", "-48.0", "21", "-153.0",
+            "0", "CIRCLE", "8", "0", "10", "146.0", "20", "-75.0", "40", "2.25",
+            "0", "ENDSEC", "0", "EOF", "");
+        var path = Path.Combine(Path.GetTempPath(), $"bk-r12-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            File.WriteAllText(path, dxf);
+            var r = Dxf.ImportFile(path);
+            var arc = Assert.Single(r.Entities.OfType<ArcEntity>());
+            Assert.Equal(-147, arc.Cx, 9);
+            Assert.Equal(-150, arc.Cy, 9);
+            Assert.Equal(3, arc.R, 9);
+            Assert.Equal(Math.PI, arc.Start, 9);
+            Assert.Equal(3 * Math.PI / 2, arc.End, 9);
+            Assert.Equal(-147, Assert.Single(r.Entities.OfType<LineEntity>()).X1, 9);
+            Assert.Equal(146, Assert.Single(r.Entities.OfType<CircleEntity>()).Cx, 9);
+
+            // A second legacy import re-applies the map fold after the cache reset.
+            var again = Dxf.ImportFile(path);
+            Assert.Equal(-147, Assert.Single(again.Entities.OfType<ArcEntity>()).Cx, 9);
+
+            Dxf.ExportFile(r, path);
+            var back = Dxf.ImportFile(path);
+            var arc2 = Assert.Single(back.Entities.OfType<ArcEntity>());
+            Assert.Equal(-147, arc2.Cx, 9);
+            Assert.Equal(-150, arc2.Cy, 9);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static int Count(IEnumerable<Entity> entities, Func<Entity, bool> match) => entities.Count(match);
 }
