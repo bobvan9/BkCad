@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.11":
+                return Loc.IsZh ? Zh_1_0_6_11 : En_1_0_6_11;
             case "1.0.6.10":
                 return Loc.IsZh ? Zh_1_0_6_10 : En_1_0_6_10;
             case "1.0.6.9":
@@ -107,6 +109,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_11 =
+        "• 修复 1.0.6.10 中尺寸识别与翻译请求一发出就立即报“已等待 1 秒”超时的问题：客户端请求超时恢复为 120 秒，识别完成后正常弹出确认对话框。\n" +
+        "• 包含 1.0.6.10 的全部更新：修复 PDF 尺寸识别完成后界面一直等待、不显示确认对话框的问题；启动页与托盘菜单的设置齿轮；修复工作区在界面事件循环就绪前创建导致 WebView2 偶尔初始化失败的问题。";
+
+    private const string En_1_0_6_11 =
+        "• Fixed requests in 1.0.6.10 (dimension recognition and translation) failing immediately with a “timed out after 1 second” error: the client request timeout is restored to 120 seconds and the confirmation dialog opens normally after recognition.\n" +
+        "• Includes all 1.0.6.10 changes: PDF dimension recognition no longer hangs after results return without showing the confirmation dialog; settings gears on the start page and tray menu; fixed workspaces being created before the UI event loop was running, which could prevent WebView2 from initializing.";
 
     private const string Zh_1_0_6_10 =
         "• 修复 PDF 尺寸识别在模型返回结果后界面一直等待、不显示确认对话框的问题：识别完成后会正常显示确认对话框；客户端请求超过 120 秒会提示“尺寸识别超时，请稍后重试。”，页面侧也有超时保护，不会再无限等待；识别的开始、成功、取消与失败都会写入运行日志。\n" +
