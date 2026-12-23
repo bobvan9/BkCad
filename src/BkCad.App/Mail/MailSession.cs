@@ -61,6 +61,30 @@ internal sealed class MailSession : IAsyncDisposable
 
     private sealed record ReplyHeaders(long Size, long Modified, MailReplied.Headers Headers);
 
+    private const int MaxViewEntries = 24;
+    private const long MaxViewBytes = 96L * 1024 * 1024;
+    private const int MaxPartTokens = 8;
+    private const long MaxPartBytes = 768L * 1024 * 1024;
+
+    private sealed class ViewEntry
+    {
+        public byte[] Bytes = Array.Empty<byte>();
+        public (long Length, long Ticks) Stamp;
+        public long LastTouch;
+    }
+
+    private sealed class ViewBuild
+    {
+        public Task<byte[]> Task = null!;
+        public (long Length, long Ticks) Stamp;
+    }
+
+    private sealed class PartBuffer
+    {
+        public byte[] Bytes = Array.Empty<byte>();
+        public long LastTouch;
+    }
+
     private readonly MailAccount _account;
     private readonly IMailBackend _backend;
     private readonly MailIndexStore _index;
@@ -81,6 +105,15 @@ internal sealed class MailSession : IAsyncDisposable
     private readonly object _replyHeadersLock = new();
     private readonly Dictionary<string, ReplyHeaders> _replyHeaders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _boxVersions = new(StringComparer.Ordinal);
+    private readonly object _viewLock = new();
+    private readonly Dictionary<string, ViewEntry> _viewCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ViewBuild> _viewBuilding = new(StringComparer.Ordinal);
+    private long _viewBytes;
+    private long _viewTouch;
+    private readonly object _partLock = new();
+    private readonly Dictionary<string, PartBuffer> _partTokens = new(StringComparer.Ordinal);
+    private long _partBytes;
+    private long _partTouch;
     private readonly Task? _syncLoop;
     private readonly string _mailRoot;
     private volatile bool _disposed;
@@ -555,6 +588,209 @@ internal sealed class MailSession : IAsyncDisposable
         return new Dictionary<string, object?> { ["data"] = Convert.ToBase64String(data), ["size"] = total };
     }
 
+    /// <summary>
+    /// Reads from the slim view of a message (headers, body, inline and small
+    /// calendar parts; attachments stubbed) instead of the cached .eml, so the
+    /// reader never pulls attachment bytes over the bridge. The slim bytes are
+    /// cached in memory per file and rebuilt when the cached file changes.
+    /// </summary>
+    public async Task<Dictionary<string, object?>> ReadViewAsync(string path, long offset, int count, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cache = MessageCachePath(path);
+        var stamp = CacheStamp(cache);
+        Task<byte[]> build;
+        lock (_viewLock)
+        {
+            if (_viewCache.TryGetValue(cache, out var hit) && hit.Stamp == stamp)
+            {
+                hit.LastTouch = ++_viewTouch;
+                return SliceBytes(hit.Bytes, offset, count);
+            }
+            if (!_viewBuilding.TryGetValue(cache, out var running) || running.Stamp != stamp)
+                running = StartViewBuildLocked(cache, stamp);
+            build = running.Task;
+        }
+        var bytes = await build.WaitAsync(ct).ConfigureAwait(false);
+        return SliceBytes(bytes, offset, count);
+    }
+
+    /// <summary>Absolute path of the cached .eml for a message, for host-side saving.</summary>
+    public string MessageFilePath(string path) => MessageCachePath(path);
+
+    /// <summary>
+    /// Decodes one attachment/embedded message part of a message into memory
+    /// and returns a short-lived token plus its byte count. Reads of the part
+    /// then page through that buffer with ReadPart, so large attachments cross
+    /// the bridge as chunks and are decoded only once.
+    /// </summary>
+    public async Task<Dictionary<string, object?>> OpenPartAsync(string path, int part, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cache = MessageCachePath(path);
+        byte[] bytes;
+        try
+        {
+            bytes = await Task.Run(() => MailView.ReadPart(cache, part, _lifetime.Token), _lifetime.Token)
+                .WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new MailBackendException(Loc.T("The attachment is no longer available."), "not_found");
+        }
+        var token = Guid.NewGuid().ToString("N");
+        lock (_partLock)
+        {
+            _partTokens[token] = new PartBuffer { Bytes = bytes, LastTouch = ++_partTouch };
+            _partBytes += bytes.LongLength;
+            while (_partTokens.Count > MaxPartTokens || _partBytes > MaxPartBytes)
+            {
+                string? oldest = null;
+                var touch = long.MaxValue;
+                foreach (var pair in _partTokens)
+                {
+                    if (pair.Key == token) continue;
+                    if (pair.Value.LastTouch < touch)
+                    {
+                        touch = pair.Value.LastTouch;
+                        oldest = pair.Key;
+                    }
+                }
+                if (oldest == null) break;
+                _partBytes -= _partTokens[oldest].Bytes.LongLength;
+                _partTokens.Remove(oldest);
+            }
+        }
+        return new Dictionary<string, object?> { ["token"] = token, ["size"] = bytes.LongLength };
+    }
+
+    public Dictionary<string, object?> ReadPart(string token, long offset, int count)
+    {
+        byte[] bytes;
+        lock (_partLock)
+        {
+            if (!_partTokens.TryGetValue(token, out var part))
+                throw new MailBackendException(Loc.T("The attachment is no longer available."), "not_found");
+            part.LastTouch = ++_partTouch;
+            bytes = part.Bytes;
+        }
+        return SliceBytes(bytes, offset, count);
+    }
+
+    public void ClosePart(string token)
+    {
+        lock (_partLock)
+        {
+            if (_partTokens.Remove(token, out var part)) _partBytes -= part.Bytes.LongLength;
+        }
+    }
+
+    private string MessageCachePath(string path)
+    {
+        var mp = Parse(path);
+        if (mp.Kind != Node.Message) throw NotFound();
+        var entry = FindEntry(mp) ?? throw NotFound();
+        var cache = CachePath(entry.Id);
+        if (!File.Exists(cache)) throw NotFound();
+        return cache;
+    }
+
+    private static (long Length, long Ticks) CacheStamp(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : (0, 0);
+        }
+        catch
+        {
+            return (0, 0);
+        }
+    }
+
+    private ViewBuild StartViewBuildLocked(string cache, (long Length, long Ticks) stamp)
+    {
+        var holder = new ViewBuild { Stamp = stamp };
+        _viewBuilding[cache] = holder;
+        var lifetime = _lifetime.Token;
+        holder.Task = Task.Run(() =>
+        {
+            try
+            {
+                var bytes = MailView.Build(cache, lifetime);
+                lock (_viewLock)
+                {
+                    if (_viewBuilding.TryGetValue(cache, out var current) && ReferenceEquals(current, holder))
+                        _viewBuilding.Remove(cache);
+                    if (CacheStamp(cache) == stamp)
+                    {
+                        if (_viewCache.TryGetValue(cache, out var old)) _viewBytes -= old.Bytes.LongLength;
+                        _viewCache[cache] = new ViewEntry
+                        {
+                            Bytes = bytes,
+                            Stamp = stamp,
+                            LastTouch = ++_viewTouch,
+                        };
+                        _viewBytes += bytes.LongLength;
+                        EvictViewsLocked(cache);
+                    }
+                }
+                return bytes;
+            }
+            catch
+            {
+                lock (_viewLock)
+                {
+                    if (_viewBuilding.TryGetValue(cache, out var current) && ReferenceEquals(current, holder))
+                        _viewBuilding.Remove(cache);
+                }
+                throw;
+            }
+        }, lifetime);
+        return holder;
+    }
+
+    private void EvictViewsLocked(string keep)
+    {
+        while (_viewCache.Count > MaxViewEntries || _viewBytes > MaxViewBytes)
+        {
+            string? oldest = null;
+            var touch = long.MaxValue;
+            foreach (var pair in _viewCache)
+            {
+                if (pair.Key == keep) continue;
+                if (pair.Value.LastTouch < touch)
+                {
+                    touch = pair.Value.LastTouch;
+                    oldest = pair.Key;
+                }
+            }
+            if (oldest == null) break;
+            _viewBytes -= _viewCache[oldest].Bytes.LongLength;
+            _viewCache.Remove(oldest);
+        }
+    }
+
+    private static Dictionary<string, object?> SliceBytes(byte[] bytes, long offset, int count)
+    {
+        if (offset < 0) offset = 0;
+        var total = bytes.LongLength;
+        var want = count <= 0 || offset >= total
+            ? 0
+            : (int)Math.Min(Math.Min(count, MaxReadSlice), total - offset);
+        if (want <= 0)
+            return new Dictionary<string, object?> { ["data"] = "", ["size"] = total };
+        return new Dictionary<string, object?>
+        {
+            ["data"] = Convert.ToBase64String(bytes, (int)offset, want),
+            ["size"] = total,
+        };
+    }
+
     public async Task SendAsync(byte[] raw, CancellationToken ct)
     {
         try
@@ -617,6 +853,17 @@ internal sealed class MailSession : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         _lifetime.Cancel();
+        lock (_viewLock)
+        {
+            _viewCache.Clear();
+            _viewBuilding.Clear();
+            _viewBytes = 0;
+        }
+        lock (_partLock)
+        {
+            _partTokens.Clear();
+            _partBytes = 0;
+        }
         var loop = _syncLoop;
         if (loop != null)
         {

@@ -217,6 +217,14 @@ async function saveAttachmentAs(blob, name) {
 }
 
 /**
+ * Save the original .eml through the desktop host, which writes straight from
+ * the cached file without sending the message bytes through the page.
+ */
+function saveOriginalMessage(path, name) {
+  return request('mail.save-original', { path, name });
+}
+
+/**
  * Save every attachment of a message into one folder picked in the host's
  * folder dialog. One dialog for the batch; files already in the folder are
  * kept (the host adds " (1)" style suffixes), and a file that fails does not
@@ -392,6 +400,7 @@ async function start() {
     // the computer: one file at a time, or a whole message into one folder.
     saveAttachmentAs: hostAvailable() ? saveAttachmentAs : null,
     saveAllAttachmentsAs: hostAvailable() ? saveAllAttachmentsAs : null,
+    saveOriginalMessage: hostAvailable() ? saveOriginalMessage : null,
     onSignOut: canSignOut() ? signOut : null,
     onSessionChanged: sessionChanged,
   });

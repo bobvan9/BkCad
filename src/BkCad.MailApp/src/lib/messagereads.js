@@ -8,6 +8,11 @@ export function createMessageReads(fs, { maxBytes = 16 * 1024 * 1024, maxEntries
   const pending = new Map();
   const bodies = new Map();
   const heads = new Map();
+  // The desktop host serves a slim view of each message (body and inline
+  // parts, attachments stubbed) and only fetches attachment bytes on demand.
+  // Header ranges still come from the raw file, which starts with the same
+  // header block.
+  const view = typeof fs?.readView === 'function';
   let bytes = 0;
   let headBytes = 0;
   let running = 0;
@@ -46,7 +51,10 @@ export function createMessageReads(fs, { maxBytes = 16 * 1024 * 1024, maxEntries
     const key = JSON.stringify([path, offset, count ?? null]);
     if (pending.has(key)) return pending.get(key).promise;
     const request = { path };
-    request.promise = schedule(() => fs.read(path, options), !count).then((blob) => {
+    const fetchBlob = () => (view && !count && !offset
+      ? fs.readView(path).catch(() => fs.read(path, options))
+      : fs.read(path, options));
+    request.promise = schedule(fetchBlob, !count).then((blob) => {
       // Invalidated reads may still finish for their callers, but must never
       // repopulate the cache. Oversized messages are returned without keeping
       // them or evicting all of the smaller messages the reader just opened.

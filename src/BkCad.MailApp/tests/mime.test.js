@@ -935,4 +935,53 @@ describe('attachment-only messages', () => {
     // The attached message is not the text of the one carrying it.
     expect(extractText(forwarded(null), headers)).toBe('See attached.');
   });
+
+  it('reads slim-copy part stubs by leaf index without their bytes', async () => {
+    const headers = parseHeaders('Content-Type: multipart/mixed; boundary="mix"');
+    const body = [
+      '--mix',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p><img src="cid:big@x"></p>',
+      '--mix',
+      'Content-Type: application/octet-stream',
+      'Content-ID: <big@x>',
+      'Content-Disposition: inline; filename="pasted.png"',
+      'X-BkCad-Part: 3',
+      'X-BkCad-Size: 900001',
+      '',
+      '--mix',
+      'Content-Type: application/pdf; name="report.pdf"',
+      'Content-Disposition: attachment; filename="report.pdf"',
+      'X-BkCad-Part: 4',
+      'X-BkCad-Size: 2048',
+      '',
+      '--mix--',
+    ].join(CRLF);
+
+    const [inlineStub] = listInlineParts(body, headers);
+    expect(inlineStub).toMatchObject({ cid: 'big@x', filename: 'pasted.png', size: 900001 });
+    expect(inlineStub.read).toBeUndefined();
+    expect([...inlineStub.bytes()]).toEqual([]);
+
+    const calls = [];
+    const external = (part) => {
+      calls.push(part);
+      return Promise.resolve(Uint8Array.from([part]));
+    };
+    const [inlineRead] = listInlineParts(body, headers, 0, external);
+    expect(inlineRead.size).toBe(900001);
+    expect([...await inlineRead.read()]).toEqual([3]);
+
+    const shown = referencedCids('<img src="cid:big@x">');
+    const [stubAttachment] = listAttachments(body, headers, 0, shown);
+    expect(stubAttachment).toMatchObject({
+      filename: 'report.pdf', type: 'application/pdf', size: 2048,
+    });
+    expect(stubAttachment.read).toBeUndefined();
+    const [attachment] = listAttachments(body, headers, 0, shown, external);
+    expect(attachment.size).toBe(2048);
+    expect([...await attachment.read()]).toEqual([4]);
+    expect(calls).toEqual([3, 4]);
+  });
 });

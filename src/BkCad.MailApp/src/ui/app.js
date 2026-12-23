@@ -58,6 +58,9 @@ import {
 import {
   parseMessageId, parseReferences,
 } from '../lib/message.js';
+import {
+  draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
+} from '../lib/related.js';
 
 /**
  * Reads in flight while a folder's headers are read for the page about to be
@@ -77,6 +80,7 @@ const ENRICH_CONCURRENCY = 6;
  * which leaves room for the rows and the message being read meanwhile.
  */
 const INDEX_CONCURRENCY = 6;
+const RELATED_CONCURRENCY = 8;
 const INDEX_FLUSH_MS = 2000;
 const SEARCH_DEBOUNCE_MS = 200;
 const RESULT_PAGE_SIZE = 60;
@@ -373,6 +377,7 @@ export function renderApp(root, ctx) {
   const outdate = (box) => {
     listed.delete(box);
     boxes[box]?.forget?.();
+    relatedConversations.clear();
   };
   // Only the tests set `ctx.sample`: it mounts the shell over the in-memory
   // sample mailbox, which is static and belongs to no account, so its flags
@@ -495,6 +500,19 @@ export function renderApp(root, ctx) {
   };
 
   let opened = null;      // message currently shown in the message view
+  // The reader's related-messages panel: what it is showing, its last result
+  // and the per-reader DOM that draws it.
+  const relatedMetaCache = new Map();     // path -> Promise<metadata>
+  const relatedConversations = new Map(); // member key -> conversation entry
+  let relatedOpen = false;
+  let relatedOpenKey = '';
+  let relatedEntry = null;
+  let relatedLoading = false;
+  let relatedLookupId = 0;
+  let relatedAbort = null;
+  let relatedNavId = 0;
+  let pendingRelated = null;
+  let relatedUi = null;
   // Reply, Reply all and Forward for the open message, once it has been read.
   let replyActions = null;
   let queryText = '';     // what is in the search field
@@ -1104,7 +1122,8 @@ export function renderApp(root, ctx) {
     } catch {}
   });
 
-  const setFolder = (id) => {
+  const setFolder = (id, { relatedNav = false } = {}) => {
+    if (!relatedNav) relatedNavId++;
     const previous = mailbox();
     if (VIEWS.find(view => view.id === id)?.box !== previous.box && previous.cancelLoad?.()) {
       // A cancelled older page may have appended some messages whose heads
@@ -3780,6 +3799,8 @@ export function renderApp(root, ctx) {
     releaseCards();
     headingEl = null;
     stackEl = null;
+    abortRelatedLookup();
+    relatedUi = null;
     resetReplies();
     clear(msgActions);
     clear(msgScroll);
@@ -3798,6 +3819,29 @@ export function renderApp(root, ctx) {
   };
 
   /**
+   * Attachment bytes are embedded in the message normally, or fetched from
+   * the desktop host on demand when the message arrived in its slim form.
+   */
+  const readAttachment = async (attachment) => (typeof attachment.read === 'function'
+    ? attachment.read()
+    : attachment.bytes());
+
+  const useAttachmentBytes = (attachment, onBytes) => {
+    const failed = () => toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+    if (typeof attachment.read === 'function') {
+      Promise.resolve().then(() => attachment.read()).then((bytes) => {
+        try { onBytes(bytes); } catch { failed(); }
+      }, failed);
+      return;
+    }
+    try {
+      onBytes(attachment.bytes());
+    } catch {
+      failed();
+    }
+  };
+
+  /**
    * Save an attachment into the user's own Puter files, through the OS's save
    * dialog. Inside a cloud OS the download folder of the device is the wrong
    * place for a file half the time: the file belongs next to the other files,
@@ -3807,7 +3851,7 @@ export function renderApp(root, ctx) {
   const saveAttachment = async (attachment) => {
     let blob;
     try {
-      blob = new Blob([attachment.bytes()], { type: attachment.type });
+      blob = new Blob([await readAttachment(attachment)], { type: attachment.type });
     } catch {
       toast(t('Could not decode this attachment.'), { iconName: 'alert' });
       return;
@@ -3831,7 +3875,7 @@ export function renderApp(root, ctx) {
     const name = safeFilename(attachment.filename);
     let blob;
     try {
-      blob = new Blob([attachment.bytes()], { type: attachment.type });
+      blob = new Blob([await readAttachment(attachment)], { type: attachment.type });
     } catch {
       toast(t('Could not decode this attachment.'), { iconName: 'alert' });
       return;
@@ -3859,40 +3903,45 @@ export function renderApp(root, ctx) {
    */
   const saveAllAttachmentsAs = async (attachments, button) => {
     if (!ctx.saveAllAttachmentsAs) return;
-    const files = [];
-    for (const a of attachments) {
+    if (button) button.disabled = true;
+    try {
+      const files = [];
+      for (const a of attachments) {
+        try {
+          files.push({
+            blob: new Blob([await readAttachment(a)], { type: a.type }),
+            name: safeFilename(a.filename),
+          });
+        } catch {
+          toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+          return;
+        }
+      }
+      let result;
       try {
-        files.push({ blob: new Blob([a.bytes()], { type: a.type }), name: safeFilename(a.filename) });
-      } catch {
-        toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+        result = await ctx.saveAllAttachmentsAs(files);
+      } catch (e) {
+        toast(tf('Could not save the attachments: {x}', e?.message ?? e), { iconName: 'alert' });
         return;
       }
-    }
-    if (button) button.disabled = true;
-    let result;
-    try {
-      result = await ctx.saveAllAttachmentsAs(files);
-    } catch (e) {
-      toast(tf('Could not save the attachments: {x}', e?.message ?? e), { iconName: 'alert' });
-      return;
+      if (!result || result.cancelled) return;
+      const folder = result.folder || '';
+      const saved = Number(result.saved) || 0;
+      const failed = Number(result.failed) || 0;
+      if (!saved) {
+        toast(tf('Could not save {x}: {x}', describeAttachments(saved + failed || attachments.length),
+          result.error || t('The desktop request failed.')), { iconName: 'alert' });
+        return;
+      }
+      if (failed) {
+        toast(tf('Saved {x} to {x}. {x} could not be saved.',
+          describeAttachments(saved), folder, describeAttachments(failed)), { iconName: 'alert' });
+        return;
+      }
+      toast(tf('Saved {x} to {x}.', describeAttachments(saved), folder), { iconName: 'save' });
     } finally {
       if (button) button.disabled = false;
     }
-    if (!result || result.cancelled) return;
-    const folder = result.folder || '';
-    const saved = Number(result.saved) || 0;
-    const failed = Number(result.failed) || 0;
-    if (!saved) {
-      toast(tf('Could not save {x}: {x}', describeAttachments(saved + failed || attachments.length),
-        result.error || t('The desktop request failed.')), { iconName: 'alert' });
-      return;
-    }
-    if (failed) {
-      toast(tf('Saved {x} to {x}. {x} could not be saved.',
-        describeAttachments(saved), folder, describeAttachments(failed)), { iconName: 'alert' });
-      return;
-    }
-    toast(tf('Saved {x} to {x}.', describeAttachments(saved), folder), { iconName: 'save' });
   };
 
   const downloadBlob = (blob, name) => {
@@ -3925,56 +3974,49 @@ export function renderApp(root, ctx) {
    */
   const previewAttachment = (attachment) => {
     const name = safeFilename(attachment.filename);
-    let url;
-    try {
-      url = URL.createObjectURL(new Blob([attachment.bytes()], { type: attachment.type }));
-    } catch {
-      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
-      return;
-    }
-    let modal;
-    const image = el('img.preview-image', {
-      src: url, alt: name,
-      // A file that claims to be an image and is not draws nothing; say so
-      // rather than leaving an empty dialog.
-      onerror: () => {
-        image.replaceWith(el('p.preview-failed', {}, 'This file could not be shown as an image.'));
-      },
+    useAttachmentBytes(attachment, (bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: attachment.type }));
+      let modal;
+      const image = el('img.preview-image', {
+        src: url, alt: name,
+        // A file that claims to be an image and is not draws nothing; say so
+        // rather than leaving an empty dialog.
+        onerror: () => {
+          image.replaceWith(el('p.preview-failed', {}, 'This file could not be shown as an image.'));
+        },
+      });
+      const content = el('div.preview', {},
+        el('div.preview-stage', {}, image),
+        el('div.preview-actions', {},
+          el('span.preview-size', {}, formatSize(attachment.size)),
+          el('span.spacer'),
+          ctx.saveToPuter && el('button.btn', {
+            type: 'button', onclick: () => saveAttachment(attachment),
+          }, el('span.btn-icon', { html: icon('cloudUpload', 15) }), 'Save to Puter'),
+          ctx.saveAttachmentAs && el('button.btn', {
+            type: 'button', onclick: () => saveAttachmentAs(attachment),
+          }, el('span.btn-icon', { html: icon('save', 15) }), 'Save as…'),
+          el('button.btn.btn-primary', {
+            type: 'button', onclick: () => downloadAttachment(attachment),
+          }, el('span.btn-icon', { html: icon('download', 15) }), 'Download'),
+        ),
+      );
+      modal = openModal({
+        title: name,
+        content,
+        onClose: () => URL.revokeObjectURL(url),
+      });
+      modal.panel.classList.add('preview-panel');
     });
-    const content = el('div.preview', {},
-      el('div.preview-stage', {}, image),
-      el('div.preview-actions', {},
-        el('span.preview-size', {}, formatSize(attachment.size)),
-        el('span.spacer'),
-        ctx.saveToPuter && el('button.btn', {
-          type: 'button', onclick: () => saveAttachment(attachment),
-        }, el('span.btn-icon', { html: icon('cloudUpload', 15) }), 'Save to Puter'),
-        ctx.saveAttachmentAs && el('button.btn', {
-          type: 'button', onclick: () => saveAttachmentAs(attachment),
-        }, el('span.btn-icon', { html: icon('save', 15) }), 'Save as…'),
-        el('button.btn.btn-primary', {
-          type: 'button', onclick: () => downloadAttachment(attachment),
-        }, el('span.btn-icon', { html: icon('download', 15) }), 'Download'),
-      ),
-    );
-    modal = openModal({
-      title: name,
-      content,
-      onClose: () => URL.revokeObjectURL(url),
-    });
-    modal.panel.classList.add('preview-panel');
-    return modal;
   };
 
   const downloadAttachment = (attachment) => {
-    try {
+    useAttachmentBytes(attachment, (bytes) => {
       // The name the message chose is a label, not a path, and not a place to
       // hide a right-to-left override that makes .exe read as .pdf.
-      downloadBlob(new Blob([attachment.bytes()], { type: attachment.type }),
+      downloadBlob(new Blob([bytes], { type: attachment.type }),
         safeFilename(attachment.filename));
-    } catch {
-      toast(t('Could not decode this attachment.'), { iconName: 'alert' });
-    }
+    });
   };
 
   /**
@@ -4035,13 +4077,27 @@ export function renderApp(root, ctx) {
   /**
    * The message as it arrived, as a file: the same bytes View source shows,
    * under the subject's name with `.eml` on the end, which every mail client
-   * opens. It is how a message leaves this app for another one.
+   * opens. On the desktop the host writes the cached original straight to the
+   * chosen path; elsewhere the bytes come from the message view.
    */
-  const downloadMessage = (card) => {
+  const downloadMessage = async (card) => {
     const { raw: source, subject } = card.data;
     const base = safeFilename(subject || 'message').replace(/\.eml$/i, '') || 'message';
+    const name = `${base}.eml`;
+    if (ctx.saveOriginalMessage && card.message?.path) {
+      let saved;
+      try {
+        saved = await ctx.saveOriginalMessage(card.message.path, name);
+      } catch (e) {
+        toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+        return;
+      }
+      if (!saved || saved.cancelled) return;
+      toast(tf('Saved {x}.', saved.name || name), { iconName: 'save' });
+      return;
+    }
     try {
-      downloadBlob(new Blob([source], { type: 'message/rfc822' }), `${base}.eml`);
+      downloadBlob(new Blob([source], { type: 'message/rfc822' }), name);
     } catch {
       toast(t('Could not download this message.'), { iconName: 'alert' });
     }
@@ -4221,6 +4277,7 @@ export function renderApp(root, ctx) {
         if (badge) badge.hidden = !isRepliedMessage(message);
       },
       paint: () => repaintBody(),
+      prepareSource: () => Promise.resolve(),
     };
 
     stopThemeWatch = onThemeChange(() => {
@@ -4313,7 +4370,10 @@ export function renderApp(root, ctx) {
       // HTML shows by `cid:` is layout rather than a file. Given it, the list
       // does not walk the message again looking for the same part.
       const html = extractHtml(body, headers);
-      const attachments = listAttachments(body, headers, 0, referencedCids(html));
+      const readPart = typeof ctx.fs?.readPart === 'function' && message.path
+        ? (part) => ctx.fs.readPart(message.path, part)
+        : null;
+      const attachments = listAttachments(body, headers, 0, referencedCids(html), readPart);
       const invites = listCalendarInvites(body, headers);
       const text = extractBodyText(body, headers).text;
       // Kept as it is, empty included, for the same reason the subject above
@@ -4335,19 +4395,58 @@ export function renderApp(root, ctx) {
 
       const bodyPre = el('pre.msg-body');
       const sourceNote = el('div.msg-source-note', { hidden: true });
-      let cachedSourcePreview = null;
-      const previewSource = () => {
-        if (!cachedSourcePreview) {
-          const bytes = source instanceof Uint8Array ? source : new TextEncoder().encode(String(source));
-          const truncated = bytes.length > SOURCE_PREVIEW_BYTES;
-          let preview = decodeBytes(truncated ? bytes.subarray(0, SOURCE_PREVIEW_BYTES) : bytes);
-          // A cut through a multi-byte character leaves one replacement mark at
-          // the end; the notice already says the rest is omitted.
-          if (truncated && preview.endsWith('\uFFFD')) preview = preview.slice(0, -1);
-          cachedSourcePreview = { text: preview, truncated, total: bytes.length };
-        }
-        return cachedSourcePreview;
+      // The desktop host serves the message in a slim form with attachment
+      // payloads left out. The inspector therefore fetches the first bytes of
+      // the original file when it is first shown, and keeps that prefix.
+      const hostOriginal = typeof ctx.fs?.readView === 'function'
+        && typeof ctx.fs?.read === 'function' && message.path;
+      let slimSourcePreview = null;
+      let originalSourcePreview = null;
+      let sourceLoading = null;
+      let sourceLoadFailed = false;
+      const previewBytes = (bytes, total) => {
+        const truncated = total > SOURCE_PREVIEW_BYTES;
+        const cut = bytes.length > SOURCE_PREVIEW_BYTES
+          ? bytes.subarray(0, SOURCE_PREVIEW_BYTES) : bytes;
+        let preview = decodeBytes(cut);
+        // A cut through a multi-byte character leaves one replacement mark at
+        // the end; the notice already says the rest is omitted.
+        if (truncated && preview.endsWith('\uFFFD')) preview = preview.slice(0, -1);
+        return { text: preview, truncated, total };
       };
+      const slimPreview = () => {
+        if (!slimSourcePreview) {
+          const bytes = source instanceof Uint8Array ? source : new TextEncoder().encode(String(source));
+          slimSourcePreview = previewBytes(bytes, bytes.length);
+        }
+        return slimSourcePreview;
+      };
+      const currentSourcePreview = () => {
+        if (originalSourcePreview) return originalSourcePreview;
+        if (hostOriginal && !sourceLoadFailed) return null;
+        return slimPreview();
+      };
+      const loadSourcePreview = () => {
+        if (originalSourcePreview || !hostOriginal || sourceLoadFailed) {
+          return Promise.resolve(currentSourcePreview());
+        }
+        if (sourceLoading) return sourceLoading;
+        sourceLoading = (async () => {
+          try {
+            const blob = await ctx.fs.read(message.path, { byte_count: SOURCE_PREVIEW_BYTES });
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            const total = Math.max(Number(message.size) || 0, bytes.length);
+            originalSourcePreview = previewBytes(bytes, total);
+          } catch {
+            sourceLoadFailed = true;
+          } finally {
+            sourceLoading = null;
+          }
+          return currentSourcePreview();
+        })();
+        return sourceLoading;
+      };
+      card.prepareSource = loadSourcePreview;
       const paintSourceNote = (preview) => {
         clear(sourceNote);
         sourceNote.hidden = !preview?.truncated;
@@ -4375,22 +4474,49 @@ export function renderApp(root, ctx) {
       // lazily the first time the sanitizer resolves a `cid:` reference.
       let inline = null;
       const dataUrls = new Map();
+      const inlineLoading = new Set();
+      let inlineRefresh = false;
+      const refreshInlineHtml = () => {
+        if (inlineRefresh) return;
+        inlineRefresh = true;
+        Promise.resolve().then(() => {
+          inlineRefresh = false;
+          if (!card.disposed && !showingSource) renderHtml();
+        });
+      };
       // An inline image arrived with the message, so it is not remote content:
-      // cid: references become data: URLs from the part they name.
+      // cid: references become data: URLs from the part they name. A part left
+      // out of the slim copy is fetched on demand and the HTML repainted when
+      // its bytes arrive.
       const resolveCid = (cid) => {
         if (!dataUrls.has(cid)) {
-          inline ??= listInlineParts(body, headers);
+          inline ??= listInlineParts(body, headers, 0, readPart);
           const part = inline.find((item) => item.cid === cid);
-          try {
-            if (!part) {
-              dataUrls.set(cid, null);
-            } else {
+          if (!part) {
+            dataUrls.set(cid, null);
+          } else if (typeof part.read === 'function') {
+            if (!inlineLoading.has(cid)) {
+              inlineLoading.add(cid);
+              Promise.resolve().then(() => part.read()).then((raw) => {
+                const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+                const type = inlineImageType(part.type, bytes, part.filename);
+                dataUrls.set(cid, type ? `data:${type};base64,${bytesToBase64(bytes)}` : null);
+                if (type) refreshInlineHtml();
+              }).catch(() => {
+                dataUrls.set(cid, null);
+              }).finally(() => {
+                inlineLoading.delete(cid);
+              });
+            }
+            return null;
+          } else {
+            try {
               const bytes = part.bytes();
               const type = inlineImageType(part.type, bytes, part.filename);
               dataUrls.set(cid, type ? `data:${type};base64,${bytesToBase64(bytes)}` : null);
+            } catch {
+              dataUrls.set(cid, null);
             }
-          } catch {
-            dataUrls.set(cid, null);
           }
         }
         return dataUrls.get(cid);
@@ -4505,9 +4631,14 @@ export function renderApp(root, ctx) {
         // The source view stays raw and unlinkified: it is there to show what
         // actually arrived.
         if (showingSource) {
-          const preview = previewSource();
-          bodyPre.append(document.createTextNode(preview.text));
-          paintSourceNote(preview);
+          const preview = currentSourcePreview();
+          if (preview) {
+            bodyPre.append(document.createTextNode(preview.text));
+            paintSourceNote(preview);
+          } else {
+            paintSourceNote(null);
+            bodyPre.append(document.createTextNode(t('Loading message')));
+          }
         } else {
           paintSourceNote(null);
           // The note that stands in for a message with nothing in it. Said
@@ -4645,6 +4776,7 @@ export function renderApp(root, ctx) {
       card.data = null;
       card.onRead = () => {};
       repaintBody = () => {};
+      card.prepareSource = () => Promise.resolve();
       reading = null;
       clear(full);
       node.remove();
@@ -4676,6 +4808,9 @@ export function renderApp(root, ctx) {
       inReplyTo: messageId,
       references: messageId ? [...chain, messageId] : chain,
     };
+    const readPart = typeof ctx.fs?.readPart === 'function' && card.message?.path
+      ? (part) => ctx.fs.readPart(card.message.path, part)
+      : null;
 
     const attribution = `${when ? `On ${when}, ` : ''}`
       + `${from.name || from.email || 'unknown sender'} wrote:`;
@@ -4691,45 +4826,79 @@ export function renderApp(root, ctx) {
       let quotedHtml = cleanHtml(html);
       if (!quotedHtml) return null;
       const refs = inlineImageCids(quotedHtml);
-      const inlineImages = [];
+      const slots = [];
+      const missing = new Set();
       if (refs.size) {
         const { body } = splitMessage(raw ?? '');
-        const parts = new Map(listInlineParts(body, headers).map((part) => [part.cid, part]));
-        const missing = new Set();
+        const parts = new Map(listInlineParts(body, headers, 0, readPart).map((part) => [part.cid, part]));
         for (const cid of refs) {
           const part = parts.get(cid);
           if (!part) { missing.add(cid); continue; }
+          if (typeof part.read === 'function') {
+            slots.push({ cid, part });
+            continue;
+          }
           try {
             const bytes = part.bytes();
             const type = inlineImageType(part.type, bytes, part.filename);
             if (!isRasterImageType(type)) { missing.add(cid); continue; }
-            inlineImages.push({
+            slots.push({
               cid,
-              filename: part.filename || 'image',
-              type,
-              bytes,
-              read: async () => bytes,
+              entry: {
+                cid,
+                filename: part.filename || 'image',
+                type,
+                bytes,
+                read: async () => bytes,
+              },
             });
           } catch {
             missing.add(cid);
           }
         }
+      }
+      const finish = () => {
+        let result = quotedHtml;
         if (missing.size) {
-          quotedHtml = withoutInlineImages(quotedHtml, missing);
-          if (!quotedHtml.replace(/<[^>]*>/g, '').trim() && !/<img\b/i.test(quotedHtml)) {
+          result = withoutInlineImages(result, missing);
+          if (!result.replace(/<[^>]*>/g, '').trim() && !/<img\b/i.test(result)) {
             return null;
           }
         }
-      }
-      return { html: quotedHtml, inlineImages };
+        return {
+          html: result,
+          inlineImages: slots.map((slot) => slot.entry).filter(Boolean),
+        };
+      };
+      const pending = slots.filter((slot) => slot.part);
+      if (!pending.length) return finish();
+      return Promise.all(pending.map(async (slot) => {
+        try {
+          const raw = await slot.part.read();
+          const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+          const type = inlineImageType(slot.part.type, bytes, slot.part.filename);
+          if (!isRasterImageType(type)) {
+            missing.add(slot.cid);
+            return;
+          }
+          slot.entry = {
+            cid: slot.cid,
+            filename: slot.part.filename || 'image',
+            type,
+            bytes,
+            read: async () => bytes,
+          };
+        } catch {
+          missing.add(slot.cid);
+        }
+      })).then(finish);
     };
 
     const repliedId = !OUTGOING.has(card.message?.box) ? card.message?.name ?? '' : '';
 
     const reply = (all) => {
       const { to: recipients, cc } = replyRecipients(headers, own, { all });
-      const rich = richQuote();
-      compose({
+      const send = (rich) => compose({
         kind: all ? 'replyAll' : 'reply',
         to: recipients.join(', '),
         cc: cc.join(', '),
@@ -4743,6 +4912,9 @@ export function renderApp(root, ctx) {
         repliedId,
         ...replyHeaders,
       });
+      const rich = richQuote();
+      if (rich && typeof rich.then === 'function') rich.then(send, () => send(null));
+      else send(rich);
     };
 
     const forward = () => {
@@ -4753,8 +4925,7 @@ export function renderApp(root, ctx) {
         to: decodeWords(headers.get('to') || ''),
         cc: decodeWords(headers.get('cc') || ''),
       });
-      const rich = richQuote();
-      compose({
+      const send = (rich) => compose({
         kind: 'forward',
         to: '',
         subject: forwardSubject(subject),
@@ -4769,9 +4940,13 @@ export function renderApp(root, ctx) {
         attachments: attachments.map((attachment) => ({
           filename: attachment.filename,
           type: attachment.type,
-          read: async () => attachment.bytes(),
+          size: attachment.size,
+          read: () => readAttachment(attachment),
         })),
       });
+      const rich = richQuote();
+      if (rich && typeof rich.then === 'function') rich.then(send, () => send(null));
+      else send(rich);
     };
 
     // Reply all is always offered for an open message: it answers the sender
@@ -4812,7 +4987,17 @@ export function renderApp(root, ctx) {
    * read before the reply buttons are built, so they answer the message on
    * screen.
    */
-  function openMessage(unit) {
+  function openMessage(unit, options = {}) {
+    const key = relatedKey(unit.latest);
+    if (options.related === true) {
+      pendingRelated = { open: true, key, entry: options.entry ?? null };
+    } else if (options.related === false) {
+      relatedNavId++;
+      pendingRelated = { open: false, key };
+    } else {
+      relatedNavId++;
+      pendingRelated = { key };
+    }
     readerReady = renderMessage(unit);
     return readerReady;
   }
@@ -4826,6 +5011,9 @@ export function renderApp(root, ctx) {
       }
     }
     const revision = ++readerRevision;
+    const relatedFor = relatedKey(unit.latest);
+    applyRelatedRequest(relatedFor, pendingRelated);
+    pendingRelated = null;
     // The card already on screen for this message, when the same one is
     // opened again (a re-listing, a flag change).
     const kept = opened === unit && currentCard?.message.path === unit.latest.path && stackEl?.isConnected
@@ -4861,10 +5049,39 @@ export function renderApp(root, ctx) {
     const subject = unitSubject(unit) || t('(no subject)');
     if (!kept) {
       headingEl = el('h2.msg-subject', { tabindex: -1 }, raw(subject));
+      const relatedToggle = el('button.msg-related-toggle', {
+        type: 'button',
+        html: icon('related', 18),
+        'aria-label': 'Related messages',
+        title: 'Related messages',
+        'aria-expanded': 'false',
+        'aria-controls': 'msg-related-panel',
+        onclick: () => toggleRelated(),
+      });
+      const relatedBadge = el('span.msg-related-badge', { hidden: true });
+      relatedToggle.append(relatedBadge);
+      const relatedPanel = el('section.msg-related-panel', {
+        id: 'msg-related-panel',
+        'aria-label': 'Related messages',
+        hidden: true,
+      });
+      relatedUi = {
+        key: relatedKey(message),
+        toggle: relatedToggle,
+        badge: relatedBadge,
+        panel: relatedPanel,
+      };
       stackEl = el('div.msg-thread');
-      clear(msgScroll).append(el('article.message', {}, headingEl, stackEl));
+      clear(msgScroll).append(el('article.message', {},
+        el('div.msg-title-row', {}, headingEl, relatedToggle),
+        relatedPanel,
+        stackEl));
     } else if (headingEl) {
       headingEl.textContent = subject;
+    }
+    syncRelatedUi(unit);
+    if (relatedOpen && relatedOpenKey === relatedFor && !relatedEntry && !relatedLoading) {
+      startRelatedLookup(unit);
     }
 
     /**
@@ -4893,10 +5110,455 @@ export function renderApp(root, ctx) {
     readyReplies();
   }
 
-  sourceBtn.onclick = () => {
+  // -- related messages -----------------------------------------------------------
+
+  function relatedAbortError() {
+    const error = new Error('Aborted');
+    error.name = 'AbortError';
+    return error;
+  }
+
+  function abortRelatedLookup() {
+    relatedLookupId++;
+    if (relatedAbort) {
+      relatedAbort.abort();
+      relatedAbort = null;
+    }
+    relatedLoading = false;
+  }
+
+  /** Drop cached results (and, when asked, parsed headers) after mail changes. */
+  function forgetRelated(prefix = '') {
+    relatedConversations.clear();
+    if (!prefix) {
+      relatedMetaCache.clear();
+      return;
+    }
+    for (const path of [...relatedMetaCache.keys()]) {
+      if (path === prefix || path.startsWith(`${prefix}/`)) relatedMetaCache.delete(path);
+    }
+  }
+
+  function applyRelatedRequest(key, request) {
+    if (request?.open === true) {
+      const entry = request.entry ?? relatedConversations.get(key) ?? null;
+      if (relatedOpenKey === key && relatedOpen && (entry ? relatedEntry === entry : relatedLoading)) {
+        if (entry) relatedEntry = entry;
+        return;
+      }
+      abortRelatedLookup();
+      relatedOpenKey = key;
+      relatedOpen = true;
+      relatedEntry = entry;
+      return;
+    }
+    if (request?.open === false) {
+      if (relatedOpenKey === key && !relatedOpen) return;
+      abortRelatedLookup();
+      relatedOpenKey = key;
+      relatedOpen = false;
+      relatedEntry = relatedConversations.get(key) ?? null;
+      return;
+    }
+    if (key === relatedOpenKey) return;
+    const openEntry = relatedOpen ? relatedEntry : null;
+    if (openEntry?.keys?.has(key)) {
+      relatedOpenKey = key;
+      relatedEntry = openEntry;
+      return;
+    }
+    abortRelatedLookup();
+    relatedOpenKey = key;
+    relatedOpen = false;
+    relatedEntry = relatedConversations.get(key) ?? null;
+  }
+
+  async function relatedRecordFor(message) {
+    if (message.box === 'drafts') return draftRelatedRecord(message);
+    const path = message.path;
+    let pending = path ? relatedMetaCache.get(path) : null;
+    if (!pending) {
+      pending = readRelatedMeta(messageReads, message);
+      if (path) relatedMetaCache.set(path, pending);
+    }
+    const base = await pending;
+    if (base.unreadable && path && relatedMetaCache.get(path) === pending) {
+      relatedMetaCache.delete(path);
+    }
+    return {
+      ...base,
+      key: relatedKey(message),
+      box: message.box,
+      name: message.name,
+      path: message.path ?? base.path ?? null,
+      day: message.day ?? base.day ?? null,
+      size: message.size ?? base.size,
+      modified: message.modified ?? base.modified,
+      subject: base.subject || message.subject || '',
+      from: base.from && (base.from.name || base.from.email)
+        ? base.from : (message.from ?? base.from ?? null),
+      to: base.to?.length ? base.to : (message.to ?? base.to ?? []),
+      snippet: base.snippet || message.snippet || '',
+      message,
+    };
+  }
+
+  function relatedFallbackRecord(message) {
+    if (message.box === 'drafts') return draftRelatedRecord(message);
+    const parsed = message.date ? new Date(message.date) : null;
+    const date = parsed && !Number.isNaN(parsed.valueOf()) ? parsed : null;
+    return {
+      key: relatedKey(message),
+      box: message.box,
+      name: message.name,
+      path: message.path ?? null,
+      day: message.day ?? null,
+      size: message.size,
+      modified: message.modified,
+      subject: message.subject ?? '',
+      from: message.from ?? null,
+      to: message.to ?? [],
+      cc: [],
+      snippet: message.snippet ?? '',
+      date,
+      timestamp: date ? date.valueOf() : 0,
+      orderKey: messageOrder(message),
+      messageId: '',
+      references: [],
+      draft: null,
+      message,
+      unreadable: true,
+    };
+  }
+
+  async function relatedRecordsFor(messages, signal) {
+    const records = new Array(messages.length);
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        if (signal?.aborted) throw relatedAbortError();
+        const index = next++;
+        if (index >= messages.length) return;
+        records[index] = await relatedRecordFor(messages[index]);
+        if (signal?.aborted) throw relatedAbortError();
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(RELATED_CONCURRENCY, messages.length) }, worker),
+    );
+    return records;
+  }
+
+  async function loadRelatedConversation(message, signal) {
+    let incomplete = false;
+    const records = [await relatedRecordFor(message)];
+    const scanIds = Object.keys(boxes).filter((id) => {
+      const box = boxes[id];
+      return box && box.box !== 'trash' && box.box !== 'starred' && box.box !== 'drafts';
+    });
+    const results = await Promise.allSettled(scanIds.map(async (id) => {
+      const entries = await boxes[id].listAll({ signal });
+      if (signal?.aborted) throw relatedAbortError();
+      return entries;
+    }));
+    if (signal?.aborted) throw relatedAbortError();
+    const candidates = [];
+    results.forEach((result) => {
+      if (result.status === 'fulfilled') candidates.push(...result.value);
+      else if (result.reason?.name !== 'AbortError') incomplete = true;
+    });
+    records.push(...await relatedRecordsFor(candidates, signal));
+    if (draftsBox) {
+      try {
+        const drafts = await draftsBox.open();
+        if (signal?.aborted) throw relatedAbortError();
+        records.push(...drafts.map((draft) => draftRelatedRecord(draft)));
+      } catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') throw relatedAbortError();
+        incomplete = true;
+      }
+    }
+    if (signal?.aborted) throw relatedAbortError();
+    const items = findRelated(records[0], records, { ownAddresses: [...ownAddresses] });
+    return { items, keys: new Set(items.map((item) => item.key)), incomplete };
+  }
+
+  function startRelatedLookup(unit) {
+    if (!unit || !frame.isConnected) return;
+    const message = unit.latest;
+    const key = relatedKey(message);
+    abortRelatedLookup();
+    const token = ++relatedLookupId;
+    const controller = new AbortController();
+    relatedAbort = controller;
+    relatedOpenKey = key;
+    relatedOpen = true;
+    relatedEntry = null;
+    relatedLoading = true;
+    syncRelatedUi(unit);
+    (async () => {
+      let entry;
+      try {
+        entry = await loadRelatedConversation(message, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted || token !== relatedLookupId) return;
+        const fallback = relatedFallbackRecord(message);
+        entry = {
+          items: findRelated(fallback, [fallback], { ownAddresses: [...ownAddresses] }),
+          keys: new Set([fallback.key]),
+          incomplete: true,
+        };
+      }
+      if (controller.signal.aborted || token !== relatedLookupId) return;
+      relatedAbort = null;
+      relatedLoading = false;
+      if (!entry.incomplete) {
+        for (const item of entry.items) relatedConversations.set(item.key, entry);
+      }
+      const current = opened;
+      if (current && relatedKey(current.latest) === key) {
+        relatedOpenKey = key;
+        relatedEntry = entry;
+        syncRelatedUi(current);
+      }
+    })();
+  }
+
+  function toggleRelated() {
+    const unit = opened;
+    if (!unit || !relatedUi) return;
+    const key = relatedKey(unit.latest);
+    if (relatedOpenKey !== key) {
+      relatedOpenKey = key;
+      relatedOpen = false;
+      relatedEntry = relatedConversations.get(key) ?? null;
+      relatedLoading = false;
+    }
+    if (relatedOpen) {
+      relatedOpen = false;
+      abortRelatedLookup();
+      relatedEntry = relatedConversations.get(key) ?? null;
+      syncRelatedUi(unit);
+      return;
+    }
+    relatedOpen = true;
+    relatedOpenKey = key;
+    const cached = relatedConversations.get(key);
+    if (cached && !cached.incomplete) {
+      relatedEntry = cached;
+      relatedLoading = false;
+      syncRelatedUi(unit);
+      return;
+    }
+    startRelatedLookup(unit);
+  }
+
+  function closeRelated({ focusToggle = false } = {}) {
+    if (!relatedOpen) return;
+    relatedOpen = false;
+    abortRelatedLookup();
+    const unit = opened;
+    if (unit && relatedUi?.key === relatedKey(unit.latest)) {
+      relatedEntry = relatedConversations.get(relatedKey(unit.latest)) ?? null;
+      syncRelatedUi(unit);
+      if (focusToggle && relatedUi.toggle?.isConnected) {
+        relatedUi.toggle.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function syncRelatedUi(unit) {
+    if (!unit || !relatedUi) return;
+    const key = relatedKey(unit.latest);
+    if (relatedUi.key !== key) return;
+    const open = relatedOpen && relatedOpenKey === key;
+    const count = relatedEntry?.items?.length ?? 0;
+    const many = count > 1;
+    relatedUi.badge.hidden = !many;
+    if (many) relatedUi.badge.textContent = String(count);
+    const label = many ? tf('Related messages ({x})', count) : t('Related messages');
+    relatedUi.toggle.setAttribute('aria-label', label);
+    relatedUi.toggle.title = label;
+    relatedUi.toggle.setAttribute('aria-expanded', String(open));
+    relatedUi.panel.hidden = !open;
+    if (!open) {
+      clear(relatedUi.panel);
+      return;
+    }
+    renderRelatedPanel(relatedUi.panel, unit);
+  }
+
+  function renderRelatedPanel(panel, unit) {
+    const key = relatedKey(unit.latest);
+    const entry = relatedEntry;
+    const loading = !entry;
+    const head = el('div.msg-related-head', {},
+      el('span.msg-related-title', {},
+        raw(loading ? t('Related messages') : tf('Related messages · {x}', entry.items.length))));
+    const collapse = el('button.msg-related-collapse', {
+      type: 'button',
+      onclick: () => closeRelated({ focusToggle: true }),
+    });
+    collapse.textContent = `${t('Collapse')} ×`;
+    head.append(collapse);
+    const children = [head];
+    if (loading) {
+      children.push(el('p.msg-related-note', { role: 'status', 'aria-live': 'polite' },
+        t('Finding related messages…')));
+    } else {
+      const list = el('div.msg-related-list');
+      for (const item of entry.items) list.append(relatedRow(item, key, entry));
+      children.push(list);
+      if (entry.items.length <= 1) {
+        children.push(el('p.msg-related-note', {}, t('No other related messages.')));
+      }
+      if (entry.incomplete) {
+        children.push(el('p.msg-related-note', {}, t('Could not check all folders.')));
+      }
+    }
+    clear(panel);
+    append(panel, children);
+  }
+
+  function relatedPersonLabel(person) {
+    if (!person) return '';
+    const email = String(person.email || '').trim().toLowerCase();
+    if (email && ownAddresses.has(email)) return t('me');
+    return person.name || person.email || '';
+  }
+
+  function relatedFolderLabel(box) {
+    if (box === 'inbox') return t('Inbox');
+    if (box === 'sent') return t('Sent');
+    if (box === 'drafts') return t('Drafts');
+    if (box === 'snoozed') return t('Snoozed');
+    if (box === 'trash') return t('Trash');
+    const custom = CUSTOM_FOLDERS.find((folder) => folder.box === box);
+    return custom?.label ?? t('Inbox');
+  }
+
+  function relatedRow(item, currentKey, entry) {
+    const isCurrent = item.key === currentKey;
+    const unread = isUnread(item);
+    const senderLabel = item.box === 'drafts'
+      ? t('me')
+      : (relatedPersonLabel(item.from) || t('(unknown sender)'));
+    const recipients = Array.isArray(item.to) ? item.to : [];
+    let recipientLabel = '';
+    if (recipients.length) {
+      recipientLabel = relatedPersonLabel(recipients[0]) || recipients[0]?.email || '';
+      if (recipients.length > 1) recipientLabel += ` +${recipients.length - 1}`;
+    }
+    if (!recipientLabel) recipientLabel = t('(no recipient)');
+    const tags = el('span.msg-related-tags');
+    if (isCurrent) {
+      tags.append(el('span.msg-related-tag.msg-related-tag-current', {}, raw(t('Current'))));
+    }
+    if (item.relation === 'reply') {
+      tags.append(el('span.msg-related-tag.msg-related-tag-relation', {}, t('Reply')));
+    } else if (item.relation === 'forward') {
+      tags.append(el('span.msg-related-tag.msg-related-tag-relation', {}, t('Forward')));
+    } else if (item.relation === 'sameSubject') {
+      tags.append(el('span.msg-related-tag.msg-related-tag-relation', {}, t('Same subject')));
+    }
+    tags.append(el('span.msg-related-tag.msg-related-tag-folder', {}, raw(relatedFolderLabel(item.box))));
+    const date = item.date instanceof Date ? item.date : (item.date ? new Date(item.date) : null);
+    const dateText = formatFullDate(date) || formatWhen(item);
+    const top = el('span.msg-related-top', {},
+      unread && el('span.msg-related-dot', { 'aria-hidden': 'true' }),
+      unread && el('span.sr-only', {}, t('Unread')),
+      el('span.msg-related-route', {},
+        el('span.msg-related-sender', {}, raw(senderLabel)),
+        el('span.msg-related-arrow', { 'aria-hidden': 'true' }, ' → '),
+        el('span.msg-related-recipient', {}, raw(recipientLabel))),
+      tags,
+      dateText && el('span.msg-related-date', {}, raw(dateText)));
+    const subject = item.subject?.trim() || t('(no subject)');
+    const snippet = item.snippet?.trim() || t('(no text content)');
+    return el(`button.msg-related-row${isCurrent ? '.is-current' : ''}${unread ? '.unread' : ''}`, {
+      type: 'button',
+      'aria-current': isCurrent ? 'true' : null,
+      dataset: { box: item.box ?? '', key: item.key ?? '' },
+      onclick: () => onRelatedRowClick(item, entry),
+    },
+      top,
+      el('span.msg-related-subject', {}, raw(subject)),
+      el('span.msg-related-snippet', {}, raw(snippet)));
+  }
+
+  function relatedMessageFromRecord(item) {
+    if (item.message) return item.message;
+    if (!item.path || !item.name || !item.box) return null;
+    return {
+      path: item.path,
+      name: item.name,
+      box: item.box,
+      day: item.day ?? null,
+      size: item.size,
+      modified: item.modified,
+      subject: item.subject ?? '',
+      from: item.from ?? undefined,
+      to: item.to ?? undefined,
+      snippet: item.snippet ?? '',
+    };
+  }
+
+  async function navigateRelated(item, entry) {
+    const token = ++relatedNavId;
+    if (searching()) {
+      searchInput.value = '';
+      clearTimeout(searchTimer);
+      await runSearch('');
+      if (token !== relatedNavId || !frame.isConnected) return;
+    }
+    const target = viewForBox(item.box);
+    if (!target) return;
+    if (folder !== target.id) {
+      const loading = setFolder(target.id, { relatedNav: true });
+      if (!listed.has(target.box)) await loading;
+      if (token !== relatedNavId || !frame.isConnected || folder !== target.id) return;
+    }
+    if (token !== relatedNavId || !frame.isConnected) return;
+    let targetUnit = units.find((unit) =>
+      unit.latest?.box === item.box && unit.latest?.name === item.name) ?? null;
+    if (!targetUnit) {
+      const message = relatedMessageFromRecord(item);
+      if (!message) return;
+      targetUnit = track(makeRow(message));
+    }
+    openMessage(targetUnit, { related: true, entry });
+  }
+
+  function onRelatedRowClick(item, entry) {
+    const current = opened;
+    if (!current || item.key === relatedKey(current.latest)) return;
+    if (item.box === 'drafts') {
+      if (item.draft) compose(null, { draft: item.draft });
+      return;
+    }
+    navigateRelated(item, entry).catch(() => {});
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !relatedOpen) return;
+    if (!frame.isConnected) return;
+    if (document.querySelector('.modal-root:not([hidden])') || document.querySelector('.menu')) return;
+    event.preventDefault();
+    closeRelated({ focusToggle: true });
+  }, listening);
+
+  sourceBtn.onclick = async () => {
     showingSource = !showingSource;
     sourceBtn.setAttribute('aria-pressed', String(showingSource));
-    currentCard?.paint();
+    const card = currentCard;
+    if (!card || !showingSource) {
+      card?.paint();
+      return;
+    }
+    card.paint();
+    await card.prepareSource?.();
+    if (currentCard !== card || card.disposed || !showingSource) return;
+    card.paint();
   };
 
   searchInput.addEventListener('search', () => {
@@ -4995,6 +5657,7 @@ export function renderApp(root, ctx) {
       if (!frame.isConnected) return;
       scheduleFolderIdsSync();
       messageReads.forget();
+      forgetRelated();
       for (const boxId of Object.keys(boxes)) if (boxId !== 'drafts') outdate(boxId);
       if (searching()) {
         runSearch(searchInput.value, { relist: true });
@@ -5622,10 +6285,19 @@ export function renderApp(root, ctx) {
    * was is not new.
    */
   const applyPlan = (plan) => {
-    if (plan.gap) messageReads.forget();
-    for (const box of plan.disturbed) messageReads.forget(boxPath(ctx.mailPath, box));
+    if (plan.gap) {
+      messageReads.forget();
+      forgetRelated();
+    }
+    for (const box of plan.disturbed) {
+      messageReads.forget(boxPath(ctx.mailPath, box));
+      forgetRelated(boxPath(ctx.mailPath, box));
+    }
     for (const [, paths] of [...plan.arrived, ...plan.filed, ...plan.left]) {
-      for (const path of paths) messageReads.forget(path);
+      for (const path of paths) {
+        messageReads.forget(path);
+        forgetRelated(path);
+      }
     }
     if (plan.gap) {
       // Something happened that the events did not say. Every folder is
@@ -5822,6 +6494,7 @@ export function renderApp(root, ctx) {
     for (const box of Object.values(boxes)) box.cancelLoad?.();
     releaseCards();
     messageReads.forget();
+    forgetRelated();
   }).observe(root, { childList: true });
 
   if (!ctx.sample) {
@@ -5886,6 +6559,7 @@ export function renderApp(root, ctx) {
 
   const refresh = async () => {
     messageReads.forget();
+    forgetRelated();
     // A refresh keeps the current rows on screen rather than flashing an
     // empty card, so the only place it can report progress is the control
     // that started it.

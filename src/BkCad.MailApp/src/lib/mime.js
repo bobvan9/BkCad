@@ -919,7 +919,7 @@ export const inlineImageType = (declared, bytes, filename = '') => {
  * by Content-ID with the angle brackets stripped, since that is the form the
  * `cid:` URL uses. Bytes are decoded lazily, like attachments.
  */
-export const listInlineParts = (body, headers, depth = 0) => {
+export const listInlineParts = (body, headers, depth = 0, external = null) => {
   const { type, attrs } = parseContentType(headers.get('content-type') || 'text/plain');
   if (!type.startsWith('multipart/') || !attrs.boundary || depth >= MAX_MULTIPART_DEPTH) return [];
 
@@ -927,7 +927,7 @@ export const listInlineParts = (body, headers, depth = 0) => {
   for (const part of splitParts(body, attrs.boundary)) {
     const contentType = parseContentType(part.headers.get('content-type') || 'text/plain');
     if (contentType.type.startsWith('multipart/')) {
-      found.push(...listInlineParts(part.body, part.headers, depth + 1));
+      found.push(...listInlineParts(part.body, part.headers, depth + 1, external));
       continue;
     }
     const id = (part.headers.get('content-id') || '').trim().replace(/^<|>$/g, '');
@@ -935,11 +935,22 @@ export const listInlineParts = (body, headers, depth = 0) => {
     const disposition = parseContentType(part.headers.get('content-disposition') || '');
     const filename = paramValue(disposition.attrs, 'filename')
       || paramValue(contentType.attrs, 'name');
+    // Large inline images arrive in the desktop host's slim copy as part
+    // stubs, like attachments: headers plus a leaf index, bytes on demand.
+    const partText = (part.headers.get('x-bkcad-part') || '').trim();
+    const sizeText = (part.headers.get('x-bkcad-size') || '').trim();
+    const partIndex = /^\d+$/.test(partText) ? Number(partText) : null;
+    const stubSize = /^\d+$/.test(sizeText) ? Number(sizeText) : null;
+    const read = partIndex !== null && typeof external === 'function'
+      ? () => external(partIndex)
+      : null;
     found.push({
       cid: id,
       type: contentType.type || 'application/octet-stream',
       filename,
+      ...(partIndex !== null && stubSize !== null ? { size: stubSize } : {}),
       bytes: () => partBytes(part.body, part.headers),
+      ...(read ? { read } : {}),
     });
   }
   return found;
@@ -1001,13 +1012,13 @@ const attachedMessageName = (body) => {
  * `referencedCids(html)` for it, which spares the walk that would find the
  * same part again.
  */
-export const listAttachments = (body, headers, depth = 0, shown = null) => {
+export const listAttachments = (body, headers, depth = 0, shown = null, external = null) => {
   const { type, attrs } = parseContentType(headers.get('content-type') || 'text/plain');
   const referenced = shown ?? referencedCids(extractHtml(body, headers));
   if (type.startsWith('multipart/')) {
     if (!attrs.boundary || depth >= MAX_MULTIPART_DEPTH) return [];
     return splitParts(body, attrs.boundary)
-      .flatMap((part) => listAttachments(part.body, part.headers, depth + 1, referenced));
+      .flatMap((part) => listAttachments(part.body, part.headers, depth + 1, referenced, external));
   }
 
   // Apply the same file detection to a root leaf and a multipart child.
@@ -1022,6 +1033,17 @@ export const listAttachments = (body, headers, depth = 0, shown = null) => {
   if (!attachedMessage && !looseImage && disposition.type !== 'attachment' && !filename) return [];
   if (cid && referenced.has(cid) && disposition.type !== 'attachment') return [];
 
+  // The desktop host sends a slim copy of a message: attachment leaves keep
+  // their headers and a leaf index instead of their bytes. The reader asks
+  // for those bytes only when the file is opened, previewed or sent on.
+  const partText = (headers.get('x-bkcad-part') || '').trim();
+  const sizeText = (headers.get('x-bkcad-size') || '').trim();
+  const partIndex = /^\d+$/.test(partText) ? Number(partText) : null;
+  const stubSize = /^\d+$/.test(sizeText) ? Number(sizeText) : null;
+  const read = partIndex !== null && typeof external === 'function'
+    ? () => external(partIndex)
+    : null;
+
   const encoding = (headers.get('content-transfer-encoding') || '').toLowerCase();
   return [{
     filename: filename
@@ -1029,8 +1051,11 @@ export const listAttachments = (body, headers, depth = 0, shown = null) => {
         : looseImage ? `image.${type.slice('image/'.length)}`
           : 'attachment'),
     type: type || 'application/octet-stream',
-    size: encoding === 'base64' ? base64Size(body) : body.length,
+    size: partIndex !== null && stubSize !== null
+      ? stubSize
+      : encoding === 'base64' ? base64Size(body) : body.length,
     bytes: () => partBytes(body, headers),
+    ...(read ? { read } : {}),
   }];
 };
 

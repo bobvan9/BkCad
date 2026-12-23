@@ -764,12 +764,225 @@ puter-user-menu::part(apps-panel) {
 
 .message { max-width: 860px; }
 
-.msg-subject {
+.msg-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0 0 20px;
+}
+
+.msg-subject {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 22px;
   font-weight: 500;
   overflow-wrap: break-word;
   outline: none;
+}
+
+.msg-related-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.msg-related-toggle:hover { background: var(--hover); color: var(--ink); }
+.msg-related-toggle:active { background: var(--pressed); }
+.msg-related-toggle[aria-expanded="true"] { background: var(--accent-wash); color: var(--accent); }
+
+.msg-related-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+.msg-related-badge[hidden] { display: none; }
+
+.msg-related-panel {
+  margin: 0 0 20px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  overflow: hidden;
+}
+.msg-related-panel[hidden] { display: none; }
+
+.msg-related-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.msg-related-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.msg-related-collapse {
+  flex: none;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.msg-related-collapse:hover { background: var(--hover); color: var(--ink); }
+
+.msg-related-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(300px, 45vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.msg-related-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px 10px 13px;
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.msg-related-row:hover { background: var(--hover); }
+.msg-related-row:focus-visible { outline-offset: -2px; }
+.msg-related-row.is-current {
+  border-left-color: var(--accent);
+  background: var(--accent-wash);
+  cursor: default;
+}
+.msg-related-row.is-current:hover { background: var(--accent-wash); }
+
+.msg-related-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.msg-related-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.msg-related-route {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-related-sender { font-weight: 500; color: var(--ink-2); }
+.msg-related-row.unread .msg-related-sender { font-weight: 700; color: var(--ink); }
+.msg-related-arrow { color: var(--ink-3); }
+.msg-related-recipient { color: var(--ink-3); }
+
+.msg-related-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.msg-related-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.msg-related-tag-current {
+  border-color: transparent;
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 600;
+}
+.msg-related-tag-relation {
+  border-color: transparent;
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.msg-related-date {
+  flex: none;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+
+.msg-related-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.msg-related-row.unread .msg-related-subject { font-weight: 700; }
+
+.msg-related-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.msg-related-note {
+  margin: 0;
+  padding: 10px 13px;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .msg-meta {
@@ -1937,6 +2150,10 @@ puter-user-menu::part(apps-panel) {
   .msg-scroll { padding: 16px 16px 36px; }
   .msg-subject { font-size: 18px; }
   .msg-meta { flex-wrap: wrap; }
+  .msg-related-top { gap: 4px; }
+  .msg-related-date { font-size: 10px; }
+  .msg-related-tag { padding: 1px 4px; font-size: 9.5px; }
+  .msg-related-list { max-height: 45vh; }
   /* On a phone the frame opens at the height it can have without pushing the
      rest of the message off the screen. */
   .msg-frame { height: 65vh; }
@@ -1969,6 +2186,10 @@ puter-user-menu::part(apps-panel) {
   .rte-btn { width: 40px; height: 40px; }
   .chip { padding: 7px 7px 7px 12px; }
   .chip-remove { width: 28px; height: 28px; }
+  .msg-related-toggle { width: 44px; height: 44px; }
+  .msg-related-badge { top: 2px; right: 2px; }
+  .msg-related-row { min-height: 44px; }
+  .msg-related-collapse { min-height: 36px; }
 }
 
 /* -- the signature dialog ------------------------------------------------------------ */
@@ -2087,7 +2308,12 @@ puter-user-menu::part(apps-panel) {
      */
   .topbar, .sidebar, .nav-scrim, .list-view, .msg-toolbar, .preview-empty,
   .pane-splitter, .toast-region, .star-btn, .msg-unsubscribe, .calendar-actions,
-  .msg-more, .compose-dock, .boot { display: none !important; }
+  .msg-more, .compose-dock, .boot, .msg-related-toggle, .msg-related-panel {
+    display: none !important;
+  }
+
+  .msg-title-row { display: block; }
+  .msg-title-row .msg-subject { margin: 0 0 20px; }
 
   .app-frame, .app-body, .content, .card, .message-view, .msg-scroll {
     display: block !important;

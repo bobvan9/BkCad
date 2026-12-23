@@ -151,6 +151,9 @@ public static partial class TranslationsZh
 
         // Saving attachments with the system save dialog.
         m["Save attachment"] = "保存附件";
+        m["Save message"] = "保存邮件";
+        m["The message is no longer available."] = "邮件已不可用。";
+        m["The attachment is no longer available."] = "附件已不可用。";
         m["Choose the folder to save all attachments"] = "选择保存全部附件的文件夹";
         m["The save folder is no longer available."] = "保存文件夹已失效，请重新选择。";
         m["Could not write the file: {0}"] = "无法写入文件：{0}";

@@ -935,4 +935,98 @@ public sealed class MailSessionTests : IDisposable
         Assert.Equal(calls, _backend.SyncCalls.Count);
         await Assert.ThrowsAsync<ObjectDisposedException>(() => s.SyncNowAsync());
     }
+
+    [Fact]
+    public async Task ReadViewServesSlimMessageAndRebuildsWhenTheCacheChanges()
+    {
+        var s = NewSession();
+        var at = At("2026-12-22", 9);
+        var uid = _backend.Seed("inbox", at, SlimMailFixture.Subject, SlimMailFixture.MessageId, SlimMailFixture.Raw);
+        await s.SyncNowAsync();
+        var name = SynthName(at, SlimMailFixture.MessageId, uid, SlimMailFixture.Subject);
+        var path = Root + "/objects/2026-12-22/" + name;
+
+        var view = await s.ReadViewAsync(path, 0, 4 * 1024 * 1024, default);
+        var full = Data(view);
+        Assert.Equal((long)full.Length, view["size"]);
+        Assert.True(full.Length < 40_000, $"view length {full.Length}");
+        var text = Encoding.ASCII.GetString(full);
+        Assert.Contains("X-BkCad-Part: 3", text);
+        Assert.DoesNotContain(Convert.ToBase64String(SlimMailFixture.BigPng)[..48], text);
+
+        var head = await s.ReadViewAsync(path, 10, 25, default);
+        Assert.Equal(full[10..35], Data(head));
+        Assert.Equal((long)full.Length, head["size"]);
+        var tail = await s.ReadViewAsync(path, full.Length - 5, 100, default);
+        Assert.Equal(full[^5..], Data(tail));
+        var beyond = await s.ReadViewAsync(path, full.Length + 9, 100, default);
+        Assert.Empty(Data(beyond));
+        Assert.Equal((long)full.Length, beyond["size"]);
+        var zero = await s.ReadViewAsync(path, 0, 0, default);
+        Assert.Empty(Data(zero));
+
+        var rawHead = await s.ReadAsync(path, 0, 100, default);
+        Assert.Equal((long)SlimMailFixture.Raw.Length, rawHead["size"]);
+        Assert.Equal(SlimMailFixture.Raw[..100], Data(rawHead));
+
+        var cache = Path.Combine(_dir, "cache", MailUuid.UuidFromName(name) + ".eml");
+        Assert.Equal(cache, s.MessageFilePath(path));
+        var changed = FakeMailBackend.BuildRaw("changed", SlimMailFixture.MessageId);
+        File.WriteAllBytes(cache, changed);
+        var rebuilt = Encoding.ASCII.GetString(Data(await s.ReadViewAsync(path, 0, 64 * 1024, default)));
+        Assert.Contains("Subject: changed", rebuilt);
+        Assert.DoesNotContain("X-BkCad-Part", rebuilt);
+
+        var missing = await Assert.ThrowsAsync<MailBackendException>(
+            () => s.ReadViewAsync(Root + "/objects/2026-12-22/nope", 0, 10, default));
+        Assert.Equal("not_found", missing.Code);
+    }
+
+    [Fact]
+    public async Task AttachmentPartTokensPageThroughDecodedBytesAndExpire()
+    {
+        var s = NewSession();
+        var at = At("2026-12-22", 9);
+        var uid = _backend.Seed("inbox", at, SlimMailFixture.Subject, SlimMailFixture.MessageId, SlimMailFixture.Raw);
+        await s.SyncNowAsync();
+        var name = SynthName(at, SlimMailFixture.MessageId, uid, SlimMailFixture.Subject);
+        var path = Root + "/objects/2026-12-22/" + name;
+
+        var opened = await s.OpenPartAsync(path, 3, default);
+        var token = (string)opened["token"]!;
+        Assert.Equal((long)SlimMailFixture.BigPng.Length, opened["size"]);
+
+        var head = s.ReadPart(token, 0, 1000);
+        Assert.Equal(SlimMailFixture.BigPng[..1000], Data(head));
+        Assert.Equal((long)SlimMailFixture.BigPng.Length, head["size"]);
+        var middle = s.ReadPart(token, 100_000, 4096);
+        Assert.Equal(SlimMailFixture.BigPng[100_000..104_096], Data(middle));
+        var tail = s.ReadPart(token, SlimMailFixture.BigPng.Length - 10, 100);
+        Assert.Equal(SlimMailFixture.BigPng[^10..], Data(tail));
+        var beyond = s.ReadPart(token, SlimMailFixture.BigPng.Length + 5, 10);
+        Assert.Empty(Data(beyond));
+        var zero = s.ReadPart(token, 0, 0);
+        Assert.Empty(Data(zero));
+
+        s.ClosePart(token);
+        var closed = Assert.Throws<MailBackendException>(() => s.ReadPart(token, 0, 10));
+        Assert.Equal("not_found", closed.Code);
+
+        var nestedOpen = await s.OpenPartAsync(path, 6, default);
+        var nestedView = s.ReadPart((string)nestedOpen["token"]!, 0, 100_000);
+        var nested = Data(nestedView);
+        Assert.Equal((long)nested.Length, nestedOpen["size"]);
+        Assert.Contains("Inner message", Encoding.ASCII.GetString(nested));
+
+        var tokens = new List<string>();
+        for (var i = 0; i < 9; i++)
+            tokens.Add((string)(await s.OpenPartAsync(path, 0, default))["token"]!);
+        var evicted = Assert.Throws<MailBackendException>(() => s.ReadPart(tokens[0], 0, 10));
+        Assert.Equal("not_found", evicted.Code);
+        Assert.NotEmpty(Data(s.ReadPart(tokens[8], 0, 10)));
+
+        var missing = await Assert.ThrowsAsync<MailBackendException>(
+            () => s.OpenPartAsync(Root + "/objects/2026-12-22/nope", 0, default));
+        Assert.Equal("not_found", missing.Code);
+    }
 }

@@ -644,6 +644,46 @@ internal sealed class MailWorkspace : Panel
                     ReplyOk(idRaw, result);
                     break;
                 }
+                case "mail.view":
+                {
+                    var session = RequireSession();
+                    var result = await session.ReadViewAsync(
+                        ReadString(p, "path"), ReadLong(p, "offset"),
+                        (int)Math.Clamp(ReadLong(p, "count", 256 * 1024), 0, 4 * 1024 * 1024),
+                        CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, result);
+                    break;
+                }
+                case "mail.part-open":
+                {
+                    var session = RequireSession();
+                    var result = await session.OpenPartAsync(
+                        ReadString(p, "path"), (int)Math.Clamp(ReadLong(p, "part"), 0, int.MaxValue),
+                        CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, result);
+                    break;
+                }
+                case "mail.part-read":
+                {
+                    ReplyOk(idRaw, RequireSession().ReadPart(
+                        ReadString(p, "token"), ReadLong(p, "offset"),
+                        (int)Math.Clamp(ReadLong(p, "count", 256 * 1024), 0, 4 * 1024 * 1024)));
+                    break;
+                }
+                case "mail.part-close":
+                {
+                    RequireSession().ClosePart(ReadString(p, "token"));
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "mail.save-original":
+                {
+                    var source = RequireSession().MessageFilePath(ReadString(p, "path"));
+                    var name = ReadStringOrNull(p, "name");
+                    await Task.Yield();
+                    ReplyOk(idRaw, await SaveOriginalAsync(source, name).ConfigureAwait(true));
+                    break;
+                }
                 case "fs.stat":
                 {
                     var result = await RequireSession().StatAsync(ReadString(p, "path"), CancellationToken.None).ConfigureAwait(true);
@@ -1805,6 +1845,77 @@ internal sealed class MailWorkspace : Panel
             ["name"] = Path.GetFileName(target),
             ["dir"] = dir,
         };
+    }
+
+    private async Task<Dictionary<string, object?>> SaveOriginalAsync(string source, string? suggestedName)
+    {
+        var name = MailAttachmentDownloads.SanitizeFileName(
+            string.IsNullOrWhiteSpace(suggestedName) ? "message.eml" : suggestedName);
+        await _attachmentSaveGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            using var dlg = new SaveFileDialog
+            {
+                Title = Loc.T("Save message"),
+                Filter = MailAttachmentDownloads.DialogFilter(name, Loc.T("All files (*.*)|*.*")),
+                FileName = name,
+                DefaultExt = Path.GetExtension(name).TrimStart('.'),
+                AddExtension = true,
+                OverwritePrompt = true,
+                InitialDirectory = AttachmentSaveStartDir(),
+            };
+            if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
+                return new Dictionary<string, object?> { ["cancelled"] = true };
+            var target = dlg.FileName;
+            await CopyFileAtomicAsync(source, target, name).ConfigureAwait(true);
+            var dir = Path.GetDirectoryName(target) ?? "";
+            if (dir.Length > 0) _lastAttachmentSaveDir = dir;
+            return new Dictionary<string, object?>
+            {
+                ["saved"] = true,
+                ["name"] = Path.GetFileName(target),
+                ["dir"] = dir,
+            };
+        }
+        finally
+        {
+            _attachmentSaveGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Copies the cached .eml to the target through a temporary file beside it,
+    /// so a failure leaves neither a half file nor a destroyed old one.
+    /// </summary>
+    private static async Task CopyFileAtomicAsync(string source, string target, string? name)
+    {
+        if (!File.Exists(source))
+            throw new MailBackendException(Loc.T("The message is no longer available."), "not_found");
+        var dir = Path.GetDirectoryName(target) ?? "";
+        var temp = Path.Combine(dir, "." + Path.GetFileName(target) + "." + Guid.NewGuid().ToString("N") + ".part");
+        try
+        {
+            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await input.CopyToAsync(output).ConfigureAwait(true);
+            }
+            File.Move(temp, target, overwrite: true);
+            AppLog.Info($"Mail: saved message to {target}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or NotSupportedException or ArgumentException or System.Security.SecurityException)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn($"Mail: temporary message file could not be removed: {temp}", cleanup);
+            }
+            AppLog.Warn($"Mail: message '{name}' could not be saved to '{target}'.", ex);
+            throw new MailBackendException(Loc.F("Could not write the file: {0}", ex.Message));
+        }
     }
 
     private async Task<Dictionary<string, object?>> SaveAttachmentIntoFolderAsync(string ticket, byte[] bytes, string? suggestedName)
