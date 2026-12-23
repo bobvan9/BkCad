@@ -227,14 +227,58 @@ const inlineImageAlt = (value) => String(value ?? '')
   .trim()
   .slice(0, 200);
 
+// An inline image keeps the size it had in the message it came from. The
+// reader honours the sender's width/height attributes and size declarations,
+// while a reply used to strip them and let a small signature logo expand to
+// the intrinsic width of the original image. A named dimension is 1-4096px
+// or 1-100%; anything else falls back to the editor's own containment.
+const imageDimension = (value) => {
+  const setting = String(value ?? '').trim().toLowerCase();
+  if (setting === 'auto') return setting;
+  const match = /^(\d{1,4}(?:\.\d{1,2})?)(px|%)$/.exec(setting);
+  if (!match) return '';
+  const amount = Number(match[1]);
+  if (!(amount > 0)) return '';
+  if (match[2] === '%' ? amount > 100 : amount > 4096) return '';
+  return `${match[1]}${match[2]}`;
+};
+
+const IMAGE_SIZE_PROPS = new Set(['width', 'height', 'max-width', 'max-height']);
+
+const safeImageStyle = (value) => {
+  const kept = [];
+  const seen = new Set();
+  for (const declaration of String(value ?? '').split(';')) {
+    const at = declaration.indexOf(':');
+    if (at < 1) continue;
+    const property = declaration.slice(0, at).trim().toLowerCase();
+    if (!IMAGE_SIZE_PROPS.has(property) || seen.has(property)) continue;
+    const setting = imageDimension(declaration.slice(at + 1).replace(/!important/i, ''));
+    if (!setting) continue;
+    if (property.startsWith('max-') && setting === 'auto') continue;
+    seen.add(property);
+    kept.push(`${property}: ${setting}`);
+  }
+  if (!seen.has('max-width')) kept.push('max-width: 100%');
+  if (!seen.has('height') && !seen.has('max-height')) kept.push('height: auto');
+  return kept.join('; ');
+};
+
+const imageSizeAttribute = (value) => {
+  const match = /^\s*([1-9]\d{0,3})(?:px)?\s*$/i.exec(String(value ?? ''));
+  if (!match) return '';
+  const amount = Number(match[1]);
+  return amount <= 4096 ? String(amount) : '';
+};
+
 /**
  * cleanHtml(html) -> the same content, reduced to the editor's vocabulary.
  *
  * Runs on paste, on every read of the editor, and over a draft coming back
  * from storage. Attributes are not filtered one by one but dropped wholesale
  * and the ones that are allowed -- `style`, `href` on a link, and a
- * Content-ID `src` and `alt` on an inline image -- put back, so an attribute
- * nobody thought of cannot survive by not being on a list.
+ * Content-ID `src`, `alt` and display size on an inline image -- put back,
+ * so an attribute nobody thought of cannot survive by not being on a list.
  */
 export const cleanHtml = (html) => {
   const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
@@ -260,10 +304,15 @@ export const cleanHtml = (html) => {
         continue;
       }
       const alt = inlineImageAlt(element.getAttribute('alt'));
+      const width = imageSizeAttribute(element.getAttribute('width'));
+      const height = imageSizeAttribute(element.getAttribute('height'));
+      const style = safeImageStyle(element.getAttribute('style'));
       for (const attr of [...element.attributes]) element.removeAttribute(attr.name);
       element.setAttribute('src', `cid:${cid}`);
       if (alt) element.setAttribute('alt', alt);
-      element.setAttribute('style', 'max-width: 100%; height: auto');
+      if (width) element.setAttribute('width', width);
+      if (height) element.setAttribute('height', height);
+      element.setAttribute('style', style);
       continue;
     }
     // Not a block, and not on the allowlist: an `<abbr>` or a `<font>` is its

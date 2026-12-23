@@ -291,11 +291,22 @@ describe('messageHtml', () => {
 });
 
 describe('inline images', () => {
-  it('keeps only Content-ID images and normalizes their attributes', () => {
+  it('keeps only Content-ID images and their display dimensions', () => {
     expect(cleanHtml('<div><img src="cid:abc@x" alt="shot.png" onerror="x" style="position: fixed; max-width: 50%"></div>'))
-      .toBe('<div><img src="cid:abc@x" alt="shot.png" style="max-width: 100%; height: auto"></div>');
+      .toBe('<div><img src="cid:abc@x" alt="shot.png" style="max-width: 50%; height: auto"></div>');
     expect(cleanHtml('<img src="blob:http://localhost/x" data-inline-id="a@b">'))
       .toBe('<img src="cid:a@b" style="max-width: 100%; height: auto">');
+    expect(cleanHtml('<img src="cid:logo@x" width="170" height="48" style="display: block">'))
+      .toBe('<img src="cid:logo@x" width="170" height="48" style="max-width: 100%; height: auto">');
+    expect(cleanHtml('<img src="cid:logo@x" style="width: 160px; height: 40px; position: fixed">'))
+      .toBe('<img src="cid:logo@x" style="width: 160px; height: 40px; max-width: 100%">');
+  });
+
+  it('drops image dimensions that are unsafe or out of range', () => {
+    expect(cleanHtml('<img src="cid:a@b" width="0" height="-5" style="width: expression(alert(1)); max-width: 200%">'))
+      .toBe('<img src="cid:a@b" style="max-width: 100%; height: auto">');
+    expect(cleanHtml('<img src="cid:a@b" width="170" height="48" style="height: 40px">'))
+      .toBe('<img src="cid:a@b" width="170" height="48" style="height: 40px; max-width: 100%">');
   });
 
   it('drops pasted remote, data and malformed images', () => {

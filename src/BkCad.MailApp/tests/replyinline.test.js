@@ -24,7 +24,7 @@ const rawMessage = (subject) => [
   '',
   '<html><body><div>Hi Bob</div>'
     + `<div><img src="cid:${FOX_CID}" width="893"></div>`
-    + `<div><img src="cid:${ALI_CID}"></div>`
+    + `<div><img src="cid:${ALI_CID}" style="width: 120px; height: 40px"></div>`
     + '<div><img src="https://track.example/pixel.png"></div>'
     + '<script>window.top.pwned = 1</script>'
     + '<div>THX (see cid:not-an-image inline)</div></body></html>',
@@ -132,6 +132,10 @@ describe('replying to a message with inline images', () => {
     expect(prefill.html).toContain(`<blockquote>`);
     expect(prefill.html).toContain(`src="cid:${FOX_CID}"`);
     expect(prefill.html).toContain(`src="cid:${ALI_CID}"`);
+    // The quote keeps an image's displayed size instead of letting a small
+    // logo expand to the intrinsic width of its file.
+    expect(prefill.html).toContain(`<img src="cid:${FOX_CID}" width="893" style="max-width: 100%; height: auto">`);
+    expect(prefill.html).toContain(`<img src="cid:${ALI_CID}" style="width: 120px; height: 40px; max-width: 100%">`);
     // Remote images and scripts are not part of the composer's vocabulary.
     expect(prefill.html).not.toContain('track.example');
     expect(prefill.html).not.toContain('<script');

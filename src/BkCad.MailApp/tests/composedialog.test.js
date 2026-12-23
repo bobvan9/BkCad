@@ -152,6 +152,26 @@ describe('openCompose', () => {
     modal.close(true);
   });
 
+  it('keeps the display size of quoted inline images in a reply', () => {
+    const modal = openCompose({
+      username: 'me',
+      mailPath: '/me/.mail',
+      prefill: {
+        kind: 'reply', to: 'bob@example.com', subject: 'Re: hello',
+        html: '<div>On Monday, Ally wrote:</div><blockquote><div>'
+          + '<img src="cid:logo@x" width="170" height="48" style="width: 170px; height: 48px">'
+          + '</div></blockquote>',
+      },
+      drafts: draftStore(),
+    });
+
+    const img = editorOf(modal).querySelector('blockquote img');
+    expect(img.getAttribute('width')).toBe('170');
+    expect(img.getAttribute('height')).toBe('48');
+    expect(img.getAttribute('style')).toBe('width: 170px; height: 48px; max-width: 100%');
+    modal.close(true);
+  });
+
   it('puts a rule between the answer space and the quoted message in a reply', () => {
     const modal = openCompose({
       username: 'me',
