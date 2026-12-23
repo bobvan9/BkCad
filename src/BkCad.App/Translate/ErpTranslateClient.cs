@@ -97,9 +97,10 @@ internal static class TranslateEngines
 
 internal sealed class ErpTranslateClient
 {
-    public static ErpTranslateClient Shared { get; } = new();
-
+    // Must precede Shared: static field initializers run in textual order, and Shared's ctor reads it.
     private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(120);
+
+    public static ErpTranslateClient Shared { get; } = new();
 
     private readonly HttpClient _http;
     private readonly string _baseUrl;

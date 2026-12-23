@@ -410,6 +410,15 @@ public sealed class ScreenTranslateTests
     }
 
     [Fact]
+    public void Shared_Client_UsesDefaultRequestTimeout()
+    {
+        var field = typeof(ErpTranslateClient).GetField("_requestTimeout",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        Assert.Equal(TimeSpan.FromSeconds(120), (TimeSpan)field!.GetValue(ErpTranslateClient.Shared)!);
+    }
+
+    [Fact]
     public async Task RecognizeDimensionsAsync_CallerCancellationPropagates()
     {
         var client = new ErpTranslateClient(
