@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.14":
+                return Loc.IsZh ? Zh_1_0_6_14 : En_1_0_6_14;
             case "1.0.6.13":
                 return Loc.IsZh ? Zh_1_0_6_13 : En_1_0_6_13;
             case "1.0.6.12":
@@ -113,6 +115,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_14 =
+        "• PDF 尺寸识别改为需要后台账号授权：与翻译功能共用开通权限，只有已在「翻译服务管理」中开通的账号才能使用尺寸识别。\n" +
+        "• 未开通的账号点击尺寸识别时直接提示“该账号未开通翻译服务，请联系管理员在「翻译服务管理」中开通。”，不再上传页面；在后台新开通后无需重启应用即可使用。";
+
+    private const string En_1_0_6_14 =
+        "• PDF dimension recognition now requires backend account authorization: it shares the translation service entitlement, so only accounts enabled in Translation service management can use it.\n" +
+        "• Accounts without access see “This account has not enabled the translation service. Contact your administrator to enable it in Translation service management.” before any page is uploaded; accounts enabled in the backend work without restarting the app.";
 
     private const string Zh_1_0_6_13 =
         "• 点击“相关邮件”面板中的邮件时，左侧邮件列表会同步高亮并滚动到对应邮件；目标位于其他文件夹或尚未加载的较早分页时会自动定位。\n" +
