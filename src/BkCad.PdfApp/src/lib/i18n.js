@@ -1760,6 +1760,7 @@ const STRINGS = {
   "No dimensions were recognized on this page.": "当前页未识别到尺寸。",
   "The drawing is too large to send for dimension recognition.": "图纸页面过大，无法发送识别。",
   "Dimension recognition failed.": "尺寸识别失败。",
+  "Dimension recognition timed out. Please try again later.": "尺寸识别超时，请稍后重试。",
   "Select at least one dimension.": "请至少选择一个尺寸。",
   "Enter a part number.": "请填写零件编号。",
   "Check the highlighted dimension fields.": "请检查标记的尺寸字段。",

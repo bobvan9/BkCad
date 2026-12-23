@@ -251,6 +251,9 @@ public static partial class TranslationsZh
         m["The dimension recognition request is no longer active."] = "尺寸识别请求已失效。";
         m["The drawing image is too large (limit {0} MB)."] = "图纸图片过大（上限 {0} MB）。";
         m["The drawing image is empty."] = "图纸图片为空。";
+        m["Dimension recognition timed out after {0} seconds. Please try again later."] = "尺寸识别超时（已等待 {0} 秒），请稍后重试。";
+        m["The translation service timed out after {0} seconds."] = "翻译服务超时（已等待 {0} 秒）。";
+        m["Dimension recognition was cancelled."] = "已取消尺寸识别。";
         m["Multi-engine translation"] = "多引擎翻译";
         m["Translate to"] = "翻译为";
         m["Engines"] = "引擎";

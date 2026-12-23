@@ -180,6 +180,10 @@ internal static class TranslateAccess
         {
             return new FetchOutcome(TranslateAccessState.Disabled, null, DisabledText(ex));
         }
+        catch (TranslateApiException ex) when (string.Equals(ex.Code, "timeout", StringComparison.OrdinalIgnoreCase))
+        {
+            return new FetchOutcome(TranslateAccessState.Unknown, null, Loc.T(VerifyFailedKey));
+        }
         catch (TranslateApiException ex)
         {
             return new FetchOutcome(TranslateAccessState.Unknown, null, ex.Message);

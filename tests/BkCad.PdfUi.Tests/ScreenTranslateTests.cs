@@ -44,9 +44,18 @@ public sealed class ScreenTranslateTests
     };
 
     private static ErpTranslateClient Client(FakeHandler handler, string? token = "tok-1",
-        Func<string, CancellationToken, Task<string?>>? renew = null) =>
+        Func<string, CancellationToken, Task<string?>>? renew = null, TimeSpan? timeout = null) =>
         new(new HttpClient(handler), "https://erp.test/", () => token,
-            renew ?? ((_, _) => Task.FromResult<string?>(null)));
+            renew ?? ((_, _) => Task.FromResult<string?>(null)), timeout);
+
+    private sealed class StallingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
 
     [Fact]
     public async Task TranslateAsync_PostsPayloadAndParsesResult()
@@ -384,6 +393,32 @@ public sealed class ScreenTranslateTests
             Client(failing).RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf"));
         Assert.Equal("http_500", http.Code);
         Assert.Equal(Loc.F("The dimension recognition service returned HTTP {0}.", 500), http.Message);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_ReportsTimeoutInsteadOfHanging()
+    {
+        var client = new ErpTranslateClient(
+            new HttpClient(new StallingHandler()), "https://erp.test/", () => "tok-1",
+            (_, _) => Task.FromResult<string?>(null), TimeSpan.FromMilliseconds(200));
+
+        var ex = await Assert.ThrowsAsync<TranslateApiException>(() =>
+            client.RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf"));
+
+        Assert.Equal("timeout", ex.Code);
+        Assert.Equal(Loc.F("Dimension recognition timed out after {0} seconds. Please try again later.", 1), ex.Message);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_CallerCancellationPropagates()
+    {
+        var client = new ErpTranslateClient(
+            new HttpClient(new StallingHandler()), "https://erp.test/", () => "tok-1",
+            (_, _) => Task.FromResult<string?>(null), TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource(50);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf", cts.Token));
     }
 
     // ---- Engine names and result formatting --------------------------------

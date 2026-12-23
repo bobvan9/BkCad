@@ -99,12 +99,13 @@ internal sealed class ErpTranslateClient
 {
     public static ErpTranslateClient Shared { get; } = new();
 
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(120);
 
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly Func<string?> _token;
     private readonly Func<string, CancellationToken, Task<string?>> _renew;
+    private readonly TimeSpan _requestTimeout;
 
     internal ErpTranslateClient() : this(
         SharedHttpClient(),
@@ -115,12 +116,14 @@ internal sealed class ErpTranslateClient
     }
 
     internal ErpTranslateClient(
-        HttpClient http, string baseUrl, Func<string?> token, Func<string, CancellationToken, Task<string?>> renew)
+        HttpClient http, string baseUrl, Func<string?> token, Func<string, CancellationToken, Task<string?>> renew,
+        TimeSpan? requestTimeout = null)
     {
         _http = http;
         _baseUrl = baseUrl.TrimEnd('/');
         _token = token;
         _renew = renew;
+        _requestTimeout = requestTimeout ?? DefaultRequestTimeout;
     }
 
     private static HttpClient SharedHttpClient() => new(new SocketsHttpHandler
@@ -204,31 +207,41 @@ internal sealed class ErpTranslateClient
                     ? "Sign in to the ERP workspace first to use dimension recognition."
                     : "Sign in to the ERP workspace first to use translation."));
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
-
-        var (status, body) = await SendOnceAsync(method, path, json, token, timeout.Token).ConfigureAwait(false);
-        if (status == HttpStatusCode.Unauthorized)
+        try
         {
-            var renewed = await _renew(token, timeout.Token).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(renewed)) throw SessionExpired();
-            (status, body) = await SendOnceAsync(method, path, json, renewed, timeout.Token).ConfigureAwait(false);
-            if (status == HttpStatusCode.Unauthorized) throw SessionExpired();
-        }
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(_requestTimeout);
 
-        if ((int)status is < 200 or > 299)
-        {
-            if (TryReadError(body, out var code, out var message))
-                throw new TranslateApiException(code, message);
-            if (status == HttpStatusCode.Forbidden)
-                throw new TranslateApiException("forbidden", Loc.T(service == "dimension"
-                    ? "This ERP account cannot use dimension recognition."
-                    : "This ERP account cannot use translation."));
-            throw new TranslateApiException("http_" + (int)status, Loc.F(service == "dimension"
-                ? "The dimension recognition service returned HTTP {0}."
-                : "The translation service returned HTTP {0}.", (int)status));
+            var (status, body) = await SendOnceAsync(method, path, json, token, timeout.Token).ConfigureAwait(false);
+            if (status == HttpStatusCode.Unauthorized)
+            {
+                var renewed = await _renew(token, timeout.Token).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(renewed)) throw SessionExpired();
+                (status, body) = await SendOnceAsync(method, path, json, renewed, timeout.Token).ConfigureAwait(false);
+                if (status == HttpStatusCode.Unauthorized) throw SessionExpired();
+            }
+
+            if ((int)status is < 200 or > 299)
+            {
+                if (TryReadError(body, out var code, out var message))
+                    throw new TranslateApiException(code, message);
+                if (status == HttpStatusCode.Forbidden)
+                    throw new TranslateApiException("forbidden", Loc.T(service == "dimension"
+                        ? "This ERP account cannot use dimension recognition."
+                        : "This ERP account cannot use translation."));
+                throw new TranslateApiException("http_" + (int)status, Loc.F(service == "dimension"
+                    ? "The dimension recognition service returned HTTP {0}."
+                    : "The translation service returned HTTP {0}.", (int)status));
+            }
+            return body;
         }
-        return body;
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            var seconds = Math.Max(1, (int)Math.Round(_requestTimeout.TotalSeconds));
+            throw new TranslateApiException("timeout", Loc.F(service == "dimension"
+                ? "Dimension recognition timed out after {0} seconds. Please try again later."
+                : "The translation service timed out after {0} seconds.", seconds));
+        }
     }
 
     private async Task<(HttpStatusCode Status, string Body)> SendOnceAsync(

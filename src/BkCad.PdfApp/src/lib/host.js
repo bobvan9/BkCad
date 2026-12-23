@@ -6,6 +6,8 @@
  */
 import { t } from './i18n.js';
 const CHUNK = 512 * 1024;
+// Slightly above the host's 120 s HTTP timeout so a late host error wins when it arrives.
+const RECOGNIZE_WATCHDOG_MS = 160_000;
 const webview = () => globalThis.chrome?.webview;
 export const hostAvailable = () => !!webview();
 
@@ -211,7 +213,7 @@ export function hostRenameFile(path, name) {
 /**
  * Send one rendered drawing page to the host for dimension recognition with the company
  * vision model; resolves `{ dimensions, truncated, elapsedMs }`. Cancelling aborts the upload
- * and the server request.
+ * and the server request; the watchdog rejects if the host never answers.
  */
 export async function hostRecognizeDimensions(png, { page = 1, fileName = '', signal } = {}) {
   signal?.throwIfAborted();
@@ -228,6 +230,14 @@ export async function hostRecognizeDimensions(png, { page = 1, fileName = '', si
     else signal.addEventListener('abort', onAbort, { once: true });
   });
   aborted.catch(() => {});
+  let watchdog = null;
+  const timedOut = new Promise((resolve, reject) => {
+    watchdog = setTimeout(() => {
+      request('recognize-abort', { token }).catch(() => {});
+      reject(new Error(t('Dimension recognition timed out. Please try again later.')));
+    }, RECOGNIZE_WATCHDOG_MS);
+  });
+  timedOut.catch(() => {});
   try {
     for (let offset = 0; offset < png.length; offset += CHUNK) {
       signal?.throwIfAborted();
@@ -235,11 +245,12 @@ export async function hostRecognizeDimensions(png, { page = 1, fileName = '', si
       await request('recognize-chunk', { token, data: bytesToBase64(chunk) });
     }
     signal?.throwIfAborted();
-    return await Promise.race([request('recognize-end', { token, page, fileName }), aborted]);
+    return await Promise.race([request('recognize-end', { token, page, fileName }), aborted, timedOut]);
   } catch (error) {
     request('recognize-abort', { token }).catch(() => {});
     throw error;
   } finally {
+    clearTimeout(watchdog);
     if (onAbort) signal?.removeEventListener('abort', onAbort);
   }
 }

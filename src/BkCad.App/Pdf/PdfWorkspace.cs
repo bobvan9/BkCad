@@ -450,7 +450,19 @@ internal sealed class PdfWorkspace : Panel
     private void ReplyError(string idRaw, string error) =>
         PostRaw($"{{\"id\":{idRaw},\"ok\":false,\"error\":{JsonSerializer.Serialize(error)}}}");
 
-    private void PostRaw(string json) => _webView.CoreWebView2?.PostWebMessageAsJson(json);
+    private void PostRaw(string json)
+    {
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => PostRaw(json)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+            {
+                // The dispatcher is shutting down; there is nobody left to answer.
+            }
+            return;
+        }
+        _webView.CoreWebView2?.PostWebMessageAsJson(json);
+    }
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -558,23 +570,38 @@ internal sealed class PdfWorkspace : Panel
                     break;
                 case "recognize-end":
                 {
-                    var recognition = EndRecognition(ReadString(p, "token"), out var cancel);
+                    var token = ReadString(p, "token");
+                    var recognition = EndRecognition(token, out var cancel);
                     using (recognition)
                     {
                         var page = (int)Math.Clamp(ReadLong(p, "page", 1), 1, 100_000);
                         var fileName = ReadString(p, "fileName");
+                        var started = Environment.TickCount64;
+                        AppLog.Info($"PDF dimension recognition: {fileName} page {page}, sending {recognition.Length / 1024} KB image.");
                         try
                         {
                             var result = await ErpTranslateClient.Shared
-                                .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName, cancel.Token)
-                                .ConfigureAwait(false);
+                                .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName, cancel.Token);
+                            var elapsed = Environment.TickCount64 - started;
                             AppLog.Info($"PDF dimension recognition: {fileName} page {page}, " +
-                                $"{result.Dimensions.Count} dimension(s){(result.Truncated ? " (truncated)" : "")}, {result.ElapsedMs} ms.");
+                                $"{result.Dimensions.Count} dimension(s){(result.Truncated ? " (truncated)" : "")}, " +
+                                $"server {result.ElapsedMs} ms, total {elapsed} ms.");
                             ReplyOk(idRaw, JsonSerializer.SerializeToNode(result, BridgeJson));
+                        }
+                        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                        {
+                            AppLog.Info($"PDF dimension recognition: {fileName} page {page}, cancelled after {Environment.TickCount64 - started} ms.");
+                            ReplyError(idRaw, Loc.T("Dimension recognition was cancelled."));
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLog.Warn($"PDF dimension recognition failed: {fileName} page {page}, " +
+                                $"{Environment.TickCount64 - started} ms: {ex.GetType().Name}: {ex.Message}");
+                            ReplyError(idRaw, DescribeError(ex));
                         }
                         finally
                         {
-                            _recognitions.Remove(ReadString(p, "token"));
+                            _recognitions.Remove(token);
                             cancel.Dispose();
                         }
                     }
