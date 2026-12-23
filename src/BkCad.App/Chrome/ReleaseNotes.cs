@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.16":
+                return Loc.IsZh ? Zh_1_0_6_16 : En_1_0_6_16;
             case "1.0.6.15":
                 return Loc.IsZh ? Zh_1_0_6_15 : En_1_0_6_15;
             case "1.0.6.14":
@@ -117,6 +119,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_16 =
+        "• PDF 尺寸识别只识别零件视图本体上的尺寸标注，自动跳过图纸右下角说明区以及标题栏、明细栏、表格、图框中的文字和数字，不再把未注倒角、技术要求等说明误识别为尺寸。\n" +
+        "• 尺寸编号标记改为红色空心圆圈加红色编号，不再用红底遮住原图；标记和引线放在空白处，自动避开图纸原有文字、图形和其他编号，不再盖住原字符或图案。";
+
+    private const string En_1_0_6_16 =
+        "• PDF dimension recognition now reads only dimension callouts on the part views: notes in the lower-right of the drawing, along with text and numbers in the title block, parts list, tables and drawing frame, are skipped, so notes such as unspecified chamfers and technical requirements are no longer mistaken for dimensions.\n" +
+        "• Numbered markers are now red outline circles with red numbers instead of solid red discs; each marker and leader line is placed in blank space, avoiding original drawing text, graphics and other markers so the drawing is not covered.";
 
     private const string Zh_1_0_6_15 =
         "• PDF 尺寸识别改为独立后台账号授权：使用单独的「尺寸识别」开通名单，与「翻译服务」的开通名单互不影响。\n" +

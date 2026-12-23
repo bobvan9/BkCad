@@ -60,6 +60,7 @@ import {
   MAX_DIMENSION_IMAGE_BYTES,
   annotateDimensions,
   applyDimensionType,
+  buildContentMap,
   dimensionIssues,
   dimensionTypeName,
   layoutBadges,
@@ -12204,6 +12205,28 @@ export function createEditor({
     throw new Error('The drawing is too large to send for dimension recognition.');
   }
 
+  /** Sample the rendered page so badge placement can keep labels off drawing content. */
+  async function previewContentMap(blob, frame) {
+    if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return null;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+      context.drawImage(bitmap, 0, 0, width, height);
+      return buildContentMap(context.getImageData(0, 0, width, height), frame);
+    } finally {
+      bitmap.close?.();
+    }
+  }
+
   /** Recognize the current page with the company vision model, then let the user confirm the rows. */
   async function recognizeDimensionsDialog() {
     if (destroyed || busy || !pdf) return;
@@ -12231,6 +12254,7 @@ export function createEditor({
     let result = null,
       frame = null,
       preview = null,
+      contentMap = null,
       failure = null;
     try {
       const page = await waitFor(() => thisPdf.getPage(pageNumber), controller.signal);
@@ -12249,6 +12273,8 @@ export function createEditor({
       controller.signal.throwIfAborted();
       const items = normalizeRecognizedDimensions(result?.dimensions, { page: pageNumber });
       if (!items.length) throw new Error('No dimensions were recognized on this page.');
+      contentMap = await previewContentMap(blob, frame).catch(() => null);
+      controller.signal.throwIfAborted();
       preview = blob;
     } catch (error) {
       if (
@@ -12273,6 +12299,7 @@ export function createEditor({
         pageNumber,
         frame,
         previewBlob: preview,
+        contentMap,
         initialItems: normalizeRecognizedDimensions(result.dimensions, { page: pageNumber }),
         truncated: !!result.truncated,
         elapsedMs: Number(result.elapsedMs) || 0,
@@ -12287,6 +12314,7 @@ export function createEditor({
     pageNumber,
     frame,
     previewBlob,
+    contentMap,
     initialItems,
     truncated,
     elapsedMs,
@@ -12508,6 +12536,18 @@ export function createEditor({
       renderOverlay();
     }
 
+    let markers = [];
+    let markerKey = '';
+    function overlayMarkers() {
+      const ordered = orderedDimensions(items);
+      const key = ordered.map((entry) => entry.id).join(',');
+      if (key !== markerKey) {
+        markerKey = key;
+        markers = layoutBadges(ordered, frame, contentMap);
+      }
+      return markers;
+    }
+
     function renderOverlay() {
       overlay.replaceChildren();
       const active = items.find((item) => item.id === activeId && item.included);
@@ -12523,27 +12563,34 @@ export function createEditor({
           }),
         );
       }
-      for (const marker of layoutBadges(orderedDimensions(items), frame)) {
+      for (const marker of overlayMarkers()) {
         const x = marker.u;
         const y = frame.height - marker.v;
         const targetX = marker.targetU;
         const targetY = frame.height - marker.targetV;
+        const dx = marker.targetU - marker.u;
+        const dy = marker.targetV - marker.v;
+        const distance = Math.hypot(dx, dy);
+        const startX = distance > marker.radius ? marker.u + (dx / distance) * marker.radius : marker.u;
+        const startY = distance > marker.radius ? marker.v + (dy / distance) * marker.radius : marker.v;
+        const strokeWidth = Math.min(1.6, Math.max(0.5, marker.radius * 0.13));
         overlay.append(
           svgEl('line', {
-            x1: x,
-            y1: y,
+            x1: startX,
+            y1: frame.height - startY,
             x2: targetX,
             y2: targetY,
             stroke: '#db2121',
             'stroke-width': Math.min(1.2, Math.max(0.5, marker.radius * 0.11)),
+            'stroke-linecap': 'round',
           }),
           svgEl('circle', {
             cx: x,
             cy: y,
             r: marker.radius,
-            fill: '#db2121',
-            stroke: '#ffffff',
-            'stroke-width': Math.min(1.6, Math.max(0.5, marker.radius * 0.13)),
+            fill: 'none',
+            stroke: '#db2121',
+            'stroke-width': strokeWidth,
           }),
         );
         const label = String(marker.seqNo);
@@ -12551,7 +12598,7 @@ export function createEditor({
         const text = svgEl('text', {
           x,
           y,
-          fill: '#ffffff',
+          fill: '#db2121',
           'text-anchor': 'middle',
           'dominant-baseline': 'central',
           'font-family': 'Arial, Helvetica, sans-serif',
@@ -12788,7 +12835,9 @@ export function createEditor({
       if (destroyed) return;
       setWorking(true);
       try {
-        const annotated = await annotateDimensions(session.bytes.slice(), items);
+        const annotated = await annotateDimensions(session.bytes.slice(), items, {
+          occupancy: contentMap,
+        });
         if (destroyed) return;
         const output = await exportBytes(annotated, protection);
         const base = safeName(name).replace(/\.pdf$/i, '').trim() || 'drawing';

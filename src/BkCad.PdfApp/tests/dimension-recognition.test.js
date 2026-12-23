@@ -4,6 +4,7 @@ import {
   DIMENSION_TYPE_NAMES,
   applyDimensionType,
   annotateDimensions,
+  buildContentMap,
   buildPartQcDimensions,
   defaultInspectTool,
   dimensionIssues,
@@ -307,6 +308,35 @@ describe('badge layout and numbered copy', () => {
 
     const second = placeBadge(box, 10, frame, [{ u: first.u, v: first.v }]);
     expect(Math.hypot(second.u - first.u, second.v - first.v)).toBeGreaterThanOrEqual(21);
+  });
+
+  it('moves a badge into blank whitespace away from drawing content', () => {
+    const frame = { width: 600, height: 800 };
+    const box = { u0: 100, u1: 200, vBottom: 600, vTop: 650 };
+    const cols = 60;
+    const rows = 80;
+    const data = new Uint8ClampedArray(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = (y * cols + x) * 4;
+        const u = ((x + 0.5) / cols) * frame.width;
+        const v = frame.height - ((y + 0.5) / rows) * frame.height;
+        const blank = u >= box.u0 && u <= box.u1 && v < box.vBottom;
+        const value = blank ? 255 : 0;
+        data[i] = value;
+        data[i + 1] = value;
+        data[i + 2] = value;
+        data[i + 3] = 255;
+      }
+    }
+    const map = buildContentMap({ data, width: cols, height: rows }, frame);
+
+    const spot = placeBadge(box, 10, frame, [], map);
+
+    expect(spot.v + 10).toBeLessThanOrEqual(box.vBottom);
+    expect(spot.u - 10).toBeGreaterThanOrEqual(box.u0);
+    expect(spot.u + 10).toBeLessThanOrEqual(box.u1);
+    expect(spot.targetV).toBe(box.vBottom);
   });
 
   it('keeps badges inside the page near an edge', () => {

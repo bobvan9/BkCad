@@ -265,15 +265,161 @@ export function badgeRadius(frame) {
 }
 
 /**
- * Put a numbered badge beside a dimension's box, moving around badges already on the page.
- * Reader coordinates have their origin at the bottom left of the upright page.
+ * Occupancy map sampled from a rendered page image (top-left origin, matching the preview).
+ * Any visible non-white pixel marks its cell; an integral image keeps blank-area queries O(1).
  */
-export function placeBadge(box, radius, frame, placed = []) {
+export function buildContentMap(imageData, frame, { threshold = 245 } = {}) {
+  const data = imageData?.data;
+  const cols = Math.floor(imageData?.width ?? 0);
+  const rows = Math.floor(imageData?.height ?? 0);
+  if (!data || cols <= 0 || rows <= 0) throw new Error('Missing page image pixels.');
+  const stride = cols + 1;
+  const sums = new Uint32Array(stride * (rows + 1));
+  for (let y = 0; y < rows; y++) {
+    let rowOccupied = 0;
+    const rowBase = (y + 1) * stride;
+    const previousBase = y * stride;
+    for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      const alpha = data[i + 3] ?? 255;
+      const luminance =
+        data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      if (alpha > 16 && luminance < threshold) rowOccupied++;
+      sums[rowBase + x + 1] = sums[previousBase + x + 1] + rowOccupied;
+    }
+  }
+  return { cols, rows, frame: { width: frame.width, height: frame.height }, sums };
+}
+
+function occupiedCells(map, u0, u1, v0, v1) {
+  if (!map) return 0;
+  const { cols, rows, frame, sums } = map;
+  const width = frame?.width;
+  const height = frame?.height;
+  if (!(width > 0) || !(height > 0)) return 0;
+  const c0 = clamp(Math.floor((u0 / width) * cols), 0, cols - 1);
+  const c1 = clamp(Math.ceil((u1 / width) * cols) - 1, 0, cols - 1);
+  const r0 = clamp(Math.floor(((height - v1) / height) * rows), 0, rows - 1);
+  const r1 = clamp(Math.ceil(((height - v0) / height) * rows) - 1, 0, rows - 1);
+  if (c1 < c0 || r1 < r0) return 0;
+  const stride = cols + 1;
+  return (
+    sums[(r1 + 1) * stride + c1 + 1] -
+    sums[r0 * stride + c1 + 1] -
+    sums[(r1 + 1) * stride + c0] +
+    sums[r0 * stride + c0]
+  );
+}
+
+function candidateSamples(start, end, step) {
+  const count = Math.max(1, Math.ceil(Math.abs(end - start) / step));
+  const values = [];
+  for (let i = 0; i <= count; i++) values.push(start + ((end - start) * i) / count);
+  return values;
+}
+
+/**
+ * Put a numbered badge beside a dimension's box, moving around badges already on the page.
+ * With an occupancy map the circle always lands in whitespace clear of drawing text and
+ * graphics. Reader coordinates have their origin at the bottom left of the upright page.
+ */
+export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
   const gap = Math.max(2, radius * 0.45);
   const margin = Math.min(radius + 2, frame.width / 2, frame.height / 2);
+  const clearance = Math.max(0.75, radius * 0.12);
   const midU = (box.u0 + box.u1) / 2;
   const midV = (box.vBottom + box.vTop) / 2;
-  const candidates = [
+  const minU = margin;
+  const maxU = Math.max(minU, frame.width - margin);
+  const minV = margin;
+  const maxV = Math.max(minV, frame.height - margin);
+  const clampSpot = (u, v) => ({
+    u: clamp(u, minU, maxU),
+    v: clamp(v, minV, maxV),
+  });
+  const clear = (candidate) =>
+    placed.every(
+      (other) => Math.hypot(candidate.u - other.u, candidate.v - other.v) >= radius * 2 + 1,
+    );
+  const besideBox = (candidate) =>
+    candidate.u + radius <= box.u0 ||
+    candidate.u - radius >= box.u1 ||
+    candidate.v + radius <= box.vBottom ||
+    candidate.v - radius >= box.vTop;
+  const targetOf = (candidate) => ({
+    targetU: clamp(candidate.u, box.u0, box.u1),
+    targetV: clamp(candidate.v, box.vBottom, box.vTop),
+  });
+  const overlapOf = (candidate) =>
+    occupiedCells(
+      occupancy,
+      candidate.u - radius - clearance,
+      candidate.u + radius + clearance,
+      candidate.v - radius - clearance,
+      candidate.v + radius + clearance,
+    );
+  const distanceOf = (candidate) => {
+    const target = targetOf(candidate);
+    return Math.hypot(candidate.u - target.targetU, candidate.v - target.targetV);
+  };
+  const finish = (candidate) => ({
+    u: candidate.u,
+    v: candidate.v,
+    ...targetOf(candidate),
+  });
+
+  const pickBlank = (rawCandidates) => {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const raw of rawCandidates) {
+      const candidate = clampSpot(raw.u, raw.v);
+      if (!besideBox(candidate) || !clear(candidate) || overlapOf(candidate) !== 0) continue;
+      const distance = distanceOf(candidate);
+      if (distance < bestDistance - 1e-9) {
+        best = candidate;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  };
+
+  const step = Math.max(radius * 0.5, 2);
+  const maxOffset = Math.hypot(frame.width, frame.height);
+  let fallback = null;
+  let fallbackOverlap = Infinity;
+  let fallbackDistance = Infinity;
+  const considerFallback = (candidate) => {
+    const overlap = overlapOf(candidate);
+    const distance = distanceOf(candidate);
+    if (
+      overlap < fallbackOverlap ||
+      (overlap === fallbackOverlap && distance < fallbackDistance - 1e-9)
+    ) {
+      fallback = candidate;
+      fallbackOverlap = overlap;
+      fallbackDistance = distance;
+    }
+  };
+
+  for (let offset = radius + gap; offset <= maxOffset + radius; offset += step) {
+    const left = box.u0 - offset;
+    const right = box.u1 + offset;
+    const bottom = box.vBottom - offset;
+    const top = box.vTop + offset;
+    const horizontal = candidateSamples(left, right, step);
+    const vertical = candidateSamples(bottom, top, step);
+    const ring = [];
+    for (const u of horizontal) ring.push({ u, v: top }, { u, v: bottom });
+    for (const v of vertical) ring.push({ u: left, v }, { u: right, v });
+    const chosen = pickBlank(ring);
+    if (chosen) return finish(chosen);
+    for (const raw of ring) {
+      const candidate = clampSpot(raw.u, raw.v);
+      if (besideBox(candidate) && clear(candidate)) considerFallback(candidate);
+    }
+  }
+
+  const base = [
     [box.u0 - radius - gap, box.vTop + radius + gap],
     [box.u1 + radius + gap, box.vTop + radius + gap],
     [box.u0 - radius - gap, box.vBottom - radius - gap],
@@ -282,43 +428,31 @@ export function placeBadge(box, radius, frame, placed = []) {
     [box.u1 + radius + gap, midV],
     [midU, box.vTop + radius + gap],
     [midU, box.vBottom - radius - gap],
-  ].map(([u, v]) => ({
-    u: clamp(u, margin, Math.max(margin, frame.width - margin)),
-    v: clamp(v, margin, Math.max(margin, frame.height - margin)),
-  }));
-  const clear = (candidate) =>
-    placed.every((other) => Math.hypot(candidate.u - other.u, candidate.v - other.v) >= radius * 2 + 1);
-  const besideBox = (candidate) =>
-    candidate.u + radius <= box.u0 ||
-    candidate.u - radius >= box.u1 ||
-    candidate.v + radius <= box.vBottom ||
-    candidate.v - radius >= box.vTop;
+  ].map(([u, v]) => clampSpot(u, v));
+  for (const candidate of base) {
+    if (besideBox(candidate) && clear(candidate)) considerFallback(candidate);
+  }
   const chosen =
-    candidates.find((candidate) => clear(candidate) && besideBox(candidate)) ??
-    candidates.find(clear) ??
-    candidates[0];
-  return {
-    u: chosen.u,
-    v: chosen.v,
-    targetU: clamp(chosen.u, box.u0, box.u1),
-    targetV: clamp(chosen.v, box.vBottom, box.vTop),
-  };
+    fallback ?? base.find((candidate) => besideBox(candidate) && clear(candidate)) ?? base[0];
+  return finish(chosen);
 }
 
 /**
  * Badge, leader line and box for every included row, sharing the same layout between the
  * dialog preview and the numbered PDF. `frames` is a frame or a function mapping a page
- * number (1-based) to its upright frame.
+ * number (1-based) to its upright frame; `occupancy` is an optional content map or a function
+ * mapping a page number to one.
  */
-export function layoutBadges(ordered, frames) {
+export function layoutBadges(ordered, frames, occupancy = null) {
   const frameFor = typeof frames === 'function' ? frames : () => frames;
+  const occupancyFor = typeof occupancy === 'function' ? occupancy : () => occupancy;
   const placedByPage = new Map();
   return ordered.map((item, index) => {
     const frame = frameFor(item.page);
     const box = boxOf(item, frame);
     const radius = badgeRadius(frame);
     const placed = placedByPage.get(item.page) ?? [];
-    const spot = placeBadge(box, radius, frame, placed);
+    const spot = placeBadge(box, radius, frame, placed, occupancyFor(item.page));
     placed.push({ u: spot.u, v: spot.v });
     placedByPage.set(item.page, placed);
     return { item, seqNo: index + 1, frame, box, radius, ...spot };
@@ -326,24 +460,31 @@ export function layoutBadges(ordered, frames) {
 }
 
 const MARK_RED = rgb(0.86, 0.13, 0.13);
-const MARK_WHITE = rgb(1, 1, 1);
 
 function drawBadge(page, marker, font) {
   const { frame, radius, u, v, targetU, targetV, seqNo } = marker;
   const center = frame.toPdf(u, v);
   const target = frame.toPdf(targetU, targetV);
-  page.drawLine({
-    start: { x: center.x, y: center.y },
-    end: { x: target.x, y: target.y },
-    thickness: clamp(radius * 0.11, 0.5, 1.2),
-    color: MARK_RED,
-  });
+  const dx = targetU - u;
+  const dy = targetV - v;
+  const distance = Math.hypot(dx, dy);
+  if (distance > radius) {
+    const start = frame.toPdf(
+      u + (dx / distance) * radius,
+      v + (dy / distance) * radius,
+    );
+    page.drawLine({
+      start,
+      end: target,
+      thickness: clamp(radius * 0.11, 0.5, 1.2),
+      color: MARK_RED,
+    });
+  }
   page.drawCircle({
     x: center.x,
     y: center.y,
     size: radius,
-    color: MARK_RED,
-    borderColor: MARK_WHITE,
+    borderColor: MARK_RED,
     borderWidth: clamp(radius * 0.13, 0.5, 1.6),
   });
   const label = String(seqNo);
@@ -357,16 +498,17 @@ function drawBadge(page, marker, font) {
     y: baseline.y,
     size: fontSize,
     font,
-    color: MARK_WHITE,
+    color: MARK_RED,
     rotate: degrees(frame.rotation),
   });
 }
 
 /**
  * Return a new PDF with numbered badges and leader lines drawn on the included dimensions;
- * the source bytes and the open document stay as they were.
+ * the source bytes and the open document stay as they were. `occupancy` is an optional page
+ * content map (or a function returning one per page) used to keep badges in blank space.
  */
-export async function annotateDimensions(sourceBytes, items) {
+export async function annotateDimensions(sourceBytes, items, { occupancy = null } = {}) {
   const ordered = orderedDimensions(items);
   if (!ordered.length) throw new Error('Select at least one dimension.');
   const doc = await loadPdfDocument(sourceBytes.slice());
@@ -380,7 +522,7 @@ export async function annotateDimensions(sourceBytes, items) {
     }
     return frameCache.get(pageNumber);
   };
-  const markers = layoutBadges(ordered, frameFor);
+  const markers = layoutBadges(ordered, frameFor, occupancy);
   for (const marker of markers) drawBadge(doc.getPage(marker.item.page - 1), marker, font);
   return savePdf(doc);
 }
