@@ -1035,6 +1035,594 @@ public sealed class RemoteAppTests
     }
 
     [Fact]
+    public async Task RebindPostsMachineInfoToRebindEndpointAndParsesReply()
+    {
+        const string newPassword = "NewPassw0rd1";
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => JsonOk(RegisterBody(password: newPassword, created: false, reassigned: true)),
+        };
+
+        var reply = await NewErp(handler, Tok1).RebindAsync(Machine, RustDeskId, "1.0.6.16");
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/Remote/Post/Rebind", call.Path);
+        Assert.Equal(Tok1, call.Token);
+        var body = JsonNode.Parse(call.Body)!.AsObject();
+        Assert.Equal(MachineId, (string?)body["machineId"]);
+        Assert.Equal(HardwareId, (string?)body["hardwareId"]);
+        Assert.Equal("BK12-PC", (string?)body["computerName"]);
+        Assert.Equal("windows", (string?)body["platform"]);
+        Assert.Equal(RustDeskId, (string?)body["rustDeskId"]);
+        Assert.Equal("1.0.6.16", (string?)body["version"]);
+
+        Assert.Equal(7, reply.HostId);
+        Assert.Equal("bk12-pc", reply.Name);
+        Assert.Equal(newPassword, reply.Password);
+        Assert.True(reply.IsAdmin);
+        Assert.Equal("bob", reply.OwnerUsername);
+        Assert.Equal(TestRemoteConfig.Server, reply.Server);
+        Assert.Equal(TestRemoteConfig.ServerKey, reply.ServerKey);
+        Assert.False(reply.Created);
+        Assert.True(reply.Reassigned);
+    }
+
+    [Fact]
+    public async Task RebindConfiguresHostWithRotatedPasswordAndWritesViewerConfig()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string configDir = Path.Combine(dir, "viewer-config");
+        const string newPassword = "RotatedPass123";
+        string oldStamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Post/Rebind"
+                ? JsonOk(RegisterBody(password: newPassword, created: false, reassigned: true))
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: oldStamp),
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.RebindAsync(Machine, NewHostClient(pipe),
+                NewErp(handler, Tok1), configDir);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.True(result.Reassigned);
+            Assert.False(result.Created);
+            Assert.Equal(7, result.HostId);
+            Assert.Equal("bk12-pc", result.HostName);
+            Assert.Equal(RustDeskId, result.RustDeskId);
+            Assert.Equal("bob", result.OwnerUsername);
+            Assert.True(result.IsAdmin);
+            Assert.True(result.RemoteEnabled);
+            Assert.True(result.CanControl);
+            Assert.Equal(TestRemoteConfig.Server, result.Server);
+            Assert.Equal(TestRemoteConfig.ServerKey, result.ServerKey);
+            Assert.Equal("This PC was rebound to your ERP account as remote host bk12-pc.", result.Message);
+
+            var rebind = Assert.Single(handler.Calls);
+            Assert.Equal("POST", rebind.Method);
+            Assert.Equal("/Remote/Post/Rebind", rebind.Path);
+            Assert.Equal(Tok1, rebind.Token);
+            var body = JsonNode.Parse(rebind.Body)!.AsObject();
+            Assert.Equal(MachineId, (string?)body["machineId"]);
+            Assert.Equal(HardwareId, (string?)body["hardwareId"]);
+            Assert.Equal(RustDeskId, (string?)body["rustDeskId"]);
+
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure },
+                server.Requests.Select(r => r.Command).ToArray());
+            var configure = server.Requests[1];
+            Assert.Equal(newPassword, configure.Password);
+            Assert.Equal(TestRemoteConfig.Server, configure.Server);
+            Assert.Equal(TestRemoteConfig.Server, configure.Relay);
+            Assert.Equal(TestRemoteConfig.ServerKey, configure.Key);
+
+            string viewerOptions = File.ReadAllText(Path.Combine(configDir, RemotePaths.OptionsFileName));
+            Assert.Contains("custom-rendezvous-server = '" + TestRemoteConfig.Server + "'", viewerOptions);
+            Assert.Contains("relay-server = '" + TestRemoteConfig.Server + "'", viewerOptions);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", viewerOptions);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task RebindOwnHostSkipsConfigureWhenHostAlreadyMatchesAndReportsPasswordReset()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        const string newPassword = "OwnRebound123";
+        string newStamp = RemoteSecrets.Stamp(newPassword, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Post/Rebind"
+                ? JsonOk(RegisterBody(password: newPassword, created: false, reassigned: false))
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: newStamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+
+        var result = await RemoteHostProvisioner.RebindAsync(Machine, NewHostClient(pipe),
+            NewErp(handler, Tok1), "");
+
+        Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+        Assert.False(result.Reassigned);
+        Assert.False(result.Created);
+        Assert.Equal("This PC was rebound as remote host bk12-pc and its remote password was reset.", result.Message);
+        Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
+        Assert.Single(handler.Calls);
+    }
+
+    [Fact]
+    public async Task RebindReportsSignInRejectionAndNetworkFailure()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+
+        var unsignedHandler = new RoamTests.FakeErpHandler();
+        var unsigned = await RemoteHostProvisioner.RebindAsync(Machine, NewHostClient(pipe),
+            NewErp(unsignedHandler, null), "");
+        Assert.Equal(RemoteProvisionStatus.NotSignedIn, unsigned.Status);
+        Assert.Contains(Loc.T("Sign in to the ERP workspace first to use remote assistance."), unsigned.Message);
+        Assert.Empty(unsignedHandler.Calls);
+
+        var rejectingHandler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => Json(HttpStatusCode.BadRequest, "\"No matching remote host.\""),
+        };
+        var rejected = await RemoteHostProvisioner.RebindAsync(Machine, NewHostClient(pipe),
+            NewErp(rejectingHandler, Tok1), "");
+        Assert.Equal(RemoteProvisionStatus.Failed, rejected.Status);
+        Assert.Equal("No matching remote host.", rejected.Message);
+
+        var offlineHandler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => throw new HttpRequestException("offline"),
+        };
+        var offline = await RemoteHostProvisioner.RebindAsync(Machine, NewHostClient(pipe),
+            NewErp(offlineHandler, Tok1), "");
+        Assert.Equal(RemoteProvisionStatus.Failed, offline.Status);
+        Assert.Equal(Loc.T("Could not reach the ERP server for remote assistance. Check the network and try again."),
+            offline.Message);
+    }
+
+    [Fact]
+    public async Task RepairConfigRepairsStaleHostConfigAndWritesViewerConfig()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string configDir = Path.Combine(dir, "viewer-config");
+        string oldStamp = RemoteSecrets.Stamp("OldPassw0rd1", TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Get/Hosts"
+                ? JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(OwnHostJson()),
+                    ["isAdmin"] = true,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
+                })
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: oldStamp),
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+                NewErp(handler, Tok1), configDir);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.False(result.Created);
+            Assert.False(result.Reassigned);
+            Assert.Equal(7, result.HostId);
+            Assert.Equal("bk12-pc", result.HostName);
+            Assert.Equal(RustDeskId, result.RustDeskId);
+            Assert.Equal("bob", result.OwnerUsername);
+            Assert.True(result.IsAdmin);
+            Assert.True(result.RemoteEnabled);
+            Assert.True(result.CanControl);
+            Assert.Equal(TestRemoteConfig.Server, result.Server);
+            Assert.Equal(TestRemoteConfig.ServerKey, result.ServerKey);
+            Assert.Equal("Remote configuration was repaired.", result.Message);
+
+            var hosts = Assert.Single(handler.Calls);
+            Assert.Equal("GET", hosts.Method);
+            Assert.Equal("/Remote/Get/Hosts", hosts.Path);
+            Assert.Equal(Tok1, hosts.Token);
+
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure },
+                server.Requests.Select(r => r.Command).ToArray());
+            var configure = server.Requests[1];
+            Assert.Equal(Password, configure.Password);
+            Assert.Equal(TestRemoteConfig.Server, configure.Server);
+            Assert.Equal(TestRemoteConfig.Server, configure.Relay);
+            Assert.Equal(TestRemoteConfig.ServerKey, configure.Key);
+
+            string viewerOptions = File.ReadAllText(Path.Combine(configDir, RemotePaths.OptionsFileName));
+            Assert.Contains("custom-rendezvous-server = '" + TestRemoteConfig.Server + "'", viewerOptions);
+            Assert.Contains("relay-server = '" + TestRemoteConfig.Server + "'", viewerOptions);
+            Assert.Contains("key = '" + TestRemoteConfig.ServerKey + "'", viewerOptions);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task RepairConfigSkipsConfigureWhenHostAndViewerAreUpToDate()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string configDir = Path.Combine(dir, "viewer-config");
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        Assert.True(BkRemoteConfig.ApplyViewerConfig(configDir, TestRemoteConfig.Server, null,
+            TestRemoteConfig.ServerKey));
+        Assert.False(BkRemoteConfig.ApplyViewerConfig(configDir, TestRemoteConfig.Server, null,
+            TestRemoteConfig.ServerKey));
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Get/Hosts"
+                ? JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(OwnHostJson()),
+                    ["isAdmin"] = false,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
+                })
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+                NewErp(handler, Tok1), configDir);
+
+            Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+            Assert.Equal("Remote configuration is already up to date.", result.Message);
+            Assert.Equal(TestRemoteConfig.Server, result.Server);
+            Assert.Equal(TestRemoteConfig.ServerKey, result.ServerKey);
+            Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
+            Assert.Single(handler.Calls);
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task RepairConfigConfiguresWhenHostServiceIsStopped()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var status = StatusOk(RustDeskId, configured: true, stamp: stamp);
+        status.Status!.ServerRunning = false;
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Get/Hosts"
+                ? JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(OwnHostJson()),
+                    ["isAdmin"] = true,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
+                })
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => status,
+            RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+
+        var result = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+            NewErp(handler, Tok1), "");
+
+        Assert.Equal(RemoteProvisionStatus.Registered, result.Status);
+        Assert.Equal("Remote configuration was repaired.", result.Message);
+        Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure },
+            server.Requests.Select(r => r.Command).ToArray());
+        Assert.Equal(Password, server.Requests[1].Password);
+    }
+
+    [Fact]
+    public async Task RepairConfigReportsMissingForeignAndInvalidHostRows()
+    {
+        using var lang = new EnglishScope();
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+
+        async Task<RemoteProvisionResult> RepairWithHostsAsync(JsonArray rows)
+        {
+            string pipe = NewPipeName();
+            var handler = new RoamTests.FakeErpHandler
+            {
+                Respond = call => call.Path == "/Remote/Get/Hosts"
+                    ? JsonOk(new JsonObject
+                    {
+                        ["hosts"] = rows,
+                        ["isAdmin"] = true,
+                        ["server"] = TestRemoteConfig.Server,
+                        ["serverKey"] = TestRemoteConfig.ServerKey,
+                    })
+                    : new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+            using var server = new FakePipeHost(pipe, request => request.Command switch
+            {
+                RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+                _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+            });
+            var result = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+                NewErp(handler, Tok1), "");
+            Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
+            Assert.Single(handler.Calls);
+            return result;
+        }
+
+        var missing = await RepairWithHostsAsync(new JsonArray());
+        Assert.Equal(RemoteProvisionStatus.Failed, missing.Status);
+        Assert.Equal("No remote host record was found for this PC. Re-register this PC first.", missing.Message);
+
+        var foreignRow = OtherHostJson();
+        foreignRow["rustDeskId"] = RustDeskId;
+        foreignRow["password"] = Password;
+        var foreign = await RepairWithHostsAsync(new JsonArray(foreignRow));
+        Assert.Equal(RemoteProvisionStatus.Failed, foreign.Status);
+        Assert.Equal("This PC is bound to another ERP account. Rebind this PC first.", foreign.Message);
+
+        var invalidPasswordRow = OwnHostJson();
+        invalidPasswordRow["password"] = "bad";
+        var invalid = await RepairWithHostsAsync(new JsonArray(invalidPasswordRow));
+        Assert.Equal(RemoteProvisionStatus.Failed, invalid.Status);
+        Assert.Equal("The ERP server did not return a valid remote host password.", invalid.Message);
+    }
+
+    [Fact]
+    public async Task RepairConfigReportsUnavailableNotSignedInAndNetworkFailure()
+    {
+        using var lang = new EnglishScope();
+        string missingPipe = NewPipeName();
+        var unsignedHandler = new RoamTests.FakeErpHandler();
+        var unavailable = await RemoteHostProvisioner.RepairConfigAsync(
+            new RemoteHostClient(missingPipe, TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(1)),
+            NewErp(unsignedHandler, Tok1), "");
+        Assert.Equal(RemoteProvisionStatus.Unavailable, unavailable.Status);
+        Assert.NotEmpty(unavailable.Message);
+        Assert.Empty(unsignedHandler.Calls);
+
+        string pipe = NewPipeName();
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+
+        var unsigned = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+            NewErp(unsignedHandler, null), "");
+        Assert.Equal(RemoteProvisionStatus.NotSignedIn, unsigned.Status);
+        Assert.Contains(Loc.T("Sign in to the ERP workspace first to use remote assistance."), unsigned.Message);
+        Assert.Empty(unsignedHandler.Calls);
+
+        var offlineHandler = new RoamTests.FakeErpHandler
+        {
+            Respond = _ => throw new HttpRequestException("offline"),
+        };
+        var offline = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+            NewErp(offlineHandler, Tok1), "");
+        Assert.Equal(RemoteProvisionStatus.Failed, offline.Status);
+        Assert.Equal(Loc.T("Could not reach the ERP server for remote assistance. Check the network and try again."),
+            offline.Message);
+        Assert.Single(offlineHandler.Calls);
+    }
+
+    [Fact]
+    public async Task RepairConfigFailsWhenViewerConfigCannotBeWritten()
+    {
+        using var lang = new EnglishScope();
+        string dir = NewTempDir();
+        string pipe = NewPipeName();
+        string blockedPath = Path.Combine(dir, "viewer-config");
+        File.WriteAllText(blockedPath, "not a directory");
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Get/Hosts"
+                ? JsonOk(new JsonObject
+                {
+                    ["hosts"] = new JsonArray(OwnHostJson()),
+                    ["isAdmin"] = true,
+                    ["server"] = TestRemoteConfig.Server,
+                    ["serverKey"] = TestRemoteConfig.ServerKey,
+                })
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        try
+        {
+            var result = await RemoteHostProvisioner.RepairConfigAsync(NewHostClient(pipe),
+                NewErp(handler, Tok1), blockedPath);
+
+            Assert.Equal(RemoteProvisionStatus.Failed, result.Status);
+            Assert.StartsWith("Could not write the BkRemote viewer configuration: ", result.Message);
+            Assert.Equal(new[] { RemoteCommands.Status }, server.Requests.Select(r => r.Command).ToArray());
+        }
+        finally { DeleteTempDir(dir); }
+    }
+
+    [Fact]
+    public async Task ProvisionerTryRebindUpdatesHostState()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call => call.Path == "/Remote/Post/Rebind"
+                ? JsonOk(RegisterBody(created: false, reassigned: true))
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(handler, Tok1), () => Machine,
+            () => "");
+
+        var result = await provisioner.TryRebindAsync(manual: true);
+
+        Assert.NotNull(result);
+        Assert.Equal(RemoteProvisionStatus.Registered, result!.Status);
+        Assert.Equal(7, provisioner.HostId);
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+        Assert.Same(result, provisioner.LastResult);
+    }
+
+    [Fact]
+    public async Task ProvisionerTryRepairUpdatesStateAndKeepsPreviousResultOnFailure()
+    {
+        using var lang = new EnglishScope();
+        string pipe = NewPipeName();
+        string stamp = RemoteSecrets.Stamp(Password, TestRemoteConfig.Server, TestRemoteConfig.Server,
+            TestRemoteConfig.ServerKey);
+        int calls = 0;
+        var handler = new RoamTests.FakeErpHandler
+        {
+            Respond = call =>
+            {
+                if (++calls == 1 && call.Path == "/Remote/Get/Hosts")
+                    return JsonOk(new JsonObject
+                    {
+                        ["hosts"] = new JsonArray(OwnHostJson()),
+                        ["isAdmin"] = false,
+                        ["server"] = TestRemoteConfig.Server,
+                        ["serverKey"] = TestRemoteConfig.ServerKey,
+                    });
+                return Json(HttpStatusCode.BadRequest, "\"server rejected repair\"");
+            },
+        };
+        using var server = new FakePipeHost(pipe, request => request.Command switch
+        {
+            RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: stamp),
+            _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
+        });
+        var provisioner = new RemoteHostProvisioner(NewHostClient(pipe), NewErp(handler, Tok1), () => Machine,
+            () => "");
+
+        var first = await provisioner.TryRepairAsync(manual: true);
+        Assert.NotNull(first);
+        Assert.Equal(RemoteProvisionStatus.Registered, first!.Status);
+        Assert.Equal(7, provisioner.HostId);
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+        Assert.Same(first, provisioner.LastResult);
+
+        var second = await provisioner.TryRepairAsync(manual: true);
+        Assert.NotNull(second);
+        Assert.Equal(RemoteProvisionStatus.Failed, second!.Status);
+        Assert.Equal("server rejected repair", second.Message);
+        Assert.Same(first, provisioner.LastResult);
+        Assert.Equal(7, provisioner.HostId);
+        Assert.Equal(RustDeskId, provisioner.RustDeskId);
+    }
+
+    [Fact]
+    public void RebindAndRepairResultMessagesAlwaysHaveFallbackText()
+    {
+        using var lang = new EnglishScope();
+        var rebound = new RemoteProvisionResult(RemoteProvisionStatus.Registered,
+            "This PC was rebound as remote host bk12-pc and its remote password was reset.");
+        Assert.Equal(rebound.Message, RemoteWorkspace.RebindResultMessage(rebound));
+        Assert.Equal("This PC is rebound as a remote host.",
+            RemoteWorkspace.RebindResultMessage(rebound with { Message = "" }));
+        Assert.Equal("Could not rebind this PC as a remote host.",
+            RemoteWorkspace.RebindResultMessage(new RemoteProvisionResult(RemoteProvisionStatus.Failed, " ")));
+        Assert.Equal("Could not rebind this PC as a remote host.",
+            RemoteWorkspace.RebindResultMessage(null));
+
+        var repaired = new RemoteProvisionResult(RemoteProvisionStatus.Registered,
+            "Remote configuration was repaired.");
+        Assert.Equal(repaired.Message, RemoteWorkspace.RepairResultMessage(repaired));
+        Assert.Equal("Remote configuration is repaired.",
+            RemoteWorkspace.RepairResultMessage(repaired with { Message = "" }));
+        Assert.Equal("Could not repair the remote configuration.",
+            RemoteWorkspace.RepairResultMessage(new RemoteProvisionResult(RemoteProvisionStatus.Failed, " ")));
+        Assert.Equal("Could not repair the remote configuration.",
+            RemoteWorkspace.RepairResultMessage(null));
+    }
+
+    [Fact]
+    public void RemoteHostActionMessagesAreLocalized()
+    {
+        foreach (string key in new[]
+                 {
+                     "Register this PC",
+                     "Register or refresh this PC as a remote host under your ERP account.",
+                     "Registering this PC...",
+                     "Rebind this PC",
+                     "Bind this PC to your ERP account again and reset its remote password.",
+                     "Rebinding this PC...",
+                     "Repair remote config",
+                     "Fetch the host settings from the ERP server and repair the local remote configuration.",
+                     "Repairing remote configuration...",
+                     "The remote host service is starting. Try again in a moment.",
+                     "This PC was rebound to your ERP account as remote host {0}.",
+                     "This PC was rebound as remote host {0} and its remote password was reset.",
+                     "This PC is rebound as a remote host.",
+                     "Could not rebind this PC as a remote host.",
+                     "Could not rebind this PC as a remote host: {0}",
+                     "This PC is bound to another ERP account. Rebind this PC first.",
+                     "No remote host record was found for this PC. Re-register this PC first.",
+                     "Remote configuration was repaired.",
+                     "Remote configuration is already up to date.",
+                     "Remote configuration is repaired.",
+                     "Could not repair the remote configuration.",
+                     "Could not repair the remote configuration: {0}",
+                     "Could not write the BkRemote viewer configuration: {0}",
+                 })
+        {
+            Assert.True(TranslationsZh.Map.TryGetValue(key, out string? zh), key);
+            Assert.False(string.IsNullOrWhiteSpace(zh), key);
+        }
+        Assert.Equal("重新注册", TranslationsZh.Map["Register this PC"]);
+        Assert.Equal("重新绑定", TranslationsZh.Map["Rebind this PC"]);
+        Assert.Equal("修复远程配置", TranslationsZh.Map["Repair remote config"]);
+    }
+
+    [Fact]
     public void ViewerExePrefersEnvironmentThenReportedThenNewestRuntime()
     {
         string dir = NewTempDir();

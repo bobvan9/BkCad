@@ -15,10 +15,18 @@ public static partial class TranslationsZh
         // Ribbon and title menus.
         m["Refresh hosts"] = "刷新主机";
         m["Reload the host list from the ERP server."] = "从 ERP 服务器重新加载主机列表。";
-        m["Register this PC"] = "注册此电脑";
-        m["Register this PC as a remote host under your ERP account."] =
-            "将此电脑作为远程主机注册到你的 ERP 账号下。";
-        m["Registering this PC..."] = "正在注册此电脑...";
+        m["Register this PC"] = "重新注册";
+        m["Register or refresh this PC as a remote host under your ERP account."] =
+            "重新注册或刷新这台电脑在 ERP 账号下的远程主机登记。";
+        m["Registering this PC..."] = "正在重新注册此电脑...";
+        m["Rebind this PC"] = "重新绑定";
+        m["Bind this PC to your ERP account again and reset its remote password."] =
+            "将这台电脑重新绑定到你的 ERP 账号，并重置远程密码。";
+        m["Rebinding this PC..."] = "正在重新绑定此电脑...";
+        m["Repair remote config"] = "修复远程配置";
+        m["Fetch the host settings from the ERP server and repair the local remote configuration."] =
+            "从 ERP 服务器获取主机设置并修复本机远程配置。";
+        m["Repairing remote configuration..."] = "正在修复远程配置...";
 
         // Host list.
         m["Remote assistance"] = "远程协助";
@@ -96,6 +104,8 @@ public static partial class TranslationsZh
         m["The remote host service connection failed: {0}"] = "连接远程主机服务失败：{0}";
         m["The remote host service is starting. Register this PC again in a moment."] =
             "远程主机服务正在启动，请稍后重新注册此电脑。";
+        m["The remote host service is starting. Try again in a moment."] =
+            "远程主机服务正在启动，请稍后重试。";
         m["The ERP server did not return a valid remote host password."] = "ERP 服务器未返回有效的远程主机密码。";
         m["The ERP server did not return remote server settings."] = "ERP 服务器未返回远程服务器配置。";
         m["This PC was registered as remote host {0}."] = "此电脑已注册为远程主机 {0}。";
@@ -106,6 +116,24 @@ public static partial class TranslationsZh
         m["This PC is registered as a remote host."] = "此电脑已注册为远程主机。";
         m["Could not register this PC as a remote host."] = "无法将此电脑注册为远程主机。";
         m["Could not register this PC as a remote host: {0}"] = "无法将此电脑注册为远程主机：{0}";
+        m["This PC was rebound to your ERP account as remote host {0}."] =
+            "此电脑已重新绑定到你的 ERP 账号，远程主机名为 {0}。";
+        m["This PC was rebound as remote host {0} and its remote password was reset."] =
+            "此电脑已重新绑定为远程主机 {0}，远程密码已重置。";
+        m["This PC is rebound as a remote host."] = "此电脑已重新绑定为远程主机。";
+        m["Could not rebind this PC as a remote host."] = "无法重新绑定此电脑为远程主机。";
+        m["Could not rebind this PC as a remote host: {0}"] = "无法重新绑定此电脑为远程主机：{0}";
+        m["This PC is bound to another ERP account. Rebind this PC first."] =
+            "此电脑已绑定到其他 ERP 账号，请先重新绑定此电脑。";
+        m["No remote host record was found for this PC. Re-register this PC first."] =
+            "未找到此电脑的远程主机记录，请先重新注册此电脑。";
+        m["Remote configuration was repaired."] = "远程配置已修复。";
+        m["Remote configuration is already up to date."] = "远程配置已是最新，无需修复。";
+        m["Remote configuration is repaired."] = "远程配置已修复。";
+        m["Could not repair the remote configuration."] = "无法修复远程配置。";
+        m["Could not repair the remote configuration: {0}"] = "无法修复远程配置：{0}";
+        m["Could not write the BkRemote viewer configuration: {0}"] =
+            "无法写入 BkRemote 查看器配置：{0}";
         m["The ERP server returned HTTP {0}."] = "ERP 服务器返回了 HTTP {0}。";
         m["The ERP server returned an unexpected response."] = "ERP 服务器返回了无法识别的内容。";
         m["Could not reach the ERP server for remote assistance. Check the network and try again."] =

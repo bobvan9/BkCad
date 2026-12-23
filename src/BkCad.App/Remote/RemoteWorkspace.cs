@@ -35,7 +35,7 @@ internal sealed class RemoteWorkspace : Panel
     private string _error = "";
     private string _nasError = "";
     private bool _busy;
-    private bool _registering;
+    private bool _hostActionBusy;
     private bool _refreshing;
     private bool _refreshAgain;
     private bool _openingNas;
@@ -82,7 +82,7 @@ internal sealed class RemoteWorkspace : Panel
         _refreshTimer = new Timer { Interval = 30000 };
         _refreshTimer.Tick += (_, _) =>
         {
-            if (Visible && !_registering && ErpSessionUi.Connected) Reload();
+            if (Visible && !_hostActionBusy && ErpSessionUi.Connected) Reload();
         };
 
         Controls.Add(_ribbon);
@@ -106,7 +106,7 @@ internal sealed class RemoteWorkspace : Panel
         LayoutChrome();
     }
 
-    public bool Busy => _registering;
+    public bool Busy => _hostActionBusy;
 
     /// <summary>Raised when host data changed, so the title bar can repaint.</summary>
     public event Action? StateChanged;
@@ -410,24 +410,62 @@ internal sealed class RemoteWorkspace : Panel
 
     public async void RegisterThisPc()
     {
-        if (_registering || !ErpSessionUi.Connected)
+        await RunHostActionAsync(
+            () => RemoteHostProvisioner.Shared.TryProvisionAsync(manual: true),
+            Loc.T("Registering this PC..."),
+            Loc.T("Register this PC"),
+            RegistrationResultMessage,
+            ex => Loc.F("Could not register this PC as a remote host: {0}", ex.Message),
+            "Remote: manual host registration failed.").ConfigureAwait(true);
+    }
+
+    public async void RebindThisPc()
+    {
+        await RunHostActionAsync(
+            () => RemoteHostProvisioner.Shared.TryRebindAsync(manual: true),
+            Loc.T("Rebinding this PC..."),
+            Loc.T("Rebind this PC"),
+            RebindResultMessage,
+            ex => Loc.F("Could not rebind this PC as a remote host: {0}", ex.Message),
+            "Remote: manual host rebind failed.").ConfigureAwait(true);
+    }
+
+    public async void RepairRemoteConfig()
+    {
+        await RunHostActionAsync(
+            () => RemoteHostProvisioner.Shared.TryRepairAsync(manual: true),
+            Loc.T("Repairing remote configuration..."),
+            Loc.T("Repair remote config"),
+            RepairResultMessage,
+            ex => Loc.F("Could not repair the remote configuration: {0}", ex.Message),
+            "Remote: manual remote configuration repair failed.").ConfigureAwait(true);
+    }
+
+    private async Task RunHostActionAsync(
+        Func<Task<RemoteProvisionResult?>> action,
+        string progressMessage,
+        string title,
+        Func<RemoteProvisionResult?, string> buildMessage,
+        Func<Exception, string> buildExceptionMessage,
+        string logMessage)
+    {
+        if (_hostActionBusy || !ErpSessionUi.Connected)
         {
             _ribbon.RefreshState();
             return;
         }
-        _registering = true;
+        _hostActionBusy = true;
         _ribbon.RefreshState();
-        ShowNotice(Loc.T("Registering this PC..."));
-        RemoteProvisionResult? result = null;
+        ShowNotice(progressMessage);
         try
         {
-            result = await RemoteHostProvisioner.Shared.TryProvisionAsync(manual: true).ConfigureAwait(true);
+            var result = await action().ConfigureAwait(true);
             if (IsDisposed) return;
             ShowNotice("");
             if (result?.Status == RemoteProvisionStatus.Registered && result.RustDeskId.Length > 0)
                 _localRustDeskId = result.RustDeskId;
             bool ok = result?.Status == RemoteProvisionStatus.Registered;
-            MessageBox.Show(FindForm(), RegistrationResultMessage(result), Loc.T("Register this PC"),
+            MessageBox.Show(FindForm(), buildMessage(result), title,
                 MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             if (IsDisposed) return;
             if (ok && ErpSessionUi.Connected) await RefreshOnceAsync().ConfigureAwait(true);
@@ -435,17 +473,17 @@ internal sealed class RemoteWorkspace : Panel
         }
         catch (Exception ex)
         {
-            AppLog.Warn("Remote: manual host registration failed.", ex);
+            AppLog.Warn(logMessage, ex);
             if (!IsDisposed)
             {
                 ShowNotice("");
-                MessageBox.Show(FindForm(), Loc.F("Could not register this PC as a remote host: {0}", ex.Message),
-                    Loc.T("Register this PC"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(FindForm(), buildExceptionMessage(ex), title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
         finally
         {
-            _registering = false;
+            _hostActionBusy = false;
             if (!IsDisposed) _ribbon.RefreshState();
         }
     }
@@ -457,6 +495,24 @@ internal sealed class RemoteWorkspace : Panel
         return result?.Status == RemoteProvisionStatus.Registered
             ? Loc.T("This PC is registered as a remote host.")
             : Loc.T("Could not register this PC as a remote host.");
+    }
+
+    internal static string RebindResultMessage(RemoteProvisionResult? result)
+    {
+        string message = (result?.Message ?? "").Trim();
+        if (message.Length > 0) return message;
+        return result?.Status == RemoteProvisionStatus.Registered
+            ? Loc.T("This PC is rebound as a remote host.")
+            : Loc.T("Could not rebind this PC as a remote host.");
+    }
+
+    internal static string RepairResultMessage(RemoteProvisionResult? result)
+    {
+        string message = (result?.Message ?? "").Trim();
+        if (message.Length > 0) return message;
+        return result?.Status == RemoteProvisionStatus.Registered
+            ? Loc.T("Remote configuration is repaired.")
+            : Loc.T("Could not repair the remote configuration.");
     }
 
     /// <summary>Shows a short transient notice on top of the workspace.</summary>

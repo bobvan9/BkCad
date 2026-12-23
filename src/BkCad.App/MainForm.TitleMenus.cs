@@ -1032,8 +1032,10 @@ public sealed partial class MainForm
         {
             ("File", () => new List<MenuItem>
             {
-                new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.Reload() },
                 new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RegisterThisPc() },
+                new() { Label = "Rebind this PC", Icon = MenuIcon.FromName("share"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RebindThisPc() },
+                new() { Label = "Repair remote config", Icon = MenuIcon.FromName("sliders"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RepairRemoteConfig() },
+                new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.Reload() },
             }),
             ("Tools", () =>
             {
@@ -1058,8 +1060,10 @@ public sealed partial class MainForm
         var hint = connected ? null : ErpSessionUi.RemoteHint;
         var items = new List<TitleQuick>
         {
-            new("REFRESH", "refresh", "Refresh", "F5", connected, () => _remote.Reload(), Desc: hint),
             new("REGISTER", "monitor", "Register this PC", null, connected, () => _remote.RegisterThisPc(), Desc: hint),
+            new("REBIND", "share", "Rebind this PC", null, connected, () => _remote.RebindThisPc(), Desc: hint),
+            new("REPAIR", "sliders", "Repair remote config", null, connected, () => _remote.RepairRemoteConfig(), Desc: hint),
+            new("REFRESH", "refresh", "Refresh", "F5", connected, () => _remote.Reload(), Desc: hint),
         };
         return items;
     }

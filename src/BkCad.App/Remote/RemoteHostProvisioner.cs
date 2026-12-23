@@ -186,17 +186,21 @@ internal sealed class RemoteHostProvisioner
         return "";
     }
 
+    private async Task<bool> EnterGateAsync(bool manual, CancellationToken ct)
+    {
+        if (_gate.Wait(0)) return true;
+        if (!manual) return false;
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
     /// <summary>
     /// Automatic runs skip when another run is in flight; manual runs wait for
     /// it so the user always gets the result of their own click.
     /// </summary>
     public async Task<RemoteProvisionResult?> TryProvisionAsync(bool manual, CancellationToken ct = default)
     {
-        if (!_gate.Wait(0))
-        {
-            if (!manual) return null;
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
-        }
+        if (!await EnterGateAsync(manual, ct).ConfigureAwait(false)) return null;
         try
         {
             var result = await ProvisionAsync(
@@ -204,6 +208,49 @@ internal sealed class RemoteHostProvisioner
             _lastResult = result;
             if (result.Status == RemoteProvisionStatus.Registered)
             {
+                Volatile.Write(ref _hostId, result.HostId);
+                Volatile.Write(ref _rustDeskId, result.RustDeskId);
+            }
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Explicitly rebinds this PC to the signed-in account and rotates its remote password.</summary>
+    public async Task<RemoteProvisionResult?> TryRebindAsync(bool manual, CancellationToken ct = default)
+    {
+        if (!await EnterGateAsync(manual, ct).ConfigureAwait(false)) return null;
+        try
+        {
+            var result = await RebindAsync(
+                _machine(), _host, _erp, _viewerConfigDir(), ct).ConfigureAwait(false);
+            _lastResult = result;
+            if (result.Status == RemoteProvisionStatus.Registered)
+            {
+                Volatile.Write(ref _hostId, result.HostId);
+                Volatile.Write(ref _rustDeskId, result.RustDeskId);
+            }
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Repairs the local host and viewer configuration from the ERP host list.</summary>
+    public async Task<RemoteProvisionResult?> TryRepairAsync(bool manual, CancellationToken ct = default)
+    {
+        if (!await EnterGateAsync(manual, ct).ConfigureAwait(false)) return null;
+        try
+        {
+            var result = await RepairConfigAsync(_host, _erp, _viewerConfigDir(), ct).ConfigureAwait(false);
+            if (result.Status == RemoteProvisionStatus.Registered)
+            {
+                _lastResult = result;
                 Volatile.Write(ref _hostId, result.HostId);
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
             }
@@ -239,9 +286,12 @@ internal sealed class RemoteHostProvisioner
         }
     }
 
-    internal static async Task<RemoteProvisionResult> ProvisionAsync(
-        RemoteMachineInfo machine, RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir,
-        CancellationToken ct = default)
+    private sealed record LocalHostPreparation(
+        RemoteStatusDto? Status, string RustDeskId, string BootstrapServer, string BootstrapKey,
+        RemoteProvisionResult? Error);
+
+    private static async Task<LocalHostPreparation> PrepareLocalHostAsync(
+        RemoteHostClient host, ErpRemoteClient erp, string notReadyMessage, CancellationToken ct)
     {
         RemoteHostReply statusReply;
         try
@@ -253,11 +303,13 @@ internal sealed class RemoteHostProvisioner
             statusReply = new RemoteHostReply(false, RemoteErrorCodes.Unavailable, "", null);
         }
         if (!statusReply.Ok)
-            return new RemoteProvisionResult(RemoteProvisionStatus.Unavailable, statusReply.Message);
+            return new LocalHostPreparation(null, "", "", "",
+                new RemoteProvisionResult(RemoteProvisionStatus.Unavailable, statusReply.Message));
         var status = statusReply.Status;
         if (status == null)
-            return new RemoteProvisionResult(RemoteProvisionStatus.Unavailable,
-                Loc.T("The remote host service is not available. Install or repair the remote component."));
+            return new LocalHostPreparation(null, "", "", "",
+                new RemoteProvisionResult(RemoteProvisionStatus.Unavailable,
+                    Loc.T("The remote host service is not available. Install or repair the remote component.")));
 
         string rustDeskId = (status.RustDeskId ?? "").Trim();
         if (!RemoteSessionHost.IsRustDeskId(rustDeskId))
@@ -282,30 +334,35 @@ internal sealed class RemoteHostProvisioner
             catch (RemoteApiException ex)
             {
                 if (ex.Code is "not_signed_in" or "unauthorized")
-                    return new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
-                        RustDeskId: rustDeskId, Server: status.Server);
+                    return new LocalHostPreparation(null, rustDeskId, "", "",
+                        new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
+                            RustDeskId: rustDeskId, Server: status.Server));
                 AppLog.Warn("Remote: could not load remote server settings: " + ex.Message);
-                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
-                    RustDeskId: rustDeskId, Server: status.Server);
+                return new LocalHostPreparation(null, rustDeskId, "", "",
+                    new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
+                        RustDeskId: rustDeskId, Server: status.Server));
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
                 AppLog.Warn("Remote: could not reach the ERP server for remote server settings.", ex);
-                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
-                    RustDeskId: rustDeskId, Server: status.Server);
+                return new LocalHostPreparation(null, rustDeskId, "", "",
+                    new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
+                        RustDeskId: rustDeskId, Server: status.Server));
             }
             bootstrapServer = RemoteSecrets.IsValidServer(hostsReply.Server) ? hostsReply.Server.Trim() : "";
             bootstrapKey = RemoteSecrets.IsValidKey(hostsReply.ServerKey) ? hostsReply.ServerKey.Trim() : "";
             if (bootstrapServer.Length == 0 || bootstrapKey.Length == 0)
-                return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
-                    Loc.T("The ERP server did not return remote server settings."),
-                    RustDeskId: rustDeskId, Server: status.Server);
+                return new LocalHostPreparation(null, rustDeskId, "", "",
+                    new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                        Loc.T("The ERP server did not return remote server settings."),
+                        RustDeskId: rustDeskId, Server: status.Server));
 
             var bootstrap = await host.ConfigureAsync(
                 RemoteSecrets.GeneratePassword(), bootstrapServer, bootstrapServer, bootstrapKey, ct).ConfigureAwait(false);
             if (!bootstrap.Ok)
-                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, bootstrap.Message,
-                    RustDeskId: rustDeskId, Server: bootstrapServer, ServerKey: bootstrapKey);
+                return new LocalHostPreparation(null, rustDeskId, bootstrapServer, bootstrapKey,
+                    new RemoteProvisionResult(RemoteProvisionStatus.Failed, bootstrap.Message,
+                        RustDeskId: rustDeskId, Server: bootstrapServer, ServerKey: bootstrapKey));
             if (bootstrap.Status != null)
             {
                 status = bootstrap.Status;
@@ -322,9 +379,24 @@ internal sealed class RemoteHostProvisioner
             }
         }
         if (!RemoteSessionHost.IsRustDeskId(rustDeskId))
-            return new RemoteProvisionResult(RemoteProvisionStatus.NotReady,
-                Loc.T("The remote host service is starting. Register this PC again in a moment."),
-                RustDeskId: rustDeskId, Server: status.Server);
+            return new LocalHostPreparation(null, rustDeskId, bootstrapServer, bootstrapKey,
+                new RemoteProvisionResult(RemoteProvisionStatus.NotReady, notReadyMessage,
+                    RustDeskId: rustDeskId, Server: status.Server));
+
+        return new LocalHostPreparation(status, rustDeskId, bootstrapServer, bootstrapKey, null);
+    }
+
+    internal static async Task<RemoteProvisionResult> ProvisionAsync(
+        RemoteMachineInfo machine, RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir,
+        CancellationToken ct = default)
+    {
+        var local = await PrepareLocalHostAsync(host, erp,
+            Loc.T("The remote host service is starting. Register this PC again in a moment."), ct).ConfigureAwait(false);
+        if (local.Error is not null) return local.Error;
+        var status = local.Status!;
+        string rustDeskId = local.RustDeskId;
+        string bootstrapServer = local.BootstrapServer;
+        string bootstrapKey = local.BootstrapKey;
 
         RemoteRegisterReply reply;
         try
@@ -400,6 +472,205 @@ internal sealed class RemoteHostProvisioner
             reply.CanControl,
             reply.Created,
             reply.Reassigned,
+            server,
+            key);
+    }
+
+    internal static async Task<RemoteProvisionResult> RebindAsync(
+        RemoteMachineInfo machine, RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir,
+        CancellationToken ct = default)
+    {
+        var local = await PrepareLocalHostAsync(host, erp,
+            Loc.T("The remote host service is starting. Try again in a moment."), ct).ConfigureAwait(false);
+        if (local.Error is not null) return local.Error;
+        var status = local.Status!;
+        string rustDeskId = local.RustDeskId;
+
+        RemoteRegisterReply reply;
+        try
+        {
+            reply = await erp.RebindAsync(machine, rustDeskId, RemoteComponent.Version, ct).ConfigureAwait(false);
+        }
+        catch (RemoteApiException ex)
+        {
+            if (ex.Code is "not_signed_in" or "unauthorized")
+                return new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
+                    RustDeskId: rustDeskId, Server: status.Server);
+            AppLog.Warn("Remote: host rebind was rejected: " + ex.Message);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
+                RustDeskId: rustDeskId, Server: status.Server);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            AppLog.Warn("Remote: could not reach the ERP server for host rebind.", ex);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
+                RustDeskId: rustDeskId, Server: status.Server);
+        }
+
+        if (!RemoteSecrets.IsValidPassword(reply.Password))
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return a valid remote host password."),
+                RustDeskId: rustDeskId, Server: status.Server);
+
+        string server = RemoteSecrets.IsValidServer(reply.Server) ? reply.Server.Trim()
+            : local.BootstrapServer.Length > 0 ? local.BootstrapServer
+            : RemoteSecrets.IsValidServer(status.Server) ? status.Server.Trim()
+            : "";
+        string key = RemoteSecrets.IsValidKey(reply.ServerKey) ? reply.ServerKey.Trim()
+            : local.BootstrapKey;
+        if (server.Length == 0 || key.Length == 0)
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return remote server settings."),
+                RustDeskId: rustDeskId, Server: server);
+
+        string stamp = RemoteSecrets.Stamp(reply.Password, server, server, key);
+        if (!status.Configured || !string.Equals(status.ConfigStamp, stamp, StringComparison.Ordinal))
+        {
+            var configure = await host.ConfigureAsync(reply.Password, server, server, key, ct).ConfigureAwait(false);
+            if (!configure.Ok)
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, configure.Message,
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key);
+        }
+
+        try
+        {
+            if (viewerConfigDir.Length > 0)
+                BkRemoteConfig.ApplyViewerConfig(viewerConfigDir, server, null, key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            AppLog.Warn("Remote: could not write the BkRemote viewer configuration.", ex);
+        }
+
+        string message = reply.Reassigned
+            ? Loc.F("This PC was rebound to your ERP account as remote host {0}.", reply.Name)
+            : Loc.F("This PC was rebound as remote host {0} and its remote password was reset.", reply.Name);
+
+        return new RemoteProvisionResult(
+            RemoteProvisionStatus.Registered,
+            message,
+            reply.HostId,
+            reply.Name,
+            rustDeskId,
+            reply.OwnerUsername,
+            reply.IsAdmin,
+            reply.RemoteEnabled,
+            reply.CanControl,
+            reply.Created,
+            reply.Reassigned,
+            server,
+            key);
+    }
+
+    internal static async Task<RemoteProvisionResult> RepairConfigAsync(
+        RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir, CancellationToken ct = default)
+    {
+        var local = await PrepareLocalHostAsync(host, erp,
+            Loc.T("The remote host service is starting. Try again in a moment."), ct).ConfigureAwait(false);
+        if (local.Error is not null) return local.Error;
+        var status = local.Status!;
+        string rustDeskId = local.RustDeskId;
+
+        RemoteHostsReply hostsReply;
+        try
+        {
+            hostsReply = await erp.GetHostsAsync(ct).ConfigureAwait(false);
+        }
+        catch (RemoteApiException ex)
+        {
+            if (ex.Code is "not_signed_in" or "unauthorized")
+                return new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
+                    RustDeskId: rustDeskId, Server: status.Server);
+            AppLog.Warn("Remote: could not load hosts to repair the remote configuration: " + ex.Message);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
+                RustDeskId: rustDeskId, Server: status.Server);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            AppLog.Warn("Remote: could not reach the ERP server to repair the remote configuration.", ex);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
+                RustDeskId: rustDeskId, Server: status.Server);
+        }
+
+        string server = RemoteSecrets.IsValidServer(hostsReply.Server) ? hostsReply.Server.Trim()
+            : RemoteSecrets.IsValidServer(status.Server) ? status.Server.Trim()
+            : "";
+        string key = RemoteSecrets.IsValidKey(hostsReply.ServerKey) ? hostsReply.ServerKey.Trim()
+            : local.BootstrapKey;
+        if (server.Length == 0 || key.Length == 0)
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return remote server settings."),
+                RustDeskId: rustDeskId, Server: server);
+
+        RemoteHostRowDto? hostRow = null;
+        RemoteHostRowDto? otherRow = null;
+        foreach (var item in hostsReply.Hosts)
+        {
+            if (!string.Equals((item.RustDeskId ?? "").Trim(), rustDeskId, StringComparison.Ordinal)) continue;
+            if (item.IsOwn)
+            {
+                hostRow = item;
+                break;
+            }
+            otherRow ??= item;
+        }
+        if (hostRow == null)
+        {
+            return otherRow != null
+                ? new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                    Loc.T("This PC is bound to another ERP account. Rebind this PC first."),
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key)
+                : new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                    Loc.T("No remote host record was found for this PC. Re-register this PC first."),
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key);
+        }
+        if (!RemoteSecrets.IsValidPassword(hostRow.Password))
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return a valid remote host password."),
+                RustDeskId: rustDeskId, Server: server, ServerKey: key);
+
+        string stamp = RemoteSecrets.Stamp(hostRow.Password, server, server, key);
+        bool hostConfigured = false;
+        if (!status.Configured || !status.ServerRunning
+            || !string.Equals(status.ConfigStamp, stamp, StringComparison.Ordinal))
+        {
+            var configure = await host.ConfigureAsync(hostRow.Password, server, server, key, ct).ConfigureAwait(false);
+            if (!configure.Ok)
+                return new RemoteProvisionResult(RemoteProvisionStatus.Failed, configure.Message,
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key);
+            hostConfigured = true;
+        }
+
+        bool viewerChanged = false;
+        try
+        {
+            if (viewerConfigDir.Length > 0)
+                viewerChanged = BkRemoteConfig.ApplyViewerConfig(viewerConfigDir, server, null, key);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            AppLog.Warn("Remote: could not write the BkRemote viewer configuration.", ex);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.F("Could not write the BkRemote viewer configuration: {0}", ex.Message),
+                RustDeskId: rustDeskId, Server: server, ServerKey: key);
+        }
+
+        string message = hostConfigured || viewerChanged
+            ? Loc.T("Remote configuration was repaired.")
+            : Loc.T("Remote configuration is already up to date.");
+
+        return new RemoteProvisionResult(
+            RemoteProvisionStatus.Registered,
+            message,
+            hostRow.Id,
+            hostRow.Name,
+            rustDeskId,
+            hostRow.OwnerUsername,
+            hostsReply.IsAdmin,
+            hostRow.RemoteEnabled,
+            hostRow.CanControl,
+            false,
+            false,
             server,
             key);
     }

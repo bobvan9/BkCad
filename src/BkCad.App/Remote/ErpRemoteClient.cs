@@ -91,11 +91,8 @@ internal sealed class ErpRemoteClient
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
-    /// <summary>Registers (or refreshes) this PC as a remote host of the signed-in account.</summary>
-    public Task<RemoteRegisterReply> RegisterAsync(RemoteMachineInfo machine, string rustDeskId, string version,
-        CancellationToken ct = default)
-    {
-        var payload = new JsonObject
+    private static string MachinePayload(RemoteMachineInfo machine, string rustDeskId, string version) =>
+        new JsonObject
         {
             ["machineId"] = machine.MachineId,
             ["hardwareId"] = machine.HardwareId,
@@ -104,8 +101,18 @@ internal sealed class ErpRemoteClient
             ["rustDeskId"] = rustDeskId,
             ["version"] = version,
         }.ToJsonString();
-        return SendAsync(HttpMethod.Post, "/Remote/Post/Register", payload, ParseRegister, ct);
-    }
+
+    /// <summary>Registers (or refreshes) this PC as a remote host of the signed-in account.</summary>
+    public Task<RemoteRegisterReply> RegisterAsync(RemoteMachineInfo machine, string rustDeskId, string version,
+        CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Post, "/Remote/Post/Register",
+            MachinePayload(machine, rustDeskId, version), ParseRegister, ct);
+
+    /// <summary>Explicitly rebinds this PC to the signed-in account; the server rotates the host password.</summary>
+    public Task<RemoteRegisterReply> RebindAsync(RemoteMachineInfo machine, string rustDeskId, string version,
+        CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Post, "/Remote/Post/Rebind",
+            MachinePayload(machine, rustDeskId, version), ParseRegister, ct);
 
     public Task<RemoteHeartbeatReply> HeartbeatAsync(int hostId, string rustDeskId, CancellationToken ct = default)
     {
