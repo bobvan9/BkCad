@@ -8,6 +8,8 @@ const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let root;
 let sequence = 0;
+let scrollCalls;
+let originalScrollIntoView;
 
 const b64url = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -81,9 +83,16 @@ const waitFor = (assertion, timeout = 4000) => vi.waitFor(assertion, { timeout }
 
 beforeEach(() => {
   window.localStorage.clear();
+  scrollCalls = [];
+  originalScrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (options) {
+    scrollCalls.push({ row: this, options });
+  };
 });
 
 afterEach(() => {
+  if (originalScrollIntoView === undefined) delete Element.prototype.scrollIntoView;
+  else Element.prototype.scrollIntoView = originalScrollIntoView;
   delete globalThis.__bkcadMail;
   root?.remove();
   document.querySelectorAll('.toast, .menu, .modal-root, .compose-dock').forEach((node) => node.remove());
@@ -176,8 +185,15 @@ describe('the related-messages control beside the subject', () => {
     await openAndToggle('Re: Thursday walkthrough');
     await waitFor(() => expect(relatedRows()).toHaveLength(3));
     expect(relatedRows()[0].querySelector('.msg-related-sender').textContent).toBe('Priya Raman');
+    const previous = visibleRows().find((row) =>
+      row.querySelector('.row-sender')?.textContent === 'Priya Raman'
+      && row.querySelector('.row-subject')?.textContent === 'Re: Thursday walkthrough');
+    expect(previous.classList.contains('is-open')).toBe(true);
+    expect(previous.getAttribute('aria-selected')).toBe('true');
 
-    // Follow the older reply from inside the panel.
+    // Follow the older reply from inside the panel; its row in the left list
+    // is highlighted and scrolled into view, without ticking it for bulk work.
+    scrollCalls.length = 0;
     relatedRows()[1].click();
     await waitFor(() => expect(relatedRows()[1].classList.contains('is-current')).toBe(true));
     expect(panel().hidden).toBe(false);
@@ -188,10 +204,24 @@ describe('the related-messages control beside the subject', () => {
     expect(relatedRows()[1].classList.contains('unread')).toBe(false);
     expect(relatedRows()[0].classList.contains('unread')).toBe(false);
     expect(relatedRows()[2].classList.contains('unread')).toBe(true);
+    const target = visibleRows().find((row) =>
+      row.querySelector('.row-sender')?.textContent === 'Tom Beckett'
+      && row.querySelector('.row-subject')?.textContent === 'Re: Thursday walkthrough');
+    expect(target).toBeTruthy();
+    expect(target.classList.contains('is-open')).toBe(true);
+    expect(target.getAttribute('aria-selected')).toBe('true');
+    expect(target.classList.contains('is-selected')).toBe(false);
+    expect(previous.classList.contains('is-open')).toBe(false);
+    expect(previous.getAttribute('aria-selected')).toBe('false');
+    expect(scrollCalls.some((call) => call.row === target && call.options?.block === 'nearest')).toBe(true);
 
-    // Opening an unrelated message from the list folds the panel away.
-    rowWithSubject('Your receipt from Nimbus Coffee').click();
+    // Opening an unrelated message from the list folds the panel away and
+    // moves the active-row highlight with it.
+    const receipt = rowWithSubject('Your receipt from Nimbus Coffee');
+    receipt.click();
     await settle(400);
+    expect(receipt.classList.contains('is-open')).toBe(true);
+    expect(target.classList.contains('is-open')).toBe(false);
     expect(panel().hidden).toBe(true);
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     expect(toggle().querySelector('.msg-related-badge').hidden).toBe(true);
@@ -371,6 +401,7 @@ describe('related messages across folders and drafts', () => {
 
     // Following a related message in another folder switches there and keeps
     // the conversation open with the new message highlighted.
+    scrollCalls.length = 0;
     workRow.click();
     await waitFor(() => expect(root.querySelector('.msg-subject')?.textContent)
       .toBe('Fwd: Thursday walkthrough'));
@@ -382,6 +413,36 @@ describe('related messages across folders and drafts', () => {
     expect(moved.querySelector('.msg-related-snippet').textContent)
       .toBe('Forwarding the walkthrough notes for the team.');
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    const workListRow = rowWithSubject('Fwd: Thursday walkthrough');
+    expect(workListRow).toBeTruthy();
+    expect(workListRow.classList.contains('is-open')).toBe(true);
+    expect(workListRow.getAttribute('aria-selected')).toBe('true');
+    expect(visibleRows().filter((row) => row.classList.contains('is-open'))).toEqual([workListRow]);
+    expect(scrollCalls.some((call) => call.row === workListRow && call.options?.block === 'nearest')).toBe(true);
+  });
+
+  it('loads older pages until a related target has a selected row in the left list', async () => {
+    mount(createSampleMailbox(), { pageSize: 2 });
+    await settle(400);
+    await openAndToggle('Re: Thursday walkthrough');
+    await waitFor(() => expect(relatedRows()).toHaveLength(3));
+    expect(rowWithSubject('Thursday walkthrough')).toBeUndefined();
+
+    const original = relatedRows().find((row) =>
+      row.querySelector('.msg-related-subject')?.textContent === 'Thursday walkthrough');
+    expect(original).toBeTruthy();
+    scrollCalls.length = 0;
+    original.click();
+    await waitFor(() => expect(root.querySelector('.msg-subject')?.textContent)
+      .toBe('Thursday walkthrough'));
+    await waitFor(() => expect(rowWithSubject('Thursday walkthrough')?.classList.contains('is-open')).toBe(true));
+
+    const target = rowWithSubject('Thursday walkthrough');
+    expect(target.getAttribute('aria-selected')).toBe('true');
+    expect(visibleRows().filter((row) => row.classList.contains('is-open'))).toEqual([target]);
+    expect(scrollCalls.some((call) => call.row === target && call.options?.block === 'nearest')).toBe(true);
+    expect(relatedRows().find((row) => row.classList.contains('is-current'))?.querySelector('.msg-related-subject').textContent)
+      .toBe('Thursday walkthrough');
   });
 
   it('renders the panel in Chinese, including the lone-message note', async () => {

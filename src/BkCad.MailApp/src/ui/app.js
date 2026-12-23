@@ -1937,6 +1937,7 @@ export function renderApp(root, ctx) {
         tf('{x}: {x}', t(unread ? 'Mark as read' : 'Mark as unread'), subject || t('this message')));
     }
     row.classList.toggle('is-selected', selected.has(unit));
+    row.classList.toggle('is-open', unit === opened);
     row.setAttribute('aria-selected', String(selected.has(unit) || unit === opened));
     row.querySelector('.row-check').checked = selected.has(unit);
     row.querySelector('.row-check').setAttribute('aria-label', tf('Select {x}', subject || t('this message')));
@@ -3595,7 +3596,13 @@ export function renderApp(root, ctx) {
         const now = follow(opened);
         if (!now) closeReader({ focusRow: false });
         else if (now !== opened) {
+          opened.row?.classList.remove('is-open');
+          opened.row?.setAttribute('aria-selected', String(selected.has(opened)));
           opened = now;
+          if (opened.row) {
+            opened.row.classList.add('is-open');
+            opened.row.setAttribute('aria-selected', 'true');
+          }
           renderMsgActions(now);
         }
       }
@@ -3805,6 +3812,7 @@ export function renderApp(root, ctx) {
     clear(msgActions);
     clear(msgScroll);
     if (opened?.row) {
+      opened.row.classList.remove('is-open');
       opened.row.setAttribute('aria-selected', String(selected.has(opened)));
       if (focusRow) {
         // The row the keyboard comes back to is the list's one tab stop;
@@ -5014,15 +5022,25 @@ export function renderApp(root, ctx) {
     const relatedFor = relatedKey(unit.latest);
     applyRelatedRequest(relatedFor, pendingRelated);
     pendingRelated = null;
+    const changed = opened !== unit;
     // The card already on screen for this message, when the same one is
     // opened again (a re-listing, a flag change).
-    const kept = opened === unit && currentCard?.message.path === unit.latest.path && stackEl?.isConnected
+    const kept = !changed && currentCard?.message.path === unit.latest.path && stackEl?.isConnected
       ? currentCard : null;
-    if (opened?.row && opened !== unit) opened.row.setAttribute('aria-selected', String(selected.has(opened)));
+    if (changed && opened?.row) {
+      opened.row.classList.remove('is-open');
+      opened.row.setAttribute('aria-selected', String(selected.has(opened)));
+    }
     opened = unit;
-    unit.row?.setAttribute('aria-selected', 'true');
+    if (unit.row) {
+      unit.row.classList.add('is-open');
+      unit.row.setAttribute('aria-selected', 'true');
+    }
     frame.classList.add('reading');
     previewEmpty.hidden = true;
+    if (changed && unit.row?.isConnected && !unit.row.hidden) {
+      unit.row.scrollIntoView?.({ block: 'nearest' });
+    }
     if (!kept) {
       releaseCards();
       showingSource = false;
@@ -5519,8 +5537,56 @@ export function renderApp(root, ctx) {
       if (token !== relatedNavId || !frame.isConnected || folder !== target.id) return;
     }
     if (token !== relatedNavId || !frame.isConnected) return;
-    let targetUnit = units.find((unit) =>
+    const unitFor = () => units.find((unit) =>
       unit.latest?.box === item.box && unit.latest?.name === item.name) ?? null;
+    let targetUnit = unitFor();
+    if (!targetUnit) {
+      const box = mailbox();
+      const inBox = () => box.messages.some((message) =>
+        message.box === item.box && message.name === item.name);
+      let found = inBox();
+      while (!found && box.hasMore && !box.listError) {
+        const before = box.messages.length;
+        const added = await box.loadMore();
+        if (token !== relatedNavId || !frame.isConnected
+          || folder !== target.id || box !== mailbox()) return;
+        found = inBox();
+        if (!found && !added?.length && box.messages.length === before) break;
+      }
+      if (found) {
+        syncLoadedFolderIds(box.box, box.messages, !box.hasMore && !box.listError);
+        updateNavCounts();
+        const matching = folder === 'starred'
+          ? box.messages.filter((message) => starState.isStarred(message.name))
+          : box.messages;
+        const at = matching.findIndex((message) =>
+          message.box === item.box && message.name === item.name);
+        if (at >= 0) {
+          const offset = Math.floor(at / FOLDER_WINDOW_SIZE) * FOLDER_WINDOW_SIZE;
+          if (offset !== folderOffset) {
+            clearSelection();
+            folderOffset = offset;
+          }
+        }
+        renderList();
+        if (token !== relatedNavId || !frame.isConnected || folder !== target.id) return;
+        targetUnit = unitFor();
+      }
+    }
+    if (targetUnit && !targetUnit.row) {
+      const matching = folder === 'starred'
+        ? units.filter((unit) => unitStarred(unit))
+        : units;
+      const at = matching.indexOf(targetUnit);
+      if (at >= 0) {
+        const offset = Math.floor(at / FOLDER_WINDOW_SIZE) * FOLDER_WINDOW_SIZE;
+        if (offset !== folderOffset) {
+          clearSelection();
+          folderOffset = offset;
+        }
+        applyFilter();
+      }
+    }
     if (!targetUnit) {
       const message = relatedMessageFromRecord(item);
       if (!message) return;

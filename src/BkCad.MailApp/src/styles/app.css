@@ -558,6 +558,27 @@ puter-user-menu::part(apps-panel) {
 /* A ticked row is tinted rather than outlined: an outline here would fight
    the hover and focus rings the row already uses. */
 .row.is-selected { background: var(--accent-wash); }
+/* The row open in the reader gets a deeper fill, a full accent ring and bold
+   text so it is unmistakable among unread and ticked rows. */
+.row.is-open {
+  background: var(--row-active);
+  box-shadow: inset 5px 0 0 var(--accent), inset 0 0 0 2px var(--accent);
+  outline: none;
+}
+.row.is-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
+.row.is-open .row-sender,
+.row.is-open .row-subject,
+.row.is-open .row-when {
+  font-weight: 700;
+  color: var(--ink);
+}
+.row.is-open .row-snippet { color: var(--ink-2); }
+.row.is-open .row-clip,
+.row.is-open .row-action,
+.row.is-open .star-btn:not([aria-pressed="true"]) { color: var(--ink-2); }
 
 /* Starring a draft would mean nothing: it is not a message yet. */
 .row-draft .star-btn { visibility: hidden; }

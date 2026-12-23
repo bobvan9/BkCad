@@ -26,6 +26,7 @@
   --accent: #0b57d0;
   --accent-ink: #ffffff;
   --accent-wash: #d3e3fd;   /* selected nav item */
+  --row-active: #b3cef9;    /* selected row in the message list */
   --star: #f4b400;
   --danger: #d93025;
   /* Attachment box in the compose dialog: a warm notice that stands out
@@ -62,6 +63,7 @@
   --accent: #a8c7fa;
   --accent-ink: #062e6f;
   --accent-wash: #004a77;
+  --row-active: #0e5a90;
   --star: #fdd663;
   --danger: #f28b82;
   --attach-wash: #3b2e10;
@@ -91,6 +93,7 @@
     --accent: #a8c7fa;
     --accent-ink: #062e6f;
     --accent-wash: #004a77;
+    --row-active: #0e5a90;
     --star: #fdd663;
     --danger: #f28b82;
     --attach-wash: #3b2e10;
