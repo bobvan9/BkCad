@@ -10,40 +10,6 @@ public static class SetupActions
 {
     private const int MaxListedConflicts = 5;
 
-    // Version 1.0.5.18 shipped the Remote feature with Level=2 (unchecked), and Windows Installer
-    // remembers that absent state across every later major upgrade even after Level went back to 1.
-    // After MigrateFeatureStates, restore Remote to local when its parent TunnelEngine stayed
-    // installed; leave it absent when the user opted out of the tunnel so RemoteRequiresTunnel does
-    // not block the upgrade. In the UI sequence this runs before the wizard dialogs, so the
-    // Customize page shows Remote checked and the user can still uncheck it; the execute sequence
-    // only handles silent/basic-UI installs where the UI sequence did not run.
-    [CustomAction]
-    public static ActionResult RestoreDefaultRemoteFeature(Session session)
-    {
-        try
-        {
-            FeatureInfo remote = session.Features["Remote"];
-            FeatureInfo tunnel = session.Features["TunnelEngine"];
-            InstallState remoteState = remote.RequestState;
-            InstallState tunnelState = tunnel.RequestState;
-            if (remoteState == InstallState.Absent && tunnelState == InstallState.Local)
-            {
-                remote.RequestState = InstallState.Local;
-                session.Log("feature migration: restored Remote to local (default selected).");
-            }
-            else
-            {
-                session.Log($"feature migration: Remote={remoteState}, TunnelEngine={tunnelState}, no change.");
-            }
-            session["BKREMOTEMIGRATIONFIXED"] = "1";
-        }
-        catch (Exception ex)
-        {
-            session.Log("feature migration: could not restore the Remote feature state: " + ex.Message);
-        }
-        return ActionResult.Success;
-    }
-
     // Scans for external WireGuard tunnel services that installing BkCad's tunnel engine will
     // stop and remove, and publishes the result for the BkWireGuardDlg confirmation page:
     // WGCONFLICTS holds a human-readable list, WGCONFLICTSFOUND is "1" when it is non-empty.

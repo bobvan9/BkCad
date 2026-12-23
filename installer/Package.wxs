@@ -176,13 +176,6 @@
       <Binary Id="BkSetupCa" SourceFile="$(var.SetupCaPath)" />
       <CustomAction Id="ScanWireGuardConflicts" BinaryRef="BkSetupCa" DllEntry="ScanWireGuardConflicts"
                     Execute="immediate" Return="check" />
-      <!-- Managed custom action (SetupCa) invoked after MigrateFeatureStates: see
-           RestoreDefaultRemoteFeature for why Remote's pre-1.0.5.19 absent state must be reset.
-           The UI-sequence run marks BKREMOTEMIGRATIONFIXED so the execute-sequence run only covers
-           silent/basic-UI installs and never overrides a feature choice made in the wizard. -->
-      <Property Id="BKREMOTEMIGRATIONFIXED" Secure="yes" />
-      <CustomAction Id="RestoreDefaultRemoteFeature" BinaryRef="BkSetupCa" DllEntry="RestoreDefaultRemoteFeature"
-                    Execute="immediate" Return="check" />
       <!-- Managed cleanup of leftovers from older installers (legacy ProgIDs/associations,
            unused culture folders, WebView2 XML docs, pre-folder engine files and the old
            ProgramData remote runtime). Runs after InstallFinalize so the old product has been
@@ -190,13 +183,7 @@
            engine; user data (WireGuard configs, remote state/logs, settings) is kept. -->
       <CustomAction Id="CleanLegacyLeftovers" BinaryRef="BkSetupCa" DllEntry="CleanLegacyLeftovers"
                     Execute="immediate" Return="ignore" />
-      <InstallUISequence>
-        <Custom Action="RestoreDefaultRemoteFeature" After="MigrateFeatureStates"
-                Condition="WIX_UPGRADE_DETECTED AND NOT Preselected" />
-      </InstallUISequence>
       <InstallExecuteSequence>
-        <Custom Action="RestoreDefaultRemoteFeature" After="MigrateFeatureStates"
-                Condition="WIX_UPGRADE_DETECTED AND NOT Preselected AND (UILevel = 2 OR UILevel = 3) AND NOT BKREMOTEMIGRATIONFIXED" />
         <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
         <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />
         <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
@@ -364,12 +351,12 @@
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="FileAssociations" />
       <Feature Id="TunnelEngine" Title="内置 WireGuard 隧道引擎 $(var.TunnelEngineVersion)"
-               Description="安装内置 WireGuard 内核与隧道服务，无需另装 WireGuard 客户端。从公司局域网外访问本机，或从公司局域网外访问公司 NAS 时需要使用此组件（内置远程协助引擎也依赖它）；登录 ERP 后 BkCad 会自动连接公司网络。如果没有这类远程访问需求，可以取消勾选（仅保存配置，不安装隧道服务）；不确定用途时建议保持默认。"
-               Level="1" Display="expand" AllowAbsent="yes" AllowAdvertise="no">
+               Description="安装内置 WireGuard 内核与隧道服务，无需另装 WireGuard 客户端。从公司局域网外访问本机，或从公司局域网外访问公司 NAS 时需要使用此组件（内置远程协助引擎也依赖它）；登录 ERP 后 BkCad 会自动连接公司网络。默认不勾选；没有这类远程访问需求时保持不勾选即可（仅保存配置，不安装隧道服务）。"
+               Level="2" Display="expand" AllowAbsent="yes" AllowAdvertise="no">
         <ComponentGroupRef Id="TunnelFiles" />
         <Feature Id="Remote" Title="内置远程协助引擎 $(var.RemoteEngineVersion)"
-                 Description="安装内置远程协助引擎（BkRemote），用于远程控制电脑：例如在家中远程控制公司的电脑，或从公司反向控制家中的电脑。登录 ERP 后，在 BkCad 的远程面板中即可对已绑定的主机发起远程控制。此组件必须配合内置 WireGuard 隧道引擎使用；默认勾选，如果不需要远程控制功能，可以取消勾选。"
-                 Level="1" AllowAbsent="yes" AllowAdvertise="no">
+                 Description="安装内置远程协助引擎（BkRemote），用于远程控制电脑：例如在家中远程控制公司的电脑，或从公司反向控制家中的电脑。登录 ERP 后，在 BkCad 的远程面板中即可对已绑定的主机发起远程控制。此组件必须配合内置 WireGuard 隧道引擎使用；默认不勾选，需要远程控制时请同时勾选“内置 WireGuard 隧道引擎”和本组件。"
+                 Level="2" AllowAbsent="yes" AllowAdvertise="no">
           <ComponentGroupRef Id="RemoteFiles" />
         </Feature>
       </Feature>
