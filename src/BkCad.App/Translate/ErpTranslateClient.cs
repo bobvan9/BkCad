@@ -195,6 +195,12 @@ internal sealed class ErpTranslateClient
         return ParseDimensions(body);
     }
 
+    /// <summary>Checks the independent dimension recognition entitlement for the signed-in account.</summary>
+    public async Task CheckDimensionAccessAsync(CancellationToken ct = default)
+    {
+        await RequestAsync(HttpMethod.Get, "/BkCad/Get/DimensionAccess", null, ct, "dimension").ConfigureAwait(false);
+    }
+
     private Task<string> PostAsync(string path, JsonObject payload, CancellationToken ct, string service = "translation") =>
         RequestAsync(HttpMethod.Post, path, payload.ToJsonString(), ct, service);
 

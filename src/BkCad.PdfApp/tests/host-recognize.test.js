@@ -35,8 +35,8 @@ describe('hostRecognizeAccess', () => {
   it('rejects with the refusal message from the host', async () => {
     vi.resetModules();
     const { hostRecognizeAccess } = await import('../src/lib/host.js');
-    fakeHost(() => ({ ok: false, error: '该账号未开通翻译服务，请联系管理员在「翻译服务」中开通。' }));
+    fakeHost(() => ({ ok: false, error: '该账号未开通尺寸识别服务，请联系管理员在「尺寸识别」中开通。' }));
 
-    await expect(hostRecognizeAccess()).rejects.toThrow('该账号未开通翻译服务');
+    await expect(hostRecognizeAccess()).rejects.toThrow('该账号未开通尺寸识别服务');
   });
 });

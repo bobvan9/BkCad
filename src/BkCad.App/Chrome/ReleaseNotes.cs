@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.15":
+                return Loc.IsZh ? Zh_1_0_6_15 : En_1_0_6_15;
             case "1.0.6.14":
                 return Loc.IsZh ? Zh_1_0_6_14 : En_1_0_6_14;
             case "1.0.6.13":
@@ -115,6 +117,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_15 =
+        "• PDF 尺寸识别改为独立后台账号授权：使用单独的「尺寸识别」开通名单，与「翻译服务」的开通名单互不影响。\n" +
+        "• 未开通的账号点击尺寸识别时提示“该账号未开通尺寸识别服务，请联系管理员在「尺寸识别」中开通。”，不再上传页面；管理员在「尺寸识别」管理页开通或关闭后无需重启应用即可生效。";
+
+    private const string En_1_0_6_15 =
+        "• PDF dimension recognition now uses its own backend account authorization: it has a separate enable list in Dimension recognition management, independent of the Translation service list.\n" +
+        "• Accounts without access see “This account has not enabled the dimension recognition service. Contact your administrator to enable it in Dimension recognition management.” before any page is uploaded; changes made by an administrator take effect without restarting the app.";
 
     private const string Zh_1_0_6_14 =
         "• PDF 尺寸识别改为需要后台账号授权：与翻译功能共用开通权限，只有已在「翻译服务管理」中开通的账号才能使用尺寸识别。\n" +

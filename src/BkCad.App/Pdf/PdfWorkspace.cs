@@ -563,18 +563,16 @@ internal sealed class PdfWorkspace : Panel
                     break;
                 case "recognize-access":
                 {
-                    // Dimension recognition shares the account authorization of the translation
-                    // service; check before the page renders or uploads anything.
-                    var refusal = await TranslateAccess.RefusalMessageAsync();
+                    // Dimension recognition has its own account entitlement; check before the
+                    // page renders or uploads anything. A fresh check also picks up backend
+                    // changes without restarting the app.
+                    var refusal = await DimensionAccess.RefusalMessageAsync();
                     if (refusal.Length > 0) ReplyError(idRaw, refusal);
                     else ReplyOk(idRaw, true);
                     break;
                 }
                 case "recognize-begin":
-                    if (TranslateAccess.IsBlocked)
-                        ReplyError(idRaw, TranslateAccess.DisabledMessage);
-                    else
-                        ReplyOk(idRaw, BeginRecognition());
+                    ReplyOk(idRaw, BeginRecognition());
                     break;
                 case "recognize-chunk":
                     WriteRecognitionChunk(ReadString(p, "token"), ReadString(p, "data"));
@@ -607,7 +605,6 @@ internal sealed class PdfWorkspace : Panel
                         }
                         catch (Exception ex)
                         {
-                            if (ex is TranslateApiException api) TranslateAccess.NoteException(api);
                             AppLog.Warn($"PDF dimension recognition failed: {fileName} page {page}, " +
                                 $"{Environment.TickCount64 - started} ms: {ex.GetType().Name}: {ex.Message}");
                             ReplyError(idRaw, DescribeError(ex));

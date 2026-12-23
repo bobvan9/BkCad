@@ -316,6 +316,10 @@ public static partial class TranslationsZh
             "该账号未开通翻译服务，请联系管理员在「翻译服务管理」中开通。";
         m["Could not verify the translation service. Check the network connection and try again."] =
             "无法确认翻译服务状态，请检查网络连接后重试。";
+        m["This account has not enabled the dimension recognition service. Contact your administrator to enable it in Dimension recognition management."] =
+            "该账号未开通尺寸识别服务，请联系管理员在「尺寸识别」中开通。";
+        m["Could not verify dimension recognition access. Check the network connection and try again."] =
+            "无法确认尺寸识别授权状态，请检查网络连接后重试。";
         m["No translation engine is assigned to this account. Contact your administrator."] =
             "该账号未分配可用的翻译引擎，请联系管理员。";
         m["No translation engine available"] = "无可用翻译引擎";
