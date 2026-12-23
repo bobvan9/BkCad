@@ -35,13 +35,23 @@ internal enum RemoteProvisionStatus
     Failed,
 }
 
+internal enum RemoteHeartbeatOutcome
+{
+    Online,
+    TransientFailure,
+    RegistrationLost,
+}
+
 internal sealed record RemoteProvisionResult(
     RemoteProvisionStatus Status, string Message, int HostId = 0, string HostName = "", string RustDeskId = "",
     string OwnerUsername = "", bool IsAdmin = false, bool RemoteEnabled = false,
-    bool CanControl = false, bool Created = false, bool Reassigned = false, string Server = "", string ServerKey = "")
+    bool CanControl = false, bool Created = false, bool Reassigned = false, string Server = "", string ServerKey = "",
+    bool Rejected = false)
 {
-    /// <summary>Automatic runs only surface a notice for results that changed the registration.</summary>
-    public bool AutoNotify => Status == RemoteProvisionStatus.Registered && (Created || Reassigned);
+    /// <summary>Automatic runs surface notices for changed registrations and explicit server rejections.</summary>
+    public bool AutoNotify =>
+        Status == RemoteProvisionStatus.Registered && (Created || Reassigned) ||
+        Status == RemoteProvisionStatus.Failed && Rejected;
 }
 
 internal sealed class RemoteHostProvisioner
@@ -219,6 +229,31 @@ internal sealed class RemoteHostProvisioner
         }
     }
 
+    /// <summary>
+    /// Automatic flow: repairs the local config when this PC is already visible
+    /// in the ERP host list, and only registers when the host record is missing.
+    /// </summary>
+    public async Task<RemoteProvisionResult?> TryEnsureRegisteredAsync(CancellationToken ct = default)
+    {
+        if (!await EnterGateAsync(manual: false, ct).ConfigureAwait(false)) return null;
+        try
+        {
+            var result = await EnsureRegisteredAsync(
+                _machine(), _host, _erp, _viewerConfigDir(), ct).ConfigureAwait(false);
+            _lastResult = result;
+            if (result.Status == RemoteProvisionStatus.Registered)
+            {
+                Volatile.Write(ref _hostId, result.HostId);
+                Volatile.Write(ref _rustDeskId, result.RustDeskId);
+            }
+            return result;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Explicitly rebinds this PC to the signed-in account and rotates its remote password.</summary>
     public async Task<RemoteProvisionResult?> TryRebindAsync(bool manual, CancellationToken ct = default)
     {
@@ -262,27 +297,39 @@ internal sealed class RemoteHostProvisioner
         }
     }
 
-    /// <summary>Keeps the host online in the ERP host list; failures are only logged.</summary>
-    public async Task<bool> HeartbeatAsync(CancellationToken ct = default)
+    /// <summary>Keeps the host online in the ERP host list.</summary>
+    public async Task<RemoteHeartbeatOutcome> HeartbeatAsync(CancellationToken ct = default)
     {
         int hostId = HostId;
         string rustDeskId = RustDeskId;
-        if (hostId <= 0 || rustDeskId.Length == 0) return false;
+        if (hostId <= 0 || rustDeskId.Length == 0)
+        {
+            _lastResult = null;
+            Volatile.Write(ref _hostId, 0);
+            return RemoteHeartbeatOutcome.RegistrationLost;
+        }
         try
         {
             await _erp.HeartbeatAsync(hostId, rustDeskId, ct).ConfigureAwait(false);
-            return true;
+            return RemoteHeartbeatOutcome.Online;
         }
         catch (RemoteApiException ex)
         {
             AppLog.Warn($"Remote: heartbeat for host {hostId} failed: {ex.Message}");
-            if (ex.Code is "not_signed_in" or "unauthorized") return false;
-            return false;
+            if (ex.Code is "not_signed_in" or "unauthorized") return RemoteHeartbeatOutcome.TransientFailure;
+            if (ex.Code is "erp_400" or "erp_404")
+            {
+                // The server no longer accepts this host record (missing/not owned); register again.
+                _lastResult = null;
+                Volatile.Write(ref _hostId, 0);
+                return RemoteHeartbeatOutcome.RegistrationLost;
+            }
+            return RemoteHeartbeatOutcome.TransientFailure;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
             AppLog.Warn($"Remote: heartbeat for host {hostId} failed.", ex);
-            return false;
+            return RemoteHeartbeatOutcome.TransientFailure;
         }
     }
 
@@ -340,7 +387,7 @@ internal sealed class RemoteHostProvisioner
                 AppLog.Warn("Remote: could not load remote server settings: " + ex.Message);
                 return new LocalHostPreparation(null, rustDeskId, "", "",
                     new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
-                        RustDeskId: rustDeskId, Server: status.Server));
+                        RustDeskId: rustDeskId, Server: status.Server, Rejected: true));
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
@@ -393,6 +440,13 @@ internal sealed class RemoteHostProvisioner
         var local = await PrepareLocalHostAsync(host, erp,
             Loc.T("The remote host service is starting. Register this PC again in a moment."), ct).ConfigureAwait(false);
         if (local.Error is not null) return local.Error;
+        return await RegisterLocalHostAsync(machine, local, host, erp, viewerConfigDir, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<RemoteProvisionResult> RegisterLocalHostAsync(
+        RemoteMachineInfo machine, LocalHostPreparation local, RemoteHostClient host, ErpRemoteClient erp,
+        string viewerConfigDir, CancellationToken ct)
+    {
         var status = local.Status!;
         string rustDeskId = local.RustDeskId;
         string bootstrapServer = local.BootstrapServer;
@@ -410,7 +464,7 @@ internal sealed class RemoteHostProvisioner
                     RustDeskId: rustDeskId, Server: status.Server);
             AppLog.Warn("Remote: host registration was rejected: " + ex.Message);
             return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
-                RustDeskId: rustDeskId, Server: status.Server);
+                RustDeskId: rustDeskId, Server: status.Server, Rejected: true);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
@@ -562,6 +616,50 @@ internal sealed class RemoteHostProvisioner
             key);
     }
 
+    internal static async Task<RemoteProvisionResult> EnsureRegisteredAsync(
+        RemoteMachineInfo machine, RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir,
+        CancellationToken ct = default)
+    {
+        var local = await PrepareLocalHostAsync(host, erp,
+            Loc.T("The remote host service is starting. Register this PC again in a moment."), ct).ConfigureAwait(false);
+        if (local.Error is not null) return local.Error;
+        var status = local.Status!;
+        string rustDeskId = local.RustDeskId;
+
+        RemoteHostsReply hostsReply;
+        try
+        {
+            hostsReply = await erp.GetHostsAsync(ct).ConfigureAwait(false);
+        }
+        catch (RemoteApiException ex)
+        {
+            if (ex.Code is "not_signed_in" or "unauthorized")
+                return new RemoteProvisionResult(RemoteProvisionStatus.NotSignedIn, SignInMessage,
+                    RustDeskId: rustDeskId, Server: status.Server);
+            AppLog.Warn("Remote: could not load hosts to check this PC's registration: " + ex.Message);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, ex.Message,
+                RustDeskId: rustDeskId, Server: status.Server, Rejected: true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            AppLog.Warn("Remote: could not reach the ERP server to check this PC's registration.", ex);
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed, NetworkMessage,
+                RustDeskId: rustDeskId, Server: status.Server);
+        }
+
+        var (hostRow, _) = FindHostRows(hostsReply, rustDeskId);
+        if (hostRow is null)
+            return await RegisterLocalHostAsync(machine, local, host, erp, viewerConfigDir, ct).ConfigureAwait(false);
+
+        var (server, key) = ResolveHostServer(local, hostsReply);
+        if (server.Length == 0 || key.Length == 0)
+            return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                Loc.T("The ERP server did not return remote server settings."),
+                RustDeskId: rustDeskId, Server: server);
+        return await RepairHostConfigAsync(local, hostRow, hostsReply, server, key, host,
+            viewerConfigDir, ct).ConfigureAwait(false);
+    }
+
     internal static async Task<RemoteProvisionResult> RepairConfigAsync(
         RemoteHostClient host, ErpRemoteClient erp, string viewerConfigDir, CancellationToken ct = default)
     {
@@ -592,16 +690,30 @@ internal sealed class RemoteHostProvisioner
                 RustDeskId: rustDeskId, Server: status.Server);
         }
 
-        string server = RemoteSecrets.IsValidServer(hostsReply.Server) ? hostsReply.Server.Trim()
-            : RemoteSecrets.IsValidServer(status.Server) ? status.Server.Trim()
-            : "";
-        string key = RemoteSecrets.IsValidKey(hostsReply.ServerKey) ? hostsReply.ServerKey.Trim()
-            : local.BootstrapKey;
+        var (server, key) = ResolveHostServer(local, hostsReply);
         if (server.Length == 0 || key.Length == 0)
             return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
                 Loc.T("The ERP server did not return remote server settings."),
                 RustDeskId: rustDeskId, Server: server);
 
+        var (hostRow, otherRow) = FindHostRows(hostsReply, rustDeskId);
+        if (hostRow == null)
+        {
+            return otherRow != null
+                ? new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                    Loc.T("This PC is bound to another ERP account. Rebind this PC first."),
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key)
+                : new RemoteProvisionResult(RemoteProvisionStatus.Failed,
+                    Loc.T("No remote host record was found for this PC. Re-register this PC first."),
+                    RustDeskId: rustDeskId, Server: server, ServerKey: key);
+        }
+        return await RepairHostConfigAsync(local, hostRow, hostsReply, server, key, host,
+            viewerConfigDir, ct).ConfigureAwait(false);
+    }
+
+    private static (RemoteHostRowDto? Own, RemoteHostRowDto? Other) FindHostRows(
+        RemoteHostsReply hostsReply, string rustDeskId)
+    {
         RemoteHostRowDto? hostRow = null;
         RemoteHostRowDto? otherRow = null;
         foreach (var item in hostsReply.Hosts)
@@ -614,16 +726,27 @@ internal sealed class RemoteHostProvisioner
             }
             otherRow ??= item;
         }
-        if (hostRow == null)
-        {
-            return otherRow != null
-                ? new RemoteProvisionResult(RemoteProvisionStatus.Failed,
-                    Loc.T("This PC is bound to another ERP account. Rebind this PC first."),
-                    RustDeskId: rustDeskId, Server: server, ServerKey: key)
-                : new RemoteProvisionResult(RemoteProvisionStatus.Failed,
-                    Loc.T("No remote host record was found for this PC. Re-register this PC first."),
-                    RustDeskId: rustDeskId, Server: server, ServerKey: key);
-        }
+        return (hostRow, otherRow);
+    }
+
+    private static (string Server, string Key) ResolveHostServer(
+        LocalHostPreparation local, RemoteHostsReply hostsReply)
+    {
+        var status = local.Status!;
+        string server = RemoteSecrets.IsValidServer(hostsReply.Server) ? hostsReply.Server.Trim()
+            : RemoteSecrets.IsValidServer(status.Server) ? status.Server.Trim()
+            : "";
+        string key = RemoteSecrets.IsValidKey(hostsReply.ServerKey) ? hostsReply.ServerKey.Trim()
+            : local.BootstrapKey;
+        return (server, key);
+    }
+
+    private static async Task<RemoteProvisionResult> RepairHostConfigAsync(
+        LocalHostPreparation local, RemoteHostRowDto hostRow, RemoteHostsReply hostsReply,
+        string server, string key, RemoteHostClient host, string viewerConfigDir, CancellationToken ct)
+    {
+        var status = local.Status!;
+        string rustDeskId = local.RustDeskId;
         if (!RemoteSecrets.IsValidPassword(hostRow.Password))
             return new RemoteProvisionResult(RemoteProvisionStatus.Failed,
                 Loc.T("The ERP server did not return a valid remote host password."),
@@ -673,5 +796,27 @@ internal sealed class RemoteHostProvisioner
             false,
             server,
             key);
+    }
+}
+
+internal sealed class RemoteAutoNoticeTracker
+{
+    private readonly object _gate = new();
+    private string _lastMessage = "";
+
+    public void Reset()
+    {
+        lock (_gate) _lastMessage = "";
+    }
+
+    public bool ShouldNotify(RemoteProvisionResult? result)
+    {
+        if (result is not { AutoNotify: true } || result.Message.Length == 0) return false;
+        lock (_gate)
+        {
+            if (string.Equals(_lastMessage, result.Message, StringComparison.Ordinal)) return false;
+            _lastMessage = result.Message;
+            return true;
+        }
     }
 }

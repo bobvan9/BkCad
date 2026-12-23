@@ -28,7 +28,8 @@ internal sealed class RemoteApiException : Exception
 internal sealed record RemoteHostRowDto(
     int Id, string RustDeskId, string Name, string ComputerName, string Platform,
     int OwnerUserId, string OwnerUsername, bool RemoteEnabled, bool CanControl, bool Online,
-    DateTime? LastSeenAt, string Note, string Password, bool IsOwn, bool Hidden)
+    DateTime? LastSeenAt, string Note, string Password, bool IsOwn, bool Hidden,
+    bool IsFixed = false, bool Locked = false)
 {
     public bool IsWindows => string.Equals(Platform, "windows", StringComparison.OrdinalIgnoreCase);
 
@@ -283,7 +284,9 @@ internal sealed class ErpRemoteClient
         Text(o, "note"),
         Text(o, "password"),
         Flag(o, "isOwn"),
-        Flag(o, "hidden"));
+        Flag(o, "hidden"),
+        Flag(o, "isFixed"),
+        Flag(o, "locked"));
 
     private static RemoteNasReply ParseNas(JsonObject root)
     {

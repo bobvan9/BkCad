@@ -496,6 +496,16 @@ internal sealed class RemoteHostListControl : Control
             chipX = PaintChip(g, "This PC", chipX, chipY, chipH, textRight, chipFont,
                 ChromeStyle.Mixed(t.BgElev, t.Accent, t.IsDark ? 0.26f : 0.13f), t.AccentText) + 6f;
         }
+        if (row.IsFixed)
+        {
+            chipX = PaintChip(g, "Fixed", chipX, chipY, chipH, textRight, chipFont,
+                ChromeStyle.Mixed(t.BgElev, t.Success, t.IsDark ? 0.24f : 0.14f), t.Success) + 6f;
+        }
+        if (row.Locked)
+        {
+            chipX = PaintChip(g, "Locked", chipX, chipY, chipH, textRight, chipFont,
+                warnFill, t.Warning) + 6f;
+        }
         if (!row.IsWindows)
         {
             string label = row.PlatformLabel.Length > 0

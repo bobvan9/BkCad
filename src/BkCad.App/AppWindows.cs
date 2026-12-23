@@ -20,6 +20,7 @@ internal sealed class AppWindows : IDisposable
     private readonly Control _marshal;
     private readonly TrayIcon _tray;
     private readonly WireGuardConnectionMonitor _wgMonitor;
+    private readonly RemoteAutoNoticeTracker _remoteAutoNotices = new();
     private readonly List<MainForm> _forms = new();
     private MainForm? _lastActive;
     private StartupChooserForm? _chooser;
@@ -550,6 +551,7 @@ internal sealed class AppWindows : IDisposable
 
     private void OnRoamSessionChanged(bool active, string username)
     {
+        _remoteAutoNotices.Reset();
         RunOnUi(() =>
         {
             TranslateAccess.Reset();
@@ -579,17 +581,23 @@ internal sealed class AppWindows : IDisposable
         RemoteProvisionResult? result;
         try
         {
-            result = await RemoteHostProvisioner.Shared.TryProvisionAsync(manual: false).ConfigureAwait(false);
+            result = await RemoteHostProvisioner.Shared.TryEnsureRegisteredAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             AppLog.Warn("Remote: automatic provisioning failed.", ex);
             return;
         }
-        if (result is not { AutoNotify: true } || _disposed) return;
+        NotifyAutoRemoteResult(result);
+    }
+
+    private void NotifyAutoRemoteResult(RemoteProvisionResult? result)
+    {
+        if (_disposed || !_remoteAutoNotices.ShouldNotify(result)) return;
+        string message = result!.Message;
         RunOnUi(() =>
         {
-            RoamTarget()?.NotifyRoam(result.Message);
+            RoamTarget()?.NotifyRoam(message);
             RoamTarget()?.RefreshRemoteWorkspace();
         });
     }
@@ -626,18 +634,15 @@ internal sealed class AppWindows : IDisposable
                 var provisioner = RemoteHostProvisioner.Shared;
                 if (provisioner.LastResult is not { Status: RemoteProvisionStatus.Registered })
                 {
-                    var provisioned = await provisioner.TryProvisionAsync(manual: false, ct).ConfigureAwait(false);
-                    if (provisioned is { AutoNotify: true })
-                    {
-                        RunOnUi(() =>
-                        {
-                            RoamTarget()?.NotifyRoam(provisioned.Message);
-                            RoamTarget()?.RefreshRemoteWorkspace();
-                        });
-                    }
+                    var provisioned = await provisioner.TryEnsureRegisteredAsync(ct).ConfigureAwait(false);
+                    NotifyAutoRemoteResult(provisioned);
                     continue;
                 }
-                await provisioner.HeartbeatAsync(ct).ConfigureAwait(false);
+                var outcome = await provisioner.HeartbeatAsync(ct).ConfigureAwait(false);
+                if (outcome != RemoteHeartbeatOutcome.RegistrationLost) continue;
+                _remoteAutoNotices.Reset();
+                var recovered = await provisioner.TryEnsureRegisteredAsync(ct).ConfigureAwait(false);
+                NotifyAutoRemoteResult(recovered);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

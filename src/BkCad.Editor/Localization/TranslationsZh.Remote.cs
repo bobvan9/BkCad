@@ -52,6 +52,8 @@ public static partial class TranslationsZh
         m["This host is now hidden from other ERP users."] = "此主机现已对其他 ERP 用户隐藏。";
         m["This host is now visible to other ERP users."] = "此主机现已对其他 ERP 用户可见。";
         m["This PC"] = "此电脑";
+        m["Fixed"] = "固定";
+        m["Locked"] = "锁定";
         m["Owner: {0}"] = "所有者：{0}";
         m["Last seen {0}"] = "上次在线 {0}";
         m["Remote control is turned off for this host."] = "此主机已关闭远程控制。";
