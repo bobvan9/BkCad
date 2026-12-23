@@ -85,6 +85,8 @@ internal sealed class MenuPopup : Form
     private const float TrayRowH = 32f;
     private const float TraySepH = 9f;
     private const int TrayCols = 3;
+    private const float TrayGearSize = 28f;
+    private const float TrayGearInset = 8f;
 
     private static readonly Color BrandBlue = UiTheme.Hex("#3b82f6");
     private static readonly Color BrandIndigo = UiTheme.Hex("#6366f1");
@@ -100,9 +102,12 @@ internal sealed class MenuPopup : Form
     private readonly Form? _rootOwner;
     private readonly Action<int>? _onNavigate;
     private readonly bool _focusLast;
+    private readonly Action? _onSettings;
+    private bool _settingsHot;
 
     private MenuPopup(List<MenuItem> items, bool parentMenu, UiTheme theme, Form? rootOwner,
-        Action<int>? onNavigate = null, bool focusLast = false, MenuLayout layout = MenuLayout.Standard)
+        Action<int>? onNavigate = null, bool focusLast = false, MenuLayout layout = MenuLayout.Standard,
+        Action? onSettings = null)
     {
         _items = items;
         _parentMenu = parentMenu;
@@ -111,6 +116,7 @@ internal sealed class MenuPopup : Form
         _onNavigate = onNavigate;
         _focusLast = focusLast;
         _layout = layout;
+        _onSettings = onSettings;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -124,11 +130,11 @@ internal sealed class MenuPopup : Form
 
     public static MenuPopup? ShowMenu(Form? owner, IEnumerable<MenuItem> items, Rectangle anchor, bool alignRight = false,
         UiTheme? theme = null, Action<int>? onNavigate = null, bool focusLast = false,
-        MenuLayout layout = MenuLayout.Standard)
+        MenuLayout layout = MenuLayout.Standard, Action? onSettings = null)
     {
         CloseAll();
         var menu = new MenuPopup(items.Where(i => i != null).ToList(), parentMenu: false, theme ?? ThemeManager.Active,
-            owner, onNavigate, focusLast, layout);
+            owner, onNavigate, focusLast, layout, onSettings);
         menu.ComputeSize();
         menu.Place(anchor, alignRight);
         Open.Add(menu);
@@ -310,6 +316,15 @@ internal sealed class MenuPopup : Form
         return trayY + 8f;
     }
 
+    private static RectangleF TraySettingsRect(float width)
+    {
+        var brand = new RectangleF(TrayPadX, TrayTop, width - 2 * TrayPadX, TrayBrandH);
+        return new RectangleF(
+            brand.Right - TrayGearInset - TrayGearSize,
+            brand.Y + (brand.Height - TrayGearSize) / 2f,
+            TrayGearSize, TrayGearSize);
+    }
+
     private void Place(Rectangle anchor, bool alignRight)
     {
         var s = ChromeStyle.Scale(this);
@@ -447,11 +462,20 @@ internal sealed class MenuPopup : Form
         AppIcon.Draw(g, new RectangleF(brand.X + 10, brand.Y + 9, 26, 26));
         ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(15, bold: true), _theme.Fg,
             new RectangleF(brand.X + 45, brand.Y, 100, brand.Height));
+        var gear = TraySettingsRect(w);
         var version = "v" + AppInfo.VersionText;
         var versionFont = ChromeStyle.Ui(10.5f, mono: true);
         var versionW = ChromeStyle.Measure(g, version, versionFont).Width;
+        var versionRight = _onSettings != null ? gear.X - 8f : brand.Right - 10f;
         ChromeStyle.Text(g, version, versionFont, _theme.FgMuted,
-            new RectangleF(brand.Right - 10 - versionW, brand.Y, versionW + 1, brand.Height), StringAlignment.Far);
+            new RectangleF(versionRight - versionW, brand.Y, versionW + 1, brand.Height), StringAlignment.Far);
+        if (_onSettings != null)
+        {
+            if (_settingsHot)
+                ChromeStyle.Fill(g, gear, 8f, Color.FromArgb(dark ? 44 : 24, _theme.Fg.R, _theme.Fg.G, _theme.Fg.B));
+            var gearColor = _settingsHot ? _theme.Fg : _theme.FgMuted;
+            ChromeStyle.Icon(g, "settings", ChromeStyle.Center(gear, 16f, 16f), gearColor);
+        }
 
         var labelFont = ChromeStyle.Ui(12);
         var tileFont = ChromeStyle.Ui(12, bold: true);
@@ -608,7 +632,14 @@ internal sealed class MenuPopup : Form
     {
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
-        var any = HitTestAny(p);
+        var overSettings = _layout == MenuLayout.Tray && _onSettings != null
+            && TraySettingsRect(Width / s).Contains(p);
+        if (overSettings != _settingsHot)
+        {
+            _settingsHot = overSettings;
+            Invalidate();
+        }
+        var any = overSettings ? -1 : HitTestAny(p);
         var hit = any >= 0 && !_items[any].Disabled ? any : -1;
         if (hit != _hot)
         {
@@ -625,6 +656,7 @@ internal sealed class MenuPopup : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         _hot = -1;
+        _settingsHot = false;
         Invalidate();
         Tooltips.Hide();
         base.OnMouseLeave(e);
@@ -640,8 +672,24 @@ internal sealed class MenuPopup : Form
     {
         if (e.Button != MouseButtons.Left) return;
         var s = ChromeStyle.Scale(this);
-        var hit = HitTest(new PointF(e.X / s, e.Y / s));
+        var p = new PointF(e.X / s, e.Y / s);
+        if (_layout == MenuLayout.Tray && _onSettings != null && TraySettingsRect(Width / s).Contains(p))
+        {
+            ActivateSettings();
+            return;
+        }
+        var hit = HitTest(p);
         if (hit >= 0) Activate(hit);
+    }
+
+    private void ActivateSettings()
+    {
+        var action = _onSettings;
+        if (action == null) return;
+        var owner = _rootOwner;
+        CloseAll();
+        RestoreOwner(owner);
+        action();
     }
 
     private void Activate(int index)

@@ -283,12 +283,13 @@ internal sealed class TrayIcon : IDisposable
     private readonly Func<IReadOnlyList<(string Label, Action Run)>> _windows;
     private readonly Func<ModuleKind?> _activeModule;
     private readonly Func<bool> _mainDiffersFromRecent;
+    private readonly Action? _onSettings;
     private IntPtr _hIcon;
     private bool _iconAdded;
 
     public TrayIcon(Action onRecent, Action onMain, Action onCloseTabs, Action<ModuleKind> onWorkspace, Action onExit,
         Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null,
-        Func<bool>? mainDiffersFromRecent = null)
+        Func<bool>? mainDiffersFromRecent = null, Action? onSettings = null)
     {
         _onRecent = onRecent;
         _onMain = onMain;
@@ -298,6 +299,7 @@ internal sealed class TrayIcon : IDisposable
         _windows = windows;
         _activeModule = activeModule ?? (() => null);
         _mainDiffersFromRecent = mainDiffersFromRecent ?? (() => false);
+        _onSettings = onSettings;
         _window = new TrayWindow
         {
             LeftClick = OpenSingleClickTarget,
@@ -377,7 +379,8 @@ internal sealed class TrayIcon : IDisposable
             var wa = Screen.PrimaryScreen.WorkingArea;
             pt = new Point(wa.Right - 16, wa.Bottom - 16);
         }
-        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0), layout: MenuLayout.Tray);
+        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0), layout: MenuLayout.Tray,
+            onSettings: _onSettings);
     }
 
     /// <summary>The tray context menu, rebuilt on every open so the labels and states are current.</summary>

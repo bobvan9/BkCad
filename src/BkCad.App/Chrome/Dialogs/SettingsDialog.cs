@@ -519,9 +519,10 @@ internal sealed class SettingsDialog : ShellDialog
         return row;
     }
 
-    public static SettingsDialogOutcome Show(IWin32Window owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
+    public static SettingsDialogOutcome Show(IWin32Window? owner, EditorSettings settings, ThemeMode theme, SettingsDialogActions actions)
     {
         using var dlg = new SettingsDialog(settings, theme, actions);
+        if (owner == null) dlg.StartPosition = FormStartPosition.CenterScreen;
         dlg.ShowDialog(owner);
         return dlg.Outcome;
     }

@@ -55,7 +55,7 @@ internal sealed class AppWindows : IDisposable
         _wgMonitor = new WireGuardConnectionMonitor(
             WireGuardTunnelController.Shared,
             ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
-        _tray = new TrayIcon(ShowLast, ShowMain, CloseAllTabs, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent);
+        _tray = new TrayIcon(ShowLast, ShowMain, CloseAllTabs, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent, ShowSettings);
         AppModules.Changed += OnModulesChanged;
         TranslateAccess.Changed += OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
@@ -315,6 +315,26 @@ internal sealed class AppWindows : IDisposable
             return;
         }
         HandleStartupChoice(PickStartup());
+    }
+
+    private void ShowSettings()
+    {
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            chooser.BringUp();
+            chooser.OpenSettings();
+            return;
+        }
+        var target = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
+        if (target != null)
+        {
+            target.RestoreFromTray();
+            target.ShowSettingsDialog();
+            return;
+        }
+        StandaloneSettings.Show(null, static () => { });
     }
 
     private bool MainDiffersFromRecent()

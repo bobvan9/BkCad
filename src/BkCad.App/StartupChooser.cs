@@ -4,17 +4,12 @@
 // two vertical columns on the right.
 
 using System.Drawing.Drawing2D;
-using System.Globalization;
-using System.Security.Cryptography;
 using BkCad.App.Chrome;
-using BkCad.App.Mail;
 using BkCad.App.Remote;
 using BkCad.App.Roam;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.Update;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 using WColor = System.Windows.Media.Color;
 using WGradientStop = System.Windows.Media.GradientStop;
 using WPoint = System.Windows.Point;
@@ -348,21 +343,26 @@ internal sealed class StartupChooserForm : Form
 
     private List<Slot> LayoutNow() => BuildLayout(ClientSize.Width / ChromeStyle.Scale(this));
 
-    // Bottom-right gear: aligned with the right edge of the content and centered
-    // on the version line, with a 16px corner margin.
-    private static RectangleF SettingsRect(float w, float h)
+    // Top-right gear on the header row, aligned with the right edge of the
+    // content. The version sits immediately to its left.
+    private static RectangleF SettingsRect(float w)
     {
         var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
         var contentX = (w - contentW) / 2f;
-        return new RectangleF(contentX + contentW - 32f, h - 48f, 32f, 32f);
+        return new RectangleF(contentX + contentW - 32f, 23f, 32f, 32f);
+    }
+
+    private static float VersionWidth()
+    {
+        var font = ChromeStyle.Ui(11.5f);
+        return ChromeStyle.Measure(Loc.F("Version {0}", AppInfo.VersionText), font).Width;
     }
 
     private int HitIndex(PointF p)
     {
         foreach (var slot in LayoutNow())
             if (slot.Rect.Contains(p)) return slot.Idx;
-        var s = ChromeStyle.Scale(this);
-        if (SettingsRect(ClientSize.Width / s, ClientSize.Height / s).Contains(p)) return SettingsIdx;
+        if (SettingsRect(ClientSize.Width / ChromeStyle.Scale(this)).Contains(p)) return SettingsIdx;
         return -1;
     }
 
@@ -386,12 +386,10 @@ internal sealed class StartupChooserForm : Form
         }
     }
 
-    // Right-aligned in the logo row; a fixed width across the states keeps the
-    // pill from jumping while the label changes.
+    // Right-aligned on the header row, left of the version and gear; a fixed
+    // width across the states keeps the pill from jumping while the label changes.
     private RectangleF UpdateRect(float w)
     {
-        var contentW = Math.Min(600f, Math.Max(360f, w - 80f));
-        var contentX = (w - contentW) / 2f;
         var font = ChromeStyle.Ui(12.5f, bold: true);
         var textW = 0f;
         foreach (var text in new[]
@@ -403,7 +401,8 @@ internal sealed class StartupChooserForm : Form
             textW = Math.Max(textW, ChromeStyle.Measure(text, font).Width);
         const float icon = 15f, gap = 7f, padX = 14f, h = 32f;
         var bw = MathF.Ceiling(Math.Max(112f, padX * 2 + icon + gap + textW));
-        return new RectangleF(contentX + contentW - bw, 23f, bw, h);
+        var right = SettingsRect(w).X - 8f - VersionWidth() - 12f;
+        return new RectangleF(right - bw, 23f, bw, h);
     }
 
     private void PaintUpdateButton(UiGraphics g, UiTheme theme, RectangleF box)
@@ -495,13 +494,15 @@ internal sealed class StartupChooserForm : Form
             }
         }
 
+        var gear = SettingsRect(w);
         if (UpdateVisible)
             PaintUpdateButton(g, theme, UpdateRect(w));
 
-        PaintSettingsButton(g, theme, SettingsRect(w, h));
-
-        ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(11.5f), theme.FgMuted,
-            new RectangleF(contentX, h - 40, contentW - 40, 16), StringAlignment.Far);
+        var versionFont = ChromeStyle.Ui(11.5f);
+        var versionW = ChromeStyle.Measure(g, Loc.F("Version {0}", AppInfo.VersionText), versionFont).Width;
+        ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), versionFont, theme.FgMuted,
+            new RectangleF(gear.X - 8f - versionW, gear.Y, versionW + 1f, gear.Height), StringAlignment.Far);
+        PaintSettingsButton(g, theme, gear);
     }
 
     private void PaintSettingsButton(UiGraphics g, UiTheme theme, RectangleF box)
@@ -913,7 +914,7 @@ internal sealed class StartupChooserForm : Form
             _pressed = -1;
             Cursor = Cursors.Default;
             Invalidate();
-            OpenOptions();
+            OpenSettings();
             if (!IsDisposed) RefreshAppearance();
             return;
         }
@@ -957,149 +958,7 @@ internal sealed class StartupChooserForm : Form
     // The gear opens the full Options dialog straight from the start page, before
     // any workspace (and its settings owner) exists. Settings are edited through
     // the same stores the workspaces use, so the chosen workspace picks them up.
-    private void OpenOptions()
-    {
-        var settings = AppStore.LoadSettings();
-        var theme = AppStore.LoadTheme();
-        MailAccountBook book;
-        try
-        {
-            book = MailAccountStore.Load();
-        }
-        catch (MailAccountStoreException ex)
-        {
-            AppLog.Warn("Options: mailbox accounts could not be read; the list starts empty.", ex);
-            book = new MailAccountBook();
-        }
-        var storage = MailStorageSettingsStore.Load();
-        var prefs = MailPreferencesStore.Load();
-
-        void ApplySetting(string key, object value)
-        {
-            switch (key)
-            {
-                case "polarInc":
-                    settings.PolarInc = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "snapSpacing":
-                    settings.SnapSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "gridSpacing":
-                    settings.GridSpacing = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "pickbox":
-                    settings.Pickbox = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "aperture":
-                    settings.Aperture = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "gripSize":
-                    settings.GripSize = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    break;
-                case "osnapModes":
-                    settings.OsnapModes = ((IEnumerable<string>)value).ToList();
-                    break;
-                default:
-                {
-                    var b = Convert.ToBoolean(value);
-                    if (b && key == "ortho") settings.Polar = false;
-                    else if (b && key == "polar") settings.Ortho = false;
-                    switch (key)
-                    {
-                        case "grid": settings.Grid = b; break;
-                        case "snap": settings.Snap = b; break;
-                        case "ortho": settings.Ortho = b; break;
-                        case "polar": settings.Polar = b; break;
-                        case "osnap": settings.Osnap = b; break;
-                        case "otrack": settings.Otrack = b; break;
-                        case "dyn": settings.Dyn = b; break;
-                        case "lwDisplay": settings.LwDisplay = b; break;
-                        case "selPreview": settings.SelPreview = b; break;
-                        case "showUcs": settings.ShowUcs = b; break;
-                        case "showCmdLine": settings.ShowCmdLine = b; break;
-                        case "trackpadPan": settings.TrackpadPan = b; break;
-                    }
-                    break;
-                }
-            }
-            AppStore.SaveSettings(settings);
-        }
-
-        void SetTheme(ThemeMode mode)
-        {
-            AppStore.SaveTheme(mode);
-            ThemeManager.Set(mode);
-            RefreshAppearance();
-        }
-
-        void SetLanguage(Lang lang)
-        {
-            if (AppWindows.Current is { } windows)
-            {
-                windows.SetLanguage(lang);
-            }
-            else
-            {
-                AppStore.SaveLanguage(lang);
-                Loc.Set(lang);
-            }
-            RefreshAppearance();
-        }
-
-        ThreeDSettings GetThreeD()
-        {
-            ThreeDDesktop.Install();
-            return ThreeDWorkspace.LoadStoredSettings();
-        }
-
-        void SetThreeD(ThreeDSettings next)
-        {
-            ThreeDDesktop.Install();
-            ThreeDWorkspace.SaveStoredSettings(next);
-        }
-
-        void OpenDrafting(IWin32Window owner) => DraftingDialog.Show(owner, settings, ApplySetting);
-
-        async void ApplyMailAccounts(MailAccountsDialogResult result)
-        {
-            try
-            {
-                await ApplyMailSettingsAsync(result);
-            }
-            catch (Exception ex) when (ex is MailBackendException or IOException or UnauthorizedAccessException or CryptographicException)
-            {
-                AppLog.Error("Options: could not save the mailbox settings.", ex);
-                if (IsDisposed) return;
-                MessageBox.Show(this,
-                    ex is MailBackendException ? ex.Message : Loc.F("Could not save the mailbox settings: {0}", ex.Message),
-                    Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
-
-        void ApplyMailPreferences(MailPreferences next)
-        {
-            try
-            {
-                MailPreferencesStore.Save(next.Clone().Normalized());
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                AppLog.Error("Options: could not save the mail preferences.", ex);
-                if (IsDisposed) return;
-                MessageBox.Show(this, Loc.F("Could not save the mail settings: {0}", ex.Message),
-                    Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
-
-        var actions = new SettingsDialogActions(
-            ApplySetting, SetTheme, SetLanguage,
-            GetThreeD, SetThreeD, OpenDrafting,
-            book, storage, prefs, ApplyMailAccounts, ApplyMailPreferences,
-            AutoStart.IsEnabled, AutoStart.SetEnabled);
-        var outcome = SettingsDialog.Show(this, settings, theme, actions);
-        if (outcome is SettingsDialogOutcome.DownloadCloud or SettingsDialogOutcome.UploadCloud)
-            _ = RunRoamFromOptionsAsync(outcome == SettingsDialogOutcome.UploadCloud);
-    }
+    internal void OpenSettings() => StandaloneSettings.Show(this, RefreshAppearance);
 
     private void RefreshAppearance()
     {
@@ -1108,85 +967,6 @@ internal sealed class StartupChooserForm : Form
         ForeColor = t.Fg;
         if (IsHandleCreated) NativeTheme.TitleBar(Handle, t.IsDark);
         ApplyAccessChange();
-    }
-
-    private static async Task ApplyMailSettingsAsync(MailAccountsDialogResult result)
-    {
-        var nextStorage = result.Storage.Normalized();
-        var oldStorage = MailStorageSettingsStore.Load();
-        var storageChanged = !oldStorage.SameAs(nextStorage);
-        var layoutChanged = storageChanged && !MailStorageLayout.For(oldStorage).SameAs(MailStorageLayout.For(nextStorage));
-        var nextBook = result.Book.Clone();
-        nextBook.Normalize();
-        try
-        {
-            MailAccountStore.Save(nextBook);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            throw new MailBackendException(Loc.F("Could not save the mailbox settings: {0}", ex.Message));
-        }
-        if (layoutChanged)
-        {
-            var from = MailStorageLayout.For(oldStorage);
-            var to = MailStorageLayout.For(nextStorage);
-            var migration = new MailMigrationResult(0, 0);
-            for (var attempt = 0; attempt < 6; attempt++)
-            {
-                try
-                {
-                    migration = await Task.Run(() => MailStorageMigration.Migrate(from, to)).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    AppLog.Warn("Mail: storage migration attempt failed while saving Options.", ex);
-                    migration = new MailMigrationResult(0, 1);
-                }
-                if (migration.FailedFiles == 0) break;
-                if (attempt < 5) await Task.Delay(300 * (attempt + 1)).ConfigureAwait(false);
-            }
-            if (migration.FailedFiles > 0)
-            {
-                AppLog.Error($"Mail: storage migration failed; {migration.FailedFiles} file(s) could not be copied from {from.Root} to {to.Root}. The old folder stays in use.");
-                throw new MailBackendException(Loc.F("Could not move the mail data to the new folder: {0} file(s) could not be copied. The old folder is still in use.", migration.FailedFiles));
-            }
-        }
-        if (storageChanged)
-        {
-            try
-            {
-                MailStorageSettingsStore.Save(nextStorage);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                throw new MailBackendException(Loc.F("Could not save the mail storage settings: {0}", ex.Message));
-            }
-        }
-    }
-
-    private async Task RunRoamFromOptionsAsync(bool upload)
-    {
-        RoamManualResult result;
-        try
-        {
-            result = upload ? await RoamService.Shared.UploadNowAsync() : await RoamService.Shared.DownloadNowAsync();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Manual configuration sync from the start page failed.", ex);
-            result = RoamManualResult.Failed;
-        }
-        if (IsDisposed) return;
-        RefreshAppearance();
-        var text = result switch
-        {
-            RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
-            RoamManualResult.NotConnected => Loc.T("Sign in to the ERP workspace first to upload or download the configuration."),
-            RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
-            _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
-        };
-        MessageBox.Show(this, text, "BkCad", MessageBoxButtons.OK,
-            result == RoamManualResult.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     private string? PickFile(string title, string filter)
