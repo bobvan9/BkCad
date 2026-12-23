@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.10":
+                return Loc.IsZh ? Zh_1_0_6_10 : En_1_0_6_10;
             case "1.0.6.9":
                 return Loc.IsZh ? Zh_1_0_6_9 : En_1_0_6_9;
             case "1.0.6.8":
@@ -105,6 +107,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_10 =
+        "• 修复 PDF 尺寸识别在模型返回结果后界面一直等待、不显示确认对话框的问题：识别完成后会正常显示确认对话框；客户端请求超过 120 秒会提示“尺寸识别超时，请稍后重试。”，页面侧也有超时保护，不会再无限等待；识别的开始、成功、取消与失败都会写入运行日志。\n" +
+        "• 启动页的设置齿轮移到右上角版本号旁，托盘菜单右上角新增设置齿轮，可直接打开选项；两处共用不依赖主窗口的选项对话框。\n" +
+        "• 修复应用窗口在界面事件循环就绪前创建、导致邮件、PDF、ERP 工作区（WebView2）偶尔初始化失败的问题。";
+
+    private const string En_1_0_6_10 =
+        "• Fixed PDF dimension recognition hanging after the model returned results without showing the confirmation dialog: the confirmation dialog now opens as expected; client requests that exceed 120 seconds report “Dimension recognition timed out. Please try again later.”, the page adds its own timeout guard so it never waits forever, and recognition start, success, cancellation and failure are written to the runtime log.\n" +
+        "• The start page settings gear moved to the top-right beside the version, and the tray menu gained a settings gear at its top-right; both open Options through a shared standalone dialog that does not need an owner window.\n" +
+        "• Fixed app windows being created before the UI event loop was running, which could occasionally prevent the mail, PDF and ERP (WebView2) workspaces from initializing.";
 
     private const string Zh_1_0_6_9 =
         "• PDF 图纸尺寸识别：阅读视图新增“尺寸识别”按钮，编辑功能区、菜单和命令搜索也可打开；调用公司 ERP 的尺寸识别服务识别当前页图纸的全部尺寸，在可编辑的确认对话框中核对、勾选、修改或删除后，生成带红色编号圆标、引线和数字的“原文件名_尺寸编号.pdf”，并在同目录保存 BKERP C “PartQcDimension”格式的 .json 文件（也可单独“复制 JSON”）；导出不会修改或切换当前打开的文档，原 PDF 保持不变。\n" +
