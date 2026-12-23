@@ -471,16 +471,59 @@ public sealed class UpdateTests
     }
 
     [Theory]
-    [InlineData("2026-12-22T02:59:59", "2026-12-22T03:00:00")]
-    [InlineData("2026-12-22T03:00:00", "2026-12-23T03:00:00")]
-    [InlineData("2026-12-22T03:00:01", "2026-12-23T03:00:00")]
-    [InlineData("2026-12-22T23:30:00", "2026-12-23T03:00:00")]
-    public void NextDailyUpdate_ReturnsNextThreeAm(string now, string expected)
+    [InlineData("2026-12-22T01:59:59", "2026-12-22")]
+    [InlineData("2026-12-22T23:30:00", "2026-12-23")]
+    public void NextDailyUpdate_BeforeWindow_PicksRandomTimeInThatDaysWindow(string now, string expectedDay)
     {
         var current = DateTime.Parse(now, System.Globalization.CultureInfo.InvariantCulture);
-        var due = DateTime.Parse(expected, System.Globalization.CultureInfo.InvariantCulture);
+        var day = DateTime.Parse(expectedDay, System.Globalization.CultureInfo.InvariantCulture);
+        var start = day.AddHours(2);
+        var end = day.AddHours(5);
+        var picked = new HashSet<DateTime>();
 
-        Assert.Equal(due, UpdateService.NextDailyUpdate(current));
+        for (int seed = 0; seed < 100; seed++)
+        {
+            var due = UpdateService.NextDailyUpdate(current, new Random(seed));
+            Assert.True(due > start && due < end, $"{due:o} not in ({start:o}, {end:o})");
+            Assert.InRange(due, current, end);
+            picked.Add(due);
+        }
+        Assert.True(picked.Count > 50);
+    }
+
+    [Fact]
+    public void NextDailyUpdate_InsideWindow_PicksLaterTimeInRemainingWindow()
+    {
+        var current = DateTime.Parse("2026-12-22T03:15:00", System.Globalization.CultureInfo.InvariantCulture);
+        var end = current.Date.AddHours(5);
+
+        var due = UpdateService.NextDailyUpdate(current);
+        Assert.True(due > current && due < end, $"{due:o} not in ({current:o}, {end:o})");
+
+        for (int seed = 0; seed < 100; seed++)
+        {
+            var deterministic = UpdateService.NextDailyUpdate(current, new Random(seed));
+            Assert.True(deterministic > current && deterministic < end,
+                $"{deterministic:o} not in ({current:o}, {end:o})");
+        }
+    }
+
+    [Theory]
+    [InlineData("2026-12-22T04:59:59", "2026-12-23")]
+    [InlineData("2026-12-22T05:00:00", "2026-12-23")]
+    [InlineData("2026-12-22T03:00:00", "2026-12-22")]
+    public void NextDailyUpdate_AtOrAfterWindow_UsesNextDaysWindow(string now, string expectedDay)
+    {
+        var current = DateTime.Parse(now, System.Globalization.CultureInfo.InvariantCulture);
+        var day = DateTime.Parse(expectedDay, System.Globalization.CultureInfo.InvariantCulture);
+        var start = day.AddHours(2);
+        var end = day.AddHours(5);
+
+        for (int seed = 0; seed < 100; seed++)
+        {
+            var due = UpdateService.NextDailyUpdate(current, new Random(seed));
+            Assert.True(due > start && due < end, $"{due:o} not in ({start:o}, {end:o})");
+        }
     }
 
     [Fact]

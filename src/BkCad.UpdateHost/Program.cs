@@ -69,10 +69,10 @@ internal static class UpdateHostProgram
         var paths = UpdateHostPaths.Default();
         var log = HostLog.ConsoleOnly;
         ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
+        ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
         try
         {
             Directory.CreateDirectory(paths.CacheDir);
-            Directory.CreateDirectory(paths.LogsDir);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

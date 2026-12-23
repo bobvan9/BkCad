@@ -40,4 +40,16 @@ public static class UpdateServiceDefaults
     public const string PipeName = "BkCad.UpdateService";
     public const string RegistryKeyPath = @"Software\BkCad";
     public const string RegistryVersionValue = "UpdateEngineVersion";
+    public const string DataEnvVar = "BKCad_UPDATE_DATA";
+
+    /// <summary>%ProgramData%\BkCad\Update, overridable with BKCad_UPDATE_DATA.</summary>
+    public static string UpdateDataRoot()
+    {
+        string? overridden = Environment.GetEnvironmentVariable(DataEnvVar);
+        return overridden is { Length: > 0 }
+            ? overridden
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BkCad", "Update");
+    }
+
+    public static string UpdateLogsDir => Path.Combine(UpdateDataRoot(), "logs");
 }

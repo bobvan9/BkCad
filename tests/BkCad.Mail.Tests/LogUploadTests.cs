@@ -126,23 +126,31 @@ public sealed class LogUploadTests
     {
         private readonly string? _oldData;
         private readonly string? _oldErpApi;
+        private readonly string? _oldUpdateData;
 
         public EnvScope(string erpApiBase)
         {
             _oldData = Environment.GetEnvironmentVariable("BKCad_DATA");
             _oldErpApi = Environment.GetEnvironmentVariable("BkCad_ERP_API");
+            _oldUpdateData = Environment.GetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar);
             Dir = Path.Combine(Path.GetTempPath(), "bkcad_log_upload_tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Dir);
+            UpdateDataDir = Path.Combine(Dir, "update-data");
+            Directory.CreateDirectory(UpdateDataDir);
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             Environment.SetEnvironmentVariable("BkCad_ERP_API", erpApiBase);
+            Environment.SetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar, UpdateDataDir);
         }
 
         public string Dir { get; }
+        public string UpdateDataDir { get; }
+        public string UpdateLogsDir => Path.Combine(UpdateDataDir, "logs");
 
         public void Dispose()
         {
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldData);
             Environment.SetEnvironmentVariable("BkCad_ERP_API", _oldErpApi);
+            Environment.SetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar, _oldUpdateData);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
@@ -165,10 +173,13 @@ public sealed class LogUploadTests
         using var server = new CaptureServer();
         using var env = new EnvScope(server.BaseUrl);
         Directory.CreateDirectory(AppLog.Dir);
+        Directory.CreateDirectory(env.UpdateLogsDir);
         File.WriteAllText(Path.Combine(AppLog.Dir, "app.log"), "line one\n");
         File.WriteAllText(Path.Combine(AppLog.Dir, "app.1.log"), "older line\n");
         File.WriteAllText(Path.Combine(AppLog.Dir, "crash-20261223-010203.log"), "boom\n");
         File.WriteAllText(Path.Combine(AppLog.Dir, "notes.txt"), "do not send\n");
+        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update.log"), "service line\n");
+        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update.log.old"), "service older line\n");
 
         bool ok = await LogUploadService.RunUploadAsync("manual", force: true);
 
@@ -182,16 +193,35 @@ public sealed class LogUploadTests
         Assert.Contains("name=machine", body);
         Assert.Contains("name=machineId", body);
         Assert.Contains("name=user", body);
+        Assert.Contains("update.log", body);
+        Assert.Contains("update.log.old", body);
         Assert.Contains("app.log", body);
         Assert.Contains("app.1.log", body);
         Assert.Contains("crash-20261223-010203.log", body);
         Assert.DoesNotContain("notes.txt", body);
+        Assert.Contains("service line", body);
+        Assert.Contains("service older line", body);
         Assert.Contains("line one", body);
         Assert.Contains("older line", body);
         Assert.Contains("boom", body);
         string statePath = Path.Combine(AppStore.Dir, "log-upload.json");
         Assert.True(File.Exists(statePath));
         Assert.Contains(DateTime.Now.ToString("yyyy-MM-dd"), File.ReadAllText(statePath));
+    }
+
+    [Fact]
+    public async Task Upload_WorksWithoutUpdateServiceLogs()
+    {
+        using var server = new CaptureServer();
+        using var env = new EnvScope(server.BaseUrl);
+        Directory.CreateDirectory(AppLog.Dir);
+        File.WriteAllText(Path.Combine(AppLog.Dir, "app.log"), "only app\n");
+
+        Assert.True(await LogUploadService.RunUploadAsync("manual", force: true));
+
+        var request = Assert.Single(server.Requests);
+        Assert.Contains("app.log", request.BodyText);
+        Assert.DoesNotContain("name=\"file\"; filename=update.log", request.BodyText);
     }
 
     [Fact]

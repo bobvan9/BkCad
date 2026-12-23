@@ -12,14 +12,17 @@ namespace BkCad.Update;
 /// </summary>
 public static class UpdateFeed
 {
-    private static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MirrorTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GitHubTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan FeedOverrideTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan IntranetProbeTimeout = TimeSpan.FromMilliseconds(800);
 
     public static HttpClient CreateClient(string productVersion)
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var c = new HttpClient { Timeout = ClientTimeout };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("BkCad/" + productVersion);
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
@@ -38,7 +41,7 @@ public static class UpdateFeed
         Action<string, Exception?>? log = null, CancellationToken ct = default)
     {
         if (Environment.GetEnvironmentVariable(UpdateFeedDefaults.ApiOverrideEnv) is { Length: > 0 } custom)
-            return await FetchFeedAsync(http, custom, http.Timeout, ct).ConfigureAwait(false);
+            return await FetchFeedAsync(http, custom, FeedOverrideTimeout, ct).ConfigureAwait(false);
         try
         {
             return await FetchFeedAsync(http, UpdateFeedDefaults.MirrorReleaseApi, MirrorTimeout, ct).ConfigureAwait(false);
@@ -51,7 +54,7 @@ public static class UpdateFeed
         {
             log?.Invoke("Update mirror is unreachable; falling back to GitHub Releases.", ex);
         }
-        return await FetchFeedAsync(http, UpdateFeedDefaults.LatestReleaseApi, http.Timeout, ct).ConfigureAwait(false);
+        return await FetchFeedAsync(http, UpdateFeedDefaults.LatestReleaseApi, GitHubTimeout, ct).ConfigureAwait(false);
     }
 
     private static async Task<ReleaseInfo> FetchFeedAsync(HttpClient http, string url, TimeSpan timeout, CancellationToken ct)

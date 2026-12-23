@@ -1,8 +1,10 @@
+using BkCad.Update;
+
 namespace BkCad.UpdateHost;
 
 internal sealed class UpdateHostPaths
 {
-    public const string DataEnvVar = "BKCad_UPDATE_DATA";
+    public const string DataEnvVar = UpdateServiceDefaults.DataEnvVar;
     public string DataRoot { get; }
     public string CacheDir => Path.Combine(DataRoot, "cache");
     public string LogsDir => Path.Combine(DataRoot, "logs");
@@ -13,11 +15,5 @@ internal sealed class UpdateHostPaths
         DataRoot = dataRoot;
     }
 
-    public static UpdateHostPaths Default()
-    {
-        string root = Environment.GetEnvironmentVariable(DataEnvVar) is { Length: > 0 } overridden
-            ? overridden
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BkCad", "Update");
-        return new UpdateHostPaths(root);
-    }
+    public static UpdateHostPaths Default() => new(UpdateServiceDefaults.UpdateDataRoot());
 }

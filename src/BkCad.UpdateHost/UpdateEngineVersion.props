@@ -2,6 +2,6 @@
   <PropertyGroup>
     <!-- Bump whenever BkCad.UpdateHost or BkCad.Update changes so BkCad upgrades
          stop and replace the update service. App-only releases leave it unchanged. -->
-    <UpdateEngineVersion>1.0.0.2</UpdateEngineVersion>
+    <UpdateEngineVersion>1.0.0.3</UpdateEngineVersion>
   </PropertyGroup>
 </Project>

@@ -10,6 +10,9 @@ internal static class ServiceInstaller
     // msiexec on files it downloaded there, so local users must not be able to
     // modify them between verification and installation.
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    // Logs are read-only for local users so the log upload running in the user
+    // session can include the service's update.log without weakening the cache.
+    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)";
 
     public static bool TryEnsureSecureDirectory(UpdateHostPaths paths, Action<string> log)
     {
@@ -28,6 +31,31 @@ internal static class ServiceInstaller
         }
     }
 
+    public static bool TryEnsureLogsDirectory(UpdateHostPaths paths, Action<string> log)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.LogsDir);
+            var directorySecurity = new DirectorySecurity();
+            directorySecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
+            new DirectoryInfo(paths.LogsDir).SetAccessControl(directorySecurity);
+            foreach (string name in new[] { "update.log", "update.log.old" })
+            {
+                var file = new FileInfo(Path.Combine(paths.LogsDir, name));
+                if (!file.Exists) continue;
+                var fileSecurity = new FileSecurity();
+                fileSecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
+                file.SetAccessControl(fileSecurity);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
+        {
+            log($"could not secure {paths.LogsDir}: {ex.Message}");
+            return false;
+        }
+    }
+
     public static int Install(Action<string> log)
     {
         var paths = UpdateHostPaths.Default();
@@ -39,7 +67,7 @@ internal static class ServiceInstaller
                 return 1;
             }
             Directory.CreateDirectory(paths.CacheDir);
-            Directory.CreateDirectory(paths.LogsDir);
+            TryEnsureLogsDirectory(paths, log);
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.UpdateHost.exe");
             using var scm = new WindowsScm();
             RemoveExisting(scm, log);

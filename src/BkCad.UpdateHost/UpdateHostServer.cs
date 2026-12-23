@@ -9,7 +9,8 @@ using BkCad.Update;
 namespace BkCad.UpdateHost;
 
 /// <summary>
-/// Named pipe listener for the BkCad update client plus the daily 03:00 timer.
+/// Named pipe listener for the BkCad update client plus the daily update timer
+/// (a random time inside the 02:00–05:00 local window) and the 05:00 log upload.
 /// Requests only carry a reason string; the service itself asks the release
 /// feed for the installer and verifies its size and SHA-256, so a local user
 /// cannot point the SYSTEM service at an arbitrary MSI or command.
@@ -102,13 +103,10 @@ internal sealed class UpdateHostServer
             }
             var now = DateTime.Now;
             if (now < next) continue;
-            do
-            {
-                next = next.AddDays(1);
-            } while (next <= now);
+            next = UpdateSchedule.NextDaily(now.Date.AddDays(1));
             if (_appRunning())
             {
-                // A running app runs its own 03:00 update after checking unsaved work;
+                // A running app runs its own daily update in the 02:00–05:00 window;
                 // it requests this service instead of downloading in-process.
                 _log("daily update skipped: BkCad.App is running and handles its own daily update.");
                 continue;
@@ -234,9 +232,9 @@ internal sealed class UpdateHostServer
     }
 
     /// <summary>
-    /// No app is running at 03:00. Show the same countdown notice in the user's
-    /// window before installing silently; if it cannot be shown or another
-    /// instance owns the session, the update waits for the next check.
+    /// No app is running at the daily update time. Show the same countdown notice
+    /// in the user's window before installing silently; if it cannot be shown or
+    /// another instance owns the session, the update waits for the next check.
     /// </summary>
     private async Task<bool> ShowDailyNoticeAsync(ReleaseInfo release, CancellationToken ct)
     {

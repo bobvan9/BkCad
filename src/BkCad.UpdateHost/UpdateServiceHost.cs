@@ -41,6 +41,9 @@ internal static class UpdateServiceHost
         ReportStatus(SERVICE_START_PENDING, 0, 3000);
 
         var paths = UpdateHostPaths.Default();
+        var startupMessages = new List<string>();
+        ServiceInstaller.TryEnsureSecureDirectory(paths, startupMessages.Add);
+        ServiceInstaller.TryEnsureLogsDirectory(paths, startupMessages.Add);
         HostLog log;
         try
         {
@@ -50,12 +53,12 @@ internal static class UpdateServiceHost
         {
             log = HostLog.ConsoleOnly;
         }
+        foreach (var message in startupMessages) log.Write(message);
 
         var cts = new CancellationTokenSource();
         _stop = cts;
         try
         {
-            ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
             Directory.CreateDirectory(paths.CacheDir);
             using var http = UpdateFeed.CreateClient(UpdateEngineVersion.Current);
             using var downloadHttp = UpdateFeed.CreateDownloadClient(UpdateEngineVersion.Current);

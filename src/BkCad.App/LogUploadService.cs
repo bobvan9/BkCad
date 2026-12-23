@@ -1,7 +1,8 @@
-// Uploads this PC's running logs (app.log, app.1.log and recent crash reports)
-// to the company ERP API once a day at 05:00 local time. No ERP sign-in is
-// needed on the PC: the request is authenticated with a fixed client token and
-// carries only whitelisted log file names. The API stores them under
+// Uploads this PC's running logs (app.log, app.1.log, recent crash reports and
+// the BKUpdateService update.log / update.log.old) to the company ERP API once
+// a day at 05:00 local time. No ERP sign-in is needed on the PC: the request
+// is authenticated with a fixed client token and carries only whitelisted log
+// file names. The API stores them under
 // BkCadLogs/<machine>_<id>/<user>/<yyyy-MM-dd>/ so they can be pulled when
 // diagnosing a PC. If today's upload has not happened yet when the app starts
 // after 05:00, it is sent right away.
@@ -156,10 +157,9 @@ internal static class LogUploadService
         }
     }
 
-    internal static List<(string Name, byte[] Bytes)> CollectLogs(string dir)
+    internal static List<(string Name, byte[] Bytes)> CollectLogs(string dir, string? updateLogDir = null)
     {
         var files = new List<(string, byte[])>();
-        if (!Directory.Exists(dir)) return files;
         long total = 0;
 
         void Add(string path)
@@ -182,20 +182,26 @@ internal static class LogUploadService
             }
         }
 
+        string serviceLogs = updateLogDir ?? UpdateServiceDefaults.UpdateLogsDir;
+        Add(Path.Combine(serviceLogs, "update.log"));
+        Add(Path.Combine(serviceLogs, "update.log.old"));
         Add(Path.Combine(dir, "app.log"));
         Add(Path.Combine(dir, "app.1.log"));
-        try
+        if (Directory.Exists(dir))
         {
-            var crashes = Directory.EnumerateFiles(dir, "crash-*.log")
-                .Select(path => new FileInfo(path))
-                .OrderByDescending(info => info.LastWriteTimeUtc)
-                .Take(MaxCrashFiles)
-                .ToList();
-            foreach (var crash in crashes) Add(crash.FullName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AppLog.Warn("Log upload: could not list crash reports.", ex);
+            try
+            {
+                var crashes = Directory.EnumerateFiles(dir, "crash-*.log")
+                    .Select(path => new FileInfo(path))
+                    .OrderByDescending(info => info.LastWriteTimeUtc)
+                    .Take(MaxCrashFiles)
+                    .ToList();
+                foreach (var crash in crashes) Add(crash.FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn("Log upload: could not list crash reports.", ex);
+            }
         }
         return files;
     }

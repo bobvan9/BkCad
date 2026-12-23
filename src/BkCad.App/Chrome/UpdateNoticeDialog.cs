@@ -132,7 +132,8 @@ internal sealed class UpdateNoticeDialog : ThreeDFormDialog
 
 /// <summary>
 /// Stand-alone entry point for `BkCad.App --update-notice &lt;version&gt;`: the
-/// BKUpdateService starts it in the user's desktop session at 03:00 when the app
+/// BKUpdateService starts it in the user's desktop session at the daily update
+/// time (a random time in the 02:00–05:00 window) when the app
 /// is not running, so the update notice is still visible before installing.
 /// Exit codes: 0 notice finished, 2 bad arguments, 3 another BkCad instance owns
 /// the session, 5 the notice could not be shown.

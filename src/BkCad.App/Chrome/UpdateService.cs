@@ -34,11 +34,11 @@ internal sealed class UpdateState
 /// <summary>
 /// Update checks against the company mirror and GitHub Releases plus the
 /// post-update notice. The automatic updater checks on every app start and
-/// daily at 03:00 local time, downloading and launching a newer installer
-/// without asking; when the BKUpdateService Windows service is installed the
-/// request goes through its pipe so the MSI runs silently as LocalSystem
-/// without a UAC prompt. update.json keeps the last version that ran so a
-/// version change shows what's new on the next launch.
+/// daily at a random time in the 02:00–05:00 local window, downloading and
+/// launching a newer installer without asking; when the BKUpdateService Windows
+/// service is installed the request goes through its pipe so the MSI runs
+/// silently as LocalSystem without a UAC prompt. update.json keeps the last
+/// version that ran so a version change shows what's new on the next launch.
 /// </summary>
 internal static class UpdateService
 {
@@ -66,9 +66,10 @@ internal static class UpdateService
         get { lock (AutoGate) return _autoStatus; }
     }
 
-    /// <summary>Starts the process-wide automatic updater: once at startup, then daily at 03:00 local time.
+    /// <summary>Starts the process-wide automatic updater: once at startup, then daily at a
+    /// random time in the 02:00–05:00 local window.
     /// <paramref name="installBlocked"/> postpones launching the installer while it returns true (unsaved work);
-    /// the daily 03:00 run ignores it and installs regardless.
+    /// the daily run ignores it and installs regardless.
     /// <paramref name="showUpdateNotice"/> shows the countdown notice before installing and returns whether
     /// to proceed; <paramref name="exitForUpdate"/> closes the app cleanly before the installer runs.</summary>
     public static void StartAutoUpdater(Func<bool>? installBlocked = null,
@@ -101,8 +102,10 @@ internal static class UpdateService
         if (changed) RaiseAutoStatusChanged();
     }
 
-    /// <summary>The next 03:00 local time strictly after <paramref name="now"/>.</summary>
+    /// <summary>A random time in the daily 02:00–05:00 local window strictly after <paramref name="now"/>.</summary>
     internal static DateTime NextDailyUpdate(DateTime now) => UpdateSchedule.NextDaily(now);
+
+    internal static DateTime NextDailyUpdate(DateTime now, Random random) => UpdateSchedule.NextDaily(now, random);
 
     private static void AutoUpdateTick()
     {
@@ -111,13 +114,7 @@ internal static class UpdateService
         lock (AutoGate)
         {
             due = now >= _nextDailyUpdate;
-            if (due)
-            {
-                do
-                {
-                    _nextDailyUpdate = _nextDailyUpdate.AddDays(1);
-                } while (_nextDailyUpdate <= now);
-            }
+            if (due) _nextDailyUpdate = NextDailyUpdate(now.Date.AddDays(1));
         }
         if (due) _ = RunAutoUpdateAsync("daily");
     }
@@ -148,10 +145,10 @@ internal static class UpdateService
 
     /// <summary>
     /// Checks for a newer release, downloads it and starts its installer without asking.
-    /// Runs on every process start, from the daily 03:00 timer and from the manual
-    /// "Update Now" action. With the BKUpdateService installed the service performs
-    /// the update silently; the in-process path remains as a fallback when the service
-    /// is unavailable.
+    /// Runs on every process start, from the daily 02:00–05:00 random timer and from
+    /// the manual "Update Now" action. With the BKUpdateService installed the service
+    /// performs the update silently; the in-process path remains as a fallback when the
+    /// service is unavailable.
     /// </summary>
     internal static async Task<bool> RunAutoUpdateAsync(
         string reason,
