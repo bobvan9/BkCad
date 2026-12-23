@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.12":
+                return Loc.IsZh ? Zh_1_0_6_12 : En_1_0_6_12;
             case "1.0.6.11":
                 return Loc.IsZh ? Zh_1_0_6_11 : En_1_0_6_11;
             case "1.0.6.10":
@@ -109,6 +111,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_12 =
+        "• 邮件打开与读取优化：打开邮件时只传输头部、正文和必要的内联小图，大附件与大内联图片改为按需加载；预览、下载、另存附件，回复 / 转发引用，查看源码和保存原始 .eml 时才读取对应部分，不再把整封缓存邮件或大附件一次性传给界面。\n" +
+        "• 邮件标题右侧新增“相关邮件”按钮：按会话关系查找回复、转发和同主题邮件，面板中高亮当前邮件并标注关系与所属文件夹，点击条目即可跳转且面板保持打开。\n" +
+        "• 回复 / 转发邮件时保留原内联图片的显示尺寸，不再因引用而变得过大。\n" +
+        "• 安装包中的“内置 WireGuard 隧道引擎”和“内置远程协助引擎”默认不勾选，已有安装升级时保持原有选择；新增 `scripts/Remove-BkCadTunnel.bat` 用于在已安装电脑上移除隧道与远程组件。";
+
+    private const string En_1_0_6_12 =
+        "• Faster mail opening and reading: opening a message now transfers only its headers, bodies and necessary small inline images, while large attachments and large inline images are loaded on demand; previewing, downloading or saving attachments, quoting them in replies/forwards, viewing the source and saving the original .eml read only the needed parts instead of sending the whole cached message or attachments to the UI.\n" +
+        "• A new “Related messages” button beside the subject finds replies, forwards and same-subject messages in the conversation; the panel highlights the current message, labels its relation and folder, and keeps the panel open when jumping between entries.\n" +
+        "• Quoting a message in a reply or forward now preserves the original inline image display size instead of letting it grow too large.\n" +
+        "• The “Built-in WireGuard tunnel engine” and “Built-in remote assistance engine” installer components are now unselected by default, while upgrades keep the existing selection; `scripts/Remove-BkCadTunnel.bat` removes the tunnel and remote components from computers where they are already installed.";
 
     private const string Zh_1_0_6_11 =
         "• 修复 1.0.6.10 中尺寸识别与翻译请求一发出就立即报“已等待 1 秒”超时的问题：客户端请求超时恢复为 120 秒，识别完成后正常弹出确认对话框。\n" +
