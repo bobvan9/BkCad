@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.13":
+                return Loc.IsZh ? Zh_1_0_6_13 : En_1_0_6_13;
             case "1.0.6.12":
                 return Loc.IsZh ? Zh_1_0_6_12 : En_1_0_6_12;
             case "1.0.6.11":
@@ -111,6 +113,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_13 =
+        "• 点击“相关邮件”面板中的邮件时，左侧邮件列表会同步高亮并滚动到对应邮件；目标位于其他文件夹或尚未加载的较早分页时会自动定位。\n" +
+        "• 当前打开的邮件行改为更醒目的选中样式：更深的填充色、整圈强调色描边与加粗的发件人、主题和时间，浅色和深色主题均已适配。";
+
+    private const string En_1_0_6_13 =
+        "• Clicking a message in the “Related messages” panel now highlights its row in the left list and scrolls it into view, including messages in other folders or on older pages that have not been loaded yet.\n" +
+        "• The row currently open uses a more prominent selection style with a deeper fill, a full accent outline and bold sender, subject and time in both light and dark themes.";
 
     private const string Zh_1_0_6_12 =
         "• 邮件打开与读取优化：打开邮件时只传输头部、正文和必要的内联小图，大附件与大内联图片改为按需加载；预览、下载、另存附件，回复 / 转发引用，查看源码和保存原始 .eml 时才读取对应部分，不再把整封缓存邮件或大附件一次性传给界面。\n" +
