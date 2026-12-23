@@ -243,6 +243,51 @@ public sealed class TranslateAccessTests
     }
 
     [Fact]
+    public async Task RefusalMessageAsync_AllowsWhenNotBlocked_AndRechecksCachedRefusal()
+    {
+        using var scope = new Scope();
+        var handler = new FakeHandler
+        {
+            Respond = _ => Json(HttpStatusCode.OK,
+                """{"default":"bing","engines":[{"id":"bing","name":"Bing","available":true,"reason":""}],"targets":[]}"""),
+        };
+        TranslateAccess.ClientFactory = () => Client(handler);
+
+        Assert.Equal("", await TranslateAccess.RefusalMessageAsync());
+        Assert.Empty(handler.Calls);
+
+        TranslateAccess.NoteException(new TranslateApiException("translate_disabled", "该账号未开通翻译服务"));
+        Assert.True(TranslateAccess.IsBlocked);
+
+        Assert.Equal("", await TranslateAccess.RefusalMessageAsync());
+        Assert.Single(handler.Calls);
+        Assert.Equal(TranslateAccessState.Enabled, TranslateAccess.State);
+    }
+
+    [Fact]
+    public async Task RefusalMessageAsync_KeepsRefusalWhenServerRefusesOrCannotBeReached()
+    {
+        using var scope = new Scope();
+        var handler = new FakeHandler
+        {
+            Respond = _ => Json(HttpStatusCode.Forbidden,
+                """{"error":{"code":"translate_disabled","message":"该账号未开通翻译服务"}}"""),
+        };
+        TranslateAccess.ClientFactory = () => Client(handler);
+        TranslateAccess.NoteException(new TranslateApiException("translate_disabled", "off"));
+
+        Assert.Equal(TranslateAccess.DisabledMessage, await TranslateAccess.RefusalMessageAsync());
+        Assert.True(TranslateAccess.IsBlocked);
+
+        var offline = new ThrowingHandler(() => new HttpRequestException("offline"));
+        TranslateAccess.ClientFactory = () => new ErpTranslateClient(
+            new HttpClient(offline), "https://erp.test/", () => "tok", (_, _) => Task.FromResult<string?>(null));
+        Assert.Equal(Loc.T("Could not verify the translation service. Check the network connection and try again."),
+            await TranslateAccess.RefusalMessageAsync());
+        Assert.True(TranslateAccess.IsBlocked);
+    }
+
+    [Fact]
     public void ResolveEngine_PrefersGrantedSavedEngineThenDefaultThenFirstAvailable()
     {
         using var scope = new Scope();

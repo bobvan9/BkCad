@@ -210,6 +210,11 @@ export function hostRenameFile(path, name) {
   return request('rename-file', { path, name });
 }
 
+/** Rejects with the reason when the signed-in account may not use dimension recognition. */
+export function hostRecognizeAccess() {
+  return request('recognize-access');
+}
+
 /**
  * Send one rendered drawing page to the host for dimension recognition with the company
  * vision model; resolves `{ dimensions, truncated, elapsedMs }`. Cancelling aborts the upload

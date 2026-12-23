@@ -133,6 +133,17 @@ internal static class TranslateAccess
         MarkDisabled(DisabledText(ex));
     }
 
+    /// <summary>Empty when the account may use the shared translation/dimension service, otherwise
+    /// the refusal message. A cached refusal is re-checked with the server first so an account
+    /// enabled in the backend works without restarting the app.</summary>
+    public static async Task<string> RefusalMessageAsync()
+    {
+        if (!IsBlocked) return "";
+        var refreshed = await RefreshAsync();
+        if (!IsBlocked) return "";
+        return refreshed.Message.Length > 0 ? refreshed.Message : DisabledMessage;
+    }
+
     /// <summary>Picks the saved engine when granted, otherwise the server default or first granted engine.</summary>
     public static string ResolveEngine(string? preferred, TranslateEnginesPayload? payload = null)
     {

@@ -155,6 +155,7 @@ import {
   hostAvailable,
   hostSaveFile,
   hostRenameFile,
+  hostRecognizeAccess,
   hostRecognizeDimensions,
 } from './lib/host.js';
 import { t } from './lib/i18n.js';
@@ -12209,6 +12210,7 @@ export function createEditor({
     if (!hostAvailable())
       throw new Error('Dimension recognition is available in the BkCad desktop app.');
     requireAccess('copy');
+    await hostRecognizeAccess();
     const thisPdf = pdf;
     const pageNumber = pageIndex + 1;
     const controller = new AbortController();
