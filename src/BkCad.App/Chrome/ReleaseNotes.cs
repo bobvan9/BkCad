@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.17":
+                return Loc.IsZh ? Zh_1_0_6_17 : En_1_0_6_17;
             case "1.0.6.16":
                 return Loc.IsZh ? Zh_1_0_6_16 : En_1_0_6_16;
             case "1.0.6.15":
@@ -119,6 +121,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_17 =
+        "• 每日自动更新改为凌晨 02:00–05:00 之间随机错峰执行，并放宽更新源检查与下载超时，避免多台电脑同时更新造成网络拥塞或下载失败。\n" +
+        "• 每天 05:00 的运行日志上传现在也包含更新服务日志 update.log / update.log.old，便于排查自动更新问题。\n" +
+        "• 远程协助主机管理更新：自动流程先查询主机列表，本机已有自身主机记录时仅修复本机配置并继续发送心跳，只有记录缺失时才重新注册；心跳发现记录丢失会自动恢复登记。\n" +
+        "• REMOTE 主机面板新增“重新绑定”和“修复远程配置”操作，主机列表显示服务端设置的“固定”“锁定”标记。";
+
+    private const string En_1_0_6_17 =
+        "• Daily automatic updates now run at a random time between 02:00 and 05:00 local time, and update feed checks and downloads use longer timeouts so PCs no longer update all at once or fail on slow networks.\n" +
+        "• The daily 05:00 log upload now also includes the update service logs update.log / update.log.old for easier troubleshooting of automatic updates.\n" +
+        "• Remote assistance provisioning now checks the host list first: when this PC already has its own host record it only repairs the local configuration and keeps sending heartbeats, registering again only when the record is missing; a heartbeat reporting a lost record triggers automatic recovery.\n" +
+        "• The REMOTE host panel adds Rebind and Repair remote config actions, and host rows show the server-side Fixed and Locked badges.";
 
     private const string Zh_1_0_6_16 =
         "• PDF 尺寸识别只识别零件视图本体上的尺寸标注，自动跳过图纸右下角说明区以及标题栏、明细栏、表格、图框中的文字和数字，不再把未注倒角、技术要求等说明误识别为尺寸。\n" +
