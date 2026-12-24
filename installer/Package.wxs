@@ -183,6 +183,14 @@
            engine; user data (WireGuard configs, remote state/logs, settings) is kept. -->
       <CustomAction Id="CleanLegacyLeftovers" BinaryRef="BkSetupCa" DllEntry="CleanLegacyLeftovers"
                     Execute="immediate" Return="ignore" />
+      <!-- Microsoft Defender exclusion for the install folder (best effort): avoids real-time
+           scanning of the OpenCascade native libraries on the first 3D open after an install or
+           update. Third-party antivirus or a policy/tamper protection blocking local exclusions
+           only logs a skip; the install never fails. Removed again on full uninstall. -->
+      <CustomAction Id="AddDefenderExclusion" BinaryRef="BkSetupCa" DllEntry="AddDefenderExclusion"
+                    Execute="immediate" Return="ignore" />
+      <CustomAction Id="RemoveDefenderExclusion" BinaryRef="BkSetupCa" DllEntry="RemoveDefenderExclusion"
+                    Execute="immediate" Return="ignore" />
       <InstallExecuteSequence>
         <Custom Action="TerminateRunningBkCad" Before="InstallValidate" />
         <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBkCad" />
@@ -226,7 +234,11 @@
         <Custom Action="ClearTunnelEngineVersion" After="RemoveTunnelEngineFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2))" />
         <Custom Action="CleanLegacyLeftovers" After="InstallFinalize" />
-        <Custom Action="RelaunchBkCad" After="CleanLegacyLeftovers"
+        <Custom Action="RemoveDefenderExclusion" Before="RemoveFiles"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+        <Custom Action="AddDefenderExclusion" After="CleanLegacyLeftovers"
+                Condition="NOT (REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+        <Custom Action="RelaunchBkCad" After="AddDefenderExclusion"
                 Condition="BKRELAUNCHAPP = &quot;1&quot; AND NOT (REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
       </InstallExecuteSequence>
 

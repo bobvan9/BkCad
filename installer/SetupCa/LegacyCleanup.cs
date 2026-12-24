@@ -136,7 +136,7 @@ public static class LegacyCleanup
         return false;
     }
 
-    private static string? ResolveInstallDir(Session session)
+    internal static string? ResolveInstallDir(Session session)
     {
         string? dir = session["INSTALLFOLDER"];
         if (string.IsNullOrWhiteSpace(dir))
