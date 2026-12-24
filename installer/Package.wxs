@@ -192,7 +192,7 @@
         <Custom Action="StopUpdateServiceBeforeInstall" Before="StopRemoteHostBeforeInstall"
                 Condition="INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL)" />
         <Custom Action="StopRemoteHostBeforeInstall" Before="StopTunnelServicesBeforeInstall"
-                Condition="INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
+                Condition="&amp;Remote = 3 AND INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
         <Custom Action="StopTunnelServicesBeforeInstall" Before="InstallFiles"
                 Condition="&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)" />
         <Custom Action="InstallTunnelService" After="InstallFiles"
@@ -201,16 +201,18 @@
                 Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL" />
         <Custom Action="InstallRemoteService" After="InstallTunnelService"
                 Condition="&amp;Remote = 3 AND ((INSTALLEDREMOTEENGINEVERSION &lt;&gt; &quot;$(var.RemoteEngineVersion)&quot;) OR REINSTALL OR (&amp;TunnelEngine = 3 AND INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDTUNNELENGINEVERSION &lt;&gt; &quot;$(var.TunnelEngineVersion)&quot;) OR REINSTALL)))" />
+        <!-- FileRef custom actions fail with MSI 2753 when their optional feature is absent;
+             feature-removal cleanup must only run when the feature was actually installed. -->
         <Custom Action="UninstallRemoteServiceForRemovedFeature" Before="UninstallTunnelServiceForRemovedFeature"
-                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2)" />
+                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (!Remote = 3) AND (&amp;Remote = 2)" />
         <Custom Action="UninstallTunnelServiceForRemovedFeature" Before="RemoveFiles"
-                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (&amp;TunnelEngine = 2)" />
+                      Condition="NOT (REMOVE = &quot;ALL&quot;) AND (!TunnelEngine = 3) AND (&amp;TunnelEngine = 2)" />
         <Custom Action="UninstallUpdateServiceClean" Before="UninstallRemoteServiceClean"
                 Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="UninstallRemoteServiceClean" Before="UninstallTunnelServiceClean"
-                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND (!Remote = 3)" />
         <Custom Action="UninstallTunnelServiceClean" Before="RemoveFiles"
-                      Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+                      Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND (!TunnelEngine = 3)" />
         <Custom Action="RemoveRemoteFiles" After="RemoveFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
         <Custom Action="ClearRemoteEngineVersion" After="RemoveRemoteFiles"
