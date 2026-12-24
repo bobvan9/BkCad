@@ -2,7 +2,7 @@
 // WireGuard does not report a lost peer as a stopped service: a regenerated key
 // stops handshakes, and a changed server-side AllowedIP keeps the handshake
 // alive while data packets are dropped. The monitor therefore combines the
-// tunnel service state with an ICMP probe of the in-tunnel gateway every ten
+// tunnel service state with an ICMP probe of the in-tunnel gateway every two
 // minutes and re-provisions (which rewrites the config and restarts the tunnel)
 // when a probe finds the tunnel unreachable. A manual disconnect pauses the
 // monitor until the next manual fetch/reconnect.
@@ -18,7 +18,7 @@ namespace BkCad.App.Erp;
 
 internal sealed class WireGuardConnectionMonitor
 {
-    public static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromSeconds(30);
 
