@@ -3,11 +3,12 @@ import { t, tf, isZh } from '../lib/i18n.js';
 import { icon } from './icons.js';
 import { loadingPlaceholder } from './loading.js';
 import { calendarCard } from './calendar.js';
-import { attachMenu } from './menu.js';
+import { attachMenu, openContextMenu } from './menu.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { applyTheme, currentTheme, isDarkTheme, onThemeChange, THEMES } from './theme.js';
 import { notify as hostNotify, hostAvailable, request as hostRequest } from '../lib/host.js';
+import { base64ToBytes } from '../lib/clipboard.js';
 import { userMenu } from './usermenu.js';
 import { openSnooze } from './snooze.js';
 import { createSnooze, snoozeTime } from '../lib/snooze.js';
@@ -4047,6 +4048,225 @@ export function renderApp(root, ctx) {
   };
 
   /**
+   * Right-click actions inside a message's content: copy the selected text,
+   * open or copy links, and save or copy images. The desktop host turns off
+   * WebView2's built-in menu, so the reader draws its own -- the same menu
+   * component the compose dialog uses.
+   */
+  const IMAGE_EXTENSIONS = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+    'image/bmp': 'bmp',
+    'image/avif': 'avif',
+    'image/svg+xml': 'svg',
+    'image/x-icon': 'ico',
+    'image/vnd.microsoft.icon': 'ico',
+  };
+
+  const mediaType = (type) => String(type || '').split(';')[0].trim().toLowerCase();
+
+  const extensionForImage = (type) => {
+    const media = mediaType(type);
+    if (Object.prototype.hasOwnProperty.call(IMAGE_EXTENSIONS, media)) return IMAGE_EXTENSIONS[media];
+    const sub = media.startsWith('image/') ? media.slice(6).replace(/[^a-z0-9]/g, '') : '';
+    return sub || 'png';
+  };
+
+  /**
+   * The name a saved image gets. A filename from the message keeps its own
+   * extension; one without an extension gets the one its type calls for, and
+   * an unknown remote type stays extensionless for the host to complete from
+   * the response's Content-Type.
+   */
+  const imageFilename = (suggested, type, fallback = 'image') => {
+    const raw = String(suggested || '').trim();
+    const cleaned = raw ? safeFilename(raw) : '';
+    const base = cleaned && cleaned !== 'attachment' ? cleaned : fallback;
+    if (/\.[a-z0-9]{1,8}$/i.test(base)) return base;
+    return mediaType(type).startsWith('image/') ? `${base}.${extensionForImage(type)}` : base;
+  };
+
+  const filenameFromUrl = (value) => {
+    try {
+      const name = new URL(value).pathname.split('/').filter(Boolean).pop() || '';
+      return decodeURIComponent(name);
+    } catch {
+      return '';
+    }
+  };
+
+  const dataUrlType = (value) => {
+    const match = /^data:([^;,]*)/i.exec(String(value || ''));
+    return mediaType(match?.[1] || '');
+  };
+
+  const blobFromDataUrl = (value) => {
+    const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/i.exec(String(value || ''));
+    if (!match) return null;
+    const type = mediaType(match[1] || 'text/plain');
+    try {
+      const bytes = match[2]
+        ? base64ToBytes(decodeURIComponent(match[3]).replace(/\s+/g, ''))
+        : new TextEncoder().encode(decodeURIComponent(match[3]));
+      return new Blob([bytes], { type });
+    } catch {
+      return null;
+    }
+  };
+
+  const copyTextToClipboard = async (text, message) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t(message), { iconName: 'copy' });
+    } catch {
+      toast(t('Could not copy to the clipboard.'), { iconName: 'alert' });
+    }
+  };
+
+  const openExternalLink = (href) => {
+    const url = /^https?:\/\//i.test(href) ? href : '';
+    if (!url) return;
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch { /* the host decides what a web link opens in */ }
+  };
+
+  /**
+   * Put a downloaded image into the user's chosen file. On the desktop the
+   * host shows its own save dialog, the same one attachments use; in a plain
+   * browser it becomes a download.
+   */
+  const saveBlobToUser = async (blob, name) => {
+    if (!ctx.saveAttachmentAs) {
+      try {
+        downloadBlob(blob, name);
+      } catch (e) {
+        toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+      }
+      return;
+    }
+    let saved;
+    try {
+      saved = await ctx.saveAttachmentAs(blob, name);
+    } catch (e) {
+      toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+      return;
+    }
+    if (!saved || saved.cancelled) return;
+    toast(tf('Saved {x}.', saved.name || name), { iconName: 'save' });
+  };
+
+  const asPngBlob = (blob) => {
+    if (mediaType(blob.type) === 'image/png') return Promise.resolve(blob);
+    // Windows Chromium only puts PNG on the clipboard as an image, so other
+    // formats are redrawn on a canvas and encoded as PNG first.
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const image = new Image();
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth || image.width;
+          canvas.height = image.naturalHeight || image.height;
+          if (!canvas.width || !canvas.height) throw new Error('The image has no size.');
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('The image could not be drawn.');
+          context.drawImage(image, 0, 0);
+          canvas.toBlob((png) => {
+            if (png) resolve(png);
+            else reject(new Error('The image could not be encoded.'));
+          }, 'image/png');
+        } catch (error) {
+          reject(error);
+        }
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('The image could not be decoded.'));
+      };
+      image.src = url;
+    });
+  };
+
+  const copyImageBlob = async (blob) => {
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+        throw new Error('Clipboard images are not supported.');
+      }
+      const png = await asPngBlob(blob);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toast(t('Copied image.'), { iconName: 'image' });
+    } catch {
+      toast(t('Could not copy the image.'), { iconName: 'alert' });
+    }
+  };
+
+  const readRemoteImage = async (url) => {
+    if (hostAvailable()) {
+      const answer = await hostRequest('image.read-url', { url });
+      return new Blob([base64ToBytes(answer?.data || '')], { type: answer?.type || '' });
+    }
+    const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.blob();
+  };
+
+  const saveImageAs = async (src, name) => {
+    if (/^data:/i.test(src)) {
+      const blob = blobFromDataUrl(src);
+      if (!blob) {
+        toast(t('Could not decode this attachment.'), { iconName: 'alert' });
+        return;
+      }
+      await saveBlobToUser(blob, imageFilename(name, blob.type));
+      return;
+    }
+    const url = /^https?:\/\//i.test(src) ? src : '';
+    if (!url) return;
+    if (hostAvailable()) {
+      let saved;
+      try {
+        saved = await hostRequest('image.save-url', { url, name });
+      } catch (e) {
+        toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+        return;
+      }
+      if (!saved || saved.cancelled) return;
+      toast(tf('Saved {x}.', saved.name || name), { iconName: 'save' });
+      return;
+    }
+    try {
+      const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      downloadBlob(blob, imageFilename(name, blob.type));
+    } catch (e) {
+      toast(tf('Could not save {x}: {x}', name, e?.message ?? e), { iconName: 'alert' });
+    }
+  };
+
+  const copyImage = async (src) => {
+    try {
+      let blob;
+      if (/^data:/i.test(src)) {
+        blob = blobFromDataUrl(src);
+        if (!blob) throw new Error('The image could not be decoded.');
+      } else if (/^https?:\/\//i.test(src)) {
+        blob = await readRemoteImage(src);
+      } else {
+        return;
+      }
+      await copyImageBlob(blob);
+    } catch {
+      toast(t('Could not copy the image.'), { iconName: 'alert' });
+    }
+  };
+
+  /**
    * The headers of a message that say who it is from and to, laid out as a
    * table: what the reader wants when the sender's name is not enough, and
    * View source is too much. Encoded words are decoded, so a name written as
@@ -4125,6 +4345,7 @@ export function renderApp(root, ctx) {
       return ctx.onCompose
         ? el('button.msg-link', {
           type: 'button',
+          'data-email': segment.email,
           title: tf('Write to {x}', segment.email),
           onclick: () => compose(prefill),
         }, raw(segment.label))
@@ -4242,6 +4463,7 @@ export function renderApp(root, ctx) {
     let reading = null; // the read in flight, so two clicks make one read
     let repaintBody = () => {};
     let frameObserver = null;
+    let contentMenu = null;
     let paintHtmlForTheme = () => {};
     let stopThemeWatch = () => {};
 
@@ -4483,6 +4705,9 @@ export function renderApp(root, ctx) {
       // lazily the first time the sanitizer resolves a `cid:` reference.
       let inline = null;
       const dataUrls = new Map();
+      // Inline parts carry the filename the sender gave them; the menu offers
+      // it as the default name when that image is saved.
+      const inlineNames = new Map();
       const inlineLoading = new Set();
       let inlineRefresh = false;
       const refreshInlineHtml = () => {
@@ -4509,7 +4734,9 @@ export function renderApp(root, ctx) {
               Promise.resolve().then(() => part.read()).then((raw) => {
                 const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
                 const type = inlineImageType(part.type, bytes, part.filename);
-                dataUrls.set(cid, type ? `data:${type};base64,${bytesToBase64(bytes)}` : null);
+                const url = type ? `data:${type};base64,${bytesToBase64(bytes)}` : null;
+                dataUrls.set(cid, url);
+                if (url) inlineNames.set(url, part.filename || '');
                 if (type) refreshInlineHtml();
               }).catch(() => {
                 dataUrls.set(cid, null);
@@ -4522,7 +4749,9 @@ export function renderApp(root, ctx) {
             try {
               const bytes = part.bytes();
               const type = inlineImageType(part.type, bytes, part.filename);
-              dataUrls.set(cid, type ? `data:${type};base64,${bytesToBase64(bytes)}` : null);
+              const url = type ? `data:${type};base64,${bytesToBase64(bytes)}` : null;
+              dataUrls.set(cid, url);
+              if (url) inlineNames.set(url, part.filename || '');
             } catch {
               dataUrls.set(cid, null);
             }
@@ -4586,7 +4815,118 @@ export function renderApp(root, ctx) {
         if (height > 0 && box.style.height !== `${height}px`) box.style.height = `${height}px`;
       };
 
+      const openContentMenu = (event, { doc, root, isHtml }) => {
+        event.preventDefault();
+        event.stopPropagation?.();
+        const target = event.target && typeof event.target.closest === 'function'
+          ? event.target
+          : event.target?.parentElement ?? null;
+        const selection = doc.getSelection?.();
+        const anchor = selection?.anchorNode ?? null;
+        // A selection is only the message's when it started inside this
+        // surface; text selected elsewhere on the page is not what was
+        // right-clicked.
+        const selected = selection && (!root || !anchor || root.contains(anchor))
+          ? selection.toString() : '';
+        const link = target?.closest?.('a[href]');
+        const href = (link?.getAttribute('href') || '').trim();
+        const webLink = /^https?:\/\//i.test(href);
+        const mailLink = /^mailto:/i.test(href);
+        // An email written out in a plain-text message is a compose button
+        // rather than a mailto link when the host can write mail, so its
+        // address is kept where the menu can still copy it.
+        const emailButton = !isHtml ? target?.closest?.('button.msg-link[data-email]') : null;
+        const email = (emailButton?.getAttribute('data-email') || '').trim();
+        const image = isHtml ? target?.closest?.('img') : null;
+        const src = (image?.getAttribute('src') || '').trim();
+        const dataImage = /^data:image\//i.test(src);
+        const remoteImage = /^https?:\/\//i.test(src);
+
+        const entries = [];
+        const addGroup = (items) => {
+          const present = items.filter(Boolean);
+          if (!present.length) return;
+          if (entries.length) entries.push({ separator: true });
+          entries.push(...present);
+        };
+
+        addGroup([
+          Boolean(selected) && {
+            label: 'Copy', icon: 'copy',
+            onSelect: () => { copyTextToClipboard(selected, 'Copied.'); },
+          },
+        ]);
+        addGroup([
+          webLink && {
+            label: 'Open link', icon: 'link',
+            onSelect: () => openExternalLink(href),
+          },
+          (webLink || mailLink) && {
+            label: 'Copy link address', icon: 'link',
+            onSelect: () => { copyTextToClipboard(href, 'Copied link address.'); },
+          },
+          email && {
+            label: 'Copy email address', icon: 'mail',
+            onSelect: () => { copyTextToClipboard(email, 'Copied email address.'); },
+          },
+        ]);
+        if (dataImage || remoteImage) {
+          let name;
+          if (dataImage) {
+            name = imageFilename(inlineNames.get(src) || '', dataUrlType(src));
+          } else {
+            const fromUrl = filenameFromUrl(src);
+            if (fromUrl && /\.[a-z0-9]{1,8}$/i.test(fromUrl)) name = safeFilename(fromUrl);
+            else {
+              const ext = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)(?:$|[?#])/i.exec(src)?.[1]?.toLowerCase() || '';
+              name = imageFilename(fromUrl, ext ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : '');
+            }
+          }
+          addGroup([
+            {
+              label: 'Save image as…', icon: 'save',
+              onSelect: () => { saveImageAs(src, name); },
+            },
+            {
+              label: 'Copy image', icon: 'image',
+              onSelect: () => { copyImage(src); },
+            },
+            remoteImage && {
+              label: 'Copy image address', icon: 'link',
+              onSelect: () => { copyTextToClipboard(src, 'Copied image address.'); },
+            },
+          ]);
+        }
+        addGroup([
+          {
+            label: 'Select all', icon: 'check',
+            onSelect: () => {
+              if (!root) return;
+              try {
+                if (doc !== document) doc.defaultView?.focus?.();
+                const range = doc.createRange();
+                range.selectNodeContents(root);
+                const current = doc.getSelection?.();
+                current?.removeAllRanges?.();
+                current?.addRange?.(range);
+              } catch { /* the frame went away with nothing left to select */ }
+            },
+          },
+        ]);
+
+        contentMenu?.close();
+        contentMenu = openContextMenu(entries, {
+          x: event.clientX ?? 0,
+          y: event.clientY ?? 0,
+          container: document.body,
+          label: 'Message body',
+          onClose: () => { contentMenu = null; },
+        });
+      };
+
       const renderHtml = () => {
+        contentMenu?.close();
+        contentMenu = null;
         frameObserver?.disconnect();
         frameObserver = null;
         clear(htmlWrap);
@@ -4606,6 +4946,18 @@ export function renderApp(root, ctx) {
         box.addEventListener('load', () => {
           fitFrame(box);
           const doc = box.contentDocument;
+          if (doc) {
+            doc.addEventListener('contextmenu', (event) => {
+              if (!card.disposed) {
+                openContentMenu(event, { doc, root: doc.body || doc.documentElement, isHtml: true });
+              }
+            });
+            // The menu lives in the parent document, so a press inside the
+            // frame never reaches its outside-press listener.
+            doc.addEventListener('pointerdown', () => {
+              contentMenu?.close();
+            }, true);
+          }
           const target = doc?.documentElement;
           if (!target || typeof ResizeObserver === 'undefined') return;
           frameObserver?.disconnect();
@@ -4658,6 +5010,9 @@ export function renderApp(root, ctx) {
         bodyPre.classList.toggle('msg-source', showingSource);
       };
 
+      bodyPre.addEventListener('contextmenu', (event) => {
+        if (!card.disposed) openContentMenu(event, { doc: document, root: bodyPre, isHtml: false });
+      });
       if (html) renderHtml();
 
       // Mail the user sent is not checked against anyone's claim.
@@ -4779,6 +5134,8 @@ export function renderApp(root, ctx) {
       card.disposed = true;
       stopThemeWatch();
       stopThemeWatch = () => {};
+      contentMenu?.close();
+      contentMenu = null;
       frameObserver?.disconnect();
       frameObserver = null;
       paintHtmlForTheme = () => {};

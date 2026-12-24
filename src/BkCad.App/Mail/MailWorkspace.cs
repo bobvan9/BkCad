@@ -6,6 +6,8 @@
 // src/lib/host.js in the mail app).
 
 using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
@@ -20,6 +22,7 @@ internal sealed class MailWorkspace : Panel
     private const string StartUrl = "https://mail.bkcad.local/index.html";
     private const int MaxUploadBytes = 128 * 1024 * 1024;
     private const int MaxClipboardChunk = 256 * 1024;
+    private const int MaxRemoteImageBytes = 32 * 1024 * 1024;
 
     private sealed class Upload
     {
@@ -86,6 +89,16 @@ internal sealed class MailWorkspace : Panel
     private static readonly object EnvGate = new();
     private static string? _envDir;
     private static Task<CoreWebView2Environment>? _envTask;
+    private static readonly HttpClient RemoteImageHttp = new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AutomaticDecompression = DecompressionMethods.All,
+        UseCookies = false,
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
 
     /// <summary>The active account (or the app name) changed.</summary>
     public event Action<string>? TitleChanged;
@@ -898,6 +911,27 @@ internal sealed class MailWorkspace : Panel
                     // The save dialog is modal; it must not run inside WebMessageReceived itself.
                     await Task.Yield();
                     ReplyOk(idRaw, await SaveAttachmentAsync(bytes, name, folder).ConfigureAwait(true));
+                    break;
+                }
+                case "image.save-url":
+                {
+                    var url = ReadString(p, "url");
+                    var name = ReadStringOrNull(p, "name");
+                    var image = await DownloadRemoteImageAsync(url).ConfigureAwait(true);
+                    // The save dialog is modal; it must not run inside WebMessageReceived itself.
+                    await Task.Yield();
+                    ReplyOk(idRaw, await SaveAttachmentAsync(image.Bytes,
+                        EnsureImageExtension(name, image.Type), null, image: true).ConfigureAwait(true));
+                    break;
+                }
+                case "image.read-url":
+                {
+                    var image = await DownloadRemoteImageAsync(ReadString(p, "url")).ConfigureAwait(true);
+                    ReplyOk(idRaw, new Dictionary<string, object?>
+                    {
+                        ["data"] = Convert.ToBase64String(image.Bytes),
+                        ["type"] = image.Type,
+                    });
                     break;
                 }
                 case "mail.sync":
@@ -1920,19 +1954,124 @@ internal sealed class MailWorkspace : Panel
 
     // Saving attachments ------------------------------------------------------
 
+    private readonly record struct RemoteImage(byte[] Bytes, string Type);
+
+    /// <summary>
+    /// Fetches an image shown in a message for "Save image as" or "Copy image".
+    /// The page cannot read a cross-origin image, and many mail image hosts do
+    /// not allow CORS, so the desktop host does the download itself. Only web
+    /// URLs are accepted, the response is capped, and nothing is sent along
+    /// except a plain user agent.
+    /// </summary>
+    private static async Task<RemoteImage> DownloadRemoteImageAsync(string rawUrl)
+    {
+        var url = BrowserUrl(rawUrl)
+            ?? throw new MailBackendException(Loc.T("Only web links can be saved."), "invalid_url");
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BkCad");
+            request.Headers.Accept.ParseAdd("image/avif,image/webp,image/*,*/*;q=0.8");
+            using var response = await RemoteImageHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
+                .ConfigureAwait(true);
+            if (!response.IsSuccessStatusCode)
+                throw new MailBackendException(Loc.T("The image could not be downloaded."), "download_failed");
+            if (response.Content.Headers.ContentLength is > MaxRemoteImageBytes)
+                throw new MailBackendException(Loc.T("The image is too large to save."), "too_large");
+            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(true);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[64 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk).ConfigureAwait(true)) > 0)
+            {
+                if (buffer.Length + read > MaxRemoteImageBytes)
+                    throw new MailBackendException(Loc.T("The image is too large to save."), "too_large");
+                buffer.Write(chunk, 0, read);
+            }
+            var bytes = buffer.ToArray();
+            if (bytes.Length == 0)
+                throw new MailBackendException(Loc.T("The image could not be downloaded."), "download_failed");
+            return new RemoteImage(bytes, ImageMediaType(response.Content.Headers.ContentType?.MediaType, bytes));
+        }
+        catch (MailBackendException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            throw new MailBackendException(Loc.T("The image could not be downloaded."), "download_failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// The image's media type: what the server declared when it is an image,
+    /// otherwise the type its leading bytes show, so a CDN that answers with
+    /// application/octet-stream still saves and copies as the right image.
+    /// </summary>
+    internal static string ImageMediaType(string? declared, ReadOnlySpan<byte> bytes)
+    {
+        var media = (declared ?? "").Trim().ToLowerInvariant();
+        if (media.StartsWith("image/", StringComparison.Ordinal)) return media;
+        if (bytes.Length >= 8
+            && bytes[..8].SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }))
+            return "image/png";
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return "image/jpeg";
+        if (bytes.Length >= 6 && bytes[..4].SequenceEqual("GIF8"u8)) return "image/gif";
+        if (bytes.Length >= 2 && bytes[..2].SequenceEqual("BM"u8)) return "image/bmp";
+        if (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8))
+            return "image/webp";
+        if (bytes.Length >= 12 && bytes[4..8].SequenceEqual("ftyp"u8))
+        {
+            var brand = bytes[8..12];
+            if (brand.SequenceEqual("avif"u8) || brand.SequenceEqual("avis"u8)) return "image/avif";
+        }
+        var head = Encoding.UTF8.GetString(bytes[..Math.Min(bytes.Length, 512)])
+            .TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        if (head.StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
+            || (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
+                && head.Contains("<svg", StringComparison.OrdinalIgnoreCase)))
+            return "image/svg+xml";
+        return media;
+    }
+
+    /// <summary>
+    /// Gives a remote image's suggested filename the extension its media type
+    /// calls for, unless the URL already named one.
+    /// </summary>
+    internal static string EnsureImageExtension(string? name, string? mediaType)
+    {
+        var clean = MailAttachmentDownloads.SanitizeFileName(
+            string.IsNullOrWhiteSpace(name) ? "image" : name);
+        if (Path.GetExtension(clean).Length > 1) return clean;
+        var extension = (mediaType ?? "").Trim().ToLowerInvariant() switch
+        {
+            "image/png" => ".png",
+            "image/jpeg" or "image/jpg" => ".jpg",
+            "image/gif" => ".gif",
+            "image/bmp" => ".bmp",
+            "image/webp" => ".webp",
+            "image/avif" => ".avif",
+            "image/svg+xml" => ".svg",
+            "image/x-icon" or "image/vnd.microsoft.icon" => ".ico",
+            _ => "",
+        };
+        return extension.Length == 0 ? clean : clean.TrimEnd('.') + extension;
+    }
+
     /// <summary>
     /// "Save as": with no folder ticket the user picks the name and folder in
     /// the system save dialog; with one (from "Save all as") the file lands
     /// beside the others in the folder already chosen. Answers {saved, name,
     /// dir}, or {cancelled} when the dialog was dismissed.
     /// </summary>
-    private async Task<Dictionary<string, object?>> SaveAttachmentAsync(byte[] bytes, string? suggestedName, string? folderTicket)
+    private async Task<Dictionary<string, object?>> SaveAttachmentAsync(byte[] bytes, string? suggestedName, string? folderTicket, bool image = false)
     {
         await _attachmentSaveGate.WaitAsync().ConfigureAwait(true);
         try
         {
             return string.IsNullOrEmpty(folderTicket)
-                ? await SaveAttachmentWithDialogAsync(bytes, suggestedName).ConfigureAwait(true)
+                ? await SaveAttachmentWithDialogAsync(bytes, suggestedName, image).ConfigureAwait(true)
                 : await SaveAttachmentIntoFolderAsync(folderTicket, bytes, suggestedName).ConfigureAwait(true);
         }
         finally
@@ -1941,12 +2080,12 @@ internal sealed class MailWorkspace : Panel
         }
     }
 
-    private async Task<Dictionary<string, object?>> SaveAttachmentWithDialogAsync(byte[] bytes, string? suggestedName)
+    private async Task<Dictionary<string, object?>> SaveAttachmentWithDialogAsync(byte[] bytes, string? suggestedName, bool image = false)
     {
         var name = MailAttachmentDownloads.SanitizeFileName(suggestedName);
         using var dlg = new SaveFileDialog
         {
-            Title = Loc.T("Save attachment"),
+            Title = Loc.T(image ? "Save image" : "Save attachment"),
             Filter = MailAttachmentDownloads.DialogFilter(name, Loc.T("All files (*.*)|*.*")),
             FileName = name,
             DefaultExt = Path.GetExtension(name).TrimStart('.'),
