@@ -463,7 +463,12 @@ internal sealed class MailWorkspace : Panel
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
-        if (BrowserUrl(e.Uri) is { } url) AppInfo.OpenUrl(url);
+        if (BrowserUrl(e.Uri) is { } url)
+        {
+            AppInfo.OpenUrl(url);
+            return;
+        }
+        if (ParseMailto(e.Uri) is { } draft) PostCompose(draft);
     }
 
     internal static string? BrowserUrl(string? raw)
@@ -471,6 +476,74 @@ internal sealed class MailWorkspace : Panel
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return null;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
         return uri.AbsoluteUri;
+    }
+
+    internal sealed record MailtoPrefill(string To, string Cc, string Subject, string Body);
+
+    internal static MailtoPrefill? ParseMailto(string? raw)
+    {
+        var text = raw?.Trim();
+        if (text == null || !text.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) return null;
+        var rest = text["mailto:".Length..];
+        var queryStart = rest.IndexOf('?');
+        var path = queryStart < 0 ? rest : rest[..queryStart];
+        var query = queryStart < 0 ? "" : rest[(queryStart + 1)..];
+        var to = new List<string>();
+        var cc = new List<string>();
+        var subject = "";
+        var body = "";
+        AddAddress(to, path);
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equals = part.IndexOf('=');
+            var key = DecodeMailto(equals < 0 ? part : part[..equals]).Trim().ToLowerInvariant();
+            var value = equals < 0 ? "" : DecodeMailto(part[(equals + 1)..]);
+            switch (key)
+            {
+                case "to":
+                    AddAddress(to, value);
+                    break;
+                case "cc":
+                    AddAddress(cc, value);
+                    break;
+                case "subject":
+                    subject = SingleLine(value);
+                    break;
+                case "body":
+                    body = value;
+                    break;
+            }
+        }
+        return new MailtoPrefill(string.Join(", ", to), string.Join(", ", cc), subject, body);
+    }
+
+    private static void AddAddress(List<string> list, string raw)
+    {
+        var address = SingleLine(DecodeMailto(raw));
+        if (address.Length > 0) list.Add(address);
+    }
+
+    private static string SingleLine(string value) =>
+        value.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+    private static string DecodeMailto(string value)
+    {
+        try { return Uri.UnescapeDataString(value); }
+        catch (UriFormatException) { return value; }
+    }
+
+    private void PostCompose(MailtoPrefill draft)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["type"] = "command",
+            ["name"] = "compose",
+            ["to"] = draft.To,
+            ["cc"] = draft.Cc,
+            ["subject"] = draft.Subject,
+            ["body"] = draft.Body,
+        };
+        PostRaw(JsonSerializer.Serialize(payload));
     }
 
     /// <summary>Redirects downloads from the mail page into the configured attachment folder.</summary>

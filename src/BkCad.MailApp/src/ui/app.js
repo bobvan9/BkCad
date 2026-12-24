@@ -4121,11 +4121,12 @@ export function renderApp(root, ctx) {
     if (segment.text !== undefined) return document.createTextNode(segment.text);
 
     if (segment.email) {
+      const prefill = { to: segment.email, ...segment.prefill };
       return ctx.onCompose
         ? el('button.msg-link', {
           type: 'button',
           title: tf('Write to {x}', segment.email),
-          onclick: () => compose({ to: segment.email }),
+          onclick: () => compose(prefill),
         }, raw(segment.label))
         : el('a.msg-link', {
           href: `mailto:${segment.email}`,
@@ -6836,11 +6837,16 @@ export function renderApp(root, ctx) {
   const handleCommand = (name, command = {}) => {
     if (!frame.isConnected) return;
     switch (name) {
-      case 'compose':
+      case 'compose': {
         if (!ctx.onCompose) return;
         if (frame.classList.contains('nav-open')) setNavOpen(false);
-        compose();
+        const prefill = {};
+        for (const field of ['to', 'cc', 'subject', 'body']) {
+          if (typeof command[field] === 'string' && command[field]) prefill[field] = command[field];
+        }
+        compose(Object.keys(prefill).length ? prefill : undefined);
         return;
+      }
       case 'refresh':
         return refresh();
       case 'fetch':

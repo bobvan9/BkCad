@@ -80,10 +80,16 @@ describe('linkify: addresses', () => {
     ]);
   });
 
-  it('drops the query off a mailto: while keeping the text', () => {
-    const [link] = links('mailto:leo@puter.com?subject=Hi');
+  it('keeps a mailto query as compose prefill while keeping the text', () => {
+    const [link] = links('mailto:leo@puter.com?subject=Hi&cc=ana@x.co&body=Line%201');
     expect(link.email).toBe('leo@puter.com');
-    expect(link.label).toBe('mailto:leo@puter.com?subject=Hi');
+    expect(link.label).toBe('mailto:leo@puter.com?subject=Hi&cc=ana@x.co&body=Line%201');
+    expect(link.prefill).toEqual({ cc: 'ana@x.co', subject: 'Hi', body: 'Line 1' });
+  });
+
+  it('merges a mailto query recipient with the address in the path', () => {
+    const [link] = links('mailto:leo@puter.com?to=ana@x.co&to=bo@x.co');
+    expect(link.prefill).toEqual({ to: 'leo@puter.com, ana@x.co, bo@x.co' });
   });
 
   it('does not mistake a URL that contains an address for an address', () => {

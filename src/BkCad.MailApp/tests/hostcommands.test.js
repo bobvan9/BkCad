@@ -93,6 +93,29 @@ describe('host toolbar state and commands', () => {
     expect(await waitFor(() => document.querySelector('.toast')?.textContent.includes('refreshed'))).toBe(true);
   });
 
+  it('passes mailto prefill fields from the host to compose', async () => {
+    const { app, onCompose } = mount();
+    expect(await waitFor(() => lastState() !== undefined)).toBe(true);
+
+    app.handleCommand('compose', {
+      to: 'ana@example.com',
+      cc: 'bob@example.com',
+      subject: 'Hello',
+      body: 'Line 1\nLine 2',
+    });
+    expect(onCompose).toHaveBeenCalledTimes(1);
+    expect(onCompose.mock.calls[0][0]).toEqual({
+      to: 'ana@example.com',
+      cc: 'bob@example.com',
+      subject: 'Hello',
+      body: 'Line 1\nLine 2',
+    });
+
+    app.handleCommand('compose');
+    expect(onCompose).toHaveBeenCalledTimes(2);
+    expect(onCompose.mock.calls[1][0]).toBeUndefined();
+  });
+
   it('enables message commands only after the open message is ready', async () => {
     const { app, onCompose } = mount();
     expect(await waitFor(() => root.querySelector('.row') !== null)).toBe(true);

@@ -96,10 +96,42 @@ export const disguisedHost = (href = '') => {
   }
 };
 
+const decode = (value) => {
+  try { return decodeURIComponent(value); } catch { return value; }
+};
+
+const oneLine = (value) => value.replace(/\r\n|\r|\n/g, ' ').trim();
+
+const mailtoQuery = (query) => {
+  const found = {};
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const at = part.indexOf('=');
+    const key = decode(at < 0 ? part : part.slice(0, at)).trim().toLowerCase();
+    const value = at < 0 ? '' : decode(part.slice(at + 1));
+    if (key === 'to') found.to = [found.to, oneLine(value)].filter(Boolean).join(', ');
+    else if (key === 'cc') found.cc = [found.cc, oneLine(value)].filter(Boolean).join(', ');
+    else if (key === 'subject') found.subject = oneLine(value);
+    else if (key === 'body') found.body = value;
+  }
+  return found;
+};
+
 const asLink = (raw) => {
   if (/^mailto:/i.test(raw)) {
-    const address = raw.slice('mailto:'.length).split('?')[0];
-    return ADDRESS_ONLY.test(address) ? { email: address, label: raw } : null;
+    const rest = raw.slice('mailto:'.length);
+    const q = rest.indexOf('?');
+    const address = q < 0 ? rest : rest.slice(0, q);
+    if (!ADDRESS_ONLY.test(address)) return null;
+    const query = q < 0 ? {} : mailtoQuery(rest.slice(q + 1));
+    const prefill = {};
+    if (query.to) prefill.to = `${address}, ${query.to}`;
+    if (query.cc) prefill.cc = query.cc;
+    if (query.subject) prefill.subject = query.subject;
+    if (query.body) prefill.body = query.body;
+    return Object.keys(prefill).length
+      ? { email: address, label: raw, prefill }
+      : { email: address, label: raw };
   }
   if (ADDRESS_ONLY.test(raw)) return { email: raw, label: raw };
 
