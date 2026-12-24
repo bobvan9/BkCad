@@ -41,7 +41,7 @@ import {
 import { sanitizeHtml } from '../lib/sanitize.js';
 import { adaptHtmlForDark } from '../lib/darkmail.js';
 import {
-  cleanHtml, replyQuoteHtml, inlineImageCids, withoutInlineImages, textToHtml,
+  cleanQuoteHtml, replyQuoteHtml, inlineImageCids, withoutInlineImages, textToHtml,
 } from '../lib/richtext.js';
 import { parseSenderAuth, senderNotice } from '../lib/senderauth.js';
 import { linkify } from '../lib/linkify.js';
@@ -4815,7 +4815,7 @@ export function renderApp(root, ctx) {
         if (height > 0 && box.style.height !== `${height}px`) box.style.height = `${height}px`;
       };
 
-      const openContentMenu = (event, { doc, root, isHtml }) => {
+      const openContentMenu = (event, { doc, root, isHtml, frame = null }) => {
         event.preventDefault();
         event.stopPropagation?.();
         const target = event.target && typeof event.target.closest === 'function'
@@ -4914,10 +4914,13 @@ export function renderApp(root, ctx) {
           },
         ]);
 
+        // A contextmenu inside a frame reports viewport coordinates local to that
+        // frame, while the menu is fixed to this document's viewport.
+        const frameBox = frame?.getBoundingClientRect?.();
         contentMenu?.close();
         contentMenu = openContextMenu(entries, {
-          x: event.clientX ?? 0,
-          y: event.clientY ?? 0,
+          x: (event.clientX ?? 0) + (frameBox?.left ?? 0),
+          y: (event.clientY ?? 0) + (frameBox?.top ?? 0),
           container: document.body,
           label: 'Message body',
           onClose: () => { contentMenu = null; },
@@ -4949,7 +4952,9 @@ export function renderApp(root, ctx) {
           if (doc) {
             doc.addEventListener('contextmenu', (event) => {
               if (!card.disposed) {
-                openContentMenu(event, { doc, root: doc.body || doc.documentElement, isHtml: true });
+                openContentMenu(event, {
+                  doc, root: doc.body || doc.documentElement, isHtml: true, frame: box,
+                });
               }
             });
             // The menu lives in the parent document, so a press inside the
@@ -5189,7 +5194,7 @@ export function renderApp(root, ctx) {
     // instead of flattening the whole message to text.
     const richQuote = () => {
       if (!html) return null;
-      let quotedHtml = cleanHtml(html);
+      let quotedHtml = cleanQuoteHtml(html);
       if (!quotedHtml) return null;
       const refs = inlineImageCids(quotedHtml);
       const slots = [];

@@ -32,6 +32,7 @@
 
 import { linkify } from './linkify.js';
 import { isInlineCid, showsTarget } from './mime.js';
+import { stripUnpaintedDarkInk } from './darkmail.js';
 
 // -- the choices the toolbar offers ------------------------------------------------
 
@@ -637,13 +638,19 @@ export const messageHtml = (html) => {
 };
 
 /**
+ * cleanQuoteHtml(html) -> a quoted message reduced to the editor's vocabulary
+ * without carrying sender ink that would vanish on the dark compose surface.
+ */
+export const cleanQuoteHtml = (html) => stripUnpaintedDarkInk(cleanHtml(html));
+
+/**
  * replyQuoteHtml(attribution, html) -> an attribution line followed by the
  * original message as a blockquote, reduced to the editor's vocabulary so
  * inline `cid:` images survive and remote images and sender styles do not.
  * The attribution is text, not markup -- names can contain anything.
  */
 export const replyQuoteHtml = (attribution, html) => {
-  const cleaned = cleanHtml(html);
+  const cleaned = cleanQuoteHtml(html);
   if (!cleaned) return '';
   return `<div>${escapeText(String(attribution ?? ''))}</div><blockquote>${cleaned}</blockquote>`;
 };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { adaptHtmlForDark } from '../src/lib/darkmail.js';
+import { adaptHtmlForDark, stripUnpaintedDarkInk } from '../src/lib/darkmail.js';
 
 /**
  * HTML mail is written for a white page. The dark workspace maps it onto the
@@ -126,5 +126,50 @@ describe('adapting HTML mail for the dark canvas', () => {
     );
     expect(box.querySelector('p').getAttribute('style')).toContain('#ffffff');
     expect(box.querySelector('div').style.backgroundColor).toBe('#ffeb3b');
+  });
+});
+
+describe('preparing quoted mail for the composer', () => {
+  const strip = (html) => {
+    const box = document.createElement('div');
+    box.innerHTML = stripUnpaintedDarkInk(html);
+    return box;
+  };
+
+  it('drops dark ink when nothing was painted under it', () => {
+    const box = strip(
+      '<div style="color: #000000; font-size: 18px; font-family: verdana">'
+      + '<div style="font-family: verdana; color: rgb(0, 0, 0);">Hi Bob</div>'
+      + '<blockquote style="color: #000000; font-size: 14px">customer reply</blockquote>'
+      + '</div>',
+    );
+    const outer = box.children[0];
+    expect(outer.getAttribute('style')).toBe('font-size: 18px; font-family: verdana');
+    expect(outer.querySelector('div').getAttribute('style')).toBe('font-family: verdana');
+    expect(outer.querySelector('blockquote').getAttribute('style')).toBe('font-size: 14px');
+    expect(box.textContent).toContain('Hi Bob');
+  });
+
+  it('keeps sender ink and background on painted blocks', () => {
+    const box = strip('<div style="background-color: #ffeb3b; color: #000">black on yellow</div>');
+    const div = box.children[0];
+    expect(div.style.backgroundColor).toBe('#ffeb3b');
+    expect(div.style.color).toBe('#000');
+  });
+
+  it('moves inherited dark ink onto a painted descendant before dropping it above', () => {
+    const box = strip(
+      '<div style="color: #000"><span style="background-color: #ffeb3b">callout</span></div>',
+    );
+    const outer = box.children[0];
+    expect(outer.getAttribute('style')).toBeNull();
+    const span = outer.querySelector('span');
+    expect(span.style.backgroundColor).toBe('#ffeb3b');
+    expect(span.style.color).toBe('#000');
+  });
+
+  it('leaves light ink alone', () => {
+    const box = strip('<p style="color: #e8eaed">light text</p>');
+    expect(box.querySelector('p').style.color).toBe('#e8eaed');
   });
 });

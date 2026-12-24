@@ -304,6 +304,28 @@ describe('right-clicking in an HTML message', () => {
     expect(toasts()).toContain('Copied link address.');
   });
 
+  it('places the menu at the pointer in window coordinates, not frame-local coordinates', async () => {
+    const frame = await frameOf('Issue 214: Interfaces that disappear');
+    const doc = frame.contentDocument;
+    frame.getBoundingClientRect = () => ({
+      left: 520, top: 140, right: 1020, bottom: 700,
+      width: 500, height: 560, x: 520, y: 140, toJSON() {},
+    });
+
+    const heading = doc.querySelector('h1');
+    selectText(doc, heading);
+    rightClick(heading, { x: 40, y: 25, EventWindow: doc.defaultView });
+    expect(menu().style.left).toBe('560px');
+    expect(menu().style.top).toBe('165px');
+
+    doc.getSelection().removeAllRanges();
+    rightClick(doc.querySelector('img[src^="data:image/png;base64,"]'), {
+      x: 60, y: 45, EventWindow: doc.defaultView,
+    });
+    expect(menu().style.left).toBe('580px');
+    expect(menu().style.top).toBe('185px');
+  });
+
   it('offers Save image as, Copy image and Copy image address on an inline image', async () => {
     const frame = await frameOf('Issue 214: Interfaces that disappear');
     const doc = frame.contentDocument;

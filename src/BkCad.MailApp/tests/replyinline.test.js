@@ -73,6 +73,21 @@ const missingInline = (subject) => [
   '',
 ].join('\r\n');
 
+const darkInk = (subject) => [
+  'From: Letty <letty@boke3d.example>',
+  'To: sample@puter.email',
+  `Subject: ${subject}`,
+  'Date: Tue, 22 Dec 2026 08:51:00 +0800',
+  'Message-ID: <dark-ink-1@boke3d.example>',
+  'MIME-Version: 1.0',
+  'Content-Type: text/html; charset=UTF-8',
+  '',
+  '<div style="font-family: verdana; font-size: 18px; color: rgb(0, 0, 0);">Hi Bob,</div>'
+    + '<div style="color: #000000">customer reply:</div>'
+    + '<blockquote style="font-family: Tahoma; font-size: 14px; color: #000000">quoted</blockquote>',
+  '',
+].join('\r\n');
+
 let root;
 
 const openMessage = async (raw, subject) => {
@@ -220,5 +235,20 @@ describe('replying to a message with inline images', () => {
     expect(prefill.html).toContain('<div>THX</div>');
     expect(prefill.html).not.toContain('gone@boke3d.example');
     expect(prefill.inlineImages).toEqual([]);
+  });
+
+  it('drops the sender\'s black text colour from reply and forward quotes', async () => {
+    const calls = await openMessage(darkInk('Customer reply'), 'Customer reply');
+
+    button('Reply').click();
+    button('Forward').click();
+    expect(calls).toHaveLength(2);
+    for (const { prefill } of calls) {
+      expect(prefill.html).toContain('Hi Bob,');
+      expect(prefill.html).toContain('font-family: verdana');
+      expect(prefill.html).toContain('quoted');
+      expect(prefill.html).not.toContain('color: rgb(0, 0, 0)');
+      expect(prefill.html).not.toContain('#000000');
+    }
   });
 });

@@ -372,3 +372,78 @@ export function adaptHtmlForDark(html) {
   walk(body, false);
   return body.innerHTML;
 }
+
+/**
+ * stripUnpaintedDarkInk(html)
+ *
+ * Drops sender-specified dark ink that would disappear on a dark compose
+ * surface, unless the sender painted a background under it. Quoted mail
+ * inherits the composer's text colour: keeping an inline black would show
+ * black on the dark editor, while rewriting it to a light colour would send
+ * that light colour to recipients reading on a white page. Where an unpainted
+ * ancestor supplied the ink for a later painted block, the declaration moves
+ * onto that block so its design still stands.
+ */
+export function stripUnpaintedDarkInk(html) {
+  if (html == null || html === '') return html ?? '';
+  const doc = new DOMParser().parseFromString(String(html), 'text/html');
+  const body = doc.body;
+  if (!body) return String(html);
+
+  const paints = (value) => {
+    if (IMAGE_BG.test(value)) return true;
+    const color = parseColor(value);
+    if (color) return color.a > 0;
+    return !/^transparent$/i.test(String(value ?? '').trim());
+  };
+
+  const walk = (root, inheritedPainted, inheritedColor, inheritedRetained) => {
+    for (const el of root.children) {
+      const styleText = el.getAttribute('style');
+      const decls = styleText ? splitDeclarations(styleText).map(parseDecl).filter(Boolean) : [];
+      let localPainted = false;
+      for (const decl of decls) {
+        if (decl.prop === 'background' || decl.prop === 'background-color') {
+          localPainted = paints(decl.value);
+        }
+      }
+      const painted = inheritedPainted || localPainted;
+
+      let lastColor = null;
+      for (const decl of decls) if (decl.prop === 'color') lastColor = decl;
+
+      let colorValue = inheritedColor;
+      let colorRetained = inheritedRetained;
+      let styleChanged = false;
+
+      if (lastColor) {
+        colorValue = lastColor.value;
+        colorRetained = true;
+        const parsed = parseColor(lastColor.value);
+        if (!painted && parsed && isDarkInk(parsed)) {
+          for (let i = decls.length - 1; i >= 0; i--) {
+            if (decls[i].prop === 'color') {
+              decls.splice(i, 1);
+              styleChanged = true;
+            }
+          }
+          colorRetained = false;
+        }
+      } else if (painted && inheritedColor && !inheritedRetained) {
+        decls.push({ prop: 'color', value: inheritedColor, raw: `color: ${inheritedColor}` });
+        styleChanged = true;
+        colorValue = inheritedColor;
+        colorRetained = true;
+      }
+
+      if (styleChanged) {
+        const style = decls.map((decl) => `${decl.prop}: ${decl.value}`).join('; ');
+        if (style) el.setAttribute('style', style);
+        else el.removeAttribute('style');
+      }
+      walk(el, painted, colorValue, colorRetained);
+    }
+  };
+  walk(body, false, null, false);
+  return body.innerHTML;
+}
