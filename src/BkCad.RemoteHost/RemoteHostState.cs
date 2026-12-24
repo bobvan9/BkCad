@@ -13,6 +13,8 @@ internal sealed class RemoteHostState
     public string Server { get; set; } = "";
     public string Relay { get; set; } = "";
     public string Key { get; set; } = "";
+    public int HostId { get; set; }
+    public string ApiBaseUrl { get; set; } = "";
 
     public bool HasPassword => Password.Length > 0;
 
@@ -39,6 +41,9 @@ internal static class RemoteHostStateStore
             if (!RemoteSecrets.IsValidServer(state.Relay)) state.Relay = state.Server;
             if (!RemoteSecrets.IsValidKey(state.Key)) state.Key = "";
             if (!RemoteSecrets.IsValidPassword(state.Password)) state.Password = "";
+            if (state.HostId < 0) state.HostId = 0;
+            if (!RemoteSecrets.IsValidApiBaseUrl(state.ApiBaseUrl)) state.ApiBaseUrl = "";
+            else state.ApiBaseUrl = state.ApiBaseUrl.Trim().TrimEnd('/');
             return state;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

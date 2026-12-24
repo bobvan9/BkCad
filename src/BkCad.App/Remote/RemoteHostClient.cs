@@ -55,6 +55,14 @@ internal sealed class RemoteHostClient
     public Task<RemoteHostReply> RestartAsync(CancellationToken ct = default) =>
         SendAsync(new RemoteRequest { Command = RemoteCommands.Restart }, ct);
 
+    public Task<RemoteHostReply> LinkHostAsync(int hostId, string apiBaseUrl, CancellationToken ct = default) =>
+        SendAsync(new RemoteRequest
+        {
+            Command = RemoteCommands.LinkHost,
+            HostId = hostId,
+            ApiBaseUrl = apiBaseUrl,
+        }, ct);
+
     public Task<RemoteHostReply> ConfigureAsync(string password, string? server, string? relay, string? key,
         CancellationToken ct = default) =>
         SendAsync(new RemoteRequest

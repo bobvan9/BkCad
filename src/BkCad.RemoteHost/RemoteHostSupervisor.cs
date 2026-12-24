@@ -8,6 +8,8 @@ internal sealed class RemoteHostSupervisor
     private readonly string _zipPath;
     private readonly Action<string> _log;
     private readonly IRemoteProcessLauncher _launcher;
+    private readonly Func<RemoteHostHeartbeatSnapshot, CancellationToken, Task<RemoteHostHeartbeatResult>> _heartbeatSender;
+    private readonly TimeSpan _heartbeatInterval;
     private readonly object _gate = new();
 
     private bool _stateLoaded;
@@ -28,14 +30,23 @@ internal sealed class RemoteHostSupervisor
 
     private CancellationTokenSource? _loopCts;
     private Task? _loopTask;
+    private Task? _heartbeatTask;
+    private DateTime _lastHeartbeatAttempt = DateTime.MinValue;
+    private bool _heartbeatLoggedActive;
+    private string _lastHeartbeatError = "";
 
     public RemoteHostSupervisor(RemotePaths paths, string zipPath, Action<string> log,
-        IRemoteProcessLauncher? launcher = null)
+        IRemoteProcessLauncher? launcher = null,
+        Func<RemoteHostHeartbeatSnapshot, CancellationToken, Task<RemoteHostHeartbeatResult>>? heartbeatSender = null,
+        TimeSpan? heartbeatInterval = null)
     {
         _paths = paths;
         _zipPath = zipPath;
         _log = log;
         _launcher = launcher ?? new WindowsRemoteProcessLauncher();
+        _heartbeatSender = heartbeatSender ?? RemoteHostHeartbeatHttp.SendAsync;
+        _heartbeatInterval = heartbeatInterval ?? TimeSpan.FromSeconds(45);
+        if (_heartbeatInterval <= TimeSpan.Zero) _heartbeatInterval = TimeSpan.FromSeconds(45);
     }
 
     public void Start()
@@ -44,7 +55,9 @@ internal sealed class RemoteHostSupervisor
         {
             if (_loopTask != null) return;
             _loopCts = new CancellationTokenSource();
-            _loopTask = Task.Run(() => RunLoopAsync(_loopCts.Token));
+            var token = _loopCts.Token;
+            _loopTask = Task.Run(() => RunLoopAsync(token));
+            _heartbeatTask = Task.Run(() => RunHeartbeatLoopAsync(token));
         }
     }
 
@@ -52,17 +65,21 @@ internal sealed class RemoteHostSupervisor
     {
         CancellationTokenSource? cts;
         Task? task;
+        Task? heartbeatTask;
         lock (_gate)
         {
             cts = _loopCts;
             task = _loopTask;
+            heartbeatTask = _heartbeatTask;
             _loopCts = null;
             _loopTask = null;
+            _heartbeatTask = null;
         }
         try { cts?.Cancel(); } catch (ObjectDisposedException) { }
-        if (task != null)
+        foreach (Task? pending in new[] { task, heartbeatTask })
         {
-            try { await task.ConfigureAwait(false); }
+            if (pending == null) continue;
+            try { await pending.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
         cts?.Dispose();
@@ -83,6 +100,94 @@ internal sealed class RemoteHostSupervisor
             }
             try { await Task.Delay(1000, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private async Task RunHeartbeatLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await HeartbeatOnceAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex) { _log("background heartbeat failed: " + ex.Message); }
+            try { await Task.Delay(500, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private async Task HeartbeatOnceAsync(CancellationToken ct)
+    {
+        RemoteHostHeartbeatSnapshot? snapshot = null;
+        lock (_gate)
+        {
+            if (!_runtimeReady || !_configReady || !_state.HasPassword || _state.HostId <= 0
+                || !RemoteSecrets.IsValidApiBaseUrl(_state.ApiBaseUrl)
+                || _process == null || _process.HasExited || _id.Length == 0)
+                return;
+            DateTime now = DateTime.UtcNow;
+            if (now - _lastHeartbeatAttempt < _heartbeatInterval) return;
+            _lastHeartbeatAttempt = now;
+            string id = _id.Trim();
+            snapshot = new RemoteHostHeartbeatSnapshot(
+                _state.ApiBaseUrl,
+                _state.HostId,
+                id,
+                RemoteSecrets.HeartbeatProof(_state.Password, _state.HostId, id));
+        }
+
+        if (snapshot is null) return;
+        RemoteHostHeartbeatResult result;
+        try { result = await _heartbeatSender(snapshot, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { result = RemoteHostHeartbeatResult.Failure(ex.Message); }
+
+        lock (_gate)
+        {
+            if (result.Ok)
+            {
+                if (!_heartbeatLoggedActive || _lastHeartbeatError.Length > 0)
+                    _log($"background heartbeat online for host {snapshot.HostId}");
+                _heartbeatLoggedActive = true;
+                _lastHeartbeatError = "";
+                return;
+            }
+            if (!string.Equals(_lastHeartbeatError, result.Error, StringComparison.Ordinal))
+            {
+                _lastHeartbeatError = result.Error;
+                _log($"background heartbeat for host {snapshot.HostId} failed: {result.Error}");
+            }
+            _heartbeatLoggedActive = false;
+            TimeSpan retry = TimeSpan.FromSeconds(Math.Min(15, _heartbeatInterval.TotalSeconds));
+            _lastHeartbeatAttempt = DateTime.UtcNow - _heartbeatInterval + retry;
+        }
+    }
+
+    public RemoteStatusDto LinkHost(RemoteRequest request)
+    {
+        int hostId = request.HostId ?? 0;
+        if (hostId <= 0) throw new ArgumentException("A valid remote host id is required.");
+        string apiBaseUrl = (request.ApiBaseUrl ?? "").Trim().TrimEnd('/');
+        if (!RemoteSecrets.IsValidApiBaseUrl(apiBaseUrl))
+            throw new ArgumentException("The ERP API address is invalid.");
+
+        lock (_gate)
+        {
+            if (!_stateLoaded)
+            {
+                _state = RemoteHostStateStore.Load(_paths.StateFile, _log);
+                _stateLoaded = true;
+            }
+            bool changed = _state.HostId != hostId
+                || !string.Equals(_state.ApiBaseUrl, apiBaseUrl, StringComparison.Ordinal);
+            _state.HostId = hostId;
+            _state.ApiBaseUrl = apiBaseUrl;
+            if (!RemoteHostStateStore.Save(_paths.StateFile, _state, _log))
+                throw new IOException("The remote host state could not be saved.");
+            _lastHeartbeatAttempt = DateTime.MinValue;
+            _heartbeatLoggedActive = false;
+            _lastHeartbeatError = "";
+            if (changed) _log($"linked ERP host {hostId} for background heartbeat");
+            return SnapshotLocked();
         }
     }
 
@@ -138,6 +243,9 @@ internal sealed class RemoteHostSupervisor
             _log($"configured remote host for server {server} (config changed={result.ConfigChanged}, options changed={result.OptionsChanged})");
             StopProcessLocked("configuration changed");
             _id = "";
+            _lastHeartbeatAttempt = DateTime.MinValue;
+            _heartbeatLoggedActive = false;
+            _lastHeartbeatError = "";
             TickLocked();
             return SnapshotLocked();
         }
@@ -149,6 +257,9 @@ internal sealed class RemoteHostSupervisor
         {
             StopProcessLocked("restart requested");
             _id = "";
+            _lastHeartbeatAttempt = DateTime.MinValue;
+            _heartbeatLoggedActive = false;
+            _lastHeartbeatError = "";
             TickLocked();
             return SnapshotLocked();
         }

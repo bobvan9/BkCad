@@ -2,6 +2,6 @@
   <PropertyGroup>
     <!-- Bump whenever BkCad.RemoteHost or the BkRemote runtime archive changes so BkCad
          upgrades stop and replace the remote engine. App-only releases leave it unchanged. -->
-    <RemoteEngineVersion>1.0.0.4</RemoteEngineVersion>
+    <RemoteEngineVersion>1.0.0.5</RemoteEngineVersion>
   </PropertyGroup>
 </Project>

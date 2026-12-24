@@ -66,6 +66,8 @@ internal sealed class ErpRemoteClient
     private readonly Func<string?> _token;
     private readonly Func<string, CancellationToken, Task<string?>> _renew;
 
+    internal string BaseUrl => _baseUrl;
+
     internal ErpRemoteClient() : this(
         SharedHttpClient(),
         RoamClient.DefaultBaseUrl,

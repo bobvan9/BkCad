@@ -382,6 +382,87 @@ public class RemoteEngineTests
     }
 
     [Fact]
+    public async Task SupervisorSendsBackgroundHeartbeatWhenReadyAndLinked()
+    {
+        string dir = TempDir();
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            var paths = new RemotePaths(Path.Combine(dir, "data"), Path.Combine(dir, "config"));
+            var fake = new FakeLauncher { NextId = "123456789" };
+            var sent = new List<RemoteHostHeartbeatSnapshot>();
+            var supervisor = new RemoteHostSupervisor(paths, zip, _ => { }, fake,
+                (snapshot, _) =>
+                {
+                    lock (sent) sent.Add(snapshot);
+                    return Task.FromResult(RemoteHostHeartbeatResult.Success);
+                },
+                TimeSpan.FromMilliseconds(50));
+            supervisor.Start();
+            try
+            {
+                supervisor.Configure(new RemoteRequest
+                {
+                    Command = RemoteCommands.Configure,
+                    Password = "NewPassw0rd1",
+                    Server = TestRemoteConfig.Server,
+                    Key = TestRemoteConfig.ServerKey,
+                });
+                RemoteStatusDto linked = supervisor.LinkHost(new RemoteRequest
+                {
+                    Command = RemoteCommands.LinkHost,
+                    HostId = 42,
+                    ApiBaseUrl = "https://erp.example.test/",
+                });
+                Assert.True(linked.Configured);
+                supervisor.RefreshId();
+                RemoteHostHeartbeatSnapshot? heartbeat = null;
+                for (int i = 0; i < 100 && heartbeat == null; i++)
+                {
+                    lock (sent) heartbeat = sent.FirstOrDefault();
+                    if (heartbeat == null) await Task.Delay(50);
+                }
+                Assert.NotNull(heartbeat);
+                Assert.Equal("https://erp.example.test", heartbeat!.ApiBaseUrl);
+                Assert.Equal(42, heartbeat.HostId);
+                Assert.Equal("123456789", heartbeat.RustDeskId);
+                Assert.Equal(RemoteSecrets.HeartbeatProof("NewPassw0rd1", 42, "123456789"), heartbeat.Proof);
+
+                RemoteHostState saved = RemoteHostStateStore.Load(paths.StateFile, _ => { });
+                Assert.Equal(42, saved.HostId);
+                Assert.Equal("https://erp.example.test", saved.ApiBaseUrl);
+                Assert.Equal("NewPassw0rd1", saved.Password);
+            }
+            finally
+            {
+                await supervisor.StopAsync();
+            }
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public void SupervisorLinkHostValidatesArguments()
+    {
+        string dir = TempDir();
+        try
+        {
+            string zip = BuildRuntimeZip(dir);
+            var paths = new RemotePaths(Path.Combine(dir, "data"), Path.Combine(dir, "config"));
+            var supervisor = new RemoteHostSupervisor(paths, zip, _ => { }, new FakeLauncher());
+            Assert.Throws<ArgumentException>(() => supervisor.LinkHost(new RemoteRequest
+            {
+                Command = RemoteCommands.LinkHost, HostId = 0, ApiBaseUrl = "https://erp.example.test",
+            }));
+            Assert.Throws<ArgumentException>(() => supervisor.LinkHost(new RemoteRequest
+            {
+                Command = RemoteCommands.LinkHost, HostId = 5, ApiBaseUrl = "file:///etc/passwd",
+            }));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
     public async Task PipeDispatchConfiguresThenAcceptsCamelCaseGetIdCommand()
     {
         string dir = TempDir();

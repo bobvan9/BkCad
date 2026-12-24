@@ -1145,6 +1145,7 @@ public sealed class RemoteAppTests
         {
             RemoteCommands.Status => StatusOk(RustDeskId, configured: true, stamp: oldStamp),
             RemoteCommands.Configure => StatusOk(RustDeskId, configured: true),
+            RemoteCommands.LinkHost => StatusOk(RustDeskId, configured: true),
             _ => new RemoteResponse { Ok = false, Code = RemoteErrorCodes.InvalidRequest, Error = "unexpected" },
         });
         try
@@ -1164,9 +1165,11 @@ public sealed class RemoteAppTests
             Assert.Equal(7, provisioner.HostId);
             Assert.NotNull(provisioner.LastResult);
             Assert.Equal(new[] { "/Remote/Get/Hosts" }, handler.Calls.Select(c => c.Path).ToArray());
-            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure },
+            Assert.Equal(new[] { RemoteCommands.Status, RemoteCommands.Configure, RemoteCommands.LinkHost },
                 server.Requests.Select(r => r.Command).ToArray());
             Assert.Equal(Password, server.Requests[1].Password);
+            Assert.Equal(7, server.Requests[2].HostId);
+            Assert.Equal(Api, server.Requests[2].ApiBaseUrl);
         }
         finally { DeleteTempDir(dir); }
     }

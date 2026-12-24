@@ -144,6 +144,23 @@ public static class RemoteSecrets
         return true;
     }
 
+    public const string HeartbeatProofDomain = "bkcad-remote-host-heartbeat-v1";
+
+    public static string HeartbeatProof(string password, int hostId, string rustDeskId)
+    {
+        byte[] key = Encoding.UTF8.GetBytes(password ?? string.Empty);
+        byte[] message = Encoding.UTF8.GetBytes(
+            $"{HeartbeatProofDomain}\n{hostId}\n{(rustDeskId ?? string.Empty).Trim()}");
+        return Convert.ToHexString(HMACSHA256.HashData(key, message)).ToLowerInvariant();
+    }
+
+    public static bool IsValidApiBaseUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out Uri? uri)) return false;
+        return (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) && uri.Host.Length > 0;
+    }
+
     public static bool IsValidHost(string? value, bool allowPort)
     {
         if (string.IsNullOrEmpty(value) || value.Length > 255) return false;

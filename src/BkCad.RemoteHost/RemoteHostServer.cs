@@ -144,6 +144,8 @@ internal sealed class RemoteHostServer
                 return Ok(_supervisor.Configure(request));
             if (string.Equals(command, RemoteCommands.Restart, StringComparison.OrdinalIgnoreCase))
                 return Ok(_supervisor.Restart());
+            if (string.Equals(command, RemoteCommands.LinkHost, StringComparison.OrdinalIgnoreCase))
+                return Ok(_supervisor.LinkHost(request));
             return Fail(RemoteErrorCodes.InvalidRequest, $"Unknown command '{request.Command}'.");
         }
         catch (ArgumentException ex)

@@ -30,6 +30,7 @@ public static class RemoteCommands
     public const string GetId = "getId";
     public const string Configure = "configure";
     public const string Restart = "restart";
+    public const string LinkHost = "linkHost";
 }
 
 public static class RemoteErrorCodes
@@ -51,6 +52,8 @@ public sealed class RemoteRequest
     public string? Server { get; set; }
     public string? Relay { get; set; }
     public string? Key { get; set; }
+    public int? HostId { get; set; }
+    public string? ApiBaseUrl { get; set; }
 }
 
 public sealed class RemoteStatusDto

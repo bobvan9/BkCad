@@ -220,6 +220,7 @@ internal sealed class RemoteHostProvisioner
             {
                 Volatile.Write(ref _hostId, result.HostId);
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
+                await LinkBackgroundServiceAsync(result, ct).ConfigureAwait(false);
             }
             return result;
         }
@@ -245,6 +246,7 @@ internal sealed class RemoteHostProvisioner
             {
                 Volatile.Write(ref _hostId, result.HostId);
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
+                await LinkBackgroundServiceAsync(result, ct).ConfigureAwait(false);
             }
             return result;
         }
@@ -267,6 +269,7 @@ internal sealed class RemoteHostProvisioner
             {
                 Volatile.Write(ref _hostId, result.HostId);
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
+                await LinkBackgroundServiceAsync(result, ct).ConfigureAwait(false);
             }
             return result;
         }
@@ -288,12 +291,28 @@ internal sealed class RemoteHostProvisioner
                 _lastResult = result;
                 Volatile.Write(ref _hostId, result.HostId);
                 Volatile.Write(ref _rustDeskId, result.RustDeskId);
+                await LinkBackgroundServiceAsync(result, ct).ConfigureAwait(false);
             }
             return result;
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task LinkBackgroundServiceAsync(RemoteProvisionResult result, CancellationToken ct)
+    {
+        if (result.HostId <= 0) return;
+        try
+        {
+            var reply = await _host.LinkHostAsync(result.HostId, _erp.BaseUrl, ct).ConfigureAwait(false);
+            if (!reply.Ok)
+                AppLog.Warn($"Remote: background service link for host {result.HostId} was not accepted: {reply.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            AppLog.Warn($"Remote: could not link the background service to host {result.HostId}.", ex);
         }
     }
 
