@@ -13,10 +13,18 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
     private RectangleF _logoRect, _nameRect, _verRect, _descRect, _gitRect, _noticesRect;
 
     public AboutAppDialog() : base(Loc.T("About BkCad"), wide: false,
+        new FootSpec(Loc.IsZh ? "打开日志文件夹" : "Open Log Folder", "logs"),
         new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
         ThreeDTheme.SyncChoice(ThemeManager.Mode);
         BackColor = ThreeDTheme.Color("--panel");
+    }
+
+    protected override bool OnAction(string value)
+    {
+        if (value != "logs") return true;
+        AppInfo.OpenLogFolder();
+        return false;
     }
 
     protected override void OnHit(string id)

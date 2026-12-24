@@ -50,4 +50,20 @@ internal static class AppInfo
             return false;
         }
     }
+
+    public static bool OpenLogFolder()
+    {
+        try
+        {
+            var dir = AppLog.Dir;
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Could not open the log folder {AppLog.Dir}.", ex);
+            return false;
+        }
+    }
 }

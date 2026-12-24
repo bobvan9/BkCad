@@ -17,9 +17,18 @@ internal sealed class AboutDialog : ThreeDFormDialog
     private readonly Action _onNotices;
     private RectangleF _logoRect, _nameRect, _verRect, _p1Rect, _p2Rect, _p3Rect, _linkRect;
 
-    public AboutDialog(Action onNotices) : base(Loc.T("About 3D"), wide: false, new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
+    public AboutDialog(Action onNotices) : base(Loc.T("About 3D"), wide: false,
+        new FootSpec(Loc.IsZh ? "打开日志文件夹" : "Open Log Folder", "logs"),
+        new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
         _onNotices = onNotices;
+    }
+
+    protected override bool OnAction(string value)
+    {
+        if (value != "logs") return true;
+        AppInfo.OpenLogFolder();
+        return false;
     }
 
     protected override void OnHit(string id)
