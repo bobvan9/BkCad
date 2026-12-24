@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.23":
+                return Loc.IsZh ? Zh_1_0_6_23 : En_1_0_6_23;
             case "1.0.6.22":
                 return Loc.IsZh ? Zh_1_0_6_22 : En_1_0_6_22;
             case "1.0.6.21":
@@ -131,6 +133,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_23 =
+        "• 图片（PIC）工作区绘图区新增右键菜单：可粘贴、复制、剪切、保存、另存为、旋转 / 翻转、调整图片大小以及缩放（放大、缩小、适应窗口、实际大小），查看模式下编辑相关命令自动禁用。\n" +
+        "• 图片（PIC）画布支持从四条边和四个角拖动调整大小，拖动时显示手柄、对应光标和当前尺寸，支持撤销 / 重做。\n" +
+        "• 图片（PIC）连续粘贴时不再覆盖原图：第二张及之后的图片会扩充画布并放到已有内容右侧；新粘贴的图块右上角显示移动图标，可拖动到画布内任意位置，支持撤销 / 重做。\n" +
+        "• 邮件暗色模式下回复 / 转发引用的原邮件不再因原有深色文字而看不清；阅读器正文内嵌页面中的右键菜单现在按实际位置弹出，不再偏移。";
+
+    private const string En_1_0_6_23 =
+        "• The picture (PIC) drawing area now has a right-click menu with Paste, Copy, Cut, Save, Save As, Rotate / Flip, Resize picture and zoom commands (Zoom in, Zoom out, Fit to window, Actual size); editing commands are disabled while viewing.\n" +
+        "• The PIC canvas can be resized by dragging any of its four edges or four corners, with handles, matching cursors and a live size readout, plus undo/redo.\n" +
+        "• Pasting another picture into an editable PIC document no longer overwrites the old one: the canvas extends and the new picture is placed to the right of existing content; the newly pasted block shows a move icon at its top-right that drags it anywhere inside the canvas, with undo/redo.\n" +
+        "• Mail replies and forwards in dark mode no longer lose dark sender text in quotes, and right-click menus opened inside embedded message frames now appear at the pointer instead of being offset.";
 
     private const string Zh_1_0_6_22 =
         "• 设置（选项）中各模块页面新增“快捷键”设置：2D、3D、PDF、PIC、邮件、ERP 可分别自定义撤销、重做、保存（2D、3D、PDF、PIC 还可设置另存为），默认 Ctrl+Z / Ctrl+Y / Ctrl+S / Ctrl+Shift+S；支持点击录入、恢复默认与同模块重复校验，设置保存在 shortcuts.json 并随云配置漫游同步，保存后立即应用到各模块菜单、功能区和页面（邮件中 Ctrl+S 保存当前打开的草稿）。\n" +
