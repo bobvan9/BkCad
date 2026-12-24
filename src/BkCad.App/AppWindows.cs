@@ -656,6 +656,7 @@ internal sealed class AppWindows : IDisposable
 
     private async Task AutoProvisionWireGuardAsync()
     {
+        if (!RemoteComponent.TunnelInstalled) return;
         WireGuardProvisionResult? result;
         try
         {
@@ -689,6 +690,7 @@ internal sealed class AppWindows : IDisposable
     private void StartWireGuardMonitor()
     {
         if (_disposed || _wgWatchTask is { IsCompleted: false }) return;
+        if (!RemoteComponent.TunnelInstalled) return;
         var cts = new CancellationTokenSource();
         _wgWatchCts = cts;
         _wgWatchTask = RunWireGuardMonitorAsync(cts.Token);
