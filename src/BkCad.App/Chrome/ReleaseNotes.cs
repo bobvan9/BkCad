@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.22":
+                return Loc.IsZh ? Zh_1_0_6_22 : En_1_0_6_22;
             case "1.0.6.21":
                 return Loc.IsZh ? Zh_1_0_6_21 : En_1_0_6_21;
             case "1.0.6.20":
@@ -129,6 +131,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_22 =
+        "• 设置（选项）中各模块页面新增“快捷键”设置：2D、3D、PDF、PIC、邮件、ERP 可分别自定义撤销、重做、保存（2D、3D、PDF、PIC 还可设置另存为），默认 Ctrl+Z / Ctrl+Y / Ctrl+S / Ctrl+Shift+S；支持点击录入、恢复默认与同模块重复校验，设置保存在 shortcuts.json 并随云配置漫游同步，保存后立即应用到各模块菜单、功能区和页面（邮件中 Ctrl+S 保存当前打开的草稿）。\n" +
+        "• 邮件阅读器正文新增右键菜单：可复制选中文本、全选，打开链接或复制链接地址、复制邮箱地址，以及将图片另存为、复制图片或复制图片地址。\n" +
+        "• 图片（PIC）工作区新增区域“复制”工具：框选后仅把选区复制到剪贴板，不修改原图；位于“剪切”工具旁，查看模式下不可用。\n" +
+        "• PDF 编辑器形状工具新增“实心矩形”：拖动绘制以当前颜色填充的实心矩形，按住 Shift 绘制正方形，不显示线宽选项。\n" +
+        "• 写信窗口的第二个“发送”按钮从标题栏移到正文格式工具栏同一行右侧，紧邻最后一个文字工具图标；发送期间仍与底部发送按钮同步禁用并显示忙碌状态。";
+
+    private const string En_1_0_6_22 =
+        "• Each module page in Options now has a Shortcuts card: 2D, 3D, PDF, PIC, Email and ERP can customise Undo, Redo and Save (2D, 3D, PDF and PIC can also set Save As), defaulting to Ctrl+Z / Ctrl+Y / Ctrl+S / Ctrl+Shift+S. Click a box to record a combination, reset to defaults and get duplicate checks within a module; settings are stored in shortcuts.json, synchronised through cloud configuration roaming, and applied immediately to menus, ribbons and pages (Ctrl+S in mail saves open drafts).\n" +
+        "• The mail reader's message body now has a right-click menu: copy selected text, select all, open a link or copy its link address, copy an email address, and save an image as, copy the image or copy its image address.\n" +
+        "• The picture (PIC) workspace adds a region Copy tool: marquee the area to copy it to the clipboard without changing the picture; it sits beside Cut and is unavailable while viewing.\n" +
+        "• The PDF editor's shape tool adds Solid rectangle: drag to draw a rectangle filled with the chosen colour, hold Shift for a square, and no line width option is shown.\n" +
+        "• The second Send button in the compose window moves from the title bar to the right end of the formatting toolbar row, just after the last text tool icon; while sending it still disables and shows a busy state together with the bottom Send button.";
 
     private const string Zh_1_0_6_21 =
         "• 图片（PIC）工作区支持从剪贴板粘贴图片：起始页新增“从剪贴板粘贴”入口，功能区新增“剪贴板”面板（粘贴 / 复制），支持 Ctrl+V 与文件菜单粘贴；可读取 PNG（保留透明通道）、位图以及资源管理器中复制的图片文件，查看模式下粘贴会打开新的可编辑窗口。新增区域剪切工具：框选后把区域从原图清除为透明并复制到剪贴板，支持撤销 / 重做，查看模式下禁用。\n" +
