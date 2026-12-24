@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.21":
+                return Loc.IsZh ? Zh_1_0_6_21 : En_1_0_6_21;
             case "1.0.6.20":
                 return Loc.IsZh ? Zh_1_0_6_20 : En_1_0_6_20;
             case "1.0.6.19":
@@ -127,6 +129,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_21 =
+        "• 图片（PIC）工作区支持从剪贴板粘贴图片：起始页新增“从剪贴板粘贴”入口，功能区新增“剪贴板”面板（粘贴 / 复制），支持 Ctrl+V 与文件菜单粘贴；可读取 PNG（保留透明通道）、位图以及资源管理器中复制的图片文件，查看模式下粘贴会打开新的可编辑窗口。新增区域剪切工具：框选后把区域从原图清除为透明并复制到剪贴板，支持撤销 / 重做，查看模式下禁用。\n" +
+        "• 写信窗口在顶部新增第二个“发送”按钮，与底部“发送”按钮一样可提交发送，发送期间同步禁用并显示忙碌状态。\n" +
+        "• 邮件签名支持样式与 Logo：可设置签名字体、字号、颜色与加粗，并选择 PNG / JPEG / GIF Logo（最大 256 KB）；Logo 作为内嵌图片随邮件发送，签名样式与 Logo 随云端配置同步。\n" +
+        "• 写信正文与签名字体新增微软雅黑、宋体、黑体、楷体、仿宋、等线、Calibri 共 7 种字体，字体与字号菜单名称支持中文显示。\n" +
+        "• 把文件拖入写信窗口时，如果主题为空，会用第一个附件的文件名（不含扩展名）自动填写主题。\n" +
+        "• ERP 工作区：浏览器与 BkCad 桌面端使用相互独立的 ERP 主题；在 BkCad 内通过 ERP 页面主题选择器切换主题后，会停止跟随 BkCad 应用主题并保留页面中的选择。";
+
+    private const string En_1_0_6_21 =
+        "• The picture (PIC) workspace now pastes pictures from the Windows clipboard: the start screen has a Paste from clipboard button, the ribbon has a Clipboard panel (Paste / Copy), and Ctrl+V and File menu paste are supported. PNG (with transparency), bitmap data and image files copied in File Explorer are read; pasting while viewing opens a new editable window. A new Cut tool clears the selected region to transparent and copies it to the clipboard, with undo/redo; it is disabled in viewing mode.\n" +
+        "• The mail compose dialog has a second Send button at the top that submits like the bottom Send button; both buttons disable and show a busy state together while sending.\n" +
+        "• Mail signatures now support styling and a logo: signature font, size, colour and bold can be chosen, along with a PNG / JPEG / GIF logo up to 256 KB. The logo is sent as an inline image and the signature style and logo are included in cloud configuration sync.\n" +
+        "• The compose editor and signature font list adds seven fonts (Microsoft YaHei, SimSun, SimHei, KaiTi, FangSong, DengXian and Calibri), and font and size menu names are shown in Chinese.\n" +
+        "• Dropping files into the compose window fills an empty subject with the first attachment's file name without its extension.\n" +
+        "• ERP workspace: the browser and the BkCad desktop now keep separate ERP themes; choosing a theme with the ERP page's own picker inside BkCad stops following the BkCad application theme and keeps the page's choice.";
 
     private const string Zh_1_0_6_20 =
         "• Parasolid X_T 导入支持旧版标准 schema：除现有的 V30（30000）与 13006 外，新增 8008–37102 共 21 个旧版标准键，客户提供的旧版 .x_t 文件可直接打开，无需先转换为 STEP。\n" +
