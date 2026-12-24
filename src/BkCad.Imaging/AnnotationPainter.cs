@@ -47,6 +47,9 @@ public static class AnnotationPainter
             case BlurAnnotation b:
                 DrawBlur(canvas, b, snapshot);
                 break;
+            case ImageAnnotation i:
+                DrawImage(canvas, i);
+                break;
         }
     }
 
@@ -214,6 +217,14 @@ public static class AnnotationPainter
         canvas.ClipRect(rect);
         canvas.DrawBitmap(small, new SKRect(0, 0, bx, by), new SKRect(area.Left, area.Top, area.Right, area.Bottom), nearest, null);
         canvas.Restore();
+    }
+
+    public static void DrawImage(SKCanvas canvas, ImageAnnotation image)
+    {
+        if (image.Image.Width < 1 || image.Image.Height < 1) return;
+        if (image.Rect.Width <= 0 || image.Rect.Height <= 0) return;
+        canvas.DrawBitmap(image.Image, new SKRect(0, 0, image.Image.Width, image.Image.Height), image.Rect,
+            new SKSamplingOptions(SKFilterMode.Nearest), null);
     }
 
     private static void DrawBlur(SKCanvas canvas, BlurAnnotation b, SKBitmap snapshot)

@@ -27,4 +27,21 @@ public sealed class PaintState
         list.Add(annotation);
         return new PaintState(Base, list);
     }
+
+    public PaintState ReplaceAnnotation(Annotation existing, Annotation replacement)
+    {
+        var list = new List<Annotation>(Annotations.Count);
+        var replaced = false;
+        for (var i = 0; i < Annotations.Count; i++)
+        {
+            var item = Annotations[i];
+            if (!replaced && (ReferenceEquals(item, existing) || item == existing))
+            {
+                list.Add(replacement);
+                replaced = true;
+            }
+            else list.Add(item);
+        }
+        return replaced ? new PaintState(Base, list) : this;
+    }
 }

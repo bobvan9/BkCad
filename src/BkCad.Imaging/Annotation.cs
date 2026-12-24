@@ -26,3 +26,9 @@ public sealed record MosaicAnnotation(SKRect Rect, int Block) : Annotation;
 
 /// <summary>Blurs the base bitmap inside the rectangle.</summary>
 public sealed record BlurAnnotation(SKRect Rect, float Sigma) : Annotation;
+
+/// <summary>A pasted picture block that can be moved around the canvas.</summary>
+public sealed record ImageAnnotation(SKRect Rect, SKBitmap Image, Guid Id) : Annotation
+{
+    public ImageAnnotation WithRect(SKRect rect) => this with { Rect = rect };
+}

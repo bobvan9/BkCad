@@ -12,12 +12,24 @@ namespace BkCad.App.Paint;
 
 internal sealed class PaintCanvas : Control
 {
-    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy }
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy, MoveBlock, CanvasResize }
+
+    private enum ResizeHandle { None, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
 
     private const float FitPad = 24f;
     private const float MinZoom = 0.02f;
     private const float MaxZoom = 32f;
     private const float CheckerCss = 10f;
+    private const float HandleSize = 8f;
+    private const float HandleHitRadius = 9f;
+    private const float MoveIconSize = 24f;
+    private const float MoveIconInset = 5f;
+
+    private static readonly ResizeHandle[] Handles =
+    {
+        ResizeHandle.TopLeft, ResizeHandle.Top, ResizeHandle.TopRight, ResizeHandle.Right,
+        ResizeHandle.BottomRight, ResizeHandle.Bottom, ResizeHandle.BottomLeft, ResizeHandle.Left,
+    };
 
     private readonly PaintWorkspace _ws;
     private SKSurface? _surface;
@@ -42,6 +54,15 @@ internal sealed class PaintCanvas : Control
     private RectangleF _editRect;
     private bool _editHover;
     private bool _editDown;
+    private ResizeHandle _hoverHandle;
+    private bool _blockHover;
+    private ResizeHandle _resizeHandle;
+    private SKRectI _resizeOriginal;
+    private SKRectI _resizeBounds;
+    private Guid _movingBlockId;
+    private SKRect _blockStartRect;
+    private SKRect _blockCurRect;
+    private PaintState? _previewState;
 
     public PaintCanvas(PaintWorkspace ws)
     {
@@ -54,7 +75,87 @@ internal sealed class PaintCanvas : Control
 
     public float Zoom => _zoom;
 
+    public void OnCanvasResized(int x, int y)
+    {
+        if (!_fitMode) _offset = new SKPoint(_offset.X + x * _zoom, _offset.Y + y * _zoom);
+    }
+
     private SKPoint ToImage(PointF css) => new((css.X - _offset.X) / _zoom, (css.Y - _offset.Y) / _zoom);
+
+    private RectangleF ImageRectCss(SKRect rect) =>
+        new(_offset.X + rect.Left * _zoom, _offset.Y + rect.Top * _zoom, rect.Width * _zoom, rect.Height * _zoom);
+
+    private RectangleF ImageRectCss(SKRectI rect) =>
+        ImageRectCss(new SKRect(rect.Left, rect.Top, rect.Right, rect.Bottom));
+
+    private static PointF HandlePoint(RectangleF r, ResizeHandle handle) => handle switch
+    {
+        ResizeHandle.Left => new PointF(r.Left, r.Top + r.Height / 2f),
+        ResizeHandle.Right => new PointF(r.Right, r.Top + r.Height / 2f),
+        ResizeHandle.Top => new PointF(r.Left + r.Width / 2f, r.Top),
+        ResizeHandle.Bottom => new PointF(r.Left + r.Width / 2f, r.Bottom),
+        ResizeHandle.TopLeft => new PointF(r.Left, r.Top),
+        ResizeHandle.TopRight => new PointF(r.Right, r.Top),
+        ResizeHandle.BottomLeft => new PointF(r.Left, r.Bottom),
+        ResizeHandle.BottomRight => new PointF(r.Right, r.Bottom),
+        _ => default,
+    };
+
+    private static Cursor CursorFor(ResizeHandle handle) => handle switch
+    {
+        ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
+        ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
+        ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
+        ResizeHandle.TopRight or ResizeHandle.BottomLeft => Cursors.SizeNESW,
+        _ => Cursors.Default,
+    };
+
+    private ResizeHandle HitCanvasHandle(PointF css, SKRectI bounds)
+    {
+        var r = ImageRectCss(bounds);
+        var best = ResizeHandle.None;
+        var bestDist = HandleHitRadius;
+        foreach (var handle in Handles)
+        {
+            var d = Dist(css, HandlePoint(r, handle));
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = handle;
+            }
+        }
+        return best;
+    }
+
+    private RectangleF BlockMoveIconRect(ImageAnnotation block)
+    {
+        var r = ImageRectCss(block.Rect);
+        var x = MathF.Max(r.Left + MoveIconInset, r.Right - MoveIconSize - MoveIconInset);
+        var y = r.Top + MoveIconInset;
+        return new RectangleF(x, y, MoveIconSize, MoveIconSize);
+    }
+
+    private bool HitBlockMoveIcon(PointF css, out ImageAnnotation? block)
+    {
+        block = _ws.ActiveBlock;
+        return block != null && BlockMoveIconRect(block).Contains(css);
+    }
+
+    private static SKRectI ComputeResizeBounds(SKRectI original, ResizeHandle handle, SKPoint start, SKPoint cur)
+    {
+        var dx = (int)MathF.Round(cur.X - start.X);
+        var dy = (int)MathF.Round(cur.Y - start.Y);
+        int left = original.Left, top = original.Top, right = original.Right, bottom = original.Bottom;
+        var changesLeft = handle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft;
+        var changesRight = handle is ResizeHandle.Right or ResizeHandle.TopRight or ResizeHandle.BottomRight;
+        var changesTop = handle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight;
+        var changesBottom = handle is ResizeHandle.Bottom or ResizeHandle.BottomLeft or ResizeHandle.BottomRight;
+        if (changesLeft) left = Math.Clamp(left + dx, right - PaintOps.MaxCanvasSide, right - 1);
+        if (changesRight) right = Math.Clamp(right + dx, left + 1, left + PaintOps.MaxCanvasSide);
+        if (changesTop) top = Math.Clamp(top + dy, bottom - PaintOps.MaxCanvasSide, bottom - 1);
+        if (changesBottom) bottom = Math.Clamp(bottom + dy, top + 1, top + PaintOps.MaxCanvasSide);
+        return new SKRectI(left, top, right, bottom);
+    }
 
     private static bool InsideImage(PaintState state, SKPoint p) =>
         p.X >= 0 && p.Y >= 0 && p.X < state.Width && p.Y < state.Height;
@@ -204,7 +305,16 @@ internal sealed class PaintCanvas : Control
         _eraseBitmap = null;
         _rightDown = false;
         _editDown = false;
+        _hoverHandle = ResizeHandle.None;
+        _blockHover = false;
+        _resizeHandle = ResizeHandle.None;
+        _resizeBounds = default;
+        _movingBlockId = Guid.Empty;
+        _blockStartRect = default;
+        _blockCurRect = default;
+        _previewState = null;
         if (Capture) Capture = false;
+        UpdateCursor();
     }
 
     private void UpdateCursor()
@@ -219,9 +329,19 @@ internal sealed class PaintCanvas : Control
             Cursor = _drag == DragKind.Pan ? Cursors.SizeAll : _editHover ? Cursors.Hand : Cursors.Default;
             return;
         }
-        if (_drag == DragKind.Pan)
+        if (_drag == DragKind.Pan || _drag == DragKind.MoveBlock || _blockHover)
         {
             Cursor = Cursors.SizeAll;
+            return;
+        }
+        if (_drag == DragKind.CanvasResize)
+        {
+            Cursor = CursorFor(_resizeHandle);
+            return;
+        }
+        if (_hoverHandle != ResizeHandle.None)
+        {
+            Cursor = CursorFor(_hoverHandle);
             return;
         }
         Cursor = _ws.Tool switch
@@ -279,6 +399,7 @@ internal sealed class PaintCanvas : Control
             PaintStartScreen(g, w / s, h / s, theme);
             return;
         }
+        state = _previewState ?? state;
         var ds = (float)(DeviceDpi / 96.0);
         var sc = s * ds;
         var wPx = Math.Max(1, (int)Math.Round(w * ds));
@@ -290,7 +411,12 @@ internal sealed class PaintCanvas : Control
         var sx = _offset.X * sc;
         var sy = _offset.Y * sc;
         var scaleDev = _zoom * sc;
-        var imgDev = new SKRect(sx, sy, sx + state.Width * scaleDev, sy + state.Height * scaleDev);
+        var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
+        var bounds = resizing
+            ? new SKRect(_resizeBounds.Left, _resizeBounds.Top, _resizeBounds.Right, _resizeBounds.Bottom)
+            : new SKRect(0, 0, state.Width, state.Height);
+        var imgDev = new SKRect(sx + bounds.Left * scaleDev, sy + bounds.Top * scaleDev,
+            sx + bounds.Right * scaleDev, sy + bounds.Bottom * scaleDev);
         var light = theme.BgCanvas.R + theme.BgCanvas.G + theme.BgCanvas.B > 380;
         var c1 = light ? new SKColor(255, 255, 255) : new SKColor(0x3B, 0x3F, 0x46);
         var c2 = light ? new SKColor(0xE4, 0xE4, 0xE4) : new SKColor(0x46, 0x4B, 0x54);
@@ -299,7 +425,7 @@ internal sealed class PaintCanvas : Control
         canvas.Save();
         canvas.Translate(sx, sy);
         canvas.Scale(scaleDev, scaleDev);
-        canvas.ClipRect(new SKRect(0, 0, state.Width, state.Height));
+        canvas.ClipRect(bounds);
         var sampling = new SKSamplingOptions(scaleDev >= 1f ? SKFilterMode.Nearest : SKFilterMode.Linear);
         if (_eraseBitmap != null)
         {
@@ -332,8 +458,57 @@ internal sealed class PaintCanvas : Control
             }
         }
         g.DrawImage(_bitmap!, new RectangleF(0, 0, w, h));
-        if (_ws.Viewing) DrawEditButton(g, w / s, theme);
-        else _editRect = RectangleF.Empty;
+        if (_ws.Viewing)
+        {
+            DrawEditButton(g, w / s, theme);
+        }
+        else
+        {
+            _editRect = RectangleF.Empty;
+            DrawCanvasOverlays(g, w / s, h / s, theme, state);
+        }
+    }
+
+    private void DrawCanvasOverlays(UiGraphics g, float wCss, float hCss, UiTheme theme, PaintState state)
+    {
+        ChromeStyle.BeginScale(g, this);
+        var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
+        var bounds = resizing ? _resizeBounds : new SKRectI(0, 0, state.Width, state.Height);
+        var r = ImageRectCss(bounds);
+        if (resizing)
+        {
+            using var pen = new Pen(theme.Accent, 1.5f);
+            g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+        }
+        foreach (var handle in Handles)
+        {
+            var point = HandlePoint(r, handle);
+            var hot = resizing ? handle == _resizeHandle : handle == _hoverHandle;
+            var box = new RectangleF(point.X - HandleSize / 2f, point.Y - HandleSize / 2f, HandleSize, HandleSize);
+            ChromeStyle.Box(g, box, 2f, hot ? theme.Accent : theme.BgElev, hot ? theme.AccentStrong : theme.Accent, 1.2f);
+        }
+        if (!resizing && _ws.ActiveBlockIn(state) is { } block)
+            DrawBlockMoveIcon(g, theme, block);
+        if (resizing)
+        {
+            var label = Loc.F("{0} × {1} px", bounds.Width, bounds.Height);
+            var font = ChromeStyle.Ui(11.5f, bold: true);
+            var tw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
+            var lx = Math.Clamp(r.Right + 8f, 4f, MathF.Max(4f, wCss - tw - 20f));
+            var ly = Math.Clamp(r.Bottom + 8f, 4f, MathF.Max(4f, hCss - 26f));
+            var pill = new RectangleF(lx, ly, tw + 16f, 24f);
+            ChromeStyle.Box(g, pill, 4f, theme.BgElev, theme.Border);
+            ChromeStyle.Text(g, label, font, theme.Fg, pill, StringAlignment.Center, ellipsis: false);
+        }
+    }
+
+    private void DrawBlockMoveIcon(UiGraphics g, UiTheme theme, ImageAnnotation block)
+    {
+        var rect = BlockMoveIconRect(block);
+        var hot = _blockHover || _drag == DragKind.MoveBlock;
+        ChromeStyle.Box(g, rect, rect.Width / 2f, hot ? theme.Accent : theme.BgElev,
+            hot ? theme.AccentStrong : theme.Accent, 1.5f);
+        ChromeStyle.Icon(g, "move", RectangleF.Inflate(rect, -5f, -5f), hot ? theme.AccentFg : theme.Fg);
     }
 
     private void DrawEditButton(UiGraphics g, float wCss, UiTheme theme)
@@ -459,6 +634,12 @@ internal sealed class PaintCanvas : Control
         Focus();
         var s = ChromeStyle.Scale(this);
         var css = new PointF(e.X / s, e.Y / s);
+        if (e.Button == MouseButtons.Right)
+        {
+            _rightDown = true;
+            _rightStartCss = css;
+            return;
+        }
         var state = _ws.State;
         if (state == null) return;
         if (_ws.Viewing)
@@ -485,16 +666,36 @@ internal sealed class PaintCanvas : Control
             UpdateCursor();
             return;
         }
-        if (e.Button == MouseButtons.Right)
-        {
-            _rightDown = true;
-            _rightStartCss = css;
-            return;
-        }
         if (e.Button != MouseButtons.Left) return;
         var p = ToImage(css);
         _dragStart = p;
         _dragCur = p;
+        if (HitBlockMoveIcon(css, out var block))
+        {
+            _drag = DragKind.MoveBlock;
+            _movingBlockId = block!.Id;
+            _blockStartRect = block.Rect;
+            _blockCurRect = block.Rect;
+            _blockHover = true;
+            _hoverHandle = ResizeHandle.None;
+            Capture = true;
+            UpdateCursor();
+            return;
+        }
+        var handle = HitCanvasHandle(css, new SKRectI(0, 0, state.Width, state.Height));
+        if (handle != ResizeHandle.None)
+        {
+            _drag = DragKind.CanvasResize;
+            _resizeHandle = handle;
+            _resizeOriginal = new SKRectI(0, 0, state.Width, state.Height);
+            _resizeBounds = _resizeOriginal;
+            _hoverHandle = ResizeHandle.None;
+            _blockHover = false;
+            Capture = true;
+            UpdateCursor();
+            Invalidate();
+            return;
+        }
         switch (_ws.Tool)
         {
             case PaintTool.Pen:
@@ -584,6 +785,20 @@ internal sealed class PaintCanvas : Control
             return;
         }
         var p = ToImage(css);
+        if (_drag == DragKind.None)
+        {
+            var overBlock = _ws.ActiveBlockIn(state) is { } active && BlockMoveIconRect(active).Contains(css);
+            var overHandle = overBlock
+                ? ResizeHandle.None
+                : HitCanvasHandle(css, new SKRectI(0, 0, state.Width, state.Height));
+            if (overBlock != _blockHover || overHandle != _hoverHandle)
+            {
+                _blockHover = overBlock;
+                _hoverHandle = overHandle;
+                UpdateCursor();
+                Invalidate();
+            }
+        }
         if (InsideImage(state, p))
         {
             var ip = new SKPoint(MathF.Floor(p.X), MathF.Floor(p.Y));
@@ -633,6 +848,24 @@ internal sealed class PaintCanvas : Control
                 _dragCur = p;
                 Invalidate();
                 break;
+            case DragKind.MoveBlock:
+                if (_ws.ActiveBlockIn(state) is { } moving)
+                {
+                    var dx = p.X - _dragStart.X;
+                    var dy = p.Y - _dragStart.Y;
+                    _blockCurRect = PaintOps.ClampImageRect(new SKRect(
+                        _blockStartRect.Left + dx, _blockStartRect.Top + dy,
+                        _blockStartRect.Left + dx + moving.Image.Width, _blockStartRect.Top + dy + moving.Image.Height),
+                        state.Width, state.Height);
+                    _previewState = state.ReplaceAnnotation(moving, moving.WithRect(_blockCurRect));
+                    Invalidate();
+                }
+                break;
+            case DragKind.CanvasResize:
+                _dragCur = p;
+                _resizeBounds = ComputeResizeBounds(_resizeOriginal, _resizeHandle, _dragStart, p);
+                Invalidate();
+                break;
         }
         base.OnMouseMove(e);
     }
@@ -641,6 +874,16 @@ internal sealed class PaintCanvas : Control
     {
         var s = ChromeStyle.Scale(this);
         var css = new PointF(e.X / s, e.Y / s);
+        if (e.Button == MouseButtons.Right)
+        {
+            if (_rightDown)
+            {
+                _rightDown = false;
+                if (Dist(css, _rightStartCss) < 4f && IsHandleCreated)
+                    _ws.ShowCanvasContextMenu(PointToScreen(e.Location));
+            }
+            return;
+        }
         var state = _ws.State;
         if (state == null)
         {
@@ -673,19 +916,6 @@ internal sealed class PaintCanvas : Control
                 _drag = DragKind.None;
                 if (Capture) Capture = false;
                 UpdateCursor();
-            }
-            return;
-        }
-        if (e.Button == MouseButtons.Right)
-        {
-            if (_rightDown)
-            {
-                _rightDown = false;
-                if (Dist(css, _rightStartCss) < 4f)
-                {
-                    var rp = ToImage(css);
-                    if (InsideImage(state, rp)) _ws.PickAt(rp);
-                }
             }
             return;
         }
@@ -770,6 +1000,56 @@ internal sealed class PaintCanvas : Control
                     _ws.CommitCopy(new SKRectI(left, top, right, bottom));
                 break;
             }
+            case DragKind.MoveBlock:
+            {
+                _dragCur = up;
+                var id = _movingBlockId;
+                var moving = _ws.ActiveBlockIn(state);
+                _previewState = null;
+                _movingBlockId = Guid.Empty;
+                _drag = DragKind.None;
+                if (moving != null)
+                {
+                    var dx = up.X - _dragStart.X;
+                    var dy = up.Y - _dragStart.Y;
+                    var final = PaintOps.ClampImageRect(new SKRect(
+                        _blockStartRect.Left + dx, _blockStartRect.Top + dy,
+                        _blockStartRect.Left + dx + moving.Image.Width, _blockStartRect.Top + dy + moving.Image.Height),
+                        state.Width, state.Height);
+                    _blockCurRect = final;
+                    if (final.Left != _blockStartRect.Left || final.Top != _blockStartRect.Top)
+                        _ws.CommitBlockMove(id, final);
+                    else
+                    {
+                        UpdateCursor();
+                        Invalidate();
+                    }
+                }
+                else
+                {
+                    UpdateCursor();
+                    Invalidate();
+                }
+                _blockStartRect = default;
+                _blockCurRect = default;
+                break;
+            }
+            case DragKind.CanvasResize:
+            {
+                _dragCur = up;
+                var bounds = ComputeResizeBounds(_resizeOriginal, _resizeHandle, _dragStart, up);
+                var original = _resizeOriginal;
+                _drag = DragKind.None;
+                _resizeHandle = ResizeHandle.None;
+                _resizeBounds = default;
+                _resizeOriginal = default;
+                _hoverHandle = ResizeHandle.None;
+                _blockHover = false;
+                if (bounds != original) _ws.CommitCanvasResize(bounds);
+                UpdateCursor();
+                Invalidate();
+                break;
+            }
         }
     }
 
@@ -791,6 +1071,13 @@ internal sealed class PaintCanvas : Control
         if (_editHover)
         {
             _editHover = false;
+            UpdateCursor();
+            Invalidate();
+        }
+        if (_hoverHandle != ResizeHandle.None || _blockHover)
+        {
+            _hoverHandle = ResizeHandle.None;
+            _blockHover = false;
             UpdateCursor();
             Invalidate();
         }

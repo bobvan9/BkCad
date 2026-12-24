@@ -39,7 +39,96 @@ public static class PaintRenderer
 /// <summary>State-producing operations shared by the workspace and the tests.</summary>
 public static class PaintOps
 {
+    public const int MaxCanvasSide = 20000;
+
     public static PaintState AddAnnotation(PaintState state, Annotation annotation) => state.WithAnnotation(annotation);
+
+    /// <summary>Frames the flattened picture in a new canvas whose origin is <paramref name="bounds"/> in old coordinates.</summary>
+    public static PaintState ResizeCanvas(PaintState state, SKRectI bounds)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (bounds.Width < 1 || bounds.Height < 1 || bounds.Width > MaxCanvasSide || bounds.Height > MaxCanvasSide ||
+            (long)bounds.Width * bounds.Height > ImageCodec.MaxPixels)
+            throw new ArgumentOutOfRangeException(nameof(bounds));
+        var flat = PaintRenderer.Flatten(state);
+        try
+        {
+            var dst = new SKBitmap(new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+            try
+            {
+                using var canvas = new SKCanvas(dst);
+                canvas.Clear(SKColors.Transparent);
+                var sampling = new SKSamplingOptions(SKFilterMode.Nearest);
+                canvas.DrawBitmap(flat,
+                    new SKRect(0, 0, flat.Width, flat.Height),
+                    new SKRect(-bounds.Left, -bounds.Top, flat.Width - bounds.Left, flat.Height - bounds.Top),
+                    sampling, null);
+                return new PaintState(dst);
+            }
+            catch
+            {
+                dst.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            flat.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Extends the canvas to the right and adds <paramref name="block"/> as a movable annotation there.
+    /// The previous picture, annotations included, is baked into the new base.
+    /// </summary>
+    public static PaintState AppendRight(PaintState state, SKBitmap block, out ImageAnnotation placed)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(block);
+        if (block.Width < 1 || block.Height < 1) throw new ArgumentException("The block has no pixels.", nameof(block));
+        long width = (long)state.Width + block.Width;
+        long height = Math.Max(state.Height, block.Height);
+        if (width > MaxCanvasSide || height > MaxCanvasSide || width * height > ImageCodec.MaxPixels)
+            throw new ArgumentOutOfRangeException(nameof(block));
+        var flat = PaintRenderer.Flatten(state);
+        try
+        {
+            var dst = new SKBitmap(new SKImageInfo((int)width, (int)height, SKColorType.Rgba8888, SKAlphaType.Premul));
+            try
+            {
+                using (var canvas = new SKCanvas(dst))
+                {
+                    canvas.Clear(SKColors.Transparent);
+                    canvas.DrawBitmap(flat,
+                        new SKRect(0, 0, flat.Width, flat.Height),
+                        new SKRect(0, 0, flat.Width, flat.Height),
+                        new SKSamplingOptions(SKFilterMode.Nearest), null);
+                }
+                placed = new ImageAnnotation(
+                    new SKRect(state.Width, 0, state.Width + block.Width, block.Height), block, Guid.NewGuid());
+                return new PaintState(dst, new Annotation[] { placed });
+            }
+            catch
+            {
+                dst.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            flat.Dispose();
+        }
+    }
+
+    /// <summary>Keeps an image annotation inside the canvas when it fits; oversized blocks stick to the top-left.</summary>
+    public static SKRect ClampImageRect(SKRect rect, int canvasWidth, int canvasHeight)
+    {
+        var width = MathF.Max(1f, MathF.Round(rect.Width));
+        var height = MathF.Max(1f, MathF.Round(rect.Height));
+        var x = Math.Clamp(MathF.Round(rect.Left), 0f, MathF.Max(0f, canvasWidth - width));
+        var y = Math.Clamp(MathF.Round(rect.Top), 0f, MathF.Max(0f, canvasHeight - height));
+        return new SKRect(x, y, x + width, y + height);
+    }
 
     /// <summary>Bakes annotations into pixels, replaces the bitmap through <paramref name="transform"/> and drops the annotations.</summary>
     public static PaintState Transform(PaintState state, Func<SKBitmap, SKBitmap> transform)

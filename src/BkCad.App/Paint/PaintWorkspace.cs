@@ -74,6 +74,15 @@ internal sealed partial class PaintWorkspace : Panel
     public ImageFormat? Format => _format;
     public string Title => _title;
     public string PointerText => _pointerText;
+    public ImageAnnotation? ActiveBlock => ActiveBlockIn(State);
+
+    internal ImageAnnotation? ActiveBlockIn(PaintState? state)
+    {
+        if (state == null || _active.ActivePasteId is not { } id) return null;
+        foreach (var annotation in state.Annotations)
+            if (annotation is ImageAnnotation block && block.Id == id) return block;
+        return null;
+    }
 
     public PaintWorkspace()
     {
@@ -204,6 +213,7 @@ internal sealed partial class PaintWorkspace : Panel
         _nextNumber = 1;
         _pointerText = "";
         _active.HasView = false;
+        _active.ActivePasteId = null;
         _canvas.OnDocumentLoaded();
         RefreshTabs();
         RefreshStatus();
@@ -700,6 +710,103 @@ internal sealed partial class PaintWorkspace : Panel
         AppLog.Info($"Copied picture region: {rect.Width}x{rect.Height}");
     }
 
+    /// <summary>Frames the picture in a new canvas; <paramref name="bounds"/> is in old image pixels.</summary>
+    public void CommitCanvasResize(SKRectI bounds)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        if (bounds.Width < 1 || bounds.Height < 1) return;
+        if (bounds.Left == 0 && bounds.Top == 0 && bounds.Width == state.Width && bounds.Height == state.Height) return;
+        if (bounds.Width > PaintOps.MaxCanvasSide || bounds.Height > PaintOps.MaxCanvasSide ||
+            (long)bounds.Width * bounds.Height > ImageCodec.MaxPixels) return;
+        PaintState next;
+        try
+        {
+            next = PaintOps.ResizeCanvas(state, bounds);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return;
+        }
+        _canvas.OnCanvasResized(bounds.Left, bounds.Top);
+        PushState(next, imageChanged: true);
+        AppLog.Info($"Resized canvas: {state.Width}x{state.Height} -> {next.Width}x{next.Height}");
+    }
+
+    /// <summary>Moves the active pasted block to a new top-left inside the canvas.</summary>
+    public void CommitBlockMove(Guid id, SKRect rect)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        ImageAnnotation? block = null;
+        foreach (var annotation in state.Annotations)
+            if (annotation is ImageAnnotation image && image.Id == id)
+            {
+                block = image;
+                break;
+            }
+        if (block == null) return;
+        var sized = new SKRect(rect.Left, rect.Top, rect.Left + block.Image.Width, rect.Top + block.Image.Height);
+        var clamped = PaintOps.ClampImageRect(sized, state.Width, state.Height);
+        if (clamped.Left == block.Rect.Left && clamped.Top == block.Rect.Top) return;
+        PushState(state.ReplaceAnnotation(block, block.WithRect(clamped)));
+    }
+
+    private static MenuItem Sep() => new() { Separator = true };
+
+    internal List<MenuItem> BuildCanvasContextMenu()
+    {
+        var hasImage = _history != null;
+        var editing = hasImage && !_viewing;
+        MenuItem Item(string label, string icon, Action action, bool enabled = true, string? shortcut = null) => new()
+        {
+            Label = Loc.T(label),
+            Icon = MenuIcon.FromName(icon),
+            Action = action,
+            Disabled = !enabled,
+            Shortcut = shortcut,
+        };
+        var items = new List<MenuItem>
+        {
+            Item("Paste", "paste", PasteFromClipboard),
+        };
+        if (!hasImage)
+        {
+            items.Add(Sep());
+            items.Add(Item("Open picture...", "folder-open", OpenPicture));
+            items.Add(Item("New picture", "file-plus", NewPicture));
+            return items;
+        }
+        items.Add(Item("Copy", "copy", CopyToClipboard));
+        items.Add(Item("Cut", "cut", () => SetTool(PaintTool.Cut), editing));
+        items.Add(Sep());
+        items.Add(Item("Save", "save", () => Save(), editing, _shortcuts[ModuleShortcutAction.Save].Format()));
+        items.Add(Item("Save As...", "save-all", () => SaveAs(), editing, _shortcuts[ModuleShortcutAction.SaveAs].Format()));
+        items.Add(Sep());
+        items.Add(Item("Rotate left 90°", "rotate-ccw", () => Rotate(-1), editing));
+        items.Add(Item("Rotate right 90°", "rotate-cw", () => Rotate(1), editing));
+        items.Add(Item("Rotate by angle...", "rotate", RotateByAngle, editing));
+        items.Add(Item("Flip horizontal", "flip-horizontal", () => Flip(true), editing));
+        items.Add(Item("Flip vertical", "flip-vertical", () => Flip(false), editing));
+        items.Add(Sep());
+        items.Add(Item("Resize picture...", "scale", ResizePicture, editing));
+        items.Add(Sep());
+        items.Add(Item("Zoom in", "zoom-in", ZoomIn));
+        items.Add(Item("Zoom out", "zoom-out", ZoomOut));
+        items.Add(Item("Fit to window", "maximize", FitToWindow));
+        items.Add(Item("Actual size", "expand", ActualSize));
+        return items;
+    }
+
+    public void ShowCanvasContextMenu(Point screenPoint)
+    {
+        Tooltips.Hide();
+        var owner = FindForm();
+        if (owner == null) return;
+        MenuPopup.ShowMenu(owner, BuildCanvasContextMenu(), new Rectangle(screenPoint.X, screenPoint.Y, 0, 0),
+            theme: ModuleTheme.Ui(ModuleKind.Pic));
+    }
+
     public void FillAt(SKPoint point)
     {
         var state = State;
@@ -827,6 +934,11 @@ internal sealed partial class PaintWorkspace : Panel
             var pasted = PaintClipboard.ReadBitmap();
             if (pasted != null)
             {
+                if (_history != null && !_viewing)
+                {
+                    AppendPastedBitmap(pasted);
+                    return;
+                }
                 if (_history != null) AddWindow();
                 LoadDocument(new PaintState(pasted), Loc.T("Pasted picture"), null, null, dirty: true);
                 AppLog.Info($"Pasted picture from clipboard: {pasted.Width}x{pasted.Height}");
@@ -844,6 +956,36 @@ internal sealed partial class PaintWorkspace : Panel
         {
             AppLog.Warn("PIC: clipboard paste failed; the clipboard may be busy.", ex);
         }
+    }
+
+    private void AppendPastedBitmap(SKBitmap pasted)
+    {
+        var state = State;
+        if (state == null || _viewing)
+        {
+            pasted.Dispose();
+            return;
+        }
+        PaintState next;
+        ImageAnnotation placed;
+        try
+        {
+            next = PaintOps.AppendRight(state, pasted, out placed);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            pasted.Dispose();
+            AppLog.Warn("PIC: pasted picture would make the canvas too large.");
+            return;
+        }
+        catch
+        {
+            pasted.Dispose();
+            throw;
+        }
+        _active.ActivePasteId = placed.Id;
+        PushState(next, imageChanged: true);
+        AppLog.Info($"Appended pasted picture to the right: {pasted.Width}x{pasted.Height}");
     }
 
     // Keyboard --------------------------------------------------------------

@@ -33,6 +33,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         public bool Viewing;
         public CanvasView View;
         public bool HasView;
+        public Guid? ActivePasteId;
         public bool Dirty => History != null && !ReferenceEquals(History.Current, SavedState);
     }
 
@@ -250,6 +251,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         _title = Loc.T("Untitled.png");
         _nextNumber = 1;
         _pointerText = "";
+        _active.ActivePasteId = null;
         RefreshTabs();
         RefreshStatus();
         NotifyTitle();
