@@ -103,6 +103,7 @@ import {
   requireDocumentAccess,
   passwordsSupported,
   protectPdf,
+  serializeProtection,
 } from './core/security.js';
 import { compressPdf, COMPRESSION_LEVELS } from './core/compress.js';
 import { createImageCodec, normalizeImageFiles } from './image-codec.js';
@@ -271,6 +272,8 @@ export function createEditor({
   onNew,
   onOpenBytes = null,
   protection: initialProtection = null,
+  protectionDirty: initialProtectionDirty = false,
+  restoreView = null,
 }) {
   // Dialogs belong to this document, including ones opened after an asynchronous file read.
   // Replacing the editor cancels their choices and leaves the new document interactive.
@@ -308,6 +311,7 @@ export function createEditor({
     scaleMode = 'fit',
     pendingZoom = null,
     zoom = 1;
+  let restoringView = !!restoreView;
   let pagePixelRatio = 1;
   let shownTitle = null; // the document's own title, when it asks to be shown by it
   let reportedViewing = null; // last viewing state told to the host's title bar
@@ -332,7 +336,7 @@ export function createEditor({
   // Keep the decrypted working copy private; the authenticated role gates editor actions
   // and the original encryption follows every exported PDF until its owner changes it.
   let protection = initialProtection,
-    protectionDirty = false,
+    protectionDirty = initialProtectionDirty,
     activity = null;
   const access = () => documentAccess(protection);
   const requireAccess = (...actions) => requireDocumentAccess(protection, ...actions);
@@ -941,6 +945,9 @@ export function createEditor({
   }
   // The PDF's layers; switching one changes the view of every page, not the file.
   let documentLayers = null;
+  // Resolve once a reload knows whether the Outline and Layers tabs have content.
+  let outlineReady = Promise.resolve(false);
+  let layersReady = Promise.resolve(false);
   // The reader's own switches, by layer, carried over to the configuration each reload
   // of the PDF (after every edit) starts afresh from the file's defaults.
   const layerChoices = new Map();
@@ -3995,6 +4002,8 @@ export function createEditor({
       : [];
     const old = loadingTask;
     documentLayers = null;
+    outlineReady = Promise.resolve(false);
+    layersReady = Promise.resolve(false);
     pdf = null;
     currentPage = null;
     loadingTask = null;
@@ -4049,15 +4058,15 @@ export function createEditor({
       // Fit width and fit page follow the largest page, whose size can arrive after the
       // current page has been fitted; the zoom then catches up, as it does after a resize.
       stack.loadSizes(next, session.geometry).then(() => {
-        if (destroyed || pdf !== next) return;
+        if (destroyed || pdf !== next || restoringView) return;
         fitSizesStale = true;
         refitPage();
       });
       renderThumbnails();
       refreshRedactionMarks().catch(() => {});
       const isCurrent = () => !destroyed && pdf === next;
-      outline.load(next, { isCurrent }).then((hasOutline) => {
-        if (destroyed || pdf !== next) return;
+      outlineReady = outline.load(next, { isCurrent }).then((hasOutline) => {
+        if (destroyed || pdf !== next) return false;
         sidebarTabs.querySelector('[data-tab="outline"]').hidden = !hasOutline;
         if (!hasOutline && sidebarTab === 'outline') {
           // The last bookmark removed takes the tab and the focus with it; the keyboard goes
@@ -4068,16 +4077,18 @@ export function createEditor({
             sidebarTabs.querySelector('[data-tab="pages"]').focus({ preventScroll: true });
         }
         if (hasOutline) outline.setCurrent(pageIndex);
+        return hasOutline;
       });
       loadAttachments(next);
-      documentLayers
+      layersReady = documentLayers
         .then((config) => {
-          if (destroyed || pdf !== next) return;
+          if (destroyed || pdf !== next) return false;
           const any = layers.show(config);
           sidebarTabs.querySelector('[data-tab="layers"]').hidden = !any;
           if (!any && sidebarTab === 'layers') showSidebarTab('pages');
+          return any;
         })
-        .catch(() => {});
+        .catch(() => false);
       comments.load(next, { isCurrent }).then((result) => {
         if (destroyed || pdf !== next || !result) return;
         const { total, capped } = result;
@@ -4986,9 +4997,21 @@ export function createEditor({
     }
   }
   try {
-    const stored = localStorage.getItem(PAGE_DISPLAY_KEY);
+    const restoredZoom = restoreView?.zoom;
+    if (
+      restoredZoom === 'fit' ||
+      restoredZoom === 'page' ||
+      (restoredZoom != null && Number.isFinite(Number(restoredZoom)) && Number(restoredZoom) > 0)
+    )
+      scaleMode = String(restoredZoom);
+    const restoredDisplay = restoreView?.pageDisplay;
+    const stored = PAGE_DISPLAYS[restoredDisplay]
+      ? restoredDisplay
+      : localStorage.getItem(PAGE_DISPLAY_KEY);
     if (PAGE_DISPLAYS[stored]) setPageDisplay(stored, { remember: false });
-    if (localStorage.getItem(COVER_PAGE_KEY)) setCoverPage(true, { remember: false });
+    if (typeof restoreView?.cover === 'boolean')
+      setCoverPage(restoreView.cover, { remember: false });
+    else if (localStorage.getItem(COVER_PAGE_KEY)) setCoverPage(true, { remember: false });
   } catch {
     /* The preference is optional. */
   }
@@ -16028,7 +16051,15 @@ export function createEditor({
       Math.abs(computeZoom(viewport.clone({ scale: 1 })) - zoom) > 1e-6);
   /** Defer refitting while properties are open, keeping page handles and selection stable. */
   function refitPage() {
-    if (!busy && !destroyed && !properties.active && !textEdit && !noteEdit && needsRefit())
+    if (
+      !busy &&
+      !destroyed &&
+      !restoringView &&
+      !properties.active &&
+      !textEdit &&
+      !noteEdit &&
+      needsRefit()
+    )
       safe(async () => {
         if (pageImages.dirty) await pageImages.finish();
         if (needsRefit()) await renderPage();
@@ -16203,7 +16234,10 @@ export function createEditor({
       updateStatus();
     }
     // The PDF can say how it opens: its layout, a side panel, a page, and a zoom.
-    if (!destroyed) await applyInitialView().catch(() => {});
+    if (!destroyed) {
+      if (restoreView) await applyRestoreView(restoreView).catch(() => {});
+      else await applyInitialView().catch(() => {});
+    }
   })();
   async function applyInitialView() {
     const doc = await loadPdfDocument(session.bytes, { updateMetadata: false });
@@ -16241,6 +16275,120 @@ export function createEditor({
       await showDestination({ page: view.page, left: view.left, top: view.top });
     updateStatus();
   }
+  /** Put a document moved from another window back where it was there. */
+  async function applyRestoreView(view) {
+    try {
+      if (!view || destroyed) return;
+      const doc = await loadPdfDocument(session.bytes, { updateMetadata: false }).catch(
+        () => null,
+      );
+      if (destroyed) return;
+      if (doc) {
+        pdfaClaim = readPdfaClaim(doc);
+        showStandardsBar();
+        await showMissingFontsNotice(doc).catch(() => {});
+        if (readInitialView(doc).displayTitle) {
+          const title = doc.getTitle?.()?.trim();
+          if (title) shownTitle = title;
+        }
+      }
+      if (destroyed) return;
+      const requestedTab = SIDEBAR_TABS.some(([id]) => id === view.sidebarTab)
+        ? view.sidebarTab
+        : 'pages';
+      if (requestedTab === 'outline') await outlineReady;
+      else if (requestedTab === 'layers') await layersReady;
+      if (destroyed || !pdf) return;
+      const tabButton = sidebarTabs.querySelector(`[data-tab="${requestedTab}"]`);
+      showSidebarTab(tabButton && !tabButton.hidden ? requestedTab : 'pages');
+      if (view.sidebarVisible === true) {
+        if (editorRoot.classList.contains('hide-pages')) await toggleSidebar(true);
+      } else if (view.sidebarVisible === false) {
+        hideSidebar();
+      }
+      if (destroyed || !pdf) return;
+      await stack.loadSizes(pdf, session.geometry);
+      if (destroyed || !pdf) return;
+      if (Number.isInteger(view.page)) pageIndex = clampPageIndex(view.page);
+      outline.setCurrent(pageIndex, { reveal: sidebarTab === 'outline' });
+      syncSingleSelection();
+      const zoomMode = view.zoom;
+      if (
+        zoomMode === 'fit' ||
+        zoomMode === 'page' ||
+        (zoomMode != null && Number.isFinite(Number(zoomMode)) && Number(zoomMode) > 0)
+      )
+        scaleMode = String(zoomMode);
+      await renderPage();
+      if (destroyed || !pdf) return;
+      const left = Number(view.scrollLeft);
+      const top = Number(view.scrollTop);
+      workspace.scrollLeft = Number.isFinite(left) ? Math.max(0, left) : 0;
+      workspace.scrollTop = Number.isFinite(top) ? Math.max(0, top) : 0;
+      stack.quiet();
+      stack.refresh();
+    } finally {
+      restoringView = false;
+      if (!destroyed) updateStatus();
+    }
+  }
+  /** Write this document, its history, protection and view for a new window. */
+  async function exportTransfer() {
+    await ready;
+    if (destroyed) throw new Error('The PDF workspace is not available.');
+    if (saving && runningSave) await runningSave.catch(() => {});
+    await finishDrafts();
+    await idle();
+    for (let waited = 0; waited < 400; waited++) {
+      if (destroyed) throw new Error('The PDF workspace is not available.');
+      if (!busy && !pendingHistory && !pendingNavigation && !pendingZoom && pageReady) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (destroyed) throw new Error('The PDF workspace is not available.');
+    if (busy || pendingHistory || pendingNavigation || pendingZoom || !pageReady)
+      throw new Error('The PDF could not be moved to a new window.');
+    const buffers = [session.bytes];
+    const stateOf = (state) => {
+      const buffer = buffers.length;
+      buffers.push(state.bytes);
+      return {
+        buffer,
+        revision: state.revision,
+        geometry: state.geometry,
+        pages: state.pages,
+      };
+    };
+    const meta = {
+      version: 1,
+      name,
+      path: path || null,
+      blank,
+      viewing: viewing(),
+      protection: serializeProtection(protection),
+      protectionDirty,
+      session: {
+        revision: session.revision,
+        savedRevision: session.savedRevision,
+        nextRevision: session.nextRevision,
+        geometry: session.geometry,
+        nextGeometry: session.nextGeometry,
+        pages: session.pages,
+        past: session.past.map(stateOf),
+        future: session.future.map(stateOf),
+      },
+      view: {
+        page: pageIndex,
+        zoom: scaleMode,
+        pageDisplay: pageDisplay() || 'continuous',
+        cover: stack.cover,
+        sidebarVisible: !editorRoot.classList.contains('hide-pages'),
+        sidebarTab,
+        scrollLeft: workspace.scrollLeft,
+        scrollTop: workspace.scrollTop,
+      },
+    };
+    return { meta, buffers };
+  }
   return {
     ready,
     get dirty() {
@@ -16275,6 +16423,7 @@ export function createEditor({
             () => {},
           )
         : save(),
+    exportTransfer,
     destroy,
   };
 }

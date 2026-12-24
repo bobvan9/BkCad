@@ -20,6 +20,7 @@ internal interface IDocBarHost
     void CloseOtherDocs(int index);
     void CloseAllDocs();
     void NewDoc();
+    void DetachDoc(int index, Point? screenPoint);
 }
 
 internal sealed class DocBarControl : Control
@@ -29,6 +30,7 @@ internal sealed class DocBarControl : Control
 
     private readonly IDocBarHost _host;
     private readonly List<(RectangleF Rect, int Index)> _tabs = new();
+    private readonly TabDragGesture _drag;
     private int _hot = -1;
     private int _hotClose = -1;
     private RectangleF _newRect;
@@ -38,6 +40,7 @@ internal sealed class DocBarControl : Control
     public DocBarControl(IDocBarHost host)
     {
         _host = host;
+        _drag = new TabDragGesture(this);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         TabStop = false;
@@ -75,9 +78,9 @@ internal sealed class DocBarControl : Control
                 ChromeStyle.Measure(g, doc.Name, font).Width);
             var tw = 10 + nameW + 6 + (doc.Dirty ? 13 : 0) + 22 + 4;
             var tab = new RectangleF(x, 0, tw, H);
-            if (i == _hot)
+            if (i == _hot || i == _drag.DragTab)
                 using (var hover = new SolidBrush(theme.BgHover)) g.FillRectangle(hover, tab);
-            if (doc.Active)
+            if (doc.Active && i != _drag.DragTab)
                 ChromeStyle.Fill(g, new RectangleF(tab.X, H - 2, tab.Width, 2), 0, theme.Accent);
             var tx = tab.X + 10;
             ChromeStyle.Text(g, doc.Name, doc.Active ? fontActive : font,
@@ -123,6 +126,16 @@ internal sealed class DocBarControl : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_drag.Armed && (e.LeftButton & MouseButtons.Left) != 0)
+        {
+            if (_drag.Move(PointToScreen(e.Location)))
+            {
+                _hot = -1;
+                _hotClose = -1;
+                Tooltips.Hide();
+                return;
+            }
+        }
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var index = Hit(p, out var onClose);
@@ -150,11 +163,30 @@ internal sealed class DocBarControl : Control
         base.OnMouseLeave(e);
     }
 
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        _drag.Cancel();
+        base.OnMouseCaptureChanged(e);
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        var s = ChromeStyle.Scale(this);
-        var p = new PointF(e.X / s, e.Y / s);
-        var index = Hit(p, out var onClose);
+        if (e.Button == MouseButtons.Left && _drag.Armed)
+        {
+            var screen = PointToScreen(e.Location);
+            var dragged = _drag.End(out var draggedIndex);
+            if (dragged)
+            {
+                var s = ChromeStyle.Scale(this);
+                var p = new PointF(e.X / s, e.Y / s);
+                var inside = p.X >= 0 && p.Y >= 0 && p.X <= Width / s && p.Y <= H;
+                if (!inside) _host.DetachDoc(draggedIndex, screen);
+                return;
+            }
+        }
+        var s2 = ChromeStyle.Scale(this);
+        var p2 = new PointF(e.X / s2, e.Y / s2);
+        var index = Hit(p2, out var onClose);
         if (e.Button == MouseButtons.Middle)
         {
             if (index >= 0) _host.CloseDoc(index);
@@ -178,13 +210,19 @@ internal sealed class DocBarControl : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        var s = ChromeStyle.Scale(this);
+        var p = new PointF(e.X / s, e.Y / s);
         if (e.Button == MouseButtons.Right)
         {
-            var s = ChromeStyle.Scale(this);
-            var p = new PointF(e.X / s, e.Y / s);
             var index = Hit(p, out _);
             if (index < 0) return;
             ShowTabMenu(index);
+            return;
+        }
+        if (e.Button == MouseButtons.Left)
+        {
+            var index = Hit(p, out var onClose);
+            if (index >= 0 && !onClose) _drag.Press(index, PointToScreen(e.Location));
         }
     }
 
@@ -198,6 +236,8 @@ internal sealed class DocBarControl : Control
         {
             new() { Label = "Save", Icon = MenuIcon.FromName("save"), Action = () => _host.SaveDoc(index) },
             new() { Label = "Save as...", Icon = MenuIcon.FromName("save-all"), Action = () => _host.SaveDocAs(index) },
+            new() { Separator = true },
+            new() { Label = Loc.T("Open in new window"), Icon = MenuIcon.FromName("app-window"), Action = () => _host.DetachDoc(index, null) },
             new() { Separator = true },
             new() { Label = "Close", Icon = MenuIcon.FromName("x"), Action = () => _host.CloseDoc(index) },
             new() { Label = "Close all others", Action = () => _host.CloseOtherDocs(index) },

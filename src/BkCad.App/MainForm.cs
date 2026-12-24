@@ -147,7 +147,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     internal MainForm(StartupChoice startup) : this(new Drawing(), "Drawing1", startup) { }
 
-    private MainForm(Drawing drawing, string name, StartupChoice? startup)
+    internal MainForm(bool detached) : this(new Drawing(), "Drawing1", null, detached) { }
+
+    private MainForm(Drawing drawing, string name, StartupChoice? startup, bool detached = false)
     {
         _startup = startup;
         Loc.Set(AppStore.LoadLanguage());
@@ -326,17 +328,20 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
         // Every window of the process shares one recovery session.
         JoinSession();
-        if (startup == null)
+        if (!detached)
         {
-            if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
-        }
-        else
-        {
-            AddDoc(drawing, name, null);
+            if (startup == null)
+            {
+                if (!(_ownsSession && RestoreSession())) AddDoc(drawing, name, null);
+            }
+            else
+            {
+                AddDoc(drawing, name, null);
+            }
         }
         ApplySettings();
         RestoreDock();
-        if (!_ownsSession)
+        if (!detached && !_ownsSession)
             ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
     }
 
@@ -1246,6 +1251,19 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Controls.Add(_threeD);
         }
         return _threeD;
+    }
+
+    internal ThreeDWorkspace ThreeDWorkspace => EnsureThreeD();
+    internal PdfWindows PdfWindows => _pdfs;
+    internal PaintWorkspace PaintWorkspace => _paint;
+
+    /// <summary>Closes a detached target immediately, without asking to save what it holds.</summary>
+    internal void CloseDetachedSilently()
+    {
+        if (IsDisposed) return;
+        _closeConfirmed = true;
+        _closePrompting = false;
+        Close();
     }
 
     public void SetThreeDMode(bool threeD)
@@ -3391,6 +3409,68 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     }
 
     public void NewDoc() => NewDrawing();
+
+    public void DetachDoc(int index, Point? screenPoint)
+    {
+        if (index < 0 || index >= _docs.Count) return;
+        if (AppWindows.Current is not { } windows) return;
+        var doc = _docs[index];
+        MainForm target;
+        try
+        {
+            target = windows.OpenDetachedWindow(screenPoint, this);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Could not open a new window for the detached drawing.", ex);
+            ShowToast("Could not open a new window.", error: true);
+            return;
+        }
+        var wasActive = ReferenceEquals(_doc, doc);
+        if (wasActive)
+        {
+            if (_editor.Busy) _editor.CancelAll();
+            doc.View = (_cam.Cx, _cam.Cy, _cam.Scale);
+            _editor.Detach();
+            _doc = null;
+        }
+        var i = _docs.IndexOf(doc);
+        doc.Watch.Dispose();
+        _docs.RemoveAt(i);
+        _idleDocs.Forget(doc);
+        if (_autosaveTimers.Remove(doc.Id, out var timer))
+        {
+            timer.Stop();
+            timer.Dispose();
+        }
+        doc.AutosaveRun = null;
+        doc.AutosaveNext = null;
+        doc.Recorded = false;
+        doc.RecModified = null;
+        if (wasActive)
+        {
+            var next = _docs.Count > 0 ? _docs[Math.Min(i, _docs.Count - 1)] : null;
+            if (next != null) Activate(next);
+            else ShowStart();
+        }
+        RefreshDocTabs();
+        SaveSession();
+        AppLog.Info(doc.Ed.File is { Length: > 0 } file ? $"Detached drawing: {file}" : $"Detached drawing: {doc.Name}");
+        target.AdoptDetachedDoc(doc);
+    }
+
+    private void AdoptDetachedDoc(Doc doc)
+    {
+        doc.Watch = doc.Drawing.On(change => OnChange(doc, change));
+        doc.AutosaveRun = null;
+        doc.AutosaveNext = null;
+        doc.Recorded = false;
+        doc.RecModified = null;
+        _docs.Add(doc);
+        _idleDocs.Track(doc);
+        Activate(doc, fresh: true);
+        SaveSession();
+    }
 
     // Dock (IDockHost) -------------------------------------------------------
 

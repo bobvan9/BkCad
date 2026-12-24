@@ -20,6 +20,8 @@ const saveHandlers = new Set();
 const openRequestHandlers = new Set();
 const closeHandlers = new Set();
 const commandHandlers = new Set();
+const transferExportHandlers = new Set();
+const transferImportHandlers = new Set();
 
 function listen() {
   if (listening || !webview()) return;
@@ -45,6 +47,10 @@ function listen() {
       for (const handler of closeHandlers) handler();
     } else if (message.type === 'command' && message.command) {
       for (const handler of commandHandlers) handler(message.command);
+    } else if (message.type === 'transfer-export' && message.token) {
+      for (const handler of transferExportHandlers) handler(message.token);
+    } else if (message.type === 'transfer-import' && message.token) {
+      for (const handler of transferImportHandlers) handler(message.token);
     }
   });
 }
@@ -263,4 +269,71 @@ export async function hostRecognizeDimensions(png, { page = 1, fileName = '', si
 /** Open the third-party notices shipped with the PDF app in the desktop host's viewer. */
 export function hostOpenNotices() {
   return request('open-notices');
+}
+
+/** The host asks the page to write its document, history and view for a new window. */
+export function onTransferExport(handler) {
+  listen();
+  transferExportHandlers.add(handler);
+}
+
+/** The host asks the page to replace its document with one prepared for a new window. */
+export function onTransferImport(handler) {
+  listen();
+  transferImportHandlers.add(handler);
+}
+
+/** Send the exported PDF buffers to the host, a chunk at a time. */
+export async function hostTransferExport(token, meta, buffers) {
+  await request('transfer-export-begin', {
+    token,
+    meta,
+    lengths: buffers.map((bytes) => bytes.length),
+  });
+  for (const bytes of buffers) {
+    for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+      const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + CHUNK));
+      await request('transfer-export-chunk', { token, data: bytesToBase64(chunk) });
+    }
+  }
+  await request('transfer-export-end', { token });
+}
+
+/** Report an export that could not be prepared, so the source window stays as it was. */
+export function hostTransferExportFail(token, error) {
+  return request('transfer-export-fail', { token, error: String(error || '') }).catch(() => {});
+}
+
+/** Read a transferred document's metadata and buffers from the host. */
+export async function hostTransferImport(token) {
+  const info = await request('transfer-import-info', { token });
+  if (!info || !info.meta || !Array.isArray(info.lengths))
+    throw new Error(t('The PDF could not be moved to a new window.'));
+  const buffers = [];
+  let start = 0;
+  for (const rawLength of info.lengths) {
+    if (!Number.isInteger(rawLength) || rawLength < 0)
+      throw new Error(t('The PDF could not be moved to a new window.'));
+    const bytes = new Uint8Array(rawLength);
+    for (let offset = 0; offset < rawLength; offset += CHUNK) {
+      const length = Math.min(CHUNK, rawLength - offset);
+      const text = await request('transfer-import-chunk', {
+        token,
+        offset: start + offset,
+        length,
+      });
+      const chunk = base64ToBytes(text || '');
+      if (chunk.length !== length)
+        throw new Error(t('The PDF could not be moved to a new window.'));
+      bytes.set(chunk, offset);
+    }
+    buffers.push(bytes);
+    start += rawLength;
+  }
+  return { meta: info.meta, buffers };
+}
+
+/** Tell the host whether the transferred document was restored in this window. */
+export function hostTransferImportResult(token, ok, error = '') {
+  return request('transfer-import-result', { token, ok: !!ok, error: String(error || '') });
 }

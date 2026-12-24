@@ -54,6 +54,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public bool ShowStart;
         public bool ReleasePending;
         public bool Released;
+        public Action? StoreWatch;
     }
 
     private readonly List<PartWindow> _windows = new();
@@ -65,6 +66,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     private PartWindow? _buildingWin;
     private ModelBuilder? _buildingComponentSource;
     private readonly List<PartWindow> _pendingReleases = new();
+    private readonly HashSet<PartWindow> _detaching = new();
 
     // The active window's state, so the single-window code paths keep reading and
     // writing these names while every window holds its own copy.
@@ -93,7 +95,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     {
         var win = new PartWindow { Session = new ThreeDSession() };
         win.Session.Settings = _settings;
-        win.Session.Store.On(reason => OnWindowStoreChange(win, reason));
+        win.StoreWatch = win.Session.Store.On(reason => OnWindowStoreChange(win, reason));
         return win;
     }
 
@@ -435,6 +437,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         w.QueuedSave = null;
         w.Stale = false;
         w.ShowStart = false;
+        w.StoreWatch?.Invoke();
+        w.StoreWatch = null;
         w.Session.Release();
     }
 
@@ -567,6 +571,163 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     }
 
     void IWindowTabSource.CloseAllWindowTabs() => CloseAllWindows();
+
+    void IWindowTabSource.DetachWindowTab(int index, Point? screenPoint)
+    {
+        if (index < 0 || index >= _windows.Count) return;
+        var w = _windows[index];
+        if (_detaching.Contains(w)) return;
+        _ = DetachWindowAsync(w, screenPoint);
+    }
+
+    private async Task DetachWindowAsync(PartWindow w, Point? screenPoint)
+    {
+        if (!_windows.Contains(w) || w.Released) return;
+        _detaching.Add(w);
+        MainForm? target = null;
+        try
+        {
+            if (AppWindows.Current is not { } windows) return;
+            while (_windows.Contains(w) && !w.Released && _rebuildBusy &&
+                   (ReferenceEquals(w, _active) || ReferenceEquals(w, _buildingWin) ||
+                    ReferenceEquals(w.Session.Builder, _buildingComponentSource)))
+            {
+                _buildRequest?.Cancel();
+                var idle = _rebuildIdle;
+                if (idle == null) break;
+                await idle.Task;
+            }
+            if (!_windows.Contains(w) || w.Released) return;
+            try
+            {
+                target = windows.OpenDetachedWindow(screenPoint, _host);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Could not open a new window for the detached 3D window.", ex);
+                _host.Toast("Could not open a new window.");
+                return;
+            }
+            target.SetThreeDMode(true);
+            if (!target.ThreeDMode || !_windows.Contains(w) || w.Released)
+            {
+                target.CloseDetachedSilently();
+                ResumeDetachedSource(w);
+                return;
+            }
+            if (_rebuildBusy &&
+                (ReferenceEquals(w, _active) || ReferenceEquals(w, _buildingWin) ||
+                 ReferenceEquals(w.Session.Builder, _buildingComponentSource)))
+            {
+                target.CloseDetachedSilently();
+                ResumeDetachedSource(w);
+                return;
+            }
+            var wasActive = ReferenceEquals(w, _active);
+            if (wasActive)
+            {
+                CancelReadRequests();
+                CancelBuildRequest();
+                SaveWindowView(w);
+                if (_panel != null)
+                {
+                    _confirmHot = 0;
+                    _confirmDown = 0;
+                    _panel.ReleaseOverlay();
+                    _pm.Unmount();
+                }
+            }
+            DetachChildren(w);
+            w.Parent = null;
+            w.ParentLeafId = null;
+            w.Session.Component = null;
+            w.StoreWatch?.Invoke();
+            w.StoreWatch = null;
+            var i = _windows.IndexOf(w);
+            _windows.RemoveAt(i);
+            _idleTabs.Forget(w);
+            if (ReferenceEquals(_coarseWaitWin, w))
+            {
+                _coarseWaitWin = null;
+                _coarseWait.Stop();
+            }
+            if (_windows.Count > 0)
+            {
+                if (wasActive)
+                {
+                    _active = _windows[Math.Min(i, _windows.Count - 1)];
+                    _idleTabs.Touch(_active);
+                    RestoreWindow(_active);
+                }
+                RefreshWindowBar();
+                LayoutTree();
+                _commands?.NotifyChanged();
+                SyncChrome();
+                Invalidate();
+            }
+            else
+            {
+                var fresh = CreateWindow();
+                _windows.Add(fresh);
+                _active = fresh;
+                _idleTabs.Track(fresh);
+                _viewport.SetSession(fresh.Session);
+                _viewport.Renderer.DisplayStyle = fresh.DisplayStyle;
+                _viewport.Renderer.Section = fresh.Section;
+                NewDocument("Part1");
+                _statusTimer.Stop();
+                _statusText = DefaultStatus();
+                ShowStartCard();
+                RefreshWindowBar();
+                LayoutTree();
+                SyncChrome();
+                Invalidate();
+            }
+            target.ThreeDWorkspace.AdoptDetachedWindow(w);
+            AppLog.Info($"Detached 3D window: {w.Session.DocName}");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Could not detach the 3D window.", ex);
+            _host.Toast("Could not detach the window.");
+            if (target is { IsDisposed: false } && !target.IsDisposed) target.CloseDetachedSilently();
+            ResumeDetachedSource(w);
+        }
+        finally
+        {
+            _detaching.Remove(w);
+        }
+    }
+
+    private void ResumeDetachedSource(PartWindow w)
+    {
+        if (!_windows.Contains(w) || w.Released || !w.Stale || _rebuildBusy) return;
+        if (ReferenceEquals(w, _active)) RebuildNow();
+    }
+
+    /// <summary>Takes a part window from another app window, replacing this one's empty start window.</summary>
+    private void AdoptDetachedWindow(PartWindow moved)
+    {
+        var old = _active;
+        CancelReadRequests();
+        CancelBuildRequest();
+        if (_windows.Count == 1 && ReferenceEquals(_windows[0], old))
+        {
+            _windows.RemoveAt(0);
+            _idleTabs.Forget(old);
+            DetachChildren(old);
+            ReleaseWindow(old);
+        }
+        _windows.Add(moved);
+        _idleTabs.Track(moved);
+        moved.StoreWatch?.Invoke();
+        moved.StoreWatch = moved.Session.Store.On(reason => OnWindowStoreChange(moved, reason));
+        moved.Panel?.Rebind(this);
+        moved.CoarseFirst = false;
+        _active = moved;
+        _idleTabs.Touch(moved);
+        RestoreWindow(moved);
+    }
 
     internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
 

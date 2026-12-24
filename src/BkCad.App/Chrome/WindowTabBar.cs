@@ -17,6 +17,7 @@ internal interface IWindowTabSource
     void NewWindowTab();
     void CloseOtherWindowTabs(int index);
     void CloseAllWindowTabs();
+    void DetachWindowTab(int index, Point? screenPoint);
 }
 
 internal sealed class WindowTabBar : Control
@@ -29,6 +30,7 @@ internal sealed class WindowTabBar : Control
     /// <summary>Which module's accent tints the strip.</summary>
     public ModuleKind Module { get; set; } = ModuleKind.TwoD;
     private readonly List<(RectangleF Rect, int Index, string Title)> _tabs = new();
+    private readonly TabDragGesture _drag;
     private int _hot = -1;
     private int _hotClose = -1;
     private RectangleF _newRect;
@@ -39,6 +41,7 @@ internal sealed class WindowTabBar : Control
     public WindowTabBar(IWindowTabSource source)
     {
         _source = source;
+        _drag = new TabDragGesture(this);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         TabStop = false;
@@ -74,9 +77,9 @@ internal sealed class WindowTabBar : Control
             var nameW = Math.Min(TabMax - fixedW - (dirty ? 13 : 0), ChromeStyle.Measure(g, name, font).Width);
             var tw = fixedW + nameW + (dirty ? 13 : 0);
             var tab = new RectangleF(x, 0, tw, H);
-            if (i == _hot)
+            if (i == _hot || i == _drag.DragTab)
                 using (var hover = new SolidBrush(hoverCol)) g.FillRectangle(hover, tab);
-            if (isActive)
+            if (isActive && i != _drag.DragTab)
                 ChromeStyle.Fill(g, new RectangleF(tab.X, H - 2, tab.Width, 2), 0, ModuleTheme.Ink(Module, dark));
             var tx = tab.X + 8;
             ChromeStyle.Icon(g, info.Icon, new RectangleF(tx, (H - 14) / 2f, 14, 14),
@@ -126,6 +129,16 @@ internal sealed class WindowTabBar : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_drag.Armed && (e.LeftButton & MouseButtons.Left) != 0)
+        {
+            if (_drag.Move(PointToScreen(e.Location)))
+            {
+                _hot = -1;
+                _hotClose = -1;
+                Tooltips.Hide();
+                return;
+            }
+        }
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var index = Hit(p, out var onClose);
@@ -154,8 +167,27 @@ internal sealed class WindowTabBar : Control
         base.OnMouseLeave(e);
     }
 
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        _drag.Cancel();
+        base.OnMouseCaptureChanged(e);
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Left && _drag.Armed)
+        {
+            var screen = PointToScreen(e.Location);
+            var dragged = _drag.End(out var draggedIndex);
+            if (dragged)
+            {
+                var ds = ChromeStyle.Scale(this);
+                var dp = new PointF(e.X / ds, e.Y / ds);
+                var inside = dp.X >= 0 && dp.Y >= 0 && dp.X <= Width / ds && dp.Y <= H;
+                if (!inside) _source.DetachWindowTab(draggedIndex, screen);
+                return;
+            }
+        }
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var index = Hit(p, out var onClose);
@@ -182,11 +214,19 @@ internal sealed class WindowTabBar : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button != MouseButtons.Right) return;
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
-        var index = Hit(p, out _);
-        if (index >= 0) ShowTabMenu(_tabs[index]);
+        if (e.Button == MouseButtons.Right)
+        {
+            var index = Hit(p, out _);
+            if (index >= 0) ShowTabMenu(_tabs[index]);
+            return;
+        }
+        if (e.Button == MouseButtons.Left)
+        {
+            var index = Hit(p, out var onClose);
+            if (index >= 0 && !onClose) _drag.Press(index, PointToScreen(e.Location));
+        }
     }
 
     private void ShowTabMenu((RectangleF Rect, int Index, string Title) tab)
@@ -198,6 +238,8 @@ internal sealed class WindowTabBar : Control
         var p = PointToScreen(new Point((int)(tab.Rect.X * s), (int)(tab.Rect.Bottom * s)));
         var items = new List<MenuItem>
         {
+            new() { Label = Loc.T("Open in new window"), Icon = MenuIcon.FromName("app-window"), Action = () => _source.DetachWindowTab(tab.Index, null) },
+            new() { Separator = true },
             new() { Label = Loc.T("Close"), Icon = MenuIcon.FromName("x"), Action = () => _source.CloseWindowTab(tab.Index) },
             new() { Label = Loc.T("Close Others"), Action = () => _source.CloseOtherWindowTabs(tab.Index) },
         };

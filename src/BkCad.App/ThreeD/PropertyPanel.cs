@@ -30,6 +30,8 @@ internal abstract class PropertyPanel
     public virtual bool OnPick(SelItem item, bool additive) => ActiveBox != null && ActiveBox.Toggle(item, additive);
     public virtual void OnBuild(BuildResult res) { }
     public virtual void Dispose() { }
+    internal virtual void Rebind(ThreeDWorkspace workspace) { }
+    internal virtual void ReleaseOverlay() { }
 
     internal virtual List<PmNode> Mount()
     {

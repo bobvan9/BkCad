@@ -11,10 +11,12 @@
 import {
   PDFArray,
   PDFBool,
+  PDFContext,
   PDFDict,
   PDFDocument,
   PDFHexString,
   PDFName,
+  PDFNull,
   PDFNumber,
   PDFObjectStreamParser,
   PDFParser,
@@ -845,6 +847,102 @@ export function openedProtection({ owner, encryption, userPassword = null }, pas
     allow: permissionsOf(encryption.security.P),
     original: encryption,
   };
+}
+
+/* ---------- Moving protection between windows ---------- */
+function encodePdfObject(value, context = null) {
+  if (value instanceof PDFRef) {
+    if (!context) throw new Error('This PDF protection could not be moved to the new window.');
+    return encodePdfObject(context.lookup(value), context);
+  }
+  if (value instanceof PDFName) return { t: 'name', v: value.decodeText() };
+  if (value instanceof PDFNumber) return { t: 'num', v: value.asNumber() };
+  if (value instanceof PDFBool) return { t: 'bool', v: value.asBoolean() };
+  if (value === PDFNull) return { t: 'null' };
+  if (value instanceof PDFHexString) return { t: 'hex', v: Array.from(value.asBytes()) };
+  if (value instanceof PDFString) return { t: 'hex', v: Array.from(value.asBytes()) };
+  if (value instanceof PDFArray)
+    return { t: 'arr', v: value.asArray().map((entry) => encodePdfObject(entry, context)) };
+  if (value instanceof PDFDict) {
+    const dictContext = value.context || context;
+    const entries = [];
+    for (const [key, entry] of value.entries()) {
+      const encoded = encodePdfObject(entry, dictContext);
+      if (encoded) entries.push([key.decodeText(), encoded]);
+    }
+    return { t: 'dict', v: entries };
+  }
+  throw new Error('This PDF protection could not be moved to the new window.');
+}
+function decodePdfObject(node, context) {
+  if (!node) return undefined;
+  switch (node.t) {
+    case 'name':
+      return PDFName.of(String(node.v ?? ''));
+    case 'num':
+      return PDFNumber.of(Number(node.v) || 0);
+    case 'bool':
+      return node.v ? PDFBool.True : PDFBool.False;
+    case 'null':
+      return PDFNull;
+    case 'hex':
+      return PDFHexString.of(toHex(Uint8Array.from(node.v || [])));
+    case 'arr':
+      return context.obj((node.v || []).map((entry) => decodePdfObject(entry, context)));
+    case 'dict': {
+      const dict = context.obj({});
+      for (const [key, entry] of node.v || []) {
+        const decoded = decodePdfObject(entry, context);
+        if (decoded !== undefined) dict.set(PDFName.of(key), decoded);
+      }
+      return dict;
+    }
+    default:
+      throw new Error('This PDF protection could not be moved to the new window.');
+  }
+}
+const PROTECTION_BYTE_FIELDS = ['O', 'U', 'OE', 'UE', 'Perms', 'id'];
+function encodeEncryption(encryption) {
+  const { fileKey, security, dict } = encryption;
+  const nextSecurity = { ...security };
+  for (const key of PROTECTION_BYTE_FIELDS)
+    if (nextSecurity[key] instanceof Uint8Array) nextSecurity[key] = Array.from(nextSecurity[key]);
+  return {
+    fileKey: Array.from(fileKey || []),
+    security: nextSecurity,
+    dict: encodePdfObject(dict),
+  };
+}
+function decodeEncryption(encryption) {
+  const security = { ...encryption.security };
+  for (const key of PROTECTION_BYTE_FIELDS) {
+    const value = security[key];
+    if (Array.isArray(value) || ArrayBuffer.isView(value))
+      security[key] = Uint8Array.from(value);
+  }
+  return {
+    fileKey: Uint8Array.from(encryption.fileKey || []),
+    security,
+    dict: decodePdfObject(encryption.dict, PDFContext.create()),
+  };
+}
+const isEncryption = (value) =>
+  !!value && typeof value === 'object' && !!value.security && !!value.dict;
+/** Make a protection snapshot safe to send to the other window's page. */
+export function serializeProtection(protection) {
+  if (!protection) return null;
+  const copy = { ...protection };
+  if (isEncryption(protection.original)) copy.original = encodeEncryption(protection.original);
+  if (isEncryption(protection.openFrom)) copy.openFrom = encodeEncryption(protection.openFrom);
+  return copy;
+}
+/** Rebuild a protection snapshot received from the other window's page. */
+export function deserializeProtection(data) {
+  if (!data) return null;
+  const copy = { ...data };
+  if (isEncryption(data.original)) copy.original = decodeEncryption(data.original);
+  if (isEncryption(data.openFrom)) copy.openFrom = decodeEncryption(data.openFrom);
+  return copy;
 }
 
 /** Effective reader permissions. New protection is configured by the current document owner. */

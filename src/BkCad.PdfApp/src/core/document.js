@@ -285,6 +285,62 @@ export class PdfSession {
     // Unknown for a file as opened (or rewritten whole) until its first edit reads them.
     this.pages = null;
   }
+  /** Rebuild a session moved from another window's page, buffers included. */
+  static restore(snapshot, buffers) {
+    const invalid = () => new Error('The PDF could not be moved to a new window.');
+    if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(buffers) || !buffers.length)
+      throw invalid();
+    const bytesAt = (index) => {
+      if (!Number.isInteger(index) || index < 0 || index >= buffers.length) throw invalid();
+      const bytes = buffers[index];
+      if (!(bytes instanceof Uint8Array) || bytes.length > MAX_FILE_SIZE) throw invalid();
+      return bytes;
+    };
+    const count = (value, least = 0) => {
+      if (!Number.isInteger(value) || value < least) throw invalid();
+      return value;
+    };
+    const pagesOf = (value) => {
+      if (value == null) return null;
+      if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) throw invalid();
+      return value.slice();
+    };
+    const readState = (value) => {
+      if (!value || typeof value !== 'object') throw invalid();
+      return {
+        bytes: bytesAt(value.buffer),
+        revision: count(value.revision),
+        geometry: count(value.geometry),
+        pages: pagesOf(value.pages),
+      };
+    };
+    const listOf = (value) => {
+      if (!Array.isArray(value)) throw invalid();
+      return value.map(readState);
+    };
+    const past = listOf(snapshot.past);
+    const future = listOf(snapshot.future);
+    const all = [...past, ...future];
+    const session = Object.create(PdfSession.prototype);
+    session.bytes = bytesAt(0);
+    session.past = past;
+    session.future = future;
+    session.savedRevision = count(snapshot.savedRevision, -1);
+    session.revision = count(snapshot.revision);
+    session.geometry = count(snapshot.geometry);
+    session.nextRevision = Math.max(
+      count(snapshot.nextRevision),
+      session.revision + 1,
+      ...all.map((state) => state.revision + 1),
+    );
+    session.nextGeometry = Math.max(
+      count(snapshot.nextGeometry),
+      session.geometry + 1,
+      ...all.map((state) => state.geometry + 1),
+    );
+    session.pages = pagesOf(snapshot.pages);
+    return session;
+  }
   get dirty() {
     return this.revision !== this.savedRevision;
   }

@@ -13,7 +13,8 @@ namespace BkCad.App.ThreeD;
 
 internal sealed class MeasurePanel : PropertyPanel
 {
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private SelectionBox? _box;
     private PmTableNode? _out;
 
@@ -229,7 +230,8 @@ internal sealed class MeasurePanel : PropertyPanel
 
     public override bool Ok() => true;
 
-    public override void Dispose() => ShowLeader(null, null);
+    public override void Dispose() => ReleaseOverlay();
+    internal override void ReleaseOverlay() => ShowLeader(null, null);
 }
 
 internal sealed class QuickMeasurePanel : PropertyPanel
@@ -237,7 +239,8 @@ internal sealed class QuickMeasurePanel : PropertyPanel
     private const string NoneText = "Not applicable: the part has no closed solid";
     private const string WeightHint = "Select a material to calculate the weight.";
 
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private PmTableNode? _out;
 
     public QuickMeasurePanel(ThreeDWorkspace app)
@@ -355,12 +358,14 @@ internal sealed class QuickMeasurePanel : PropertyPanel
 
     public override bool Ok() => true;
 
-    public override void Dispose() => ShowBox(null);
+    public override void Dispose() => ReleaseOverlay();
+    internal override void ReleaseOverlay() => ShowBox(null);
 }
 
 internal sealed class AlignPanel : PropertyPanel
 {
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
 
     public AlignPanel(ThreeDWorkspace app)
     {
@@ -419,7 +424,8 @@ internal sealed class AlignPanel : PropertyPanel
 
 internal sealed class RotateZPanel : PropertyPanel
 {
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private double _angle = 90;
 
     public RotateZPanel(ThreeDWorkspace app)
@@ -461,7 +467,8 @@ internal sealed class RotateZPanel : PropertyPanel
 
 internal sealed class ScalePanel : PropertyPanel
 {
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private double _ratio = 2;
 
     public ScalePanel(ThreeDWorkspace app)
@@ -514,7 +521,8 @@ internal sealed class SectionPanel : PropertyPanel
 {
     private sealed record CustomPlane(Vec3 Normal, double Offset, string Label);
 
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private Vec3 _normal = new(0, 0, 1);
     private double _offset;
     private bool _flip;

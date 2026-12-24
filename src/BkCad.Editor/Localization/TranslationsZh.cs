@@ -293,6 +293,7 @@ public static partial class TranslationsZh
         // Workspace window tabs.
         m["PDF windows"] = "PDF 窗口";
         m["Picture windows"] = "图片窗口";
+        m["Open in new window"] = "在新窗口中打开";
 
         // Command line and palette.
         m["Command history"] = "命令历史记录";

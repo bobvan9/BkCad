@@ -55,6 +55,9 @@ internal sealed class PdfWorkspace : Panel
     private bool _starting;
     private bool _wantFocus;
     private TaskCompletionSource<bool>? _saveWait;
+    private readonly Dictionary<string, TaskCompletionSource<string>> _exports = new();
+    private TaskCompletionSource<bool>? _importWait;
+    private string? _importToken;
 
     private Dictionary<string, object> BeginRecognition()
     {
@@ -219,6 +222,93 @@ internal sealed class PdfWorkspace : Panel
             ViewingChanged?.Invoke();
         }
         Send(new { type = "close" });
+    }
+
+    /// <summary>
+    /// Asks the page to write its document, history and view into the shared transfer store.
+    /// The returned token stays valid until the receiving window finishes importing it.
+    /// </summary>
+    public async Task<string> ExportTransferAsync()
+    {
+        if (IsDisposed || _fallback.Visible)
+            throw new InvalidOperationException(Loc.T("The PDF workspace is not available."));
+        var token = Guid.NewGuid().ToString("N");
+        var wait = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _exports[token] = wait;
+        try
+        {
+            Send(new { type = "transfer-export", token });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var cancel = timeout.Token.Register(() =>
+                wait.TrySetException(new TimeoutException(Loc.T("The PDF could not be moved to a new window."))));
+            return await wait.Task;
+        }
+        catch
+        {
+            PdfTransfers.Release(token);
+            throw;
+        }
+        finally
+        {
+            _exports.Remove(token);
+        }
+    }
+
+    /// <summary>Replaces this window's page with the document stored under <paramref name="token"/>.</summary>
+    public async Task ImportTransferAsync(string token)
+    {
+        if (IsDisposed || _fallback.Visible)
+            throw new InvalidOperationException(Loc.T("The PDF workspace is not available."));
+        if (!PdfTransfers.TryGet(token, out var entry) || entry == null)
+            throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+        if (_importWait != null)
+            throw new InvalidOperationException(Loc.T("Another PDF transfer is already in progress."));
+        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _importWait = wait;
+        _importToken = token;
+        try
+        {
+            Send(new { type = "transfer-import", token });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            using var cancel = timeout.Token.Register(() =>
+                wait.TrySetException(new TimeoutException(Loc.T("The PDF could not be moved to a new window."))));
+            await wait.Task;
+            CurrentPath = ReadTransferPath(entry.MetaJson);
+        }
+        catch
+        {
+            CurrentPath = null;
+            throw;
+        }
+        finally
+        {
+            if (ReferenceEquals(_importWait, wait))
+            {
+                _importWait = null;
+                _importToken = null;
+            }
+            PdfTransfers.Release(token);
+        }
+    }
+
+    private static string? ReadTransferPath(string metaJson)
+    {
+        try
+        {
+            using var meta = JsonDocument.Parse(metaJson);
+            if (meta.RootElement.ValueKind == JsonValueKind.Object &&
+                meta.RootElement.TryGetProperty("path", out var path) &&
+                path.ValueKind == JsonValueKind.String)
+            {
+                var value = path.GetString();
+                return string.IsNullOrEmpty(value) ? null : value;
+            }
+        }
+        catch (JsonException)
+        {
+            // A transfer without readable metadata still has its document bytes.
+        }
+        return null;
     }
 
     // A message that arrives while the page is still starting is sent once it reports ready.
@@ -629,6 +719,92 @@ internal sealed class PdfWorkspace : Panel
                     OpenNotices();
                     ReplyOk(idRaw, null);
                     break;
+                case "transfer-export-begin":
+                {
+                    var token = ReadString(p, "token");
+                    if (!_exports.ContainsKey(token))
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    if (!p.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                    var lengths = ReadLongArray(p, "lengths");
+                    PdfTransfers.Create(token, meta.GetRawText(), lengths);
+                    ReplyOk(idRaw, null);
+                    break;
+                }
+                case "transfer-export-chunk":
+                {
+                    var token = ReadString(p, "token");
+                    if (!_exports.ContainsKey(token) || !PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    transfer.Append(Convert.FromBase64String(ReadString(p, "data")));
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "transfer-export-end":
+                {
+                    var token = ReadString(p, "token");
+                    if (!_exports.TryGetValue(token, out var exportWait))
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    if (!PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    transfer.CompleteWrite();
+                    ReplyOk(idRaw, null);
+                    exportWait.TrySetResult(token);
+                    break;
+                }
+                case "transfer-export-fail":
+                {
+                    var token = ReadString(p, "token");
+                    var error = ReadString(p, "error");
+                    PdfTransfers.Release(token);
+                    if (_exports.TryGetValue(token, out var exportWait))
+                        exportWait.TrySetException(new InvalidOperationException(
+                            error.Length > 0 ? error : Loc.T("The PDF could not be moved to a new window.")));
+                    ReplyOk(idRaw, null);
+                    break;
+                }
+                case "transfer-import-info":
+                {
+                    var token = ReadString(p, "token");
+                    if (!PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    var meta = JsonNode.Parse(transfer.MetaJson);
+                    ReplyOk(idRaw, new Dictionary<string, object?>
+                    {
+                        ["meta"] = meta,
+                        ["lengths"] = transfer.Lengths,
+                    });
+                    break;
+                }
+                case "transfer-import-chunk":
+                {
+                    var token = ReadString(p, "token");
+                    if (!PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    var offset = ReadLong(p, "offset");
+                    var length = (int)Math.Clamp(ReadLong(p, "length", 512 * 1024), 1, 4 * 1024 * 1024);
+                    ReplyOk(idRaw, transfer.ReadChunk(offset, length));
+                    break;
+                }
+                case "transfer-import-result":
+                {
+                    var token = ReadString(p, "token");
+                    var ok = ReadBool(p, "ok");
+                    var error = ReadString(p, "error");
+                    var wait = _importWait;
+                    if (wait == null || !string.Equals(_importToken, token, StringComparison.Ordinal))
+                    {
+                        ReplyOk(idRaw, null);
+                        break;
+                    }
+                    _importWait = null;
+                    _importToken = null;
+                    ReplyOk(idRaw, null);
+                    if (ok) wait.TrySetResult(true);
+                    else wait.TrySetException(new InvalidOperationException(
+                        error.Length > 0 ? error : Loc.T("The PDF could not be moved to a new window.")));
+                    break;
+                }
                 default:
                     ReplyError(idRaw, Loc.T("Unknown request."));
                     break;
@@ -664,6 +840,20 @@ internal sealed class PdfWorkspace : Panel
         p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)
             ? n
             : fallback;
+
+    private static List<long> ReadLongArray(JsonElement p, string name)
+    {
+        if (!p.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+        var values = new List<long>();
+        foreach (var item in v.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt64(out var n) || n < 0)
+                throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+            values.Add(n);
+        }
+        return values;
+    }
 
     // File requests ----------------------------------------------------------
 
@@ -850,6 +1040,15 @@ internal sealed class PdfWorkspace : Panel
         {
             _saveWait?.TrySetResult(false);
             _saveWait = null;
+            foreach (var token in _exports.Keys.ToArray())
+            {
+                _exports[token].TrySetCanceled();
+                PdfTransfers.Release(token);
+            }
+            _exports.Clear();
+            _importWait?.TrySetCanceled();
+            _importWait = null;
+            _importToken = null;
             foreach (var token in _saves.Keys.ToArray()) AbortSave(token);
             foreach (var token in _recognitions.Keys.ToArray()) AbortRecognition(token);
             _webView.Dispose();

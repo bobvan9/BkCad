@@ -292,6 +292,76 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
 
     void IWindowTabSource.CloseAllWindowTabs() => CloseAllWindows();
 
+    void IWindowTabSource.DetachWindowTab(int index, Point? screenPoint)
+    {
+        if (index < 0 || index >= _windows.Count) return;
+        if (AppWindows.Current is not { } windows) return;
+        var owner = FindForm() as MainForm;
+        var w = _windows[index];
+        MainForm target;
+        try
+        {
+            target = windows.OpenDetachedWindow(screenPoint, owner);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Could not open a new window for the detached picture.", ex);
+            owner?.Toast("Could not open a new window.");
+            return;
+        }
+        target.SetPaintMode(true);
+        if (!target.PaintMode)
+        {
+            target.CloseDetachedSilently();
+            return;
+        }
+        var wasActive = ReferenceEquals(w, _active);
+        if (wasActive) SaveWindowView(w);
+        var i = _windows.IndexOf(w);
+        _windows.RemoveAt(i);
+        _idleTabs.Forget(w);
+        if (_windows.Count > 0)
+        {
+            if (wasActive)
+            {
+                _active = _windows[Math.Min(i, _windows.Count - 1)];
+                _idleTabs.Touch(_active);
+                RestoreWindow(_active);
+            }
+            else
+            {
+                RefreshTabs();
+            }
+        }
+        else
+        {
+            var fresh = CreateWindow();
+            _windows.Add(fresh);
+            _idleTabs.Track(fresh);
+            _active = fresh;
+            _idleTabs.Touch(fresh);
+            RestoreWindow(fresh);
+        }
+        target.PaintWorkspace.AdoptDetachedWindow(w);
+        AppLog.Info($"Detached picture: {w.Title}");
+    }
+
+    /// <summary>Takes a picture window from another app window, replacing this one's empty start window.</summary>
+    private void AdoptDetachedWindow(PictureWindow moved)
+    {
+        var old = _active;
+        if (_windows.Count == 1 && old.History == null && ReferenceEquals(_windows[0], old))
+        {
+            _windows.RemoveAt(0);
+            _idleTabs.Forget(old);
+        }
+        _windows.Add(moved);
+        _idleTabs.Track(moved);
+        _active = moved;
+        _idleTabs.Touch(moved);
+        RestoreWindow(moved);
+    }
+
     internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
 
     internal void CheckIdleTabs(DateTime now) => _idleTabs.Check(now);

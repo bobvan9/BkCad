@@ -54,6 +54,7 @@ internal sealed partial class ThreeDWorkspace : Control
     private bool _splitDrag;
     private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 5000 };
     private bool _rebuildBusy;
+    private TaskCompletionSource<bool>? _rebuildIdle;
     private readonly System.Windows.Forms.Timer _coarseWait = new() { Interval = 16 };
     private RectangleF _unitsRect, _rebuildRect;
 
@@ -516,6 +517,7 @@ internal sealed partial class ThreeDWorkspace : Control
             return;
         }
         _rebuildBusy = true;
+        _rebuildIdle = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _rebuildBase = Loc.T("Rebuilding...");
         _rebuildWatch = Stopwatch.StartNew();
         _rebuildClock.Start();
@@ -531,6 +533,9 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             _rebuildBusy = false;
             _rebuildClock.Stop();
+            var idle = _rebuildIdle;
+            _rebuildIdle = null;
+            idle?.TrySetResult(true);
             return;
         }
         _ = RebuildLoopAsync();
@@ -633,7 +638,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!ReferenceEquals(win, _active) || seq != win.RebuildRequest) continue;
                 if (canceled)
                 {
-                    win.Stale = false;
+                    win.Stale = _detaching.Contains(win);
                     session.RestoreShown(shown);
                     _viewport.SyncModel(settleFit: false);
                     _rebuildText = _rebuildLast;
@@ -686,6 +691,9 @@ internal sealed partial class ThreeDWorkspace : Control
             _buildRequest = null;
             _rebuildClock.Stop();
             FlushPendingReleases();
+            var idle = _rebuildIdle;
+            _rebuildIdle = null;
+            idle?.TrySetResult(true);
             if (!IsDisposed) _viewport.SetLoading(_active.Stale);
         }
     }

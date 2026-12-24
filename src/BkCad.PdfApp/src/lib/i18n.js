@@ -278,6 +278,8 @@ const STRINGS = {
   "Something went wrong. Please try again.": "出了点问题，请重试。",
   "The file could not be saved.": "无法保存文件。",
   "The PDF could not be saved.": "无法保存 PDF。",
+  "The PDF could not be moved to a new window.": "无法将 PDF 移动到新窗口。",
+  "The PDF workspace is not available.": "PDF 工作区不可用。",
   "This action could not be completed.": "无法完成此操作。",
   "Please wait for the current edit to finish.": "请等待当前编辑完成。",
   "Copying is unavailable here. Select the address and copy it.": "此处无法复制。请选择地址后手动复制。",

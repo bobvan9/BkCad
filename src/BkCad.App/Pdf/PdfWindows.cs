@@ -14,6 +14,7 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     private readonly WindowTabBar _tabs;
     private PdfWorkspace _active;
     private readonly IdleTabCloser<PdfWorkspace> _idleTabs;
+    private readonly HashSet<PdfWorkspace> _detaching = new();
     private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.Pdf);
     private ThemeMode _theme = ThemeMode.System;
     private string _lastDir = "";
@@ -246,6 +247,100 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         w.Dispose();
     }
 
+    /// <summary>Replaces this module's blank window with a document transferred from another app window.</summary>
+    internal async Task AdoptTransferAsync(string token)
+    {
+        await _active.ImportTransferAsync(token);
+        _active.Visible = true;
+        RefreshTabs();
+        LayoutChrome();
+        _active.Activate();
+        Changed?.Invoke();
+    }
+
+    private async Task DetachWindowAsync(PdfWorkspace w, Point? screenPoint)
+    {
+        if (!_detaching.Add(w)) return;
+        var owner = FindForm() as MainForm;
+        string? token = null;
+        MainForm? target = null;
+        try
+        {
+            token = await w.ExportTransferAsync();
+            if (IsDisposed || !_windows.Contains(w))
+            {
+                PdfTransfers.Release(token);
+                token = null;
+                return;
+            }
+            if (AppWindows.Current is not { } windows)
+                throw new InvalidOperationException(Loc.T("No application window is available."));
+            target = windows.OpenDetachedWindow(screenPoint, owner);
+            target.SetPdfMode(true);
+            if (!target.PdfMode)
+            {
+                target.CloseDetachedSilently();
+                target = null;
+                PdfTransfers.Release(token);
+                token = null;
+                return;
+            }
+            await target.PdfWindows.AdoptTransferAsync(token);
+            token = null;
+            if (IsDisposed || !_windows.Contains(w)) return;
+            RemoveDetachedWindow(w);
+            AppLog.Info($"Detached PDF: {w.Title}");
+        }
+        catch (Exception ex)
+        {
+            if (token != null) PdfTransfers.Release(token);
+            AppLog.Error("Could not move the PDF to a new window.", ex);
+            try { target?.CloseDetachedSilently(); }
+            catch (Exception closeEx)
+            {
+                AppLog.Warn("Detached PDF window could not be closed after a failed transfer.", closeEx);
+            }
+            owner?.Toast(Loc.T("Could not open the PDF in a new window."));
+        }
+        finally
+        {
+            _detaching.Remove(w);
+        }
+    }
+
+    private void RemoveDetachedWindow(PdfWorkspace w)
+    {
+        var index = _windows.IndexOf(w);
+        if (index < 0) return;
+        if (_windows.Count == 1)
+        {
+            var fresh = CreateWindow();
+            _windows[0] = fresh;
+            _active = fresh;
+            DropWindow(w);
+            Controls.Add(fresh);
+            _idleTabs.Track(fresh);
+            _idleTabs.Touch(fresh);
+            fresh.Visible = true;
+            RefreshTabs();
+            LayoutChrome();
+            fresh.Activate();
+            Changed?.Invoke();
+            return;
+        }
+        if (ReferenceEquals(w, _active))
+        {
+            var next = _windows[index + 1 < _windows.Count ? index + 1 : index - 1];
+            _windows.RemoveAt(index);
+            DropWindow(w);
+            SwitchTo(next);
+            return;
+        }
+        _windows.RemoveAt(index);
+        DropWindow(w);
+        RefreshTabs();
+    }
+
     internal void SetIdleTabMinutes(int minutes) => _idleTabMinutes = AppStore.NormalizeIdleTabMinutes(minutes);
 
     internal void CheckIdleTabs(DateTime now) => _idleTabs.Check(now);
@@ -320,4 +415,10 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     }
 
     void IWindowTabSource.CloseAllWindowTabs() => _ = CloseAllAsync();
+
+    void IWindowTabSource.DetachWindowTab(int index, Point? screenPoint)
+    {
+        if (index < 0 || index >= _windows.Count) return;
+        _ = DetachWindowAsync(_windows[index], screenPoint);
+    }
 }

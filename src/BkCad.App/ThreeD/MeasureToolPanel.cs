@@ -121,7 +121,8 @@ internal static class MeasureUi
 
 internal sealed class MeasureToolPanel : PropertyPanel
 {
-    private readonly ThreeDWorkspace app;
+    private ThreeDWorkspace app;
+    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private readonly MeasureTool tool;
     private SelectionBox? _box;
     private PmTableNode? _out;
@@ -506,5 +507,6 @@ internal sealed class MeasureToolPanel : PropertyPanel
 
     public override bool Ok() => true;
 
-    public override void Dispose() => ShowLeader(null, null);
+    public override void Dispose() => ReleaseOverlay();
+    internal override void ReleaseOverlay() => ShowLeader(null, null);
 }

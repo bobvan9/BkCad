@@ -26,6 +26,12 @@ import {
   onOpenRequested,
   onCloseRequested,
   onCommandRequested,
+  onTransferExport,
+  onTransferImport,
+  hostTransferExport,
+  hostTransferExportFail,
+  hostTransferImport,
+  hostTransferImportResult,
 } from './lib/host.js';
 import { safeName, MAX_FILE_SIZE, MAX_IMAGE_SIZE } from './core/file-limits.js';
 
@@ -505,6 +511,79 @@ onCloseRequested(() => {
 onCommandRequested((command) => {
   void run(async () => {
     editor?.runCommand?.(command);
+  })();
+});
+// Move the open PDF, its history and view to a new host window.
+onTransferExport((token) => {
+  void (async () => {
+    let exported = false;
+    try {
+      for (let waited = 0; !editor && waited < 100; waited++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      const target = editor;
+      if (!target) throw new Error('The PDF workspace is not available.');
+      const { meta, buffers } = await target.exportTransfer();
+      await hostTransferExport(token, meta, buffers);
+      exported = true;
+    } catch (error) {
+      if (!exported)
+        hostTransferExportFail(token, error?.message || String(error || '')).catch(() => {});
+    }
+  })();
+});
+// Replace this window's blank PDF with one moved from another window.
+onTransferImport((token) => {
+  void (async () => {
+    let accepted = false;
+    try {
+      openGeneration++;
+      loading = false;
+      openController?.abort();
+      openController = null;
+      const { meta, buffers } = await hostTransferImport(token);
+      if (!meta || typeof meta !== 'object' || !meta.session)
+        throw new Error('The PDF could not be moved to a new window.');
+      const [{ PdfSession }, { createEditor }, { deserializeProtection }] = await Promise.all([
+        loadDocument(),
+        loadEditor(),
+        import('./core/security.js'),
+      ]);
+      const session = PdfSession.restore(meta.session, buffers);
+      const protection = deserializeProtection(meta.protection);
+      const hadFocus = viewHasFocus();
+      editor?.destroy();
+      editor = null;
+      const nextEditor = createEditor({
+        root,
+        session,
+        name: safeName(typeof meta.name === 'string' ? meta.name : '未命名.pdf'),
+        path: typeof meta.path === 'string' ? meta.path : null,
+        blank: !!meta.blank,
+        viewOnly: !!meta.viewing,
+        protection,
+        protectionDirty: !!meta.protectionDirty,
+        restoreView: meta.view && typeof meta.view === 'object' ? meta.view : {},
+        settings,
+        onOpen: pickDevice,
+        onNew: run(() => openDocument(newBlankPdf, '未命名.pdf')),
+        onOpenBytes: run((bytes, name) =>
+          openDocument(async () => bytes, name, null, { unsaved: true }),
+        ),
+      });
+      editor = nextEditor;
+      dismissErrorToast();
+      if (hadFocus) refocusView('.workspace');
+      await nextEditor.ready;
+      accepted = true;
+      await hostTransferImportResult(token, true);
+    } catch (error) {
+      if (!accepted)
+        await hostTransferImportResult(
+          token,
+          false,
+          error?.message || String(error || ''),
+        ).catch(() => {});
+    }
   })();
 });
 // The app opens straight into a blank PDF; a file the host launched with follows right after
