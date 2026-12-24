@@ -34,6 +34,8 @@ public static partial class TranslationsZh
         m["Paint tools"] = "画图工具";
         m["New picture"] = "新建图片";
         m["Open picture..."] = "打开图片...";
+        m["Paste from clipboard"] = "从剪贴板粘贴";
+        m["Copy to clipboard"] = "复制到剪贴板";
         m["Save picture"] = "保存图片";
         m["Save picture as..."] = "图片另存为...";
         m["Rotate left 90°"] = "向左旋转 90°";
@@ -75,6 +77,7 @@ public static partial class TranslationsZh
         m["Number"] = "编号";
         m["Mosaic"] = "马赛克";
         m["Blur"] = "模糊";
+        m["Cut"] = "剪切";
         m["Crop"] = "裁剪";
 
         // Canvas start screen and status bar.
@@ -82,6 +85,8 @@ public static partial class TranslationsZh
         m["View mode"] = "查看模式";
         m["No picture open"] = "未打开图片";
         m["Create a new picture or open an image file to start painting."] = "新建图片或打开图像文件以开始绘制。";
+        m["Create a new picture, open an image file, or paste from the clipboard to start painting."] =
+            "新建图片、打开图像文件或从剪贴板粘贴以开始绘制。";
         m["Supported: PNG, JPG, BMP, GIF and WebP."] = "支持：PNG、JPG、BMP、GIF 和 WebP。";
         m["Zoom {0}"] = "缩放 {0}";
 

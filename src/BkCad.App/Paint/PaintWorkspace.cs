@@ -1,7 +1,6 @@
 // The Paint workspace: picture state, history, file commands (open/save/export/batch
 // compress), transforms (rotate/flip/resize/merge), annotation commits and keyboard.
 
-using System.Drawing.Imaging;
 using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.App.ThreeD;
@@ -271,6 +270,11 @@ internal sealed partial class PaintWorkspace : Panel
             SwitchTo(open);
             return;
         }
+        LoadPath(path, viewOnly: true);
+    }
+
+    private bool LoadPath(string path, bool viewOnly)
+    {
         SKBitmap bitmap;
         try
         {
@@ -281,12 +285,13 @@ internal sealed partial class PaintWorkspace : Panel
             AppLog.Error($"Could not open picture: {path}", ex);
             MessageBox.Show(FindForm(), Loc.F("Could not open the picture. {0}", ex.Message), Loc.T("PIC"),
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
+            return false;
         }
         if (_history != null) AddWindow();
         // A picture opened from disk or the shell starts as a pure viewing page, until Edit.
-        LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: true);
+        LoadDocument(new PaintState(bitmap), Path.GetFileName(path), path, ImageFile.FormatFromPath(path), viewOnly: viewOnly);
         AppLog.Info($"Opened picture: {path}");
+        return true;
     }
 
     public bool Save()
@@ -613,6 +618,45 @@ internal sealed partial class PaintWorkspace : Panel
         PushState(PaintOps.Transform(state, b => ImageTransforms.Crop(b, rect)), imageChanged: true);
     }
 
+    /// <summary>Cuts a rectangle out of the picture into the clipboard and clears it to transparent.</summary>
+    public void CommitCut(SKRectI rect)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        rect.Intersect(new SKRectI(0, 0, state.Width, state.Height));
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+        PaintState next;
+        SKBitmap cut;
+        try
+        {
+            next = PaintOps.CutRegion(state, rect, out cut);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return;
+        }
+        try
+        {
+            PaintClipboard.SetImage(cut);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
+        {
+            cut.Dispose();
+            next.Base.Dispose();
+            AppLog.Warn("PIC: clipboard cut failed; the clipboard may be busy.", ex);
+            return;
+        }
+        catch
+        {
+            cut.Dispose();
+            next.Base.Dispose();
+            throw;
+        }
+        cut.Dispose();
+        PushState(next, imageChanged: true);
+        AppLog.Info($"Cut picture region: {rect.Width}x{rect.Height}");
+    }
+
     public void FillAt(SKPoint point)
     {
         var state = State;
@@ -724,8 +768,8 @@ internal sealed partial class PaintWorkspace : Panel
         try
         {
             using var flat = PaintRenderer.Flatten(state);
-            using var bmp = ToGdiBitmap(flat);
-            Clipboard.SetDataObject(bmp, true);
+            PaintClipboard.SetImage(flat);
+            AppLog.Info("Copied picture to clipboard");
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
@@ -735,89 +779,28 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void PasteFromClipboard()
     {
-        if (_viewing) return;
         try
         {
-            if (!Clipboard.ContainsImage()) return;
-            using var img = Clipboard.GetImage();
-            if (img == null) return;
-            var bmp = FromGdiBitmap(img);
-            if (bmp == null) return;
-            if (_history != null) AddWindow();
-            LoadDocument(new PaintState(bmp), Loc.T("Pasted picture"), null, null, dirty: true);
+            var pasted = PaintClipboard.ReadBitmap();
+            if (pasted != null)
+            {
+                if (_history != null) AddWindow();
+                LoadDocument(new PaintState(pasted), Loc.T("Pasted picture"), null, null, dirty: true);
+                AppLog.Info($"Pasted picture from clipboard: {pasted.Width}x{pasted.Height}");
+                return;
+            }
+            var files = PaintClipboard.ImageFiles();
+            foreach (var file in files)
+            {
+                if (FindFileWindow(file) is { } open) SwitchTo(open);
+                else LoadPath(file, viewOnly: true);
+            }
+            if (files.Length == 0) AppLog.Info("PIC: the clipboard holds no picture.");
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
-            AppLog.Warn("PIC: clipboard paste failed; the clipboard may be busy or hold no bitmap.", ex);
+            AppLog.Warn("PIC: clipboard paste failed; the clipboard may be busy.", ex);
         }
-    }
-
-    private static Bitmap ToGdiBitmap(SKBitmap src)
-    {
-        int w = src.Width, h = src.Height;
-        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        unsafe
-        {
-            var sp = (uint*)src.GetPixels().ToPointer();
-            int ss = src.RowBytes / 4;
-            var dp = (byte*)data.Scan0.ToPointer();
-            int ds = data.Stride;
-            for (var y = 0; y < h; y++)
-            {
-                var srow = sp + y * ss;
-                var drow = dp + y * ds;
-                for (var x = 0; x < w; x++)
-                {
-                    var p = srow[x];
-                    var a = p >> 24;
-                    var r = p & 0xFF;
-                    var g = p >> 8 & 0xFF;
-                    var b = p >> 16 & 0xFF;
-                    if (a > 0 && a < 255)
-                    {
-                        r = Math.Min(255u, (r * 255 + a / 2) / a);
-                        g = Math.Min(255u, (g * 255 + a / 2) / a);
-                        b = Math.Min(255u, (b * 255 + a / 2) / a);
-                    }
-                    drow[x * 4] = (byte)b;
-                    drow[x * 4 + 1] = (byte)g;
-                    drow[x * 4 + 2] = (byte)r;
-                    drow[x * 4 + 3] = (byte)a;
-                }
-            }
-        }
-        bmp.UnlockBits(data);
-        return bmp;
-    }
-
-    private static SKBitmap? FromGdiBitmap(Image img)
-    {
-        int w = img.Width, h = img.Height;
-        if (w <= 0 || h <= 0 || (long)w * h > ImageCodec.MaxPixels) return null;
-        using var argb = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        using (var g = System.Drawing.Graphics.FromImage(argb)) g.DrawImageUnscaled(img, 0, 0);
-        var dst = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul));
-        var data = argb.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        unsafe
-        {
-            var dp = (uint*)dst.GetPixels().ToPointer();
-            int ds = dst.RowBytes / 4;
-            var sp = (byte*)data.Scan0.ToPointer();
-            int ss = data.Stride;
-            for (var y = 0; y < h; y++)
-            {
-                var srow = sp + y * ss;
-                var drow = dp + y * ds;
-                for (var x = 0; x < w; x++)
-                {
-                    uint b = srow[x * 4], g = srow[x * 4 + 1], r = srow[x * 4 + 2], a = srow[x * 4 + 3];
-                    drow[x] = a << 24 | (b * a / 255) << 16 | (g * a / 255) << 8 | (r * a / 255);
-                }
-            }
-        }
-        argb.UnlockBits(data);
-        return dst;
     }
 
     // Keyboard --------------------------------------------------------------
@@ -837,10 +820,23 @@ internal sealed partial class PaintWorkspace : Panel
             return true;
         }
         if ((keyData & Keys.Alt) != 0) return false;
-        if ((keyData & Keys.Control) != 0 && key == Keys.Tab)
+        if ((keyData & Keys.Control) != 0)
         {
-            if (_windows.Count > 1) Cycle((keyData & Keys.Shift) != 0 ? -1 : 1);
-            return true;
+            if (key == Keys.C)
+            {
+                if (HasDocument) CopyToClipboard();
+                return true;
+            }
+            if (key == Keys.V)
+            {
+                PasteFromClipboard();
+                return true;
+            }
+            if (key == Keys.Tab)
+            {
+                if (_windows.Count > 1) Cycle((keyData & Keys.Shift) != 0 ? -1 : 1);
+                return true;
+            }
         }
         return false;
     }

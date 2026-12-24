@@ -12,7 +12,7 @@ namespace BkCad.App.Paint;
 
 internal sealed class PaintCanvas : Control
 {
-    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop }
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut }
 
     private const float FitPad = 24f;
     private const float MinZoom = 0.02f;
@@ -313,7 +313,7 @@ internal sealed class PaintCanvas : Control
         }
         canvas.Restore();
 
-        if (_drag == DragKind.Crop) DrawCropOverlay(canvas, state, sc, wPx, hPx, ds);
+        if (_drag is DragKind.Crop or DragKind.Cut) DrawCropOverlay(canvas, state, sc, wPx, hPx, ds);
         canvas.Flush();
 
         using (var image = _surface.Snapshot())
@@ -399,17 +399,20 @@ internal sealed class PaintCanvas : Control
         var titleFont = ChromeStyle.Ui(18, bold: true);
         var cy = MathF.Max(36, hCss / 2 - 82);
         ChromeStyle.Text(g, title, titleFont, theme.Fg, new RectangleF(0, cy, wCss, 30), StringAlignment.Center, ellipsis: false);
-        ChromeStyle.Text(g, "Create a new picture or open an image file to start painting.", ChromeStyle.Ui(12.5f), theme.FgMuted,
+        ChromeStyle.Text(g, "Create a new picture, open an image file, or paste from the clipboard to start painting.", ChromeStyle.Ui(12.5f), theme.FgMuted,
             new RectangleF(0, cy + 32, wCss, 22), StringAlignment.Center, ellipsis: false);
         const float bw = 172, bh = 40, gap = 14;
-        var bx = (wCss - (bw * 2 + gap)) / 2;
+        var bx = (wCss - (bw * 3 + gap * 2)) / 2;
         var by = cy + 74;
         var newR = new RectangleF(bx, by, bw, bh);
         var openR = new RectangleF(bx + bw + gap, by, bw, bh);
+        var pasteR = new RectangleF(bx + (bw + gap) * 2, by, bw, bh);
         _startRects.Add((newR, 0));
         _startRects.Add((openR, 1));
+        _startRects.Add((pasteR, 2));
         PaintStartButton(g, theme, newR, "New picture", "file-plus", true, _startHot == 0);
         PaintStartButton(g, theme, openR, "Open picture...", "folder-open", false, _startHot == 1);
+        PaintStartButton(g, theme, pasteR, "Paste from clipboard", "paste", false, _startHot == 2);
         ChromeStyle.Text(g, "Supported: PNG, JPG, BMP, GIF and WebP.", ChromeStyle.Ui(11.5f), theme.FgFaint,
             new RectangleF(0, by + bh + 18, wCss, 20), StringAlignment.Center, ellipsis: false);
     }
@@ -521,6 +524,11 @@ internal sealed class PaintCanvas : Control
             case PaintTool.Number:
                 if (InsideImage(state, p)) _ws.AddNumberAt(ClampToImage(state, p));
                 break;
+            case PaintTool.Cut:
+                _drag = DragKind.Cut;
+                Capture = true;
+                Invalidate();
+                break;
             case PaintTool.Crop:
                 _drag = DragKind.Crop;
                 Capture = true;
@@ -615,6 +623,7 @@ internal sealed class PaintCanvas : Control
                 Invalidate();
                 break;
             case DragKind.Crop:
+            case DragKind.Cut:
                 _dragCur = p;
                 Invalidate();
                 break;
@@ -635,6 +644,7 @@ internal sealed class PaintCanvas : Control
                 _startHot = -1;
                 if (hit == 0) _ws.NewPicture();
                 else if (hit == 1) _ws.OpenPicture();
+                else if (hit == 2) _ws.PasteFromClipboard();
             }
             return;
         }
@@ -724,6 +734,20 @@ internal sealed class PaintCanvas : Control
                 if (right - left >= 2 && bottom - top >= 2 &&
                     !(left == 0 && top == 0 && right == state.Width && bottom == state.Height))
                     _ws.CommitCrop(new SKRectI(left, top, right, bottom));
+                break;
+            }
+            case DragKind.Cut:
+            {
+                _dragCur = up;
+                _drag = DragKind.None;
+                Invalidate();
+                var r = ShapeRect(_dragStart, _dragCur, false);
+                var left = (int)MathF.Floor(Math.Max(0, r.Left));
+                var top = (int)MathF.Floor(Math.Max(0, r.Top));
+                var right = (int)MathF.Ceiling(Math.Min(state.Width, r.Right));
+                var bottom = (int)MathF.Ceiling(Math.Min(state.Height, r.Bottom));
+                if (right - left >= 1 && bottom - top >= 1)
+                    _ws.CommitCut(new SKRectI(left, top, right, bottom));
                 break;
             }
         }

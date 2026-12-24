@@ -196,6 +196,64 @@ public class AnnotationAndPixelTests
     }
 
     [Fact]
+    public void CutRegion_Clears_Rectangle_And_Returns_Removed_Pixels()
+    {
+        using var src = ImageTestKit.Pattern(10, 8);
+        var state = new PaintState(src);
+        var rect = new SKRectI(2, 1, 5, 4);
+        var next = PaintOps.CutRegion(state, rect, out var cut);
+        using var nextBase = next.Base;
+        using var piece = cut;
+        Assert.Empty(next.Annotations);
+        Assert.Equal(10, next.Width);
+        Assert.Equal(8, next.Height);
+        Assert.Equal(3, cut.Width);
+        Assert.Equal(3, cut.Height);
+        for (var y = 0; y < 8; y++)
+        for (var x = 0; x < 10; x++)
+        {
+            var inside = x >= rect.Left && x < rect.Right && y >= rect.Top && y < rect.Bottom;
+            var pixel = next.Base.GetPixel(x, y);
+            if (inside) Assert.Equal(0, pixel.Alpha);
+            else Assert.Equal(src.GetPixel(x, y), pixel);
+        }
+        for (var y = 0; y < 3; y++)
+        for (var x = 0; x < 3; x++)
+            Assert.Equal(src.GetPixel(rect.Left + x, rect.Top + y), cut.GetPixel(x, y));
+    }
+
+    [Fact]
+    public void CutRegion_Clamps_And_Rejects_Empty_Rects()
+    {
+        using var src = ImageTestKit.Solid(6, 5, SKColors.Blue);
+        var state = new PaintState(src);
+        var next = PaintOps.CutRegion(state, new SKRectI(-4, -3, 2, 2), out var cut);
+        using var nextBase = next.Base;
+        using var piece = cut;
+        Assert.Equal(2, cut.Width);
+        Assert.Equal(2, cut.Height);
+        Assert.Equal(SKColors.Blue, cut.GetPixel(1, 1));
+        Assert.Equal(0, next.Base.GetPixel(1, 1).Alpha);
+        Assert.Equal(SKColors.Blue, next.Base.GetPixel(2, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PaintOps.CutRegion(state, new SKRectI(10, 10, 20, 20), out _));
+    }
+
+    [Fact]
+    public void CutRegion_Bakes_Annotations_Before_Cutting()
+    {
+        using var baseBmp = ImageTestKit.Solid(40, 40, SKColors.White);
+        var state = PaintOps.AddAnnotation(new PaintState(baseBmp), new RectAnnotation(new SKRect(10, 10, 30, 30), SKColors.Red, 4));
+        var next = PaintOps.CutRegion(state, new SKRectI(5, 5, 35, 35), out var cut);
+        using var nextBase = next.Base;
+        using var piece = cut;
+        Assert.Empty(next.Annotations);
+        var edge = cut.GetPixel(15, 5);
+        Assert.True(edge.Red > 200 && edge.Green < 60, edge.ToString());
+        Assert.Equal(0, next.Base.GetPixel(20, 20).Alpha);
+        Assert.Equal(SKColors.White, next.Base.GetPixel(2, 2));
+    }
+
+    [Fact]
     public void StrokePath_And_Pick()
     {
         using var bmp = ImageTestKit.Solid(30, 30, SKColors.White);

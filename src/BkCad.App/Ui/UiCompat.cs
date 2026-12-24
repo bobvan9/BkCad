@@ -660,6 +660,7 @@ public static class Application
 public static class Clipboard
 {
     private const int ClipboardBusy = unchecked((int)0x800401D0);
+    private const int MaxAttempts = 24;
 
     private static T Retry<T>(Func<T> op)
     {
@@ -669,7 +670,7 @@ public static class Clipboard
             {
                 return op();
             }
-            catch (System.Runtime.InteropServices.COMException ex) when (attempt < 5 && ex.HResult == ClipboardBusy)
+            catch (System.Runtime.InteropServices.COMException ex) when (attempt < MaxAttempts && ex.HResult == ClipboardBusy)
             {
                 Thread.Sleep(25);
             }
@@ -693,6 +694,12 @@ public static class Clipboard
 
     public static bool ContainsImage() =>
         Retry(() => System.Windows.Clipboard.ContainsImage());
+
+    public static System.Windows.Media.Imaging.BitmapSource? GetImageSource() =>
+        Retry(() => System.Windows.Clipboard.GetImage());
+
+    public static object? GetData(string format) =>
+        Retry(() => System.Windows.Clipboard.GetData(format));
 
     public static string[] GetFileDropList() => Retry(() =>
     {

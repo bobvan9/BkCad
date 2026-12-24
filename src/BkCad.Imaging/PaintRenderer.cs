@@ -55,6 +55,42 @@ public static class PaintOps
         }
     }
 
+    /// <summary>
+    /// Cuts a rectangular region out of the flattened picture: returns the picture with the region
+    /// cleared to transparent and hands the removed pixels back in <paramref name="cut"/>.
+    /// </summary>
+    public static PaintState CutRegion(PaintState state, SKRectI rect, out SKBitmap cut)
+    {
+        var flat = PaintRenderer.Flatten(state);
+        try
+        {
+            rect.Intersect(new SKRectI(0, 0, flat.Width, flat.Height));
+            if (rect.Width <= 0 || rect.Height <= 0) throw new ArgumentOutOfRangeException(nameof(rect));
+            cut = ImageTransforms.Crop(flat, rect);
+            try
+            {
+                unsafe
+                {
+                    var pixels = (uint*)flat.GetPixels().ToPointer();
+                    var stride = flat.RowBytes / 4;
+                    for (var y = rect.Top; y < rect.Bottom; y++)
+                        new Span<uint>(pixels + y * stride + rect.Left, rect.Width).Clear();
+                }
+            }
+            catch
+            {
+                cut.Dispose();
+                throw;
+            }
+            return new PaintState(flat);
+        }
+        catch
+        {
+            flat.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Bakes annotations into pixels, edits the pixels in place and drops the annotations.</summary>
     public static PaintState EditPixels(PaintState state, Action<SKBitmap> edit)
     {

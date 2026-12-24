@@ -747,6 +747,7 @@ public sealed partial class MainForm
                 {
                     // A picture just opened shows its pure viewing page: no save until Edit brings the tools.
                     items.Add(PicItem("Open picture...", "folder-open", () => _paint.OpenPicture()));
+                    items.Add(PicItem("Paste from clipboard", "paste", _paint.PasteFromClipboard));
                 }
                 items.Add(Sep());
                 items.Add(new() { Label = "Close picture", Icon = MenuIcon.FromName("x"), Disabled = !_paint.HasDocument, Action = () => RunAppCommand("CLOSE") });
@@ -838,6 +839,7 @@ public sealed partial class MainForm
         Tool(PaintTool.Number, "Number", "hash");
         Tool(PaintTool.Mosaic, "Mosaic", "grid-3x3");
         Tool(PaintTool.Blur, "Blur", "droplet");
+        Tool(PaintTool.Cut, "Cut", "cut");
         Tool(PaintTool.Crop, "Crop", "crop");
         return list;
     }

@@ -155,10 +155,15 @@ public sealed class TitleMenuCoverageTests
                 "Rotate left 90\u00b0", "Rotate right 90\u00b0", "Rotate by angle...", "Flip horizontal", "Flip vertical",
                 "Resize picture...", "Fit to window", "Actual size", "Zoom in", "Zoom out",
                 "Brush", "Eraser", "Fill", "Color picker", "Line", "Arrow", "Rectangle", "Ellipse", "Text",
-                "Highlight", "Number", "Mosaic", "Blur", "Crop", "Current color", "More colors...", "Colors",
+                "Highlight", "Number", "Mosaic", "Blur", "Cut", "Crop", "Current color", "More colors...", "Colors",
                 "Stroke width", "Fill shapes",
             })
                 Assert.Contains(label, labels);
+
+            var cutTool = ToolsItems(form).Single(i => i.Label == "Cut");
+            Assert.True(cutTool.Radio);
+            cutTool.Action!();
+            Assert.Equal(PaintTool.Cut, ws.Tool);
 
             var colors = ToolsItems(form).Single(i => i.Label == "Colors").Submenu!;
             var swatches = colors.Where(i => i.Label != null && i.Label.StartsWith("Color: ", StringComparison.Ordinal)).ToList();

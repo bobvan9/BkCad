@@ -1,4 +1,4 @@
-// The Paint module's ribbon pages: the picture commands, the fourteen tools, the stroke
+// The Paint module's ribbon pages: the picture commands, the tools, the stroke
 // width and colours, on a shared RibbonBar like the 2D and 3D workspaces.
 
 using System.Globalization;
@@ -24,6 +24,7 @@ internal enum PaintTool
     Number,
     Mosaic,
     Blur,
+    Cut,
     Crop,
 }
 
@@ -44,6 +45,7 @@ internal sealed class PaintRibbon
         (PaintTool.Number, "hash", "Number"),
         (PaintTool.Mosaic, "grid-3x3", "Mosaic"),
         (PaintTool.Blur, "droplet", "Blur"),
+        (PaintTool.Cut, "cut", "Cut"),
         (PaintTool.Crop, "crop", "Crop"),
     };
 
@@ -78,6 +80,10 @@ internal sealed class PaintRibbon
     private RibbonBarTab HomeTab()
     {
         Func<bool> noDoc = () => _ws.State == null;
+
+        var clipboard = new RibbonBarPanel { Title = "Clipboard" };
+        clipboard.Items.Add(Big("paste", "paste", "Paste from clipboard", () => _ws.PasteFromClipboard()));
+        clipboard.Items.Add(Small("copy", "copy", "Copy to clipboard", () => _ws.CopyToClipboard(), noDoc));
 
         var file = new RibbonBarPanel { Title = "File" };
         file.Items.Add(Big("new", "file-plus", "New picture", () => _ws.NewPicture()));
@@ -166,7 +172,7 @@ internal sealed class PaintRibbon
         {
             Id = "home",
             Label = "Home",
-            Panels = { file, image, tools, colors, zoom },
+            Panels = { clipboard, file, image, tools, colors, zoom },
         };
     }
 

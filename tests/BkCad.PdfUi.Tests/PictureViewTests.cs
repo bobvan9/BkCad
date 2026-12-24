@@ -85,7 +85,7 @@ public sealed class PictureViewTests
         var menuText = ReadMenus(form);
         Assert.DoesNotContain("Edit:", menuText);
         Assert.DoesNotContain("Keyboard shortcuts", menuText);
-        Assert.Contains("File:[Open picture... | --- | Close picture]", menuText);
+        Assert.Contains("File:[Open picture... | Paste from clipboard | --- | Close picture]", menuText);
         Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
         Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | Get WireGuard config for this PC | Reconnect BkCad WireGuard tunnel | Disconnect BkCad WireGuard tunnel | --- | Options...]", menuText);
         Assert.Equal(new[] { "OPEN", "CLOSE" }, QuickIds(form));
