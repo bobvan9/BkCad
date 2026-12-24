@@ -132,6 +132,15 @@ export const closeComposers = () => {
   return allClosed;
 };
 
+/** Save every open composer, minimized ones included, without closing it. */
+export const saveOpenDrafts = () => {
+  let saved = false;
+  for (const modal of [...openDrafts.values()]) {
+    if (modal.save?.()) saved = true;
+  }
+  return saved;
+};
+
 const deliver = async (message) => {
   // In the BkCad desktop the bridge carries the message to the host's SMTP
   // connection; on the web the Puter endpoint still takes it as posted.
@@ -1472,9 +1481,10 @@ export function openCompose({
   const sendBtn = el('button.btn.btn-primary', {
     type: 'submit',
   }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
-  const topSendBtn = el('button.btn.btn-primary.compose-send-top', {
-    type: 'submit', form: formId,
+  const topSendBtn = el('button.btn.btn-primary.compose-send-toolbar', {
+    type: 'submit',
   }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
+  editor.toolbar.append(topSendBtn);
 
   /**
    * The send, while it is happening. Nothing on the button said so -- a line
@@ -1841,6 +1851,11 @@ export function openCompose({
     forget();
     modal.close(true, { focusOpener });
   };
+  modal.save = () => {
+    if (closed || discarded || sending || holding || sent) return false;
+    flushSave();
+    return stored;
+  };
   modal.minimize = () => {
     if (closed || dockItem) return;
     closeComposeMenu();
@@ -1887,7 +1902,6 @@ export function openCompose({
   const head = modal.panel.querySelector('.modal-head');
   head.insertBefore(minimizeBtn, closeDialogBtn);
   head.insertBefore(expandBtn, closeDialogBtn);
-  head.insertBefore(topSendBtn, minimizeBtn);
 
   const composeSizeKey = `${COMPOSE_SIZE_LS_PREFIX}${username || 'local'}`;
   const composeBounds = () => {

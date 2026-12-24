@@ -58,6 +58,7 @@ internal sealed class PdfWorkspace : Panel
     private readonly Dictionary<string, TaskCompletionSource<string>> _exports = new();
     private TaskCompletionSource<bool>? _importWait;
     private string? _importToken;
+    private Dictionary<string, string> _shortcuts;
 
     private Dictionary<string, object> BeginRecognition()
     {
@@ -126,6 +127,7 @@ internal sealed class PdfWorkspace : Panel
     public PdfWorkspace()
     {
         Title = Loc.T("Untitled.pdf");
+        _shortcuts = ModuleShortcuts.ToPayload(AppStore.LoadModuleShortcuts()[ModuleKind.Pdf]);
         BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
         _webView = new PdfWebView
         {
@@ -321,6 +323,12 @@ internal sealed class PdfWorkspace : Panel
 
     /// <summary>Runs a command of the PDF app by ribbon id, as its own ribbon buttons do.</summary>
     public void RunCommand(string command) => Send(new { type = "command", command });
+
+    internal void ApplyShortcuts(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.ToPayload(ModuleShortcuts.Normalize(ModuleKind.Pdf, shortcuts));
+        if (_ready) Post(new { type = "shortcuts", shortcuts = _shortcuts });
+    }
 
     // WebView2 refuses a second environment with different options for one data
     // folder, so every window of the process shares a single one.
@@ -584,6 +592,7 @@ internal sealed class PdfWorkspace : Panel
         {
             _ready = true;
             AppLog.Info("PDF workspace ready.");
+            Post(new { type = "shortcuts", shortcuts = _shortcuts });
             while (_pendingPosts.Count > 0) Post(_pendingPosts.Dequeue());
             if (_wantFocus && Visible) _webView.Focus();
         }

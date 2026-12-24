@@ -89,7 +89,7 @@ public sealed class PictureViewTests
         Assert.Contains("View:[Zoom in | Zoom out | --- | Fit to window | Actual size | --- | View mode [x]]", menuText);
         Assert.Contains("Tools:[Upload local config to cloud | Download cloud config | Get WireGuard config for this PC | Reconnect BkCad WireGuard tunnel | Disconnect BkCad WireGuard tunnel | --- | Options...]", menuText);
         Assert.Equal(new[] { "OPEN", "CLOSE" }, QuickIds(form));
-        AssertNoPicShortcuts(form);
+        AssertPicShortcuts(form, editing: false);
 
         // Editing is locked: tools, colours, saving and editing keys do nothing.
         var toolType = toolProp.PropertyType;
@@ -147,14 +147,20 @@ public sealed class PictureViewTests
         Assert.Equal(new[] { "OPEN", "CLOSE", "SAVE", "UNDO", "REDO" }, QuickIds(form));
         Assert.Same(stateBefore, stateProp.GetValue(paint));
         Assert.False((bool)dirtyProp.GetValue(paint)!);
-        AssertNoPicShortcuts(form);
+        AssertPicShortcuts(form, editing: true);
 
         var rectTool = Enum.Parse(toolType, "Rect");
         Invoke(paint, "SetTool", rectTool);
         Assert.Equal("Rect", toolProp.GetValue(paint)!.ToString());
-        foreach (var key in new[] { Keys.B, Keys.F, Keys.Oemplus, Keys.Control | Keys.Z, Keys.Control | Keys.S })
+        foreach (var key in new[] { Keys.B, Keys.F, Keys.Oemplus })
             Assert.Equal(false, handleKey.Invoke(paint, new object[] { key }));
         Assert.Equal("Rect", toolProp.GetValue(paint)!.ToString());
+
+        // Editing keeps the configured undo, redo, save and save-as shortcuts alive.
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.Z }));
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.Y }));
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.Shift | Keys.Z }));
+        Assert.Equal(true, handleKey.Invoke(paint, new object[] { Keys.Control | Keys.S }));
 
         // The host View mode command re-enters the viewer, and Escape leaves it.
         Invoke(paint, "SetViewing", true);
@@ -237,17 +243,27 @@ public sealed class PictureViewTests
         return ids;
     }
 
-    private static void AssertNoPicShortcuts(MainForm form)
+    private static void AssertPicShortcuts(MainForm form, bool editing)
     {
         var menus = (Array)typeof(MainForm).GetMethod("PicTitleMenus", AnyInstance)!.Invoke(form, null)!;
+        var actual = new List<string>();
         foreach (var entry in menus)
         {
             var et = entry!.GetType();
             var menuLabel = (string)et.GetField("Item1")!.GetValue(entry)!;
             var factory = (Delegate)et.GetField("Item2")!.GetValue(entry)!;
             var items = (IEnumerable)factory.DynamicInvoke()!;
-            AssertNoMenuShortcuts(menuLabel, items);
+            CollectMenuShortcuts(menuLabel, items, actual);
         }
+        actual.Sort(StringComparer.Ordinal);
+        var expected = editing
+            ? new[]
+            {
+                "Edit:Redo=Ctrl+Y", "Edit:Undo=Ctrl+Z",
+                "File:Save picture as...=Ctrl+Shift+S", "File:Save picture=Ctrl+S",
+            }
+            : Array.Empty<string>();
+        Assert.Equal(expected, actual);
         var quick = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!
             .Invoke(form, new object[] { 1280f })!;
         foreach (var q in quick)
@@ -259,16 +275,17 @@ public sealed class PictureViewTests
         }
     }
 
-    private static void AssertNoMenuShortcuts(string menu, IEnumerable items)
+    private static void CollectMenuShortcuts(string menu, IEnumerable items, List<string> actual)
     {
         foreach (var item in items)
         {
             var t = item!.GetType();
             if ((bool)t.GetField("Separator")!.GetValue(item)!) continue;
-            Assert.True(string.IsNullOrEmpty((string?)t.GetField("Shortcut")!.GetValue(item)),
-                $"{menu} > {t.GetField("Label")!.GetValue(item)} still shows a shortcut");
+            var label = (string)t.GetField("Label")!.GetValue(item)!;
+            var shortcut = (string?)t.GetField("Shortcut")!.GetValue(item);
+            if (!string.IsNullOrEmpty(shortcut)) actual.Add($"{menu}:{label}={shortcut}");
             if (t.GetField("Submenu")!.GetValue(item) is IEnumerable submenu)
-                AssertNoMenuShortcuts(menu, submenu);
+                CollectMenuShortcuts(menu, submenu, actual);
         }
     }
 

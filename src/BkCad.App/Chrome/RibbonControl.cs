@@ -24,6 +24,7 @@ internal interface IRibbonHost
     void SetThemeMode(ThemeMode mode);
     void RunCommand(string name, object? args);
     CommandDef? FindCommand(string name);
+    string? ShortcutFor(string name);
     void ApplyProperty(string key, object? value);
     void ApplyStyle(string key, object? value);
     void SetCurrentLayer(string name);
@@ -666,7 +667,7 @@ internal sealed class RibbonControl : Control
         var label = cur.Label ?? def?.Label ?? cur.Cmd;
         var variantLabel = cur.VariantLabel;
         var tipLabel = variantLabel != null ? Loc.F("{0}: {1}", Loc.T(label), Loc.T(variantLabel)) : Loc.T(label);
-        var keys = Shortcut(cur.Cmd);
+        var keys = _host.ShortcutFor(cur.Cmd);
         var tip = new TipSpec(tipLabel, def != null ? Loc.F("Command: {0}{1}", def.Name, AliasSuffix(def)) : null, keys);
         var r = new Region { Rect = rect, Tag = "cmd:" + cur.Cmd, Tip = tip, Click = () => Run(cur.Cmd, cur.Args) };
         if (cmd.Variants != null)

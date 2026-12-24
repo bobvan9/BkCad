@@ -767,6 +767,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
 
   return {
     root,
+    toolbar,
     body,
 
     /** The message as markup, reduced to what richtext.js allows. */

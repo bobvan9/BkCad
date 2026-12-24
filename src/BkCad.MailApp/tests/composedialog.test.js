@@ -455,12 +455,13 @@ describe('openCompose', () => {
     modal.close(true);
   });
 
-  it('puts a Send button at the top as well as the foot of the dialog', () => {
+  it('puts a Send button at the end of the formatting row as well as the foot of the dialog', () => {
     const modal = openCompose({
       username: 'me', mailPath: '/me/.mail', prefill: null, drafts: draftStore(),
     });
     const head = modal.panel.querySelector('.modal-head');
-    const top = head.querySelector('.compose-send-top');
+    const toolbar = modal.panel.querySelector('.rte-toolbar');
+    const top = toolbar.querySelector('.compose-send-toolbar');
     const bottom = modal.panel.querySelector('.compose-footer .compose-actions .btn-primary');
     const form = modal.panel.querySelector('.compose-form');
 
@@ -470,10 +471,13 @@ describe('openCompose', () => {
     expect(bottom.type).toBe('submit');
     expect(top.textContent).toContain('Send');
     expect(bottom.textContent).toContain('Send');
-    expect(top.getAttribute('form')).toBe(form.id);
-    // The top Send sits with the dialog controls, before minimize/expand/close.
-    expect([...head.children].indexOf(top)).toBeLessThan(
-      [...head.children].indexOf(head.querySelector('[aria-label="Minimize composer"]')),
+    expect(form.querySelector('.compose-send-toolbar')).not.toBe(null);
+    // The top Send sits at the right end of the formatting tools, not in the title bar.
+    expect(head.querySelector('.compose-send-toolbar')).toBe(null);
+    const lastTool = [...toolbar.querySelectorAll('.rte-btn')].at(-1);
+    expect(lastTool.getAttribute('aria-label')).toBe('Clear formatting');
+    expect([...toolbar.children].indexOf(top)).toBeGreaterThan(
+      [...toolbar.children].indexOf(lastTool),
     );
 
     let submits = 0;
@@ -612,7 +616,7 @@ describe('a send in flight', () => {
   it('says on both Send buttons that it is sending, and refuses to be sent again', async () => {
     const modal = ready(draftStore());
     const flight = held();
-    const topBtn = modal.panel.querySelector('.compose-send-top');
+    const topBtn = modal.panel.querySelector('.compose-send-toolbar');
     const bottomBtn = modal.panel.querySelector('.compose-footer .btn-primary');
 
     modal.panel.querySelector('.compose-form')

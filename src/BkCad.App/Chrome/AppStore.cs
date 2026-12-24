@@ -394,6 +394,36 @@ internal static class AppStore
         return Write("idle-tabs.json", saved.ToJsonString());
     }
 
+    public static Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> LoadModuleShortcuts()
+    {
+        if (!TryReadText("shortcuts.json", out var text)) return ModuleShortcuts.CreateDefaults();
+        try
+        {
+            if (JsonNode.Parse(text) is JsonObject saved) return ModuleShortcuts.ParsePayload(saved);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: shortcuts.json is damaged; defaults used.", ex);
+        }
+        return ModuleShortcuts.CreateDefaults();
+    }
+
+    public static bool SaveModuleShortcuts(
+        IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> shortcuts)
+    {
+        var saved = new JsonObject();
+        foreach (var module in ModuleShortcuts.ConfigurableModules)
+        {
+            shortcuts.TryGetValue(module, out var source);
+            var normalized = ModuleShortcuts.Normalize(module, source);
+            var group = new JsonObject();
+            foreach (var action in ModuleShortcuts.ActionsFor(module))
+                group[ModuleShortcuts.ActionKey(action)] = normalized[action].Format();
+            saved[ModuleShortcuts.ModuleKey(module)] = group;
+        }
+        return Write("shortcuts.json", saved.ToJsonString());
+    }
+
     private static string IdleTabKey(ModuleKind module) => module switch
     {
         ModuleKind.TwoD => "2d",

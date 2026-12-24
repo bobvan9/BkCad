@@ -24,6 +24,7 @@ internal enum PaintTool
     Number,
     Mosaic,
     Blur,
+    Copy,
     Cut,
     Crop,
 }
@@ -45,6 +46,7 @@ internal sealed class PaintRibbon
         (PaintTool.Number, "hash", "Number"),
         (PaintTool.Mosaic, "grid-3x3", "Mosaic"),
         (PaintTool.Blur, "droplet", "Blur"),
+        (PaintTool.Copy, "copy", "Copy"),
         (PaintTool.Cut, "cut", "Cut"),
         (PaintTool.Crop, "crop", "Crop"),
     };

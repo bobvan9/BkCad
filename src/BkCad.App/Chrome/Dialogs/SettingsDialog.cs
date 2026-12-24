@@ -38,7 +38,8 @@ internal sealed record SettingsDialogActions(
     Func<bool, bool>? SetAutoStart = null,
     Func<ErpThemeSettings>? GetErpTheme = null,
     Func<ErpThemeSettings, bool>? SetErpTheme = null,
-    Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null);
+    Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null,
+    Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -49,6 +50,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly bool _autoStartInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
+    private readonly Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>> _shortcutBoxes = new();
+    private readonly Dictionary<ModuleKind, int> _moduleTabIndex = new();
     private readonly TextBox _pdfSaveDirectory;
     private readonly Label? _pdfSaveHint;
     private readonly Dictionary<TrayTool, CheckBox> _trayTools = new();
@@ -89,6 +92,7 @@ internal sealed class SettingsDialog : ShellDialog
         : base("Options", 580)
     {
         _actions = actions;
+        var savedShortcuts = AppStore.LoadModuleShortcuts();
         var t = ThemeManager.Active;
         BackColor = t.BgApp;
         ForeColor = t.Fg;
@@ -325,6 +329,7 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Field("Grip size (px)", _grip, null, out _, fill: false)),
             SettingsUi.Card("Display", _ucs, _cmd),
             SettingsUi.Card("Drafting aids", draftingRow, draftingHint),
+            ModuleShortcutsCard(ModuleKind.TwoD, savedShortcuts),
             IdleTabsCard(ModuleKind.TwoD));
 
         // 3D: default units, image quality and zoom direction.
@@ -345,6 +350,7 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Field("Default units", _units, null, out _),
                 SettingsUi.Field("Image quality", _quality, null, out _),
                 _zoom),
+            ModuleShortcutsCard(ModuleKind.ThreeD, savedShortcuts),
             IdleTabsCard(ModuleKind.ThreeD));
 
         // PDF: save folder for documents without a local file, plus tab lifetime.
@@ -374,9 +380,11 @@ internal sealed class SettingsDialog : ShellDialog
         var pagePdf = SettingsUi.Page(
             SettingsUi.PageHeader("PDF", "PDF save folder, tabs and windows."),
             SettingsUi.Card("Save location", pdfSaveField),
+            ModuleShortcutsCard(ModuleKind.Pdf, savedShortcuts),
             IdleTabsCard(ModuleKind.Pdf));
         var pagePic = SettingsUi.Page(
             SettingsUi.PageHeader("PIC", "Picture tabs and windows."),
+            ModuleShortcutsCard(ModuleKind.Pic, savedShortcuts),
             IdleTabsCard(ModuleKind.Pic));
 
         // Email: mailbox accounts and local storage beside the display and writing preferences.
@@ -402,7 +410,8 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.PageHeader("Email", "Mailbox accounts, local storage and writing preferences."),
             SettingsUi.NoticeCard("shield", "Server mail is never deleted",
                 "BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
-            mailColumns);
+            mailColumns,
+            ModuleShortcutsCard(ModuleKind.Mail, savedShortcuts));
 
         // ERP: mirror BkCad's light/dark appearance with an ERP theme.
         _erpInitial = (actions.GetErpTheme?.Invoke() ?? ErpThemeStore.Load()).Normalized();
@@ -423,7 +432,8 @@ internal sealed class SettingsDialog : ShellDialog
                 _erpFollow,
                 SettingsUi.Field("Light mode theme", _erpLight, null, out _),
                 SettingsUi.Field("Dark mode theme", _erpDark, null, out _),
-                erpHint));
+                erpHint),
+            ModuleShortcutsCard(ModuleKind.Erp, savedShortcuts));
 
         var workHeight = Screen.PrimaryScreen?.WorkingArea.Height ?? 900;
         var frameHeight = Math.Clamp(workHeight - 190, 420, 680);
@@ -431,13 +441,19 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("General", "sliders", pageGeneral);
         _frame.AddPage("Theme", "palette", pageTheme);
         _frame.AddPage("Translate", "languages", pageTranslate);
+        _moduleTabIndex[ModuleKind.TwoD] = _frame.TabCount;
         _frame.AddPage("2D", "ruler", page2D);
+        _moduleTabIndex[ModuleKind.ThreeD] = _frame.TabCount;
         _frame.AddPage("3D", "layers", page3D);
         _pdfTabIndex = _frame.TabCount;
+        _moduleTabIndex[ModuleKind.Pdf] = _pdfTabIndex;
         _frame.AddPage("PDF", "file-text", pagePdf);
+        _moduleTabIndex[ModuleKind.Pic] = _frame.TabCount;
         _frame.AddPage("PIC", "image", pagePic);
         _mailTabIndex = _frame.TabCount;
+        _moduleTabIndex[ModuleKind.Mail] = _mailTabIndex;
         _frame.AddPage("Email", "mail", pageEmail);
+        _moduleTabIndex[ModuleKind.Erp] = _frame.TabCount;
         _frame.AddPage("ERP", "globe", pageErp);
         Add(_frame);
         _translateGateControls.AddRange(new Control[]
@@ -894,6 +910,31 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.Select(_pdfTabIndex);
     }
 
+    private SettingsCard ModuleShortcutsCard(
+        ModuleKind module,
+        IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> saved)
+    {
+        var boxes = new Dictionary<ModuleShortcutAction, HotkeyBox>();
+        _shortcutBoxes[module] = boxes;
+        var rows = new List<Control>();
+        saved.TryGetValue(module, out var current);
+        foreach (var action in ModuleShortcuts.ActionsFor(module))
+        {
+            var fallback = ModuleShortcuts.Default(module, action);
+            var gesture = current != null && current.TryGetValue(action, out var configured) && configured.IsValid
+                ? configured
+                : fallback;
+            var box = NewHotkeyBox(gesture, fallback);
+            boxes[action] = box;
+            rows.Add(SettingsUi.Field(ModuleShortcuts.Label(action), HotkeyRow(box, NewHotkeyResetButton(box, fallback)),
+                null, out _));
+        }
+        rows.Add(SettingsUi.Hint(
+            "Click the box and press a new key combination. Reset restores the default; shortcuts in one module must be different.",
+            SettingsUi.CardInnerWidth));
+        return SettingsUi.Card("Shortcuts", rows.ToArray());
+    }
+
     private SettingsCard IdleTabsCard(ModuleKind module)
     {
         var minutes = AppStore.LoadIdleTabMinutes(module);
@@ -914,6 +955,33 @@ internal sealed class SettingsDialog : ShellDialog
 
     private bool Apply()
     {
+        var shortcuts = new Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>();
+        foreach (var (module, boxes) in _shortcutBoxes)
+        {
+            var moduleShortcuts = new Dictionary<ModuleShortcutAction, HotkeyGesture>();
+            var seen = new HashSet<HotkeyGesture>();
+            foreach (var (action, box) in boxes)
+            {
+                var gesture = box.Gesture;
+                if (!gesture.IsValid)
+                {
+                    MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (_moduleTabIndex.TryGetValue(module, out var invalidTab)) _frame.Select(invalidTab);
+                    return false;
+                }
+                if (!seen.Add(gesture))
+                {
+                    MessageBox.Show(this, Loc.T("Shortcuts in the same module must be different."),
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (_moduleTabIndex.TryGetValue(module, out var duplicateTab)) _frame.Select(duplicateTab);
+                    return false;
+                }
+                moduleShortcuts[action] = gesture;
+            }
+            shortcuts[module] = moduleShortcuts;
+        }
+
         ThreeDSettings? threeD = null;
         if (_units != null && _quality != null && _zoom != null)
         {
@@ -1075,6 +1143,17 @@ internal sealed class SettingsDialog : ShellDialog
             if (!saveIdleTabs(minutes))
             {
                 MessageBox.Show(this, Loc.T("Could not save the tab settings."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        if (_shortcutBoxes.Count > 0)
+        {
+            var saveShortcuts = _actions.SaveModuleShortcuts ?? AppStore.SaveModuleShortcuts;
+            if (!saveShortcuts(shortcuts))
+            {
+                MessageBox.Show(this, Loc.T("Could not save the shortcut settings."),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }

@@ -4,6 +4,7 @@
 // screen (the active window is reused only while it is still blank).
 
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 
 namespace BkCad.App.Pdf;
@@ -16,6 +17,8 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     private readonly IdleTabCloser<PdfWorkspace> _idleTabs;
     private readonly HashSet<PdfWorkspace> _detaching = new();
     private int _idleTabMinutes = AppStore.LoadIdleTabMinutes(ModuleKind.Pdf);
+    private Dictionary<ModuleShortcutAction, HotkeyGesture> _shortcuts =
+        AppStore.LoadModuleShortcuts()[ModuleKind.Pdf];
     private ThemeMode _theme = ThemeMode.System;
     private string _lastDir = "";
 
@@ -50,6 +53,7 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
     {
         var w = new PdfWorkspace { Visible = false };
         w.ApplyTheme(_theme);
+        w.ApplyShortcuts(_shortcuts);
         w.TitleChanged += (_, _) => OnWindowChanged(w);
         w.ViewingChanged += () => OnWindowChanged(w);
         w.OpenDialogRequested = multi =>
@@ -372,6 +376,12 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
         foreach (var w in _windows) w.ApplyTheme(mode);
         _tabs.Invalidate();
+    }
+
+    internal void ApplyShortcuts(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.Normalize(ModuleKind.Pdf, shortcuts);
+        foreach (var w in _windows) w.ApplyShortcuts(_shortcuts);
     }
 
     public void OnLanguageChanged()

@@ -22,6 +22,7 @@ const closeHandlers = new Set();
 const commandHandlers = new Set();
 const transferExportHandlers = new Set();
 const transferImportHandlers = new Set();
+const shortcutHandlers = new Set();
 
 function listen() {
   if (listening || !webview()) return;
@@ -51,6 +52,8 @@ function listen() {
       for (const handler of transferExportHandlers) handler(message.token);
     } else if (message.type === 'transfer-import' && message.token) {
       for (const handler of transferImportHandlers) handler(message.token);
+    } else if (message.type === 'shortcuts' && message.shortcuts && typeof message.shortcuts === 'object') {
+      for (const handler of shortcutHandlers) handler(message.shortcuts);
     }
   });
 }
@@ -113,6 +116,12 @@ export function onCloseRequested(handler) {
 export function onCommandRequested(handler) {
   listen();
   commandHandlers.add(handler);
+}
+
+/** The host sends the configured module shortcuts at startup and after Options changes. */
+export function onShortcutsChanged(handler) {
+  listen();
+  shortcutHandlers.add(handler);
 }
 
 /** Tell the host the app is up: it then sends a file it launched with, if any. */

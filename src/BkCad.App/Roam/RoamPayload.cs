@@ -37,11 +37,12 @@ internal sealed class RoamApplyResult
     public bool TraySingleClick;
     public bool TrayDoubleClick;
     public bool ThreeDSettings;
+    public bool ModuleShortcuts;
 
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings;
+    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings || ModuleShortcuts;
 }
 
 internal static class RoamPayload
@@ -79,6 +80,7 @@ internal static class RoamPayload
             },
             ["translateHotkey"] = NormalizeHotkey(AppStore.LoadWindowHotkey()),
             ["threeD"] = BuildThreeD(),
+            ["shortcuts"] = BuildModuleShortcuts(),
         };
     }
 
@@ -303,6 +305,12 @@ internal static class RoamPayload
             if (!result.ThreeDSettings) failed = true;
         }
 
+        if (payload["shortcuts"] is JsonObject shortcuts)
+        {
+            result.ModuleShortcuts = AppStore.SaveModuleShortcuts(ModuleShortcuts.ParsePayload(shortcuts));
+            if (!result.ModuleShortcuts) failed = true;
+        }
+
         if (payload["modules"] is JsonArray modules)
         {
             var keys = new List<string>();
@@ -389,6 +397,22 @@ internal static class RoamPayload
             ["quality"] = s.Quality,
             ["defaultUnits"] = s.DefaultUnits,
         };
+    }
+
+    private static JsonObject BuildModuleShortcuts()
+    {
+        var shortcuts = AppStore.LoadModuleShortcuts();
+        var root = new JsonObject();
+        foreach (var module in ModuleShortcuts.ConfigurableModules)
+        {
+            shortcuts.TryGetValue(module, out var source);
+            var normalized = ModuleShortcuts.Normalize(module, source);
+            var group = new JsonObject();
+            foreach (var action in ModuleShortcuts.ActionsFor(module))
+                group[ModuleShortcuts.ActionKey(action)] = normalized[action].Format();
+            root[ModuleShortcuts.ModuleKey(module)] = group;
+        }
+        return root;
     }
 
     private static JsonObject BuildMail()

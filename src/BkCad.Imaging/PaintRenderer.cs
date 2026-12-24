@@ -91,6 +91,22 @@ public static class PaintOps
         }
     }
 
+    /// <summary>Copies a rectangular region of the flattened picture without changing the picture.</summary>
+    public static SKBitmap CopyRegion(PaintState state, SKRectI rect)
+    {
+        var flat = PaintRenderer.Flatten(state);
+        try
+        {
+            rect.Intersect(new SKRectI(0, 0, flat.Width, flat.Height));
+            if (rect.Width <= 0 || rect.Height <= 0) throw new ArgumentOutOfRangeException(nameof(rect));
+            return ImageTransforms.Crop(flat, rect);
+        }
+        finally
+        {
+            flat.Dispose();
+        }
+    }
+
     /// <summary>Bakes annotations into pixels, edits the pixels in place and drops the annotations.</summary>
     public static PaintState EditPixels(PaintState state, Action<SKBitmap> edit)
     {

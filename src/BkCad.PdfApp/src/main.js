@@ -26,6 +26,7 @@ import {
   onOpenRequested,
   onCloseRequested,
   onCommandRequested,
+  onShortcutsChanged,
   onTransferExport,
   onTransferImport,
   hostTransferExport,
@@ -45,7 +46,8 @@ const root = document.querySelector('#app');
 let editor = null,
   loading = false,
   openGeneration = 0,
-  openController = null;
+  openController = null,
+  hostShortcuts = null;
 const run =
   (fn) =>
   async (...args) => {
@@ -374,6 +376,7 @@ async function openDocument(readBytes, name, path = null, { signal: sourceSignal
       viewOnly: readBytes !== newBlankPdf && !unsaved,
       protection,
       settings,
+      shortcuts: hostShortcuts,
       onOpen: pickDevice,
       onNew: run(() => openDocument(newBlankPdf, '未命名.pdf')),
       onOpenBytes: run((bytes, name) =>
@@ -513,6 +516,10 @@ onCommandRequested((command) => {
     editor?.runCommand?.(command);
   })();
 });
+onShortcutsChanged((shortcuts) => {
+  hostShortcuts = shortcuts;
+  editor?.setShortcuts?.(shortcuts);
+});
 // Move the open PDF, its history and view to a new host window.
 onTransferExport((token) => {
   void (async () => {
@@ -564,6 +571,7 @@ onTransferImport((token) => {
         protectionDirty: !!meta.protectionDirty,
         restoreView: meta.view && typeof meta.view === 'object' ? meta.view : {},
         settings,
+        shortcuts: hostShortcuts,
         onOpen: pickDevice,
         onNew: run(() => openDocument(newBlankPdf, '未命名.pdf')),
         onOpenBytes: run((bytes, name) =>

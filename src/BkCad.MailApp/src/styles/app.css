@@ -1483,13 +1483,6 @@ puter-user-menu::part(apps-panel) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.compose-send-top {
-  flex: none;
-  margin-right: 4px;
-  padding: 6px 14px;
-  font-size: 13px;
-}
-.compose-send-top .btn-icon { margin-right: 6px; }
 .compose-save-state { margin-left: auto; font-size: 11px; color: var(--ink-3); text-align: right; }
 .compose-save-state.error { color: var(--danger); }
 .rte-link-panel { padding: 12px; background: var(--hover); border-bottom: 1px solid var(--hairline); }
@@ -1709,6 +1702,15 @@ puter-user-menu::part(apps-panel) {
   padding: 5px 0;
   border-bottom: 1px solid var(--hairline);
 }
+
+.compose-send-toolbar {
+  flex: none;
+  height: 32px;
+  margin-left: 8px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.compose-send-toolbar .btn-icon { margin-right: 5px; }
 
 .rte-anchor { position: relative; display: flex; }
 
@@ -2218,6 +2220,7 @@ puter-user-menu::part(apps-panel) {
   .recipient-box input { height: var(--recipient-height); padding: 0 6px; }
   .recipient-box .recipient-chip .chip-remove { width: 30px; height: 30px; }
   .rte-btn { width: 40px; height: 40px; }
+  .compose-send-toolbar { height: 40px; }
   .chip { padding: 7px 7px 7px 12px; }
   .chip-remove { width: 28px; height: 28px; }
   .msg-related-toggle { width: 44px; height: 44px; }

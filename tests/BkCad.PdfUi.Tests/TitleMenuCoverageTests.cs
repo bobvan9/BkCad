@@ -110,26 +110,23 @@ public sealed class TitleMenuCoverageTests
     }
 
     [Fact]
-    public void PicRibbonAndMenusShowNoKeyboardShortcuts()
+    public void PicMenusShowConfiguredEditingShortcutsAndHideThemWhileViewing()
     {
         RunWithForm(form =>
         {
             form.SetPaintMode(true);
             Pump();
-            var menus = Menus(form, "PicTitleMenus").ToList();
-            foreach (var (name, items) in menus)
-                AssertNoShortcuts(name, items);
-            Assert.DoesNotContain("Keyboard shortcuts", AllLabels(menus));
-            var quick = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!
-                .Invoke(form, new object[] { 1280f })!;
-            foreach (var q in quick)
-            {
-                var t = q!.GetType();
-                if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
-                Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
-                    $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
-            }
             var ws = (PaintWorkspace)typeof(MainForm).GetField("_paint", AnyInstance)!.GetValue(form)!;
+            ws.NewBlank(64, 48, SKColors.White);
+            Pump();
+            var editingShortcuts = new[]
+            {
+                "Edit:Redo=Ctrl+Y", "Edit:Undo=Ctrl+Z",
+                "File:Save picture as...=Ctrl+Shift+S", "File:Save picture=Ctrl+S",
+            };
+            Assert.Equal(editingShortcuts, PicMenuShortcuts(form));
+            Assert.DoesNotContain("Keyboard shortcuts", AllLabels(Menus(form, "PicTitleMenus")));
+            AssertPicQuickHasNoKeys(form);
             foreach (var tab in PaintRibbon.Build(ws))
                 foreach (var panel in tab.Panels)
                     foreach (var item in panel.Items)
@@ -137,7 +134,47 @@ public sealed class TitleMenuCoverageTests
                         Assert.True(string.IsNullOrEmpty(item.Keys), $"{item.Id} ribbon button still shows {item.Keys}");
                         Assert.Null(item.KeysOf);
                     }
+
+            ws.SetViewing(true);
+            Pump();
+            foreach (var (name, items) in Menus(form, "PicTitleMenus"))
+                AssertNoShortcuts(name, items);
+            AssertPicQuickHasNoKeys(form);
+            ws.SetViewing(false);
+            ws.CloseDocument();
+            Pump();
         });
+    }
+
+    private static string[] PicMenuShortcuts(MainForm form)
+    {
+        var actual = new List<string>();
+        void Collect(string menu, IEnumerable<MenuItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item.Separator) continue;
+                if (!string.IsNullOrEmpty(item.Shortcut))
+                    actual.Add($"{menu}:{item.Label}={item.Shortcut}");
+                if (item.Submenu != null) Collect(menu, item.Submenu);
+            }
+        }
+        foreach (var (name, items) in Menus(form, "PicTitleMenus")) Collect(name, items);
+        actual.Sort(StringComparer.Ordinal);
+        return actual.ToArray();
+    }
+
+    private static void AssertPicQuickHasNoKeys(MainForm form)
+    {
+        var quick = (IEnumerable)typeof(MainForm).GetMethod("PicTitleQuick", AnyInstance)!
+            .Invoke(form, new object[] { 1280f })!;
+        foreach (var q in quick)
+        {
+            var t = q!.GetType();
+            if ((bool)t.GetProperty("Separator")!.GetValue(q)!) continue;
+            Assert.True(string.IsNullOrEmpty((string?)t.GetProperty("Keys")!.GetValue(q)),
+                $"{t.GetProperty("Id")!.GetValue(q)} quick button still has a shortcut");
+        }
     }
 
     [Fact]
@@ -155,10 +192,15 @@ public sealed class TitleMenuCoverageTests
                 "Rotate left 90\u00b0", "Rotate right 90\u00b0", "Rotate by angle...", "Flip horizontal", "Flip vertical",
                 "Resize picture...", "Fit to window", "Actual size", "Zoom in", "Zoom out",
                 "Brush", "Eraser", "Fill", "Color picker", "Line", "Arrow", "Rectangle", "Ellipse", "Text",
-                "Highlight", "Number", "Mosaic", "Blur", "Cut", "Crop", "Current color", "More colors...", "Colors",
+                "Highlight", "Number", "Mosaic", "Blur", "Copy", "Cut", "Crop", "Current color", "More colors...", "Colors",
                 "Stroke width", "Fill shapes",
             })
                 Assert.Contains(label, labels);
+
+            var copyTool = ToolsItems(form).Single(i => i.Label == "Copy");
+            Assert.True(copyTool.Radio);
+            copyTool.Action!();
+            Assert.Equal(PaintTool.Copy, ws.Tool);
 
             var cutTool = ToolsItems(form).Single(i => i.Label == "Cut");
             Assert.True(cutTool.Radio);

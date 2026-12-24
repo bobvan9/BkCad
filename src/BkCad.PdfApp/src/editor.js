@@ -25,6 +25,7 @@ import { addHighlight, listHighlights, editHighlight, MARKUP_KINDS } from './cor
 import { openMenu as showMenu, closeMenu } from './lib/menu.js';
 import { createColorPicker, DEFAULT_COLOR } from './lib/color-picker.js';
 import { parsePageRange, formatPageRange, extractPages } from './core/pages.js';
+import { normalizeShortcuts, matchShortcut } from './lib/shortcuts.js';
 import { printPages, pageImage } from './print.js';
 import { signatureDialog } from './signature-dialog.js';
 import { drawSignature } from './core/signature.js';
@@ -268,6 +269,7 @@ export function createEditor({
   // A PDF opened from disk starts as a viewing page; Edit shows the tools again.
   viewOnly = false,
   settings,
+  shortcuts: initialShortcuts = null,
   onOpen,
   onNew,
   onOpenBytes = null,
@@ -275,6 +277,7 @@ export function createEditor({
   protectionDirty: initialProtectionDirty = false,
   restoreView = null,
 }) {
+  let shortcuts = normalizeShortcuts(initialShortcuts);
   // Dialogs belong to this document, including ones opened after an asynchronous file read.
   // Replacing the editor cancels their choices and leaves the new document interactive.
   const dialogController = new AbortController();
@@ -15979,6 +15982,7 @@ export function createEditor({
   function onKey(e) {
     // Native dialogs own the keyboard while open, including Escape.
     if (e.isComposing || document.querySelector('dialog[open]')) return;
+    if (handleShortcut(e)) return;
     if (e.key === 'Escape' && closeOverlaidPanel(e.target)) {
       e.preventDefault();
       return;
@@ -16034,6 +16038,46 @@ export function createEditor({
       e.preventDefault();
       safe(() => setReadMode(false))();
     }
+  }
+  const nonTextInputs = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'file',
+    'hidden',
+    'image',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+  ]);
+  function isEditableTarget(target) {
+    if (!(target instanceof Element)) return false;
+    if (target.isContentEditable) return true;
+    if (target.closest?.('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]'))
+      return true;
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+    if (target.tagName === 'INPUT') {
+      const type = (target.getAttribute('type') || 'text').toLowerCase();
+      return !nonTextInputs.has(type);
+    }
+    return false;
+  }
+  function handleShortcut(e) {
+    const action = matchShortcut(e, shortcuts);
+    if (!action) return false;
+    // Text fields keep their own undo and redo stacks.
+    if ((action === 'undo' || action === 'redo') && isEditableTarget(e.target)) return false;
+    if (viewing()) return false;
+    e.preventDefault();
+    if (action === 'undo' || action === 'redo') {
+      safe(() => history(action))();
+    } else if (action === 'save') {
+      if (!busy) safe(() => save())();
+    } else if (action === 'saveAs') {
+      if (!busy) safe(saveAs)();
+    }
+    return true;
   }
   window.addEventListener('keydown', onKey);
   /**
@@ -16439,6 +16483,9 @@ export function createEditor({
           )
         : save(),
     exportTransfer,
+    setShortcuts: (next) => {
+      shortcuts = normalizeShortcuts(next);
+    },
     destroy,
   };
 }

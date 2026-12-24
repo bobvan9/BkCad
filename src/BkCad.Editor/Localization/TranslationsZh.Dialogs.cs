@@ -120,6 +120,10 @@ public static partial class TranslationsZh
         m["Tabs that have not been active for this many minutes close automatically to save memory. Set 0 to keep them open; tabs with unsaved changes are never closed automatically."] =
             "标签页超过此分钟数未被激活时会自动关闭以节约内存。设为 0 则不自动关闭；有未保存更改的标签页永远不会自动关闭。";
         m["Could not save the tab settings."] = "无法保存标签页设置。";
+        m["Shortcuts in the same module must be different."] = "同一模块内的快捷键不能相同。";
+        m["Could not save the shortcut settings."] = "无法保存快捷键设置。";
+        m["Click the box and press a new key combination. Reset restores the default; shortcuts in one module must be different."] =
+            "点击输入框后按下新的快捷键组合；点击“恢复默认”可还原。同一模块内的快捷键不能重复。";
         m["Mailbox accounts, local storage and writing preferences."] = "邮箱账号、本地存储与写信偏好。";
 
         // Options dialog pages.

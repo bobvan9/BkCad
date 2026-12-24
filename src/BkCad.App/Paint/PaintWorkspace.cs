@@ -4,6 +4,7 @@
 using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.App.ThreeD;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.Imaging;
 using SkiaSharp;
@@ -47,6 +48,7 @@ internal sealed partial class PaintWorkspace : Panel
     private const int DefaultQuality = 85;
 
     private readonly PaintCanvas _canvas;
+    private Dictionary<ModuleShortcutAction, HotkeyGesture> _shortcuts = null!;
     private readonly RibbonBar _ribbon;
     private readonly PaintStatusBar _status;
     private string _pointerText = "";
@@ -77,6 +79,7 @@ internal sealed partial class PaintWorkspace : Panel
     {
         DoubleBuffered = true;
         BackColor = ModuleTheme.Ui(ModuleKind.Pic).BgApp;
+        _shortcuts = AppStore.LoadModuleShortcuts()[ModuleKind.Pic];
         _active = CreateWindow();
         _windows.Add(_active);
         _idleTabs = new IdleTabCloser<PictureWindow>(
@@ -108,6 +111,11 @@ internal sealed partial class PaintWorkspace : Panel
     {
         LayoutChrome();
         _canvas.Focus();
+    }
+
+    public void ApplyShortcuts(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.Normalize(ModuleKind.Pic, shortcuts);
     }
 
     private void LayoutChrome()
@@ -657,6 +665,41 @@ internal sealed partial class PaintWorkspace : Panel
         AppLog.Info($"Cut picture region: {rect.Width}x{rect.Height}");
     }
 
+    /// <summary>Copies a rectangle of the picture to the clipboard without changing the picture.</summary>
+    public void CommitCopy(SKRectI rect)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        rect.Intersect(new SKRectI(0, 0, state.Width, state.Height));
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+        SKBitmap copy;
+        try
+        {
+            copy = PaintOps.CopyRegion(state, rect);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return;
+        }
+        try
+        {
+            PaintClipboard.SetImage(copy);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
+        {
+            copy.Dispose();
+            AppLog.Warn("PIC: clipboard copy failed; the clipboard may be busy.", ex);
+            return;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
+        copy.Dispose();
+        AppLog.Info($"Copied picture region: {rect.Width}x{rect.Height}");
+    }
+
     public void FillAt(SKPoint point)
     {
         var state = State;
@@ -818,6 +861,35 @@ internal sealed partial class PaintWorkspace : Panel
             _canvas.CancelDraft();
             _canvas.Invalidate();
             return true;
+        }
+        if (!_viewing)
+        {
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Undo, keyData))
+            {
+                Undo();
+                return true;
+            }
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Redo, keyData))
+            {
+                Redo();
+                return true;
+            }
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Save, keyData))
+            {
+                Save();
+                return true;
+            }
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.SaveAs, keyData))
+            {
+                SaveAs();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.Z) &&
+                _shortcuts[ModuleShortcutAction.Redo] == ModuleShortcuts.Default(ModuleKind.Pic, ModuleShortcutAction.Redo))
+            {
+                Redo();
+                return true;
+            }
         }
         if ((keyData & Keys.Alt) != 0) return false;
         if ((keyData & Keys.Control) != 0)

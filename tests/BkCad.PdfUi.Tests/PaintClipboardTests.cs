@@ -255,6 +255,74 @@ public sealed class PaintClipboardTests
         });
     }
 
+    [Fact]
+    public void PicCopyTool_CopiesRegionToClipboardWithoutChangingPicture_AndViewingBlocksCopy()
+    {
+        RunWithPaint((form, paint, canvas, fileDir) =>
+        {
+            Invoke(paint, "NewBlank", 40, 30, SKColors.White);
+            Pump();
+            Invoke(paint, "SetTool", PaintTool.Copy);
+            Assert.Equal(PaintTool.Copy, (PaintTool)Get(paint, "Tool")!);
+            var original = (PaintState)Get(paint, "State")!;
+            original.Base.SetPixel(11, 6, new SKColor(0xE5, 0x39, 0x35));
+            original.Base.SetPixel(23, 13, new SKColor(0x1E, 0x88, 0xE5));
+
+            var offset = (SKPoint)canvas.GetType().GetField("_offset", AnyInstance)!.GetValue(canvas)!;
+            var zoom = (float)canvas.GetType().GetField("_zoom", AnyInstance)!.GetValue(canvas)!;
+            Point Css(float ix, float iy) => new(
+                (int)MathF.Round(offset.X + ix * zoom),
+                (int)MathF.Round(offset.Y + iy * zoom));
+            var down = Css(10.2f, 5.2f);
+            var up = Css(24.8f, 14.8f);
+            var p0 = new SKPoint((down.X - offset.X) / zoom, (down.Y - offset.Y) / zoom);
+            var p1 = new SKPoint((up.X - offset.X) / zoom, (up.Y - offset.Y) / zoom);
+            var left = (int)MathF.Floor(Math.Max(0, MathF.Min(p0.X, p1.X)));
+            var top = (int)MathF.Floor(Math.Max(0, MathF.Min(p0.Y, p1.Y)));
+            var right = (int)MathF.Ceiling(Math.Min(40, MathF.Max(p0.X, p1.X)));
+            var bottom = (int)MathF.Ceiling(Math.Min(30, MathF.Max(p0.Y, p1.Y)));
+            Assert.True(right - left >= 10 && bottom - top >= 5, $"{left},{top},{right},{bottom}");
+
+            SendMouse(canvas, "OnMouseDown", MouseButtons.Left, down);
+            SendMouse(canvas, "OnMouseMove", MouseButtons.Left, up);
+            SendMouse(canvas, "OnMouseUp", MouseButtons.Left, up);
+            Pump();
+
+            Assert.Same(original, Get(paint, "State"));
+            Assert.False((bool)Get(paint, "Dirty"));
+            Assert.False((bool)Get(paint, "CanUndo"));
+            Assert.Equal(SKColors.White, original.Base.GetPixel(left, top));
+            Assert.Equal(SKColors.White, original.Base.GetPixel(right - 1, bottom - 1));
+
+            using (var copied = PaintClipboard.ReadBitmap())
+            {
+                Assert.NotNull(copied);
+                Assert.Equal(right - left, copied!.Width);
+                Assert.Equal(bottom - top, copied.Height);
+                Assert.Equal(SKColors.White, copied.GetPixel(0, 0));
+                Assert.Equal(new SKColor(0xE5, 0x39, 0x35), copied.GetPixel(11 - left, 6 - top));
+                Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), copied.GetPixel(23 - left, 13 - top));
+            }
+
+            // Viewing mode rejects region copies and keeps the clipboard untouched.
+            using var marker = MakeBitmap(2, 2, new SKColor(0x43, 0xA0, 0x47));
+            PaintClipboard.SetImage(marker);
+            var samplePath = WriteSamplePng(fileDir);
+            Invoke(paint, "OpenPath", samplePath);
+            Pump();
+            Assert.True((bool)Get(paint, "Viewing"));
+            var viewingState = (PaintState)Get(paint, "State")!;
+            Invoke(paint, "CommitCopy", new SKRectI(1, 1, 3, 3));
+            Assert.Same(viewingState, Get(paint, "State"));
+            using (var kept = PaintClipboard.ReadBitmap())
+            {
+                Assert.NotNull(kept);
+                Assert.Equal(2, kept!.Width);
+                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), kept.GetPixel(1, 1));
+            }
+        });
+    }
+
     private static SKBitmap MakeBitmap(int width, int height, SKColor color)
     {
         var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));

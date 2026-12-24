@@ -108,6 +108,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private ErpWorkspace _erp = null!;
     private bool _remoteMode;
     private RemoteWorkspace _remote = null!;
+    private Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> _shortcuts = null!;
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
     private ModuleKind? _detachedWorkspace;
@@ -231,6 +232,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (_remoteMode) _title.Invalidate();
         };
         Controls.Add(_remote);
+        ApplyModuleShortcuts(AppStore.LoadModuleShortcuts());
 
         _refreshTimer.Tick += (_, _) =>
         {
@@ -2042,7 +2044,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
             AutoStart.IsEnabled, AutoStart.SetEnabled,
-            SaveIdleTabMinutes: SaveIdleTabSettings);
+            SaveIdleTabMinutes: SaveIdleTabSettings,
+            SaveModuleShortcuts: SaveModuleShortcutSettings);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);
@@ -2053,6 +2056,26 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (!AppStore.SaveIdleTabMinutes(minutes)) return false;
         foreach (var (module, value) in minutes) SetIdleTabMinutes(module, value);
         return true;
+    }
+
+    private bool SaveModuleShortcutSettings(
+        IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> shortcuts)
+    {
+        if (!AppStore.SaveModuleShortcuts(shortcuts)) return false;
+        ApplyModuleShortcuts(AppStore.LoadModuleShortcuts());
+        return true;
+    }
+
+    private void ApplyModuleShortcuts(
+        Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> shortcuts)
+    {
+        _shortcuts = shortcuts;
+        _paint.ApplyShortcuts(shortcuts[ModuleKind.Pic]);
+        _pdfs.ApplyShortcuts(shortcuts[ModuleKind.Pdf]);
+        _mail.ApplyShortcutsFromDialog(shortcuts[ModuleKind.Mail]);
+        _erp.ApplyShortcuts(shortcuts[ModuleKind.Erp]);
+        _threeD?.ApplyShortcuts(shortcuts[ModuleKind.ThreeD]);
+        _title?.Invalidate();
     }
 
     internal void SetIdleTabMinutes(ModuleKind module, int minutes)
@@ -2733,22 +2756,43 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return true;
         }
 
+        // Typing in the command line keeps C/X/V/A for the text box itself
+        // (the reference's inCmd guard).
+        if (ctrl && !alt && key is (Keys.C or Keys.X or Keys.V or Keys.A)
+            && _cmdLine.InputFocused && _cmdLine.Input.TextLength > 0)
+            return base.ProcessCmdKey(ref msg, keyData);
+        var twoDShortcuts = _shortcuts[ModuleKind.TwoD];
+        if (ModuleShortcuts.Matches(twoDShortcuts, ModuleShortcutAction.Undo, keyData))
+        {
+            Undo();
+            return true;
+        }
+        if (ModuleShortcuts.Matches(twoDShortcuts, ModuleShortcutAction.Redo, keyData))
+        {
+            Redo();
+            return true;
+        }
+        if (ModuleShortcuts.Matches(twoDShortcuts, ModuleShortcutAction.Save, keyData))
+        {
+            if (_doc != null) SaveDrawing(_doc, saveAs: false);
+            return true;
+        }
+        if (ModuleShortcuts.Matches(twoDShortcuts, ModuleShortcutAction.SaveAs, keyData))
+        {
+            if (_doc != null) SaveDrawing(_doc, saveAs: true);
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.Shift | Keys.Z) &&
+            twoDShortcuts[ModuleShortcutAction.Redo] == ModuleShortcuts.Default(ModuleKind.TwoD, ModuleShortcutAction.Redo))
+        {
+            Redo();
+            return true;
+        }
+
         if (ctrl && !alt)
         {
-            // Typing in the command line keeps C/X/V/A for the text box itself
-            // (the reference's inCmd guard).
-            if (key is (Keys.C or Keys.X or Keys.V or Keys.A)
-                && _cmdLine.InputFocused && _cmdLine.Input.TextLength > 0)
-                return base.ProcessCmdKey(ref msg, keyData);
             switch (key)
             {
-                case Keys.Z:
-                    if (shift) Redo();
-                    else Undo();
-                    return true;
-                case Keys.Y:
-                    Redo();
-                    return true;
                 case Keys.C:
                     RunWhenIdle(shift ? "COPYBASE" : "COPYCLIP");
                     return true;
@@ -2769,9 +2813,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                     return true;
                 case Keys.A:
                     RunWhenIdle("SELECTALL");
-                    return true;
-                case Keys.S:
-                    if (_doc != null) SaveDrawing(_doc, saveAs: shift);
                     return true;
                 case Keys.O:
                     OpenFile();
@@ -3037,6 +3078,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (applied.Mail) _mail.ReloadAccountsFromStore();
         if (applied.ThreeDSettings && _threeD is { Ready: true } workspace)
             workspace.ApplyDialogSettings(ThreeDDesktop.LoadThreeDSettings());
+        if (applied.ModuleShortcuts) ApplyModuleShortcuts(AppStore.LoadModuleShortcuts());
     }
 
     /// <summary>Settles a mail storage folder that arrived through roaming (may prompt on this window).</summary>
@@ -3859,8 +3901,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             items =
             [
-                new() { Label = "Undo", Shortcut = "Ctrl+Z", Action = Undo },
-                new() { Label = "Redo", Shortcut = "Ctrl+Y", Action = Redo },
+                new() { Label = "Undo", Shortcut = _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Undo].Format(), Action = Undo },
+                new() { Label = "Redo", Shortcut = _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Redo].Format(), Action = Redo },
                 MenuEntry.Sep(),
                 new() { Label = "Zoom extents", Action = () => _editor.ZoomExtents() },
                 new() { Label = "Select all", Action = () => _editor.SetSelection(_editor.AllEditable()) },

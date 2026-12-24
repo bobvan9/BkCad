@@ -98,8 +98,8 @@ public sealed partial class MainForm
             CadItem("OPEN"),
             new() { Label = "Open sample drawing", Icon = MenuIcon.FromName("file-text"), Action = () => RunAppCommand("OPEN_SAMPLE") },
             Sep(),
-            CadItem("SAVE"),
-            CadItem("SAVEAS", keys: "Ctrl+Shift+S"),
+            CadItem("SAVE", keys: _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Save].Format()),
+            CadItem("SAVEAS", keys: _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.SaveAs].Format()),
             Sep(),
             CadItem("IMPORT"),
             CadItem("EXPORT"),
@@ -317,11 +317,22 @@ public sealed partial class MainForm
         {
             Label = label ?? def?.Label ?? cmd,
             Icon = MenuIcon.FromName(icon ?? def?.Icon ?? "file"),
-            Shortcut = keys ?? RibbonControl.Shortcut(cmd),
+            Shortcut = keys ?? CadShortcut(cmd),
             Disabled = !avail,
             Action = () => RunNamedCommand(cmd, args),
         };
     }
+
+    private string? CadShortcut(string cmd) => cmd switch
+    {
+        "UNDO" => _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Undo].Format(),
+        "REDO" => _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Redo].Format(),
+        "SAVE" => _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Save].Format(),
+        "SAVEAS" => _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.SaveAs].Format(),
+        _ => RibbonControl.Shortcut(cmd),
+    };
+
+    public string? ShortcutFor(string cmd) => CadShortcut(cmd);
 
     private MenuItem CadHistoryItem(bool undo)
     {
@@ -333,7 +344,9 @@ public sealed partial class MainForm
         {
             Label = label,
             Icon = MenuIcon.FromName(undo ? "undo" : "redo"),
-            Shortcut = undo ? "Ctrl+Z" : "Ctrl+Y",
+            Shortcut = undo
+                ? _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Undo].Format()
+                : _shortcuts[ModuleKind.TwoD][ModuleShortcutAction.Redo].Format(),
             Disabled = undo ? !(d?.CanUndo ?? false) : !(d?.CanRedo ?? false),
             Action = undo ? Undo : Redo,
         };
@@ -352,15 +365,16 @@ public sealed partial class MainForm
     {
         var d = _doc?.Drawing;
         var hasDoc = _doc != null;
+        var twoD = _shortcuts[ModuleKind.TwoD];
         var items = new List<TitleQuick>
         {
             CadQuick("NEW", "file-plus", "New drawing", "Ctrl+N"),
             CadQuick("OPEN", "folder-open", "Open", "Ctrl+O"),
             CadQuick("CLOSE", "x", "Close drawing", null, enabled: hasDoc),
-            CadQuick("SAVE", "save", "Save", "Ctrl+S", enabled: hasDoc),
+            CadQuick("SAVE", "save", "Save", twoD[ModuleShortcutAction.Save].Format(), enabled: hasDoc),
             TitleQuick.Sep(),
-            new("UNDO", "undo", "Undo", "Ctrl+Z", d?.CanUndo == true, Undo),
-            new("REDO", "redo", "Redo", "Ctrl+Y", d?.CanRedo == true, Redo),
+            new("UNDO", "undo", "Undo", twoD[ModuleShortcutAction.Undo].Format(), d?.CanUndo == true, Undo),
+            new("REDO", "redo", "Redo", twoD[ModuleShortcutAction.Redo].Format(), d?.CanRedo == true, Redo),
             TitleQuick.Sep(),
             CadQuick("PLOT", "printer", "Plot", "Ctrl+P", enabled: hasDoc),
         };
@@ -736,8 +750,10 @@ public sealed partial class MainForm
                     items.Add(PicItem("New picture", "file-plus", () => _paint.NewPicture()));
                     items.Add(PicItem("Open picture...", "folder-open", () => _paint.OpenPicture()));
                     items.Add(Sep());
-                    items.Add(PicItem("Save picture", "save", () => _paint.Save(), _paint.HasDocument));
-                    items.Add(PicItem("Save picture as...", "save-all", () => _paint.SaveAs(), _paint.HasDocument));
+                    items.Add(PicItem("Save picture", "save", () => _paint.Save(), _paint.HasDocument,
+                        _shortcuts[ModuleKind.Pic][ModuleShortcutAction.Save].Format()));
+                    items.Add(PicItem("Save picture as...", "save-all", () => _paint.SaveAs(), _paint.HasDocument,
+                        _shortcuts[ModuleKind.Pic][ModuleShortcutAction.SaveAs].Format()));
                     items.Add(PicItem("Export picture...", "download", () => _paint.ExportPicture(), _paint.HasDocument));
                     items.Add(Sep());
                     items.Add(PicItem("Merge pictures...", "layers", () => _paint.MergePictures()));
@@ -758,8 +774,10 @@ public sealed partial class MainForm
         {
             menus.Add(("Edit", () => new List<MenuItem>
             {
-                PicItem("Undo", "undo", _paint.Undo, _paint.CanUndo),
-                PicItem("Redo", "redo", _paint.Redo, _paint.CanRedo),
+                PicItem("Undo", "undo", _paint.Undo, _paint.CanUndo,
+                    _shortcuts[ModuleKind.Pic][ModuleShortcutAction.Undo].Format()),
+                PicItem("Redo", "redo", _paint.Redo, _paint.CanRedo,
+                    _shortcuts[ModuleKind.Pic][ModuleShortcutAction.Redo].Format()),
                 Sep(),
                 PicItem("Copy", "copy", _paint.CopyToClipboard, _paint.HasDocument),
                 PicItem("Paste", "paste", _paint.PasteFromClipboard),
@@ -839,6 +857,7 @@ public sealed partial class MainForm
         Tool(PaintTool.Number, "Number", "hash");
         Tool(PaintTool.Mosaic, "Mosaic", "grid-3x3");
         Tool(PaintTool.Blur, "Blur", "droplet");
+        Tool(PaintTool.Copy, "Copy", "copy");
         Tool(PaintTool.Cut, "Cut", "cut");
         Tool(PaintTool.Crop, "Crop", "crop");
         return list;
@@ -904,10 +923,12 @@ public sealed partial class MainForm
             _paint.SetColor(new SKColor(col.R, col.G, col.B, 255));
     }
 
-    private static MenuItem PicItem(string label, string icon, Action action, bool enabled = true) => new()
+    private static MenuItem PicItem(string label, string icon, Action action, bool enabled = true,
+        string? shortcut = null) => new()
     {
         Label = label,
         Icon = MenuIcon.FromName(icon),
+        Shortcut = shortcut,
         Disabled = !enabled,
         Action = action,
     };

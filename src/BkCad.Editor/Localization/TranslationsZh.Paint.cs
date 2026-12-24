@@ -77,6 +77,7 @@ public static partial class TranslationsZh
         m["Number"] = "编号";
         m["Mosaic"] = "马赛克";
         m["Blur"] = "模糊";
+        m["Copy"] = "复制";
         m["Cut"] = "剪切";
         m["Crop"] = "裁剪";
 

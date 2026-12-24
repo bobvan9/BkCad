@@ -9,6 +9,7 @@ using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
 using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
 
@@ -24,6 +25,7 @@ internal sealed class ErpWorkspace : Panel
     private Func<string>? _fallbackText;
     private ThemeMode _theme = ThemeMode.System;
     private ErpThemeSettings _erpTheme;
+    private Dictionary<string, string> _shortcuts;
     private bool? _lastDark;
     private bool _started;
     private bool _starting;
@@ -44,6 +46,7 @@ internal sealed class ErpWorkspace : Panel
     public ErpWorkspace()
     {
         _erpTheme = ErpThemeStore.Load();
+        _shortcuts = ModuleShortcuts.ToPayload(AppStore.LoadModuleShortcuts()[ModuleKind.Erp]);
         ErpThemeStore.Changed += OnErpThemePreferenceChanged;
         BackColor = ModuleTheme.Ui(ModuleKind.Erp).BgApp;
         _fallback = new Label
@@ -173,6 +176,32 @@ internal sealed class ErpWorkspace : Panel
             _ = PushErpThemeAsync();
     }
 
+    internal async void ApplyShortcuts(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.ToPayload(ModuleShortcuts.Normalize(ModuleKind.Erp, shortcuts));
+        if (_webView.CoreWebView2 is { } core)
+        {
+            try { await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript()); }
+            catch (Exception ex) { AppLog.Warn("ERP: could not register the boot script for the new shortcuts.", ex); }
+        }
+        await PushShortcutsAsync();
+    }
+
+    private async Task PushShortcutsAsync()
+    {
+        if (_webView.CoreWebView2 is not { } core) return;
+        var json = JsonSerializer.Serialize(_shortcuts);
+        var script = "(function(m){try{window.__bkcadErpShortcuts=m||{};}catch(e){}})(" + json + ");";
+        try
+        {
+            await core.ExecuteScriptAsync(script);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ERP: shortcuts could not be applied to the page.", ex);
+        }
+    }
+
     private async Task PushErpThemeAsync()
     {
         var settings = _erpTheme;
@@ -209,9 +238,11 @@ internal sealed class ErpWorkspace : Panel
     private string HostScript()
     {
         var nonce = JsonSerializer.Serialize(_bridgeNonce);
+        var shortcutsJson = JsonSerializer.Serialize(_shortcuts);
         return $$"""
             (function () {
               var nonce = {{nonce}};
+              var configuredShortcuts = {{shortcutsJson}};
               var pending = {};
               var seq = 0;
               function post(type, extra) {
@@ -265,6 +296,118 @@ internal sealed class ErpWorkspace : Panel
                 if (!isFinite(n)) return;
                 post("bkcad.erp.themePicked", { theme: n });
               };
+              window.__bkcadErpShortcuts = configuredShortcuts;
+              var shortcutPunct = ";=,-./`[]\\'";
+              var shortcutNamed = {
+                " ": "Space", spacebar: "Space", tab: "Tab", enter: "Enter", backspace: "Backspace",
+                insert: "Insert", "delete": "Delete", home: "Home", end: "End",
+                pageup: "PageUp", pagedown: "PageDown",
+                arrowleft: "Left", arrowup: "Up", arrowright: "Right", arrowdown: "Down",
+                printscreen: "PrintScreen", pause: "Pause", scrolllock: "ScrollLock",
+                num0: "Num0", num1: "Num1", num2: "Num2", num3: "Num3", num4: "Num4",
+                num5: "Num5", num6: "Num6", num7: "Num7", num8: "Num8", num9: "Num9"
+              };
+              var shortcutCode = {
+                Space: "Space", Tab: "Tab", Enter: "Enter", NumpadEnter: "Enter", Backspace: "Backspace",
+                Insert: "Insert", "Delete": "Delete", Home: "Home", End: "End",
+                PageUp: "PageUp", PageDown: "PageDown",
+                ArrowLeft: "Left", ArrowUp: "Up", ArrowRight: "Right", ArrowDown: "Down",
+                PrintScreen: "PrintScreen", Pause: "Pause", ScrollLock: "ScrollLock",
+                Semicolon: ";", Equal: "=", Comma: ",", Minus: "-", Period: ".", Slash: "/",
+                Backquote: "`", BracketLeft: "[", Backslash: "\\", BracketRight: "]", Quote: "'"
+              };
+              for (var ci = 0; ci < 26; ci++) {
+                var letter = String.fromCharCode(65 + ci);
+                shortcutCode["Key" + letter] = letter;
+              }
+              for (var di = 0; di < 10; di++) {
+                shortcutCode["Digit" + di] = String(di);
+                shortcutCode["Numpad" + di] = "Num" + di;
+              }
+              for (var fi = 1; fi <= 24; fi++) shortcutCode["F" + fi] = "F" + fi;
+              function shortcutKeyName(token) {
+                if (!token) return null;
+                if (token.length === 1) {
+                  var up = token.toUpperCase();
+                  if ((up >= "A" && up <= "Z") || (up >= "0" && up <= "9")) return up;
+                  return shortcutPunct.indexOf(token) >= 0 ? token : null;
+                }
+                var lower = token.toLowerCase();
+                if (shortcutNamed[lower]) return shortcutNamed[lower];
+                var fn = /^f([1-9]|1\d|2[0-4])$/i.exec(token);
+                return fn ? "F" + fn[1] : null;
+              }
+              function parseErpShortcut(text) {
+                if (typeof text !== "string") return null;
+                var parts = text.split("+").map(function (p) { return p.trim(); }).filter(function (p) { return !!p; });
+                if (parts.length < 2) return null;
+                var mods = { ctrl: false, alt: false, shift: false, win: false, key: null };
+                for (var i = 0; i < parts.length - 1; i++) {
+                  var mod = parts[i].toLowerCase();
+                  if (mod === "ctrl" || mod === "control") mods.ctrl = true;
+                  else if (mod === "alt") mods.alt = true;
+                  else if (mod === "shift") mods.shift = true;
+                  else if (mod === "win" || mod === "windows") mods.win = true;
+                  else return null;
+                }
+                mods.key = shortcutKeyName(parts[parts.length - 1]);
+                if (!mods.key || !(mods.ctrl || mods.alt || mods.win)) return null;
+                return mods;
+              }
+              function shortcutKeyFromEvent(e) {
+                var code = typeof e.code === "string" ? e.code : "";
+                if (code.indexOf("Numpad") === 0 && shortcutCode[code]) return shortcutCode[code];
+                var raw = typeof e.key === "string" ? e.key : "";
+                if (raw.length === 1) {
+                  var up = raw.toUpperCase();
+                  if ((up >= "A" && up <= "Z") || (up >= "0" && up <= "9")) return up;
+                  if (shortcutPunct.indexOf(raw) >= 0) return raw;
+                }
+                if (shortcutCode[code]) return shortcutCode[code];
+                if (!raw) return null;
+                var lower = raw.toLowerCase();
+                if (shortcutNamed[lower]) return shortcutNamed[lower];
+                var fn = /^f([1-9]|1\d|2[0-4])$/i.exec(raw);
+                return fn ? "F" + fn[1] : null;
+              }
+              function shortcutEditable(t) {
+                if (!t || !t.tagName) return false;
+                if (t.isContentEditable) return true;
+                if (t.closest && t.closest('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]')) return true;
+                if (t.tagName === "TEXTAREA") return true;
+                if (t.tagName === "INPUT") {
+                  var type = (t.getAttribute("type") || "text").toLowerCase();
+                  return ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].indexOf(type) < 0;
+                }
+                return false;
+              }
+              function erpShortcutAction(e) {
+                if (!e || e.defaultPrevented || e.isComposing) return null;
+                var key = shortcutKeyFromEvent(e);
+                if (!key) return null;
+                var map = window.__bkcadErpShortcuts || {};
+                for (var action in map) {
+                  if (!Object.prototype.hasOwnProperty.call(map, action)) continue;
+                  var g = parseErpShortcut(map[action]);
+                  if (g && g.ctrl === !!e.ctrlKey && g.alt === !!e.altKey &&
+                      g.shift === !!e.shiftKey && g.win === !!e.metaKey && g.key === key) return action;
+                }
+                return null;
+              }
+              if (!window.__bkcadErpShortcutHandler) {
+                window.__bkcadErpShortcutHandler = true;
+                window.addEventListener("keydown", function (e) {
+                  var action = erpShortcutAction(e);
+                  if (!action) return;
+                  if (action === "undo" || action === "redo") {
+                    if (!shortcutEditable(e.target)) return;
+                    e.preventDefault();
+                    try { document.execCommand(action, false, null); } catch (err) { }
+                    return;
+                  }
+                  if (action === "save") e.preventDefault();
+                });
+              }
             })();
             """;
     }
@@ -427,7 +570,9 @@ internal sealed class ErpWorkspace : Panel
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (e.IsSuccess) _ = PushErpThemeAsync();
+        if (!e.IsSuccess) return;
+        _ = PushErpThemeAsync();
+        _ = PushShortcutsAsync();
     }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)

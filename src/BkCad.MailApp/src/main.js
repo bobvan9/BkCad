@@ -4,7 +4,7 @@ import './styles/base.css';
 import './styles/app.css';
 
 import { renderApp } from './ui/app.js';
-import { openCompose, closeComposers, isDraftSending } from './ui/compose.js';
+import { openCompose, closeComposers, isDraftSending, saveOpenDrafts } from './ui/compose.js';
 import { renderIntro, renderLoading, renderError, renderPermission } from './ui/gate.js';
 import { shouldOnboard, openOnboarding } from './ui/onboarding.js';
 import { toast } from './ui/toast.js';
@@ -19,6 +19,13 @@ import { createSampleDataPopulator } from './lib/demo.js';
 import { clickedMessage } from './lib/notify.js';
 import { releasePushHere } from './ui/push.js';
 import { t, tf } from './lib/i18n.js';
+import { normalizeShortcuts, matchShortcut } from './lib/shortcuts.js';
+
+const MAIL_SHORTCUT_ACTIONS = ['undo', 'redo', 'save'];
+let hostShortcuts = normalizeShortcuts(
+  globalThis.__bkcadMail?.shortcuts,
+  MAIL_SHORTCUT_ACTIONS,
+);
 
 let demoSession = null;
 let mailApp = null;
@@ -41,6 +48,13 @@ globalThis.addEventListener?.('bkcad-host-notice', (event) => {
     if (pending?.catch) pending.catch(() => {});
     return;
   }
+  if (notice?.kind === 'shortcuts') {
+    if (globalThis.__bkcadMail && notice.shortcuts && typeof notice.shortcuts === 'object') {
+      globalThis.__bkcadMail.shortcuts = notice.shortcuts;
+    }
+    hostShortcuts = normalizeShortcuts(notice.shortcuts, MAIL_SHORTCUT_ACTIONS);
+    return;
+  }
   if (notice?.kind === 'storage-trimmed') {
     toast(tf(
       'Local storage was full: {x} oldest local message copies were deleted. Messages on the mail server are unchanged.',
@@ -54,6 +68,40 @@ globalThis.addEventListener?.('bkcad-host-command', (event) => {
   if (!command || typeof command.name !== 'string') return;
   const pending = mailApp?.handleCommand?.(command.name, command);
   if (pending?.catch) pending.catch(() => {});
+});
+
+const nonTextInputs = new Set([
+  'button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit',
+]);
+const isEditableTarget = (target) => {
+  if (!(target instanceof Element)) return false;
+  if (target.isContentEditable) return true;
+  if (target.closest?.('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]')) {
+    return true;
+  }
+  if (target.tagName === 'TEXTAREA') return true;
+  if (target.tagName === 'INPUT') {
+    const type = (target.getAttribute('type') || 'text').toLowerCase();
+    return !nonTextInputs.has(type);
+  }
+  return false;
+};
+globalThis.addEventListener?.('keydown', (event) => {
+  if (event.isComposing) return;
+  const action = matchShortcut(event, hostShortcuts);
+  if (!action) return;
+  const activeModal = [...document.querySelectorAll('.modal-root:not([hidden])')].at(-1);
+  if (activeModal && !activeModal.querySelector('.compose-panel')) return;
+  if (action === 'undo' || action === 'redo') {
+    if (!isEditableTarget(event.target)) return;
+    event.preventDefault();
+    try { document.execCommand?.(action, false, null); } catch { /* nothing to undo in this field */ }
+    return;
+  }
+  if (action === 'save') {
+    event.preventDefault();
+    if (saveOpenDrafts()) toast('Draft saved.', { iconName: 'pencil' });
+  }
 });
 
 // The SDK loads with `defer` ahead of this module; the poll only covers a

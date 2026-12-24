@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
 
@@ -69,6 +70,7 @@ internal sealed class MailWorkspace : Panel
     private MailStorageSettings _storageSettings = new();
     private MailPreferences _preferences = new();
     private bool _preferencesStored;
+    private Dictionary<string, string> _shortcuts;
     private MailSession? _session;
     private string _sessionKey = "";
     private ThemeMode _theme = ThemeMode.System;
@@ -80,6 +82,7 @@ internal sealed class MailWorkspace : Panel
     private long _quotaCheckedAt;
     private int _pendingTrimCount;
     private bool _pendingPrefsNotice;
+    private bool _pendingShortcutsNotice;
     private bool _pendingFoldersNotice;
     private IReadOnlyList<MailFolderInfo>? _pendingFolders;
     private readonly Dictionary<string, int> _pendingBoxSyncs = new(StringComparer.Ordinal);
@@ -125,6 +128,7 @@ internal sealed class MailWorkspace : Panel
             _storageSettings = new MailStorageSettings();
         }
         LoadPreferences();
+        _shortcuts = ModuleShortcuts.ToPayload(AppStore.LoadModuleShortcuts()[ModuleKind.Mail]);
         Title = TitleFor(_accounts.Active);
         BackColor = ModuleTheme.Ui(ModuleKind.Mail).BgApp;
         _fallback = new Label
@@ -352,6 +356,7 @@ internal sealed class MailWorkspace : Panel
             ["lang"] = Loc.IsZh ? "zh" : "en",
             ["prefs"] = PreferencesPayload(_preferences),
             ["prefsStored"] = _preferencesStored,
+            ["shortcuts"] = _shortcuts,
         };
         return "globalThis.__bkcadMail = " + JsonSerializer.Serialize(boot) + ";";
     }
@@ -1464,6 +1469,19 @@ internal sealed class MailWorkspace : Panel
         NotifyPreferencesChanged();
     }
 
+    /// <summary>Applies the shortcut settings edited on the Options dialog's Email page.</summary>
+    internal async void ApplyShortcutsFromDialog(
+        IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.ToPayload(ModuleShortcuts.Normalize(ModuleKind.Mail, shortcuts));
+        if (_webView.CoreWebView2 is { } core)
+        {
+            try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
+            catch (Exception ex) { AppLog.Warn("Mail: could not register the boot script for the new shortcuts.", ex); }
+        }
+        NotifyShortcutsChanged();
+    }
+
     private void NotifyPreferencesChanged()
     {
         lock (_noticeLock)
@@ -1491,6 +1509,36 @@ internal sealed class MailWorkspace : Panel
         catch (Exception ex)
         {
             AppLog.Warn("Mail: preferences notice could not be posted to the page.", ex);
+        }
+    }
+
+    private void NotifyShortcutsChanged()
+    {
+        lock (_noticeLock)
+        {
+            if (_pageReady)
+            {
+                PostShortcutsNoticeLocked();
+                return;
+            }
+            _pendingShortcutsNotice = true;
+        }
+    }
+
+    private void PostShortcutsNoticeLocked()
+    {
+        try
+        {
+            PostRaw(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["type"] = "notice",
+                ["kind"] = "shortcuts",
+                ["shortcuts"] = _shortcuts,
+            }));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: shortcuts notice could not be posted to the page.", ex);
         }
     }
 
@@ -1777,6 +1825,11 @@ internal sealed class MailWorkspace : Panel
             {
                 _pendingPrefsNotice = false;
                 PostPreferencesNoticeLocked();
+            }
+            if (_pendingShortcutsNotice)
+            {
+                _pendingShortcutsNotice = false;
+                PostShortcutsNoticeLocked();
             }
             if (_pendingFoldersNotice)
             {

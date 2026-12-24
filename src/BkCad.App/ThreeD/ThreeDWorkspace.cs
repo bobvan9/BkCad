@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD;
 using BkCad.ThreeD.App;
@@ -41,6 +42,7 @@ internal sealed partial class ThreeDWorkspace : Control
     private readonly ThreeDViewport _viewport;
     private readonly StartCardControl _start;
     private Settings _settings = AppSettings.Default;
+    private Dictionary<ModuleShortcutAction, HotkeyGesture> _shortcuts = null!;
     private bool _activated;
     private bool _loading;
     private CancellationTokenSource? _openRequest;
@@ -65,6 +67,7 @@ internal sealed partial class ThreeDWorkspace : Control
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         TabStop = false;
         BackColor = ThreeDTheme.Color("--viewport");
+        _shortcuts = AppStore.LoadModuleShortcuts()[ModuleKind.ThreeD];
 
         _active = CreateWindow();
         _windows.Add(_active);
@@ -184,6 +187,14 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         ChangeSettings(_ => next);
         SaveSettings();
+    }
+
+    internal void ApplyShortcuts(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        _shortcuts = ModuleShortcuts.Normalize(ModuleKind.ThreeD, shortcuts);
+        if (!_activated) return;
+        ApplyCommandShortcuts();
+        _commands.NotifyChanged();
     }
 
     private void ApplySettingsToViewport()
@@ -1091,9 +1102,14 @@ internal sealed partial class ThreeDWorkspace : Control
 
         if (_pm.TextFocus)
         {
-            if (ctrl && !alt && code == Keys.S)
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Save, keyData))
             {
                 _commands.Run("save");
+                return true;
+            }
+            if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.SaveAs, keyData))
+            {
+                _commands.Run("saveAs");
                 return true;
             }
             if (_pm.HandleKey(keyData)) return true;

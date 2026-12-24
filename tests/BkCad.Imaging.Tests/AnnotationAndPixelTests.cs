@@ -254,6 +254,33 @@ public class AnnotationAndPixelTests
     }
 
     [Fact]
+    public void CopyRegion_Copies_Flattened_Rectangle_Without_Changing_State()
+    {
+        using var baseBmp = ImageTestKit.Solid(40, 40, SKColors.White);
+        var state = PaintOps.AddAnnotation(new PaintState(baseBmp), new RectAnnotation(new SKRect(10, 10, 30, 30), SKColors.Red, 4));
+        using var copy = PaintOps.CopyRegion(state, new SKRectI(5, 5, 35, 35));
+        Assert.Equal(30, copy.Width);
+        Assert.Equal(30, copy.Height);
+        var edge = copy.GetPixel(15, 5);
+        Assert.True(edge.Red > 200 && edge.Green < 60, edge.ToString());
+        Assert.Equal(SKColors.White, copy.GetPixel(15, 15));
+        Assert.Single(state.Annotations);
+        Assert.Equal(SKColors.White, state.Base.GetPixel(20, 10));
+    }
+
+    [Fact]
+    public void CopyRegion_Clamps_And_Rejects_Empty_Rects()
+    {
+        using var src = ImageTestKit.Solid(6, 5, SKColors.Blue);
+        var state = new PaintState(src);
+        using var piece = PaintOps.CopyRegion(state, new SKRectI(-4, -3, 2, 2));
+        Assert.Equal(2, piece.Width);
+        Assert.Equal(2, piece.Height);
+        Assert.Equal(SKColors.Blue, piece.GetPixel(1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PaintOps.CopyRegion(state, new SKRectI(10, 10, 20, 20)));
+    }
+
+    [Fact]
     public void StrokePath_And_Pick()
     {
         using var bmp = ImageTestKit.Solid(30, 30, SKColors.White);

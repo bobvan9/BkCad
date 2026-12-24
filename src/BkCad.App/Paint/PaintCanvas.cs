@@ -12,7 +12,7 @@ namespace BkCad.App.Paint;
 
 internal sealed class PaintCanvas : Control
 {
-    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut }
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy }
 
     private const float FitPad = 24f;
     private const float MinZoom = 0.02f;
@@ -313,7 +313,7 @@ internal sealed class PaintCanvas : Control
         }
         canvas.Restore();
 
-        if (_drag is DragKind.Crop or DragKind.Cut) DrawCropOverlay(canvas, state, sc, wPx, hPx, ds);
+        if (_drag is DragKind.Crop or DragKind.Cut or DragKind.Copy) DrawCropOverlay(canvas, state, sc, wPx, hPx, ds);
         canvas.Flush();
 
         using (var image = _surface.Snapshot())
@@ -524,6 +524,11 @@ internal sealed class PaintCanvas : Control
             case PaintTool.Number:
                 if (InsideImage(state, p)) _ws.AddNumberAt(ClampToImage(state, p));
                 break;
+            case PaintTool.Copy:
+                _drag = DragKind.Copy;
+                Capture = true;
+                Invalidate();
+                break;
             case PaintTool.Cut:
                 _drag = DragKind.Cut;
                 Capture = true;
@@ -624,6 +629,7 @@ internal sealed class PaintCanvas : Control
                 break;
             case DragKind.Crop:
             case DragKind.Cut:
+            case DragKind.Copy:
                 _dragCur = p;
                 Invalidate();
                 break;
@@ -748,6 +754,20 @@ internal sealed class PaintCanvas : Control
                 var bottom = (int)MathF.Ceiling(Math.Min(state.Height, r.Bottom));
                 if (right - left >= 1 && bottom - top >= 1)
                     _ws.CommitCut(new SKRectI(left, top, right, bottom));
+                break;
+            }
+            case DragKind.Copy:
+            {
+                _dragCur = up;
+                _drag = DragKind.None;
+                Invalidate();
+                var r = ShapeRect(_dragStart, _dragCur, false);
+                var left = (int)MathF.Floor(Math.Max(0, r.Left));
+                var top = (int)MathF.Floor(Math.Max(0, r.Top));
+                var right = (int)MathF.Ceiling(Math.Min(state.Width, r.Right));
+                var bottom = (int)MathF.Ceiling(Math.Min(state.Height, r.Bottom));
+                if (right - left >= 1 && bottom - top >= 1)
+                    _ws.CommitCopy(new SKRectI(left, top, right, bottom));
                 break;
             }
         }

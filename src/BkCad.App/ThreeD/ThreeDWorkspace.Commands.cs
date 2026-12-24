@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.ThreeD;
 using BkCad.ThreeD.App;
@@ -18,7 +19,7 @@ internal sealed class ThreeDCommand
     public string Id { get; init; } = "";
     public string Label { get; init; } = "";
     public string? Icon { get; init; }
-    public string? Shortcut { get; init; }
+    public string? Shortcut { get; set; }
     public string? Description { get; init; }
     public string Keywords { get; init; } = "";
     public Action? Run { get; init; }
@@ -77,6 +78,12 @@ internal sealed class ThreeDCommandRegistry
     /// <summary>Finds the command bound to a key press (eventShortcut of the browser edition).</summary>
     public ThreeDCommand? Match(Keys keyData)
     {
+        if (ModuleShortcuts.TryGetGesture(keyData, out var pressed))
+        {
+            foreach (var c in order)
+                if (c.Shortcut != null && HotkeyGesture.TryParse(c.Shortcut, out var configured) && configured == pressed)
+                    return c;
+        }
         var key = EventShortcut(keyData);
         if (key == null) return null;
         foreach (var c in order)
@@ -419,6 +426,28 @@ internal sealed partial class ThreeDWorkspace
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
         Cmd("about", "About 3D", ShowAbout, "info");
+        ApplyCommandShortcuts();
+    }
+
+    private void ApplyCommandShortcuts()
+    {
+        if (_commands == null) return;
+        void Set(string id, ModuleShortcutAction action)
+        {
+            if (_commands.Get(id) is { } command)
+                command.Shortcut = _shortcuts[action].Format();
+        }
+        Set("undo", ModuleShortcutAction.Undo);
+        Set("redo", ModuleShortcutAction.Redo);
+        Set("save", ModuleShortcutAction.Save);
+        Set("saveAs", ModuleShortcutAction.SaveAs);
+        if (_commands.Get("redo2") is { } redo2)
+        {
+            var legacy = new HotkeyGesture(HotkeyGesture.ModControl | HotkeyGesture.ModShift, 0x5A);
+            var redoIsDefault = _shortcuts[ModuleShortcutAction.Redo] ==
+                                ModuleShortcuts.Default(ModuleKind.ThreeD, ModuleShortcutAction.Redo);
+            redo2.Shortcut = redoIsDefault && _shortcuts.Values.All(g => g != legacy) ? "Ctrl+Shift+Z" : null;
+        }
     }
 
     // ---- shared plane helpers ----
