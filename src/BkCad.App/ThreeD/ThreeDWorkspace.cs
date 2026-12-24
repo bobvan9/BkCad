@@ -1750,7 +1750,10 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (isMesh) return Stl.CheckMesh(data!);
                 try
                 {
+                    var watch = Stopwatch.StartNew();
                     checkedShape = ModelBuilder.CheckStepShape(sourceBacked ? null : data, sourcePath, null, token, reportRead);
+                    watch.Stop();
+                    AppLog.Info($"3D CheckStepShape: {fileName} in {watch.ElapsedMilliseconds} ms");
                     return null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
@@ -1976,9 +1979,12 @@ internal sealed partial class ThreeDWorkspace : Control
         Task<ParasolidImport>? task = null;
         try
         {
+            var watch = Stopwatch.StartNew();
             task = Task.Run(() => Parasolid.XtToStep(data, fileName));
             var r = await task.WaitAsync(cts.Token);
+            watch.Stop();
             if (signal.IsCancellationRequested) return null;
+            AppLog.Info($"3D XtToStep: {fileName} in {watch.ElapsedMilliseconds} ms");
             if (r.Skipped > 0)
                 AddToast("warning", null, r.Skipped == 1
                     ? Loc.F("{0} face of {1} could not be converted, so the body may not be a closed solid.", r.Skipped, fileName)
@@ -2587,7 +2593,10 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (format == "stl") return Stl.CheckMesh(text!);
                 try
                 {
+                    var watch = Stopwatch.StartNew();
                     checkedShape = ModelBuilder.CheckStepShape(sourceBacked ? null : text, sourcePath, null, token, reportRead);
+                    watch.Stop();
+                    AppLog.Info($"3D CheckStepShape: {fileName} in {watch.ElapsedMilliseconds} ms");
                     return null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
