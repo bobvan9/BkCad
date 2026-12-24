@@ -406,7 +406,7 @@ internal sealed class MailWorkspace : Panel
                 core.SetVirtualHostNameToFolderMapping(VirtualHost, assets,
                     CoreWebView2HostResourceAccessKind.Allow);
                 core.WebMessageReceived += OnWebMessageReceived;
-                core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.NewWindowRequested += OnNewWindowRequested;
                 core.DownloadStarting += OnDownloadStarting;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
                 if (IsDisposed) return;
@@ -459,6 +459,19 @@ internal sealed class MailWorkspace : Panel
             : $"{{\"id\":{idRaw},\"ok\":false,\"error\":{JsonSerializer.Serialize(error)},\"code\":{JsonSerializer.Serialize(code)}}}");
 
     private void PostRaw(string json) => _webView.CoreWebView2?.PostWebMessageAsJson(json);
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (BrowserUrl(e.Uri) is { } url) AppInfo.OpenUrl(url);
+    }
+
+    internal static string? BrowserUrl(string? raw)
+    {
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)) return null;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
+        return uri.AbsoluteUri;
+    }
 
     /// <summary>Redirects downloads from the mail page into the configured attachment folder.</summary>
     private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
