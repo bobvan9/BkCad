@@ -2,7 +2,8 @@
 // into the same node graph as the binary reader in Xt. Node layouts come from
 // an embedded base schema text (sch_13006, or sch_30000 for V30 standard
 // streams), either unchanged (marker 255), patched by a delta, or declared in
-// full for types the base schema lacks.
+// full for types the base schema lacks. Standard keys of older schemas reuse
+// the 13006 layouts with the field edits those revisions made.
 
 using System.Globalization;
 using System.Text;
@@ -68,6 +69,8 @@ public static class XtText
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static Dictionary<int, TextType>? catalog;
     private static Dictionary<int, TextType>? catalog30000;
+    private static readonly object LegacyGate = new();
+    private static Dictionary<string, Dictionary<int, TextType>>? legacyCatalogs;
 
     private sealed class TextField
     {
@@ -139,6 +142,223 @@ public static class XtText
 
     private static Dictionary<int, TextType> V30Catalog() =>
         catalog30000 ??= LoadCatalog("BkCad.ThreeD.Formats.Sldprt.sch_30000.s_t");
+
+    /// <summary>The base layouts of a schema whose transmit carries no base key:
+    /// the 13006 schema text, the V30 catalog, or one of the older standard
+    /// keys; null when the schema is not supported.</summary>
+    private static Dictionary<int, TextType>? CatalogFor(string effective)
+    {
+        if (effective == "13006") return BaseCatalog();
+        if (effective == "30000") return V30Catalog();
+        lock (LegacyGate)
+        {
+            legacyCatalogs ??= BuildLegacyCatalogs();
+            return legacyCatalogs.GetValueOrDefault(effective);
+        }
+    }
+
+    /// <summary>One step of a revision's edit against the 13006 fields: keep the
+    /// next fields, drop the next field, or insert a field 13006 does not have.</summary>
+    private readonly record struct FieldEdit(char Op, int Count = 0, TextField? Field = null);
+
+    private static FieldEdit Keep(int count) => new('K', count);
+    private static readonly FieldEdit Drop = new('D');
+
+    private static FieldEdit Insert(string name, string code, int pointerClass = 0, uint count = 0) =>
+        new('I', 0, new TextField
+        {
+            Name = name,
+            Code = code,
+            PointerClass = pointerClass,
+            ElementCount = count,
+            Transmitted = true,
+        });
+
+    private static List<TextField> ApplyEdits(int nodeType, FieldEdit[] edits)
+    {
+        var baseFields = BaseCatalog()[nodeType].Fields;
+        var fields = new List<TextField>();
+        var next = 0;
+        foreach (var edit in edits)
+        {
+            if (edit.Op == 'K')
+            {
+                if (next + edit.Count > baseFields.Count) throw new InvalidOperationException("Bad Parasolid schema edit.");
+                fields.AddRange(baseFields.GetRange(next, edit.Count));
+                next += edit.Count;
+            }
+            else if (edit.Op == 'D')
+            {
+                if (next >= baseFields.Count) throw new InvalidOperationException("Bad Parasolid schema edit.");
+                next++;
+            }
+            else
+            {
+                fields.Add(edit.Field!);
+            }
+        }
+        if (next != baseFields.Count) throw new InvalidOperationException("Bad Parasolid schema edit.");
+        return fields;
+    }
+
+    /// <summary>Layouts of the standard keys of older schemas. Each starts from the
+    /// 13006 layouts and edits the node types that revision changed; the edits
+    /// follow the reviewed profiles in parasolid-kit for schemas 8008 to 37102.
+    /// Types a revision changed no further keep their 13006 layout.</summary>
+    private static Dictionary<string, Dictionary<int, TextType>> BuildLegacyCatalogs()
+    {
+        // Parasolid 8/9: no geometry_state on BODY, no attribute pointer on
+        // HALFEDGE, CURVE_DATA with only its self-intersection state.
+        var body9008 = new[] { Keep(15), Drop, Keep(7) };
+        var fin9008 = new[] { Drop, Keep(9) };
+        var curveData9008 = new[] { Keep(1), Drop };
+        var attribDef12006 = new[] { Keep(4), Drop, Drop, Insert("allowed_owners", "l", count: 13), Keep(1) };
+        var attribDef12006Fourteen = new[] { Keep(4), Drop, Keep(2) };
+        var list9003 = new[] { Keep(11), Drop };
+
+        var list = new[]
+        {
+            Keep(1), Insert("entry_kind", "u"), Insert("transmission_flag", "l"),
+            Keep(3), Drop, Keep(2), Drop,
+            Insert("cursor_index", "d"), Insert("cursor_block", "p", 1012), Keep(1), Drop, Drop, Drop,
+        };
+        var pointerBlock = new[] { Keep(1), Insert("index_origin", "d"), Keep(2) };
+        var region = new[] { Keep(7), Insert("owner_ref", "p", 12) };
+        var intersection = new[] { Keep(11), Insert("intersection_data", "p", 204) };
+        var limit = new[] { Keep(1), Insert("limit_state", "c"), Keep(1) };
+        var assembly28101 = new[]
+        {
+            Keep(7), Insert("construction_mesh", "p", 1006), Insert("construction_polyline", "p", 1008), Keep(10),
+        };
+
+        var body20000 = new[]
+        {
+            Keep(23), Insert("index_origin", "d"), Insert("index_values", "p", 82),
+            Insert("node_id_values", "p", 82), Insert("schema_values", "p", 82),
+        };
+        var body25001 = new[]
+        {
+            Keep(13), Drop, Insert("container_ref", "p", 1040), Keep(9),
+            Insert("index_origin", "d"), Insert("index_values", "p", 82), Insert("node_id_values", "p", 82),
+            Insert("schema_values", "p", 82), Insert("child_body", "p", 12), Insert("min_local_id", "d"),
+        };
+        var body28002 = new[]
+        {
+            Keep(13), Drop, Insert("container_ref", "p", 1040), Keep(9),
+            Insert("boundary_mesh", "p", 1006),
+            Insert("index_origin", "d"), Insert("index_values", "p", 82), Insert("node_id_values", "p", 82),
+            Insert("schema_values", "p", 82), Insert("child_body", "p", 12), Insert("min_local_id", "d"),
+        };
+        var body28101 = new[]
+        {
+            Keep(6), Insert("construction_mesh", "p", 1006), Insert("construction_polyline", "p", 1008), Keep(7),
+            Drop, Insert("container_ref", "p", 1040), Keep(6),
+            Insert("boundary_mesh", "p", 1006), Insert("boundary_polyline", "p", 1008), Keep(3),
+            Insert("index_origin", "d"), Insert("index_values", "p", 82), Insert("node_id_values", "p", 82),
+            Insert("schema_values", "p", 82), Insert("child_body", "p", 12), Insert("min_local_id", "d"),
+        };
+        var body32001 = body28101.Append(Insert("mesh_offset_ref", "p", 206)).ToArray();
+        var body33103 = new[]
+        {
+            Keep(3), Insert("construction_lattice", "p", 222), Keep(3),
+            Insert("construction_mesh", "p", 1006), Insert("construction_polyline", "p", 1008), Keep(7),
+            Drop, Insert("container_ref", "p", 1040), Keep(6),
+            Insert("boundary_mesh", "p", 1006), Insert("boundary_polyline", "p", 1008), Keep(3),
+            Insert("index_origin", "d"), Insert("index_values", "p", 82), Insert("node_id_values", "p", 82),
+            Insert("schema_values", "p", 82), Insert("child_body", "p", 12), Insert("min_local_id", "d"),
+            Insert("mesh_offset_ref", "p", 206),
+        };
+        var body37102 = new[]
+        {
+            Keep(3), Insert("construction_lattice", "p", 222), Keep(3),
+            Insert("construction_mesh", "p", 1006), Insert("construction_polyline", "p", 1008), Keep(7),
+            Drop, Insert("container_ref", "p", 1040), Keep(3),
+            Insert("boundary_lattice", "p", 222), Keep(3),
+            Insert("boundary_mesh", "p", 1006), Insert("boundary_polyline", "p", 1008), Keep(3),
+            Insert("index_origin", "d"), Insert("index_values", "p", 82), Insert("node_id_values", "p", 82),
+            Insert("schema_values", "p", 82), Insert("child_body", "p", 12), Insert("min_local_id", "d"),
+            Insert("mesh_offset_ref", "p", 206),
+        };
+        var region37102 = new[] { Keep(6), Insert("frame_ref", "p", 230), Keep(1), Insert("owner_ref", "p", 12) };
+        var attribDef37102 = new[] { Keep(5), Drop, Insert("allowed_owners", "l", count: 17), Keep(1) };
+
+        // Types that the 13006 schema does not declare.
+        var intersectionData = new TextType
+        {
+            Name = "INTERSECTION_DATA",
+            Fields =
+            {
+                new TextField { Name = "uv_kind", Code = "u", Transmitted = true },
+                new TextField { Name = "values", Code = "f", ElementCount = 1, Transmitted = true },
+            },
+        };
+        var transmitBlock = new TextType
+        {
+            Name = "TRANSMIT_BLOCK",
+            Fields =
+            {
+                new TextField { Name = "entry_count", Code = "d", Transmitted = true },
+                new TextField { Name = "index_origin", Code = "d", Transmitted = true },
+                new TextField { Name = "index_values", Code = "p", PointerClass = 82, Transmitted = true },
+                new TextField { Name = "schema_values", Code = "p", PointerClass = 82, Transmitted = true },
+                new TextField { Name = "entries", Code = "p", PointerClass = 1005, ElementCount = 1, Transmitted = true },
+            },
+        };
+        // One file of schema 32001 opens with type 3 as a list of its bodies.
+        var observedOpening = new TextType
+        {
+            Name = "OBSERVED_OPENING",
+            Fields =
+            {
+                new TextField { Name = "local_id", Code = "d", Transmitted = true },
+                new TextField { Name = "observed_pointer_1", Code = "p", Transmitted = true },
+                new TextField { Name = "observed_pointer_2", Code = "p", Transmitted = true },
+                new TextField { Name = "observed_pointer_3", Code = "p", Transmitted = true },
+                new TextField { Name = "observed_pointer_4", Code = "p", Transmitted = true },
+                new TextField { Name = "observed_body_1", Code = "p", PointerClass = 12, Transmitted = true },
+                new TextField { Name = "observed_body_2", Code = "p", PointerClass = 12, Transmitted = true },
+                new TextField { Name = "observed_body_3", Code = "p", PointerClass = 12, Transmitted = true },
+            },
+        };
+
+        var baseCatalog = BaseCatalog();
+        Dictionary<int, TextType> Family(params (int Type, FieldEdit[] Edits)[] edits)
+        {
+            var map = new Dictionary<int, TextType>(baseCatalog);
+            foreach (var (type, steps) in edits)
+                map[type] = new TextType { Name = baseCatalog[type].Name, Fields = ApplyEdits(type, steps) };
+            map[204] = intersectionData;
+            map[176] = transmitBlock;
+            return map;
+        }
+
+        var catalogs = new Dictionary<string, Dictionary<int, TextType>>
+        {
+            ["8008"] = Family((12, body9008), (17, fin9008), (70, list9003), (80, attribDef12006), (135, curveData9008)),
+            ["9003"] = Family((12, body9008), (17, fin9008), (70, list9003), (80, attribDef12006), (135, curveData9008)),
+            ["9008"] = Family((12, body9008), (17, fin9008), (80, attribDef12006), (135, curveData9008)),
+            ["10004"] = Family((17, fin9008), (80, attribDef12006), (135, curveData9008)),
+            ["11004"] = Family((80, attribDef12006), (135, curveData9008)),
+            ["12006"] = Family((80, attribDef12006Fourteen)),
+            ["12103"] = Family(),
+            ["15003"] = Family((70, list)),
+            ["16004"] = Family((70, list)),
+            ["16100"] = Family((70, list)),
+            ["18007"] = Family((70, list)),
+            ["19008"] = Family((12, body20000), (70, list), (74, pointerBlock)),
+            ["20000"] = Family((12, body20000), (70, list), (74, pointerBlock)),
+            ["25001"] = Family((12, body25001), (19, region), (70, list), (74, pointerBlock)),
+            ["26105"] = Family((12, body28002), (19, region), (70, list), (74, pointerBlock)),
+            ["28002"] = Family((12, body28002), (19, region), (41, limit), (70, list), (74, pointerBlock)),
+            ["28101"] = Family((10, assembly28101), (12, body28101), (19, region), (41, limit), (70, list), (74, pointerBlock)),
+            ["31001"] = Family((12, body32001), (19, region), (38, intersection), (41, limit), (70, list), (74, pointerBlock)),
+            ["32001"] = Family((12, body32001), (19, region), (38, intersection), (41, limit), (70, list), (74, pointerBlock)),
+            ["33103"] = Family((12, body33103), (19, region), (38, intersection), (41, limit), (70, list), (74, pointerBlock)),
+            ["37102"] = Family((12, body37102), (19, region37102), (70, list), (74, pointerBlock), (80, attribDef37102)),
+        };
+        catalogs["32001"][3] = observedOpening;
+        return catalogs;
+    }
 
     private sealed class Reader
     {
@@ -608,8 +828,8 @@ public static class XtText
         if (uint.TryParse(effective, NumberStyles.None, CultureInfo.InvariantCulture, out var effectiveNumber) && effectiveNumber < 12_000)
             r.Escapes = false;
         var hasBase = baseSchema != null;
-        var v30 = !hasBase && effective == "30000";
-        if ((baseSchema ?? effective) != "13006" && !v30)
+        var standalone = hasBase ? null : CatalogFor(effective);
+        if (hasBase ? baseSchema != "13006" : standalone == null)
             throw new XtError($"This Parasolid file uses schema {schema}, which 3D cannot read. Export it as STEP from a CAD program instead.");
         int? maxType = hasBase ? r.UnsignedShort("schema maximum node type") : null;
         var userFields = r.Int("user field size");
@@ -634,7 +854,7 @@ public static class XtText
                 r.Restore(mark);
             }
         }
-        var baseTypes = v30 ? V30Catalog() : BaseCatalog();
+        var baseTypes = hasBase ? BaseCatalog() : standalone!;
         var types = new Dictionary<int, TextType>();
         var nodes = new Dictionary<int, XtNode>();
         while (true)

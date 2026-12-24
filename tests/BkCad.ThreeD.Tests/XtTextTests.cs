@@ -235,6 +235,180 @@ public class XtTextTests
     }
 
     [Fact]
+    public void ParsesNodesOfAnOlderStandardKeyWithEditedLayouts()
+    {
+        // Schema 8008: BODY without geometry_state, HALFEDGE without its
+        // attribute pointer, CURVE_DATA without its analytic form, LIST without
+        // the transmission flag and ATTRIB_DEF with thirteen legal owners.
+        var text = Header("SCH_800000_8008", modeller: ": TRANSMIT FILE created by modeller version 2400216")
+            + "12 1 3150 0 0 0 0 0 3 1e3 1e-8 0 0 0 2 0 1 5 6 7 8 9 10 11 "
+            + "70 2 0 1 0 0 4 3 20 8 12 12 1 "
+            + "17 5 1 2 3 4 5 6 7 8 +135 15 0 "
+            + "80 1 239 959 960 9000 1 1 1 1 1 1 1 1 FFFFTFTFFFFFF1 1 0 ";
+        var x = Parse(text);
+        var body = x.Nodes[1];
+        Assert.Equal("BODY", body.Name);
+        Assert.Equal(22, body.F.Count);
+        Assert.Equal(3150.0, body.F["highest_node_id"]);
+        Assert.Equal(1.0, body.F["body_type"]);
+        Assert.Equal(5.0, body.F["shell"]);
+        Assert.Equal(11.0, body.F["vertex"]);
+        Assert.False(body.F.ContainsKey("nom_geom_state"));
+        var list = x.Nodes[2];
+        Assert.Equal("LIST", list.Name);
+        Assert.Equal(11, list.F.Count);
+        Assert.Equal(4.0, list.F["list_type"]);
+        Assert.Equal(8.0, list.F["size_of_entry"]);
+        Assert.Equal(1.0, list.F["finger_index"]);
+        Assert.False(list.F.ContainsKey("notransmit"));
+        var halfedge = x.Nodes[5];
+        Assert.Equal("HALFEDGE", halfedge.Name);
+        Assert.Equal(9, halfedge.F.Count);
+        Assert.Equal(1.0, halfedge.F["loop"]);
+        Assert.Equal(6.0, halfedge.F["edge"]);
+        Assert.Equal("+", halfedge.F["sense"]);
+        Assert.False(halfedge.F.ContainsKey("attributes_features"));
+        var data = x.Nodes[15];
+        Assert.Equal("CURVE_DATA", data.Name);
+        Assert.Equal(1, data.F.Count);
+        Assert.Equal(0.0, data.F["self_int"]);
+        Assert.False(data.F.ContainsKey("analytic_form"));
+        var def = x.Nodes[239];
+        Assert.Equal("ATTRIB_DEF", def.Name);
+        Assert.Equal(6, def.F.Count);
+        Assert.Equal(959.0, def.F["next"]);
+        Assert.Equal(960.0, def.F["identifier"]);
+        Assert.Equal(9000.0, def.F["type_id"]);
+        Assert.Equal(8, Assert.IsType<object?[]>(def.F["actions"]).Length);
+        var owners = Assert.IsType<object?[]>(def.F["allowed_owners"]);
+        Assert.Equal(13, owners.Length);
+        Assert.False(Assert.IsType<bool>(owners[3]));
+        Assert.True(Assert.IsType<bool>(owners[4]));
+        Assert.False(Assert.IsType<bool>(owners[5]));
+        Assert.True(Assert.IsType<bool>(owners[6]));
+        Assert.Equal(new object?[] { 1.0 }, Assert.IsType<object?[]>(def.F["fields"]));
+        Assert.False(def.F.ContainsKey("legal_owners"));
+        Assert.False(def.F.ContainsKey("field_names"));
+    }
+
+    [Fact]
+    public void ParsesStandardKey31001WithMeshFieldsAndListEdits()
+    {
+        var text = Header("SCH_3100000_31001", modeller: ": TRANSMIT FILE created by modeller version 3100000")
+            + "12 1 10 0 0 0 0 0 0 0 0 1e3 1e-8 0 0 0 1 0 1 1 4 5 6 7 0 0 8 9 10 0 0 0 0 0 0 11 "
+            + "70 2 0 4 T1 0 0 3 20 2 12 12 "
+            + "19 8 1 0 1 0 0 5 S14 "
+            + "74 2 12 2 0 0 13 14 "
+            + "1 0 ";
+        var x = Parse(text);
+        var body = x.Nodes[1];
+        Assert.Equal("BODY", body.Name);
+        Assert.Equal(34, body.F.Count);
+        Assert.Equal(10.0, body.F["highest_node_id"]);
+        Assert.Null(body.F["construction_mesh"]);
+        Assert.Null(body.F["container_ref"]);
+        Assert.Equal(1.0, body.F["nom_geom_state"]);
+        Assert.Equal(4.0, body.F["shell"]);
+        Assert.Equal(8.0, body.F["region"]);
+        Assert.Equal(0.0, body.F["index_origin"]);
+        Assert.Equal(0.0, body.F["min_local_id"]);
+        Assert.Equal(11.0, body.F["mesh_offset_ref"]);
+        Assert.False(body.F.ContainsKey("owner"));
+        var list = x.Nodes[2];
+        Assert.Equal("LIST", list.Name);
+        Assert.Equal(11, list.F.Count);
+        Assert.Equal(4.0, list.F["entry_kind"]);
+        Assert.True(Assert.IsType<bool>(list.F["transmission_flag"]));
+        Assert.Equal(1.0, list.F["owner"]);
+        Assert.Equal(3.0, list.F["list_length"]);
+        Assert.Equal(20.0, list.F["block_length"]);
+        Assert.Equal(2.0, list.F["cursor_index"]);
+        Assert.Equal(12.0, list.F["cursor_block"]);
+        Assert.Equal(12.0, list.F["list_block"]);
+        Assert.False(list.F.ContainsKey("finger_index"));
+        var region = x.Nodes[8];
+        Assert.Equal("REGION", region.Name);
+        Assert.Equal(8, region.F.Count);
+        Assert.Equal("S", region.F["type"]);
+        Assert.Equal(14.0, region.F["owner_ref"]);
+        var block = x.Nodes[12];
+        Assert.Equal("POINTER_LIS_BLOCK", block.Name);
+        Assert.Equal(4, block.F.Count);
+        Assert.Equal(2.0, block.F["n_entries"]);
+        Assert.Equal(0.0, block.F["index_origin"]);
+        Assert.Null(block.F["next_block"]);
+        Assert.Equal(new object?[] { 13.0, 14.0 }, Assert.IsType<object?[]>(block.F["entries"]));
+    }
+
+    [Fact]
+    public void ParsesStandardKey37102WithLatticeAndOwnerEdits()
+    {
+        var text = Header("SCH_3701153_37102", modeller: ": TRANSMIT FILE created by modeller version 3701153")
+            + "12 1 3150 0 0 0 0 0 0 0 0 3 1e3 1e-8 0 0 0 2 0 1 1 5 0 6 7 8 0 0 9 10 11 0 0 0 0 0 0 0 "
+            + "19 14 1 0 1 0 0 5 9 S12 "
+            + "80 1 10 0 11 8001 0 0 0 0 0 0 0 0 0 TTTTTTTTTTTTTTTTF1 1 0 ";
+        var x = Parse(text);
+        var body = x.Nodes[1];
+        Assert.Equal("BODY", body.Name);
+        Assert.Equal(36, body.F.Count);
+        Assert.Null(body.F["construction_lattice"]);
+        Assert.Null(body.F["boundary_lattice"]);
+        Assert.Null(body.F["container_ref"]);
+        Assert.Equal(1.0, body.F["nom_geom_state"]);
+        Assert.Equal(5.0, body.F["shell"]);
+        Assert.Equal(0.0, body.F["index_origin"]);
+        Assert.Equal(0.0, body.F["min_local_id"]);
+        Assert.Null(body.F["mesh_offset_ref"]);
+        var region = x.Nodes[14];
+        Assert.Equal("REGION", region.Name);
+        Assert.Equal(9, region.F.Count);
+        Assert.Equal(9.0, region.F["frame_ref"]);
+        Assert.Equal("S", region.F["type"]);
+        Assert.Equal(12.0, region.F["owner_ref"]);
+        var def = x.Nodes[10];
+        Assert.Equal("ATTRIB_DEF", def.Name);
+        Assert.Equal(7, def.F.Count);
+        Assert.Null(def.F["field_names"]);
+        var owners = Assert.IsType<object?[]>(def.F["allowed_owners"]);
+        Assert.Equal(17, owners.Length);
+        Assert.True(Assert.IsType<bool>(owners[0]));
+        Assert.False(Assert.IsType<bool>(owners[16]));
+        Assert.Equal(new object?[] { 1.0 }, Assert.IsType<object?[]>(def.F["fields"]));
+        Assert.False(def.F.ContainsKey("legal_owners"));
+    }
+
+    [Fact]
+    public void ParsesStandardKey32001OpeningNodeAndEditedLimitAndIntersection()
+    {
+        var text = Header("SCH_3200000_32001", modeller: ": TRANSMIT FILE created by modeller version 3300000")
+            + "3 1 0 0 0 0 0 2 3 4 "
+            + "41 1 7 PF1 2 3 "
+            + "38 20 1 0 0 0 0 0 +21 22 0 0 0 204 "
+            + "1 0 ";
+        var x = Parse(text);
+        var opening = x.Nodes[1];
+        Assert.Equal("OBSERVED_OPENING", opening.Name);
+        Assert.Equal(8, opening.F.Count);
+        Assert.Equal(0.0, opening.F["local_id"]);
+        Assert.Null(opening.F["observed_pointer_1"]);
+        Assert.Equal(2.0, opening.F["observed_body_1"]);
+        Assert.Equal(4.0, opening.F["observed_body_3"]);
+        var limit = x.Nodes[7];
+        Assert.Equal("LIMIT", limit.Name);
+        Assert.Equal(3, limit.F.Count);
+        Assert.Equal("P", limit.F["type"]);
+        Assert.Equal("F", limit.F["limit_state"]);
+        var hvec = Assert.IsType<object?[]>(limit.F["hvec"]);
+        Assert.Equal(new double[] { 1, 2, 3 }, Assert.IsType<double[]>(hvec[0]));
+        var inter = x.Nodes[20];
+        Assert.Equal("INTERSECTION", inter.Name);
+        Assert.Equal(12, inter.F.Count);
+        Assert.Equal("+", inter.F["sense"]);
+        Assert.Equal(new object?[] { 21.0, 22.0 }, Assert.IsType<object?[]>(inter.F["surface"]));
+        Assert.Equal(204.0, inter.F["intersection_data"]);
+    }
+
+    [Fact]
     public void ExplainsWhatItCannotParse()
     {
         const string embedded = "SCH_3000000_30000_13006";
