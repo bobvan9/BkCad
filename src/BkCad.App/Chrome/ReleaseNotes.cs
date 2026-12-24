@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.18":
+                return Loc.IsZh ? Zh_1_0_6_18 : En_1_0_6_18;
             case "1.0.6.17":
                 return Loc.IsZh ? Zh_1_0_6_17 : En_1_0_6_17;
             case "1.0.6.16":
@@ -121,6 +123,12 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_18 =
+        "• 修复安装包在未安装“内置 WireGuard 隧道引擎 / 内置远程协助引擎”时的升级与卸载问题：此前升级会先卸载旧版本，随后因清理动作引用未安装功能的文件而报错中断（MSI 2753 / 1603），导致 BkCad 被卸载且新版装不上；现在只会在该组件确实已安装时执行清理，默认不勾选可选组件也能正常升级和卸载。";
+
+    private const string En_1_0_6_18 =
+        "• Fixed installer upgrades and uninstalls when the optional Tunnel Engine / Remote Assistance Engine features are not installed: upgrades previously removed the old version first and then failed (MSI 2753 / 1603) because a cleanup action referenced a file from an absent feature, leaving BkCad uninstalled; cleanup now only runs when the feature was actually installed, so the default selection without optional components upgrades and uninstalls normally.";
 
     private const string Zh_1_0_6_17 =
         "• 每日自动更新改为凌晨 02:00–05:00 之间随机错峰执行，并放宽更新源检查与下载超时，避免多台电脑同时更新造成网络拥塞或下载失败。\n" +
