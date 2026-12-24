@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.20":
+                return Loc.IsZh ? Zh_1_0_6_20 : En_1_0_6_20;
             case "1.0.6.19":
                 return Loc.IsZh ? Zh_1_0_6_19 : En_1_0_6_19;
             case "1.0.6.18":
@@ -125,6 +127,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_20 =
+        "• Parasolid X_T 导入支持旧版标准 schema：除现有的 V30（30000）与 13006 外，新增 8008–37102 共 21 个旧版标准键，客户提供的旧版 .x_t 文件可直接打开，无需先转换为 STEP。\n" +
+        "• 标题栏模式切换中的 ERP / MAIL / REMOTE 模块可拖出到窗口外（或右键“在新窗口中打开”）在新窗口中打开；拖出当前正在显示的模块时，原窗口回到 2D 工作区。\n" +
+        "• 3D 视口在可创建 D3D11 硬件设备时直接使用 GPU 渲染，不再先对比 CPU/GPU 试用帧耗时再决定（仅在无法创建 D3D11 设备时回退 CPU 光栅器）；纯置顶叠加层的空闲帧也由 GPU 合成，渲染诊断日志改为记录当前后端状态。";
+
+    private const string En_1_0_6_20 =
+        "• Parasolid X_T import supports older standard schemas: in addition to V30 (30000) and 13006, 21 legacy standard keys from 8008 through 37102 are now read directly, so older .x_t files open without being converted to STEP first.\n" +
+        "• The ERP / MAIL / REMOTE modules in the title-bar mode switch can be dragged out of the window (or opened with Open in new window from the context menu) into a detached window; dragging out the module shown in the source window returns that window to the 2D workspace.\n" +
+        "• The 3D viewport now uses the GPU whenever a D3D11 hardware device can be created instead of timing trial CPU and GPU frames first (falling back to the CPU rasteriser only when device creation fails); idle frames with only an always-on-top overlay also composite on the GPU, and the diagnostics log reports the backend state instead of trial timings.";
 
     private const string Zh_1_0_6_19 =
         "• 新增窗口拖出：将 2D 图纸标签或 PDF / PIC / 3D 工作区窗口标签拖到标签栏外，即可在落点附近打开新的 BkCad 主窗口同时查看多个文档；文档内容、未保存修改、撤销历史和视图状态保持不变，标签右键菜单也提供“在新窗口中打开”，拖出最后一个标签后原窗口回到空白仍可继续使用。\n" +
