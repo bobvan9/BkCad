@@ -35,6 +35,9 @@ internal interface ITitleHost
     bool RemoteMode { get; }
     void SetRemoteMode(bool remote);
 
+    /// <summary>Opens a workspace module in a window of its own at the drop point, or beside this window.</summary>
+    void OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint);
+
     /// <summary>The title-bar menus of the active workspace (File, Edit, View, Tools, Help).</summary>
     (string Label, Func<List<MenuItem>> Items)[] TitleMenus();
 
@@ -69,6 +72,8 @@ internal sealed partial class TitleBarControl : Control
     private bool _edited;
     private readonly List<Region> _regions = new();
     private string? _hot;
+    private readonly TabDragGesture _drag;
+    private ModuleKind? _dragKind;
 
     private sealed class Region
     {
@@ -76,16 +81,24 @@ internal sealed partial class TitleBarControl : Control
         public string Tag = "";
         public Action? Click;
         public TipSpec? Tip;
+        /// <summary>The workspace a mode-switch segment stands for, when it is one.</summary>
+        public ModuleKind? Kind;
     }
 
     public TitleBarControl(ITitleHost host)
     {
         _host = host;
+        _drag = new TabDragGesture(this);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         TabStop = false;
         Height = (int)Math.Ceiling(H * ChromeStyle.Scale(this));
     }
+
+    // Only the modules that keep no per-window documents detach as a whole; PDF,
+    // PIC, 3D and 2D keep their document tabs in the current window.
+    private static bool CanDetachModule(ModuleKind kind) =>
+        kind is ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote;
 
     public void SetTitle(string name, bool modified)
     {
@@ -204,7 +217,7 @@ internal sealed partial class TitleBarControl : Control
             }
             var text = active || hot ? ink : ModuleTheme.Mix(theme.FgMuted, ink, 0.35f);
             ChromeStyle.Text(g, label, font, text, r, StringAlignment.Center);
-            _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click });
+            _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(tip), Click = click, Kind = kind });
         }
 
         var sx = x + 2;
@@ -245,6 +258,15 @@ internal sealed partial class TitleBarControl : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_drag.Armed && (e.LeftButton & MouseButtons.Left) != 0)
+        {
+            if (_drag.Move(PointToScreen(e.Location)))
+            {
+                _hot = null;
+                Tooltips.Hide();
+                return;
+            }
+        }
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var tag = Hit(p);
@@ -267,13 +289,70 @@ internal sealed partial class TitleBarControl : Control
         base.OnMouseLeave(e);
     }
 
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        _drag.Cancel();
+        _dragKind = null;
+        base.OnMouseCaptureChanged(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        var s = ChromeStyle.Scale(this);
+        var p = new PointF(e.X / s, e.Y / s);
+        var region = _regions.LastOrDefault(r => r.Rect.Contains(p));
+        if (region?.Kind is not { } kind || !CanDetachModule(kind)) return;
+        if (e.Button == MouseButtons.Right)
+        {
+            ShowModuleMenu(region, kind);
+            return;
+        }
+        if (e.Button != MouseButtons.Left) return;
+        _dragKind = kind;
+        _drag.Press(0, PointToScreen(e.Location));
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Left && _drag.Armed)
+        {
+            var screen = PointToScreen(e.Location);
+            var kind = _dragKind;
+            var dragged = _drag.End(out _);
+            _dragKind = null;
+            if (dragged)
+            {
+                var ds = ChromeStyle.Scale(this);
+                var dp = new PointF(e.X / ds, e.Y / ds);
+                var inside = dp.X >= 0 && dp.Y >= 0 && dp.X <= Width / ds && dp.Y <= H;
+                if (!inside && kind is { } k) _host.OpenModuleInNewWindow(k, screen);
+                return;
+            }
+        }
         if (e.Button != MouseButtons.Left) return;
         var s = ChromeStyle.Scale(this);
         var region = _regions.LastOrDefault(r => r.Rect.Contains(new PointF(e.X / s, e.Y / s)));
         if (region == null) return;
         Tooltips.Hide();
         region.Click?.Invoke();
+    }
+
+    private void ShowModuleMenu(Region region, ModuleKind kind)
+    {
+        Tooltips.Hide();
+        var s = ChromeStyle.Scale(this);
+        var p = PointToScreen(new Point((int)(region.Rect.X * s), (int)(region.Rect.Bottom * s)));
+        var items = new List<MenuItem>
+        {
+            new()
+            {
+                Label = Loc.T("Open in new window"),
+                Icon = MenuIcon.FromName("app-window"),
+                Action = () => _host.OpenModuleInNewWindow(kind, null),
+            },
+        };
+        MenuPopup.ShowMenu(_host.HostForm, items,
+            new Rectangle(p.X, p.Y, (int)(region.Rect.Width * s), (int)(region.Rect.Height * s)),
+            theme: ThreeDTheme.Ui());
     }
 }

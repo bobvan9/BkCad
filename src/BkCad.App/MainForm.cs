@@ -110,6 +110,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private RemoteWorkspace _remote = null!;
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
+    private ModuleKind? _detachedWorkspace;
 
     private readonly PropertiesModel _propsModel;
     private readonly LayerModel _layerModel;
@@ -147,11 +148,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     internal MainForm(StartupChoice startup) : this(new Drawing(), "Drawing1", startup) { }
 
-    internal MainForm(bool detached) : this(new Drawing(), "Drawing1", null, detached) { }
+    internal MainForm(bool detached, ModuleKind? workspace = null) : this(new Drawing(), "Drawing1", null, detached, workspace) { }
 
-    private MainForm(Drawing drawing, string name, StartupChoice? startup, bool detached = false)
+    private MainForm(Drawing drawing, string name, StartupChoice? startup, bool detached = false, ModuleKind? workspace = null)
     {
         _startup = startup;
+        _detachedWorkspace = workspace;
         Loc.Set(AppStore.LoadLanguage());
         _themePref = AppStore.LoadTheme();
         ThemeManager.Set(_themePref);
@@ -381,6 +383,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private void ApplyStartup()
     {
         if (_startup != null) ApplyChoice(_startup);
+        if (_detachedWorkspace is { } workspace)
+        {
+            _detachedWorkspace = null;
+            EnterWorkspace(workspace);
+        }
     }
 
     /// <summary>
@@ -3457,6 +3464,29 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         SaveSession();
         AppLog.Info(doc.Ed.File is { Length: > 0 } file ? $"Detached drawing: {file}" : $"Detached drawing: {doc.Name}");
         target.AdoptDetachedDoc(doc);
+    }
+
+    /// <summary>
+    /// Opens a workspace module that keeps no per-window documents (ERP, MAIL, REMOTE)
+    /// in a window of its own. When the module is the one on screen here, this window
+    /// falls back to the 2D workspace.
+    /// </summary>
+    void ITitleHost.OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint)
+    {
+        if (kind is not (ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote)) return;
+        if (AppWindows.Current is not { } windows) return;
+        try
+        {
+            windows.OpenDetachedWindow(screenPoint, this, kind);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Could not open a new window for the detached module.", ex);
+            ShowToast("Could not open a new window.", error: true);
+            return;
+        }
+        if (ActiveModule == kind) LeaveOtherModes();
+        AppLog.Info($"Detached module: {kind}");
     }
 
     private void AdoptDetachedDoc(Doc doc)

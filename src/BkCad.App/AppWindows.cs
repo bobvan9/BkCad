@@ -228,14 +228,16 @@ internal sealed class AppWindows : IDisposable
 
     /// <summary>
     /// Creates a new empty window as the destination for a tab dragged out of another
-    /// window. It starts at <paramref name="screenPoint"/> (screen DIPs) when the tab was
-    /// dropped somewhere, or cascades from <paramref name="relativeTo"/> for a menu action.
+    /// window, or for a module moved out of it. It starts at <paramref name="screenPoint"/>
+    /// (screen DIPs) when the tab or module was dropped somewhere, or cascades from
+    /// <paramref name="relativeTo"/> for a menu action. A <paramref name="workspace"/>
+    /// opens the window directly in that workspace.
     /// </summary>
-    internal MainForm OpenDetachedWindow(Point? screenPoint = null, Form? relativeTo = null)
+    internal MainForm OpenDetachedWindow(Point? screenPoint = null, Form? relativeTo = null, ModuleKind? workspace = null)
     {
         _trayOnly = false;
-        AppLog.Info("Open window: detached tab");
-        var form = new MainForm(detached: true) { WindowColorIndex = NextWindowColorIndex() };
+        AppLog.Info(workspace is { } kind ? $"Open window: detached {kind} module" : "Open window: detached tab");
+        var form = new MainForm(detached: true, workspace) { WindowColorIndex = NextWindowColorIndex() };
         form.StartPosition = FormStartPosition.Manual;
         if (screenPoint is { } drop)
         {
