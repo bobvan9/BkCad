@@ -1342,6 +1342,11 @@ export function drawMark(doc, index, mark) {
       fillAndStroke(),
       popGraphicsState(),
     );
+  } else if (mark.shape === 'solid-rectangle') {
+    page.drawRectangle({
+      ...mark.rect,
+      color: color(mark.hex),
+    });
   } else {
     page.drawRectangle({
       ...mark.rect,

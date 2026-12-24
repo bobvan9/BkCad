@@ -1787,7 +1787,10 @@ export function createEditor({
         !textOptions;
     // Text boxes and callouts take a size too; drawings and shapes, comments too, a width.
     sizeInput.hidden = !textOptions && !['textbox', 'callout'].includes(tool);
-    widthInput.hidden = !['shape', 'ink', 'cshape', 'pencil'].includes(tool);
+    widthInput.hidden = !(
+      ['ink', 'cshape', 'pencil'].includes(tool) ||
+      (tool === 'shape' && shapeSelect.value !== 'solid-rectangle')
+    );
     toolOptions.hidden = (tool === 'select' || tool === 'hand') && !edit;
     centerButton.hidden = !!edit || UNPLACEABLE.includes(tool);
     if (tool === 'select') colorInput.hidden = !edit;
@@ -1835,6 +1838,7 @@ export function createEditor({
   );
   const SHAPE_HINTS = {
     rectangle: 'Drag to draw a rectangle. Hold Shift for a square.',
+    'solid-rectangle': 'Drag to draw a solid rectangle. Hold Shift for a square.',
     ellipse: 'Drag to draw an ellipse. Hold Shift for a circle.',
     line: 'Drag to draw a line. Hold Shift to snap to 45 degrees.',
     arrow: 'Drag from the tail to the tip of the arrow. Hold Shift to snap to 45 degrees.',
@@ -1853,11 +1857,15 @@ export function createEditor({
       onchange: () => {
         gesture = null;
         clearOverlay();
-        if (tool === 'shape') hint.textContent = t(SHAPE_HINTS[shapeSelect.value]);
+        if (tool === 'shape') {
+          hint.textContent = t(SHAPE_HINTS[shapeSelect.value]);
+          widthInput.hidden = shapeSelect.value === 'solid-rectangle';
+        }
         ribbon.refresh();
       },
     },
     el('option', { value: 'rectangle' }, 'Rectangle'),
+    el('option', { value: 'solid-rectangle' }, 'Solid rectangle'),
     el('option', { value: 'ellipse' }, 'Ellipse'),
     el('option', { value: 'line' }, 'Line'),
     el('option', { value: 'arrow' }, 'Arrow'),
@@ -5355,7 +5363,10 @@ export function createEditor({
     renderLinkTargets();
     annotationLayer.setEnabled(tool === 'select' && !readOnlyView);
     toolOptions.hidden = readOnlyView || tool === 'select' || tool === 'hand';
-    widthInput.hidden = !['shape', 'ink', 'cshape', 'pencil'].includes(tool);
+    widthInput.hidden = !(
+      ['ink', 'cshape', 'pencil'].includes(tool) ||
+      (tool === 'shape' && shapeSelect.value !== 'solid-rectangle')
+    );
     shapeSelect.hidden = tool !== 'shape';
     commentShape.hidden = tool !== 'cshape';
     measureMode.hidden = measureUnit.hidden = measureRatio.hidden = tool !== 'measure';
@@ -6019,6 +6030,10 @@ export function createEditor({
         ctx.lineTo(...at(0.85, 0.85));
       }
     } else ctx.rect(r.x, r.y, r.width, r.height);
+    if (shape === 'solid-rectangle') {
+      ctx.fill();
+      return;
+    }
     ctx.stroke();
     if (head) {
       ctx.beginPath();
