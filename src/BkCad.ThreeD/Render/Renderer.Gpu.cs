@@ -1,11 +1,10 @@
 // The GPU end of the render seam: which frames the D3D11 mesh pass draws, and how the renderer
 // decides whether to use it.
 //
-// The decision is empirical, because "has a GPU" does not predict which backend is faster here. The
-// first few eligible idle frames are drawn by the software rasteriser and timed, then a few more by
-// the GPU and timed, and the winner is latched for the renderer's lifetime; the GPU has to be
-// clearly faster to take over. Both backends agree per pixel (GpuShadingTests), so the choice is
-// about speed alone, and a machine that cannot start D3D11 simply never leaves the rasteriser.
+// The decision is about availability, not speed: whenever a D3D11 hardware device can be created it
+// draws the faces, whatever adapter it is. Only a machine that cannot start D3D11 (or a forced
+// software run) stays on the rasteriser. Both backends agree per pixel (GpuShadingTests), so the
+// choice only affects speed.
 //
 // What the GPU takes over is the model's face batches and the edge overlay that sits on them,
 // section plane included: the faces discard in front of it and the overlay carries its own cut
@@ -25,11 +24,11 @@ namespace BkCad.ThreeD.Render;
 
 public enum BackendMode
 {
-    /// <summary>Time both backends on the first eligible idle frames and keep the faster one.</summary>
+    /// <summary>Use the GPU whenever a D3D11 hardware device can be created, otherwise the rasteriser.</summary>
     Auto,
     /// <summary>The software rasteriser, always.</summary>
     Cpu,
-    /// <summary>D3D11 for the face batches, without timing either side.</summary>
+    /// <summary>D3D11 for the face batches, whatever the adapter.</summary>
     Gpu,
 }
 
@@ -40,9 +39,6 @@ public sealed partial class Renderer
     private const int GpuMinPixels = 250_000;
     /// <summary>The triangle count under which rasterising the faces is not worth the handoff.</summary>
     private const int GpuMinTris = 8_000;
-    private const int TrialFrames = 3;
-    /// <summary>How much faster the GPU must measure, so noise cannot flip the latch.</summary>
-    private const double GpuWinMargin = 0.9;
 
     private static readonly string GpuEnv = Environment.GetEnvironmentVariable("BKCAD_GPU") ?? "";
 
@@ -66,9 +62,6 @@ public sealed partial class Renderer
     /// <summary>Set by the tests, which need a deterministic rasteriser rather than the fastest one.</summary>
     internal GpuTier? GpuTierOverride;
 
-    /// <summary>The trial's verdict: null while it is still sampling.</summary>
-    internal bool? GpuFaster => _gpuFaster;
-
     private GpuDevice? _gpu;
     private GpuMeshPass? _gpuPass;
     private GpuEdgePass? _gpuEdges;
@@ -78,12 +71,8 @@ public sealed partial class Renderer
     private float[] _edgePulls = Array.Empty<float>();
     private bool _facesOnGpu;
     private bool _edgesOnGpu;
-    private bool? _gpuFaster;
+    private volatile bool _gpuUnavailable;
     private int _gpuThread = -1;
-    private int _trialStage;
-    private int _trialFrames;
-    private double _cpuTrialMs, _gpuTrialMs;
-    private int _cpuTrialN, _gpuTrialN;
     private bool _gpuAttempted;
     private string? _gpuFailure;
     private MeshData? _faceCountMesh;
@@ -238,18 +227,13 @@ public sealed partial class Renderer
         return new Vector4((float)l[0], (float)l[1], (float)l[2], a);
     }
 
-    // Four software trial frames can block input for a second on large assemblies.
     private bool _partialModel;
-    private bool SkipGpuTrial => _partialModel || _modelMesh is { Indices.Length: >= 3 * 500_000 };
 
     private bool WantsGpu()
     {
         if (Backend == BackendMode.Cpu) return false;
-        if (Backend == BackendMode.Gpu) return GpuEligible();
-        if (_gpuFaster is not null) return _gpuFaster.Value && GpuEligible();
-        if (SkipGpuTrial) return GpuEligible();
-        // Undecided: an undecided interactive frame is downscaled, so it cannot say anything about idle ones.
-        return !_interactive && _trialStage == 1 && GpuEligible();
+        if (Backend == BackendMode.Auto && _gpuUnavailable) return false;
+        return GpuEligible();
     }
 
     /// <summary>Whether the GPU pass will draw the coming interactive frame, so that it can keep its
@@ -258,12 +242,11 @@ public sealed partial class Renderer
     private bool GpuDrawsInteractive()
     {
         if (Backend == BackendMode.Cpu) return false;
-        if (_gpuFaster == false || (Backend == BackendMode.Auto && _gpuFaster is null && !SkipGpuTrial)) return false;
+        if (Backend == BackendMode.Auto && _gpuUnavailable) return false;
         if (Lost || _bandActive || HasPreviewBody) return false;
         if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
         if (Backend != BackendMode.Auto) return true;
-        // The trial's cost floor is measured on idle frames; the interactive output size is what the
-        // software fallback would have shrunk, so the floor is checked against that.
+        // The cost floor is measured on the output size the software fallback would have shrunk.
         var m = _modelMesh;
         if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return false;
         var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
@@ -298,7 +281,7 @@ public sealed partial class Renderer
             if (gpu is null)
             {
                 _gpuFailure = failure ?? "D3D11 device creation failed";
-                _gpuFaster ??= false;
+                _gpuUnavailable = true;
                 return false;
             }
             _gpuFailure = null;
@@ -313,7 +296,7 @@ public sealed partial class Renderer
             _gpuFailure = err.Message;
             Diagnostics.Report("3D GPU: device initialisation failed; software rasteriser is used", err);
             ReleaseGpu();
-            _gpuFaster ??= false;
+            _gpuUnavailable = true;
             return false;
         }
     }
@@ -365,36 +348,7 @@ public sealed partial class Renderer
         return c;
     }
 
-    // ---- the trial ----
-
-    /// <summary>Feeds one finished frame's duration to the backend comparison, if it belongs to it.</summary>
-    private void TrialFrame(double ms)
-    {
-        if (Backend != BackendMode.Auto || _gpuFaster is not null || _interactive) return;
-        if (_trialStage == 0)
-        {
-            // The first frame of each stage pays for JIT and for the lazy device work, which would
-            // otherwise bias the verdict toward whichever side happened to run second.
-            if (++_trialFrames == 1) return;
-            _cpuTrialMs += ms;
-            _cpuTrialN++;
-            if (_trialFrames > TrialFrames)
-            {
-                _trialStage = 1;
-                _trialFrames = 0;
-                // Outside the timed span, so neither side pays for the device or the shader compile.
-                EnsureGpu();
-            }
-        }
-        else
-        {
-            if (++_trialFrames == 1) return;
-            _gpuTrialMs += ms;
-            _gpuTrialN++;
-            if (_trialFrames > TrialFrames)
-                _gpuFaster = _gpuTrialMs <= _cpuTrialMs * GpuWinMargin;
-        }
-    }
+    // ---- the device ----
 
     private void ReleaseGpu()
     {

@@ -44,6 +44,11 @@ public sealed partial class Renderer
         var oh = _outH;
         var src = _pixels;
         var dst = _outPixels;
+        if (ss == 1)
+        {
+            Array.Copy(src, dst, (long)ow * oh);
+            return;
+        }
         var n = (uint)(ss * ss);
         var half = n / 2;
         // Rows are independent and this is the last serial pass of an idle frame: at 2x on a

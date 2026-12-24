@@ -42,8 +42,11 @@ public sealed partial class Renderer
         if (GpuReadbackForced || !_facesOnGpu) return false;
         if (Section != null || _previewMesh != null) return false;
         if (_solids.Count > 0 || _tris.Count > 0) return false;
+        // Always-on-top annotations are painted onto the resolved output afterwards, so they do not
+        // need the raster arrays; only a depth-tested batch, or a supersampled overlay whose target
+        // would be the raster size, sends the frame back through the software path.
         if ((_lines.Count != 0 || _points.Count != 0) &&
-            (!_interactive || _ss != 1 || _lines.Values.Any(b => b.Depth != "always") ||
+            (_ss != 1 || _lines.Values.Any(b => b.Depth != "always") ||
              _points.Values.Any(b => b.Depth != "always"))) return false;
         var gpu = _gpu!;
         var ss = _ss;

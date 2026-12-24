@@ -772,12 +772,12 @@ public class GpuBackendTests
     }
 
     [Fact]
-    public void AutoSelectionSettlesAndTheFrameStaysCorrect()
+    public void AutoPrefersTheGpuAndTheFrameStaysCorrect()
     {
-        if (GpuDevice.TryCreate(8, 8) is null) return;
+        if (GpuDevice.TryCreate(8, 8, GpuTier.Warp) is null) return;
         var mesh = BandSphere(120, 60, 6);
         Assert.True(mesh.Indices.Length / 3 > 8_000, "the fixture is below the cost floor");
-        var auto = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto };
+        var auto = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto, GpuTierOverride = GpuTier.Warp };
         auto.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
         auto.Resize(700, 500, 1);
         auto.DisplayStyle = DisplayStyles.ShadedEdges;
@@ -788,44 +788,38 @@ public class GpuBackendTests
         cpu.DisplayStyle = DisplayStyles.ShadedEdges;
         cpu.SetModel(mesh, 6, 0);
 
-        for (var i = 0; i < 10; i++) auto.Draw();
-        Assert.NotNull(auto.GpuFaster);
-        Assert.Equal(auto.GpuFaster == true ? "gpu" : "cpu", auto.ActiveBackend);
+        auto.Draw();
+        Assert.Equal("gpu", auto.ActiveBackend);
 
         cpu.Draw();
         var a = cpu.Pixels.ToArray();
         var b = auto.Pixels.ToArray();
         var (worst, bad, n) = CompareAt(a, b, 700, 500);
         Assert.True(bad <= Math.Max(2, n / 200), $"{bad} of {n} pixels differ by more than 16, worst {worst}");
+        auto.Dispose();
+        cpu.Dispose();
     }
 
     [Fact]
-    public void AutoGestureKeepsFullSizeOnlyWhenTheGpuWon()
+    public void AutoGestureKeepsFullSizeWhenTheGpuIsAvailable()
     {
-        if (GpuDevice.TryCreate(8, 8) is null) return;
+        if (GpuDevice.TryCreate(8, 8, GpuTier.Warp) is null) return;
         var mesh = BandSphere(120, 60, 6);
-        var auto = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto };
+        var auto = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto, GpuTierOverride = GpuTier.Warp };
         auto.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
         auto.Resize(700, 500, 1);
         auto.DisplayStyle = DisplayStyles.ShadedEdges;
         auto.SetModel(mesh, 6, 0);
-        for (var i = 0; i < 10; i++) auto.Draw();
-        Assert.NotNull(auto.GpuFaster);
+        auto.Draw();
+        Assert.Equal("gpu", auto.ActiveBackend);
 
         auto.SetInteractive(true);
         auto.Resize(1000, 800, 2); // 3.2 MP of output, above the rasterizer's gesture budget
-        if (auto.GpuFaster == true)
-        {
-            Assert.Equal(2000, auto.Width);
-            Assert.Equal(1600, auto.Height);
-            auto.Draw();
-            Assert.Equal(2000 * 1600, auto.Pixels.Length);
-        }
-        else
-        {
-            Assert.True(auto.Width < 2000, "the rasterizer gesture budget did not shrink the frame");
-            Assert.True((long)auto.Width * auto.Height <= 2_005_000, "the gesture frame exceeded the pixel budget");
-        }
+        Assert.Equal(2000, auto.Width);
+        Assert.Equal(1600, auto.Height);
+        auto.Draw();
+        Assert.Equal(2000 * 1600, auto.Pixels.Length);
+        Assert.Equal("gpu", auto.ActiveBackend);
         auto.Dispose();
     }
 

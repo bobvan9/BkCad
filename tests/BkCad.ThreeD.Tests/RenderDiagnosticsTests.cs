@@ -1,5 +1,5 @@
 // The diagnostic read-out the desktop log carries for a 3D view: what was drawn, which backend
-// drew it, why the automatic trial settled where it did, and how long the interactive frames took.
+// drew it, what the automatic GPU preference settled on, and how long the interactive frames took.
 
 using BkCad.ThreeD.Kernel;
 using BkCad.ThreeD.Render;
@@ -72,8 +72,7 @@ public class RenderDiagnosticsTests
         Assert.False(d.Section);
         Assert.False(d.Preview);
         Assert.Equal("forced-cpu", d.Backend);
-        Assert.Equal("forced-cpu", d.TrialState);
-        Assert.Null(d.GpuFaster);
+        Assert.Equal("forced-cpu", d.BackendState);
         Assert.Equal("cpu", d.ActiveBackend);
         Assert.False(d.PumpActive);
         Assert.Equal(960, d.OutputWidth);
@@ -91,8 +90,7 @@ public class RenderDiagnosticsTests
         Assert.Contains($"tris={mesh.Indices.Length / 3} verts={mesh.Positions.Length / 3} faces=6 topoEdges=12", line);
         Assert.Contains("style=shadedEdges showEdges=on section=off preview=off partial=off", line);
         Assert.Contains("batches=lines:0,points:0,tri:0,solid:0", line);
-        Assert.Contains("backend=forced-cpu trial=forced-cpu verdict=? active=cpu composited=off edgesGpu=off", line);
-        Assert.Contains("trialCpu=0.00ms(n=0) trialGpu=0.00ms(n=0)", line);
+        Assert.Contains("backend=forced-cpu state=forced-cpu active=cpu composited=off edgesGpu=off", line);
         Assert.Contains("gpu=[not-probed]", line);
         Assert.Contains("css=640x480 dpr=1.5 scale=1 out=960x720 ss=1 raster=960x720", line);
         Assert.Contains("interactive=off pump=off readbackForced=off", line);
@@ -103,84 +101,58 @@ public class RenderDiagnosticsTests
     }
 
     [Fact]
-    public void SnapshotReportsWhyTheAutoTrialWasSkipped()
+    public void SnapshotReportsWhyTheGpuIsSkipped()
     {
         var cube = GpuBackendTests.CubeWithEdges();
         var small = AutoRenderer(700, 500, 1, cube, 6, 12);
         small.Draw();
-        Assert.Equal("skipped-small-model", small.DiagnosticsSnapshot().TrialState);
+        Assert.Equal("skipped-small-model", small.DiagnosticsSnapshot().BackendState);
         small.Dispose();
 
         var grid = GridMesh(64);
         Assert.True(grid.Indices.Length / 3 >= 8_000);
         var tinyView = AutoRenderer(150, 150, 1, grid, 1, 0);
         tinyView.Draw();
-        Assert.Equal("skipped-small-view", tinyView.DiagnosticsSnapshot().TrialState);
+        Assert.Equal("skipped-small-view", tinyView.DiagnosticsSnapshot().BackendState);
         tinyView.Dispose();
-
-        var partial = AutoRenderer(700, 500, 1, grid, 1, 0, partial: true);
-        partial.Draw();
-        Assert.Equal("skipped-partial", partial.DiagnosticsSnapshot().TrialState);
-        partial.Dispose();
 
         var wire = AutoRenderer(700, 500, 1, grid, 1, 0, style: DisplayStyles.Wireframe);
         wire.Draw();
-        Assert.Equal("skipped-style", wire.DiagnosticsSnapshot().TrialState);
+        Assert.Equal("skipped-style", wire.DiagnosticsSnapshot().BackendState);
         wire.Dispose();
     }
 
     [Fact]
-    public void SnapshotShowsPendingTrialBeforeEnoughIdleFrames()
+    public void SnapshotShowsPendingBeforeTheDeviceIsProbed()
     {
         var grid = GridMesh(64);
         var r = AutoRenderer(700, 500, 1, grid, 1, 0);
-        r.Draw();
-
         var d = r.DiagnosticsSnapshot();
-        Assert.Equal("pending", d.TrialState);
-        Assert.Null(d.GpuFaster);
-        Assert.Equal(0, d.TrialStage);
-        Assert.Equal(1, d.TrialFrames);
-        Assert.Equal(0, d.CpuTrialSamples);
+        Assert.Equal("pending", d.BackendState);
+        Assert.Equal("not-probed", d.Gpu);
         Assert.Equal("cpu", d.ActiveBackend);
-        Assert.Contains("trial=pending(cpu-stage frame=1) verdict=? active=cpu", d.ToLogLine());
+        Assert.Contains("backend=auto state=pending active=cpu", d.ToLogLine());
         r.Dispose();
     }
 
     [Fact]
-    public void AutoTrialReportsSamplesVerdictAndAdapter()
+    public void AutoUsesTheGpuWheneverOneIsAvailable()
     {
         if (GpuDevice.TryCreate(8, 8, GpuTier.Warp) is null) return;
         var grid = GridMesh(64);
         var r = AutoRenderer(700, 500, 1, grid, 1, 0);
-        for (var i = 0; i < 10; i++) r.Draw();
+        r.GpuTierOverride = GpuTier.Warp;
+        r.Draw();
 
         var d = r.DiagnosticsSnapshot();
-        Assert.NotNull(d.GpuFaster);
-        Assert.Equal(3, d.CpuTrialSamples);
-        Assert.Equal(1, d.TrialStage);
-        Assert.Equal(4, d.TrialFrames);
+        Assert.Equal("gpu", d.BackendState);
+        Assert.Equal("gpu", d.ActiveBackend);
+        Assert.Contains("warp", d.Gpu);
+        Assert.Contains("D3D", d.Gpu);
         var line = d.ToLogLine();
-        Assert.Contains("trialCpu=", line);
-        Assert.Contains("ms(n=3)", line);
-        if (d.TrialState == "gpu-unavailable")
-        {
-            Assert.Equal(0, d.GpuTrialSamples);
-            Assert.False(d.GpuFaster);
-            Assert.StartsWith("unavailable (", d.Gpu);
-            Assert.Contains("trial=gpu-unavailable verdict=cpu active=cpu", line);
-        }
-        else
-        {
-            Assert.Equal(3, d.GpuTrialSamples);
-            Assert.Equal(d.GpuFaster == true ? "gpu" : "cpu", d.TrialState);
-            Assert.Equal(d.TrialState, d.ActiveBackend);
-            Assert.Contains("D3D", d.Gpu);
-            Assert.Contains("ms(n=3) trialGpu=", line);
-            Assert.Contains($"verdict={(d.GpuFaster == true ? "gpu" : "cpu")} active={d.TrialState}", line);
-            Assert.Contains($"trial={d.TrialState}", line);
-            Assert.Contains("gpu=[", line);
-        }
+        Assert.Contains("backend=auto state=gpu active=gpu", line);
+        Assert.Contains("gpu=[", line);
+        Assert.DoesNotContain("trial", line);
         r.Dispose();
     }
 
@@ -216,7 +188,7 @@ public class RenderDiagnosticsTests
         Assert.Equal(1581, s.OutputWidth);
         Assert.Equal(1265, s.OutputHeight);
         Assert.Equal(mesh.Indices.Length / 3, s.Triangles);
-        Assert.Equal("skipped-small-model", s.TrialState);
+        Assert.Equal("skipped-small-model", s.BackendState);
         Assert.Equal("auto", s.Backend);
         var line = s.ToLogLine();
         Assert.StartsWith("3D interaction: frames=3 mean=", line);
@@ -224,7 +196,7 @@ public class RenderDiagnosticsTests
         Assert.Contains("tris=", line);
         Assert.Contains("style=shadedEdges showEdges=on section=off preview=off", line);
         Assert.Contains("batches=lines:0,points:0,tri:0,solid:0", line);
-        Assert.Contains("backend=auto trial=skipped-small-model", line);
+        Assert.Contains("backend=auto state=skipped-small-model", line);
         Assert.Contains("css=1000x800 dpr=2 scale=0.79", line);
         Assert.Contains("out=1581x1265 ss=1 raster=1581x1265", line);
         Assert.Contains("pump=off", line);
@@ -262,7 +234,7 @@ public class RenderDiagnosticsTests
         Assert.Equal(0, s.CpuFrames);
         Assert.Equal(1, s.MinScale);
         Assert.Equal(1, s.MaxScale);
-        Assert.Equal("forced-gpu", s.TrialState);
+        Assert.Equal("forced-gpu", s.BackendState);
         Assert.Contains("gpuFrames=1 composited=1 cpuFrames=0", s.ToLogLine());
         r.Dispose();
     }

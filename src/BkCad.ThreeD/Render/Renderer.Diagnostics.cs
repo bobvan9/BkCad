@@ -1,5 +1,5 @@
 // Diagnostic read-out of the renderer for the application log: which backend drew the frame,
-// why the automatic trial settled where it did, and how long the interactive gesture frames
+// what the automatic GPU preference settled on, and how long the interactive gesture frames
 // actually took. The host logs one line once a model is on screen and one line when a gesture
 // ends, so a slow machine's log says what was rendered, by which path, at what size.
 
@@ -23,17 +23,10 @@ public sealed record RenderDiagnostics(
     int TriBatches,
     int SolidBatches,
     string Backend,
-    string TrialState,
-    int TrialStage,
-    int TrialFrames,
-    bool? GpuFaster,
+    string BackendState,
     string ActiveBackend,
     bool GpuComposited,
     bool EdgesOnGpu,
-    double CpuTrialMs,
-    int CpuTrialSamples,
-    double GpuTrialMs,
-    int GpuTrialSamples,
     string Gpu,
     double CssWidth,
     double CssHeight,
@@ -50,16 +43,12 @@ public sealed record RenderDiagnostics(
 {
     public string ToLogLine()
     {
-        var cpu = RenderLogFormat.Avg(CpuTrialMs, CpuTrialSamples);
-        var gpu = RenderLogFormat.Avg(GpuTrialMs, GpuTrialSamples);
         return $"3D render: model=#{ModelGeneration} tris={Triangles} verts={Vertices} faces={Faces} topoEdges={Edges} " +
                $"style={Style} showEdges={RenderLogFormat.Flag(ShowEdges)} section={RenderLogFormat.Flag(Section)} " +
                $"preview={RenderLogFormat.Flag(Preview)} partial={RenderLogFormat.Flag(Partial)} " +
                $"batches=lines:{LineBatches},points:{PointBatches},tri:{TriBatches},solid:{SolidBatches}" +
-               $" | backend={Backend} trial={RenderLogFormat.Trial(TrialState, TrialStage, TrialFrames)} " +
-               $"verdict={RenderLogFormat.Verdict(GpuFaster)} active={ActiveBackend} " +
+               $" | backend={Backend} state={BackendState} active={ActiveBackend} " +
                $"composited={RenderLogFormat.Flag(GpuComposited)} edgesGpu={RenderLogFormat.Flag(EdgesOnGpu)}" +
-               $" | trialCpu={cpu}ms(n={CpuTrialSamples}) trialGpu={gpu}ms(n={GpuTrialSamples})" +
                $" | gpu=[{Gpu}]" +
                $" | css={RenderLogFormat.Num(CssWidth)}x{RenderLogFormat.Num(CssHeight)} " +
                $"dpr={RenderLogFormat.Num(Dpr)} scale={RenderLogFormat.Num(RenderScale)} " +
@@ -90,7 +79,7 @@ public sealed record InteractionDiagnostics(
     int TriBatches,
     int SolidBatches,
     string Backend,
-    string TrialState,
+    string BackendState,
     string Gpu,
     double CssWidth,
     double CssHeight,
@@ -113,7 +102,7 @@ public sealed record InteractionDiagnostics(
                $"showEdges={RenderLogFormat.Flag(ShowEdges)} section={RenderLogFormat.Flag(Section)} " +
                $"preview={RenderLogFormat.Flag(Preview)} " +
                $"batches=lines:{LineBatches},points:{PointBatches},tri:{TriBatches},solid:{SolidBatches}" +
-               $" | backend={Backend} trial={TrialState} gpu=[{Gpu}]" +
+               $" | backend={Backend} state={BackendState} gpu=[{Gpu}]" +
                $" | css={RenderLogFormat.Num(CssWidth)}x{RenderLogFormat.Num(CssHeight)} " +
                $"dpr={RenderLogFormat.Num(Dpr)} scale={RenderLogFormat.ScaleRange(MinScale, MaxScale)} " +
                $"out={OutputWidth}x{OutputHeight} ss={SuperSample} raster={RasterWidth}x{RasterHeight} " +
@@ -128,12 +117,6 @@ internal static class RenderLogFormat
     public static string Num(double value) => value.ToString("0.##", Inv);
     public static string F2(double value) => value.ToString("F2", Inv);
     public static string Flag(bool value) => value ? "on" : "off";
-    public static string Avg(double totalMs, int samples) => F2(samples > 0 ? totalMs / samples : 0);
-
-    public static string Trial(string state, int stage, int frames) =>
-        state == "pending" ? $"pending({(stage == 0 ? "cpu" : "gpu")}-stage frame={frames})" : state;
-
-    public static string Verdict(bool? faster) => faster switch { true => "gpu", false => "cpu", _ => "?" };
 
     public static string ScaleRange(double min, double max) =>
         Math.Abs(max - min) < 0.0005 ? Num(min) : Num(min) + ".." + Num(max);
@@ -185,17 +168,10 @@ public sealed partial class Renderer
             _tris.Count,
             _solids.Count,
             BackendName(),
-            TrialStateLocked(),
-            _trialStage,
-            _trialFrames,
-            _gpuFaster,
+            BackendStateLocked(),
             ActiveBackend,
             GpuComposited,
             _edgesOnGpu,
-            _cpuTrialMs,
-            _cpuTrialN,
-            _gpuTrialMs,
-            _gpuTrialN,
             GpuInfoLocked(),
             _cssW,
             _cssH,
@@ -251,7 +227,7 @@ public sealed partial class Renderer
             _tris.Count,
             _solids.Count,
             BackendName(),
-            TrialStateLocked(),
+            BackendStateLocked(),
             GpuInfoLocked(),
             _cssW,
             _cssH,
@@ -311,22 +287,19 @@ public sealed partial class Renderer
         _ => "auto",
     };
 
-    private string TrialStateLocked()
+    private string BackendStateLocked()
     {
         if (Backend == BackendMode.Cpu) return "forced-cpu";
         if (Backend == BackendMode.Gpu) return "forced-gpu";
-        if (_gpuFaster == true) return "gpu";
-        if (_gpuFaster == false)
-            return _gpu is null && _gpuFailure != null ? "gpu-unavailable" : "cpu";
         if (Lost) return "stopped";
+        if (_gpuUnavailable) return "gpu-unavailable";
+        if (_gpu is not null) return "gpu";
         var m = _modelMesh;
         if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return "no-model";
-        if (_partialModel) return "skipped-partial";
         if (HasPreviewBody) return "skipped-preview";
         if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return "skipped-style";
         if (m.Indices.Length / 3 < GpuMinTris) return "skipped-small-model";
         if ((long)_width * _height < GpuMinPixels) return "skipped-small-view";
-        if (SkipGpuTrial) return "skipped-large-model";
         return "pending";
     }
 

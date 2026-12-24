@@ -55,7 +55,7 @@ internal sealed class ThreeDViewport : Control
     private readonly List<CameraState> history = new();
     private System.Windows.Media.Imaging.WriteableBitmap? buffer;
     private int bufW, bufH;
-    private bool renderLogDirty, renderLogWatchTrial;
+    private bool renderLogDirty, renderLogWatchState;
     private string renderLogKey = "";
 
     private GestureKind kind = GestureKind.None;
@@ -190,26 +190,26 @@ internal sealed class ThreeDViewport : Control
     }
 
     /// <summary>The pump finished a frame: repaint from the buffer it published, and write the
-    /// render diagnostics once the final model is on screen and again when the backend trial settles.</summary>
+    /// render diagnostics once the final model is on screen and again when the GPU state settles.</summary>
     private void FrameDone() => Post(LogRender);
 
     private void LogRender()
     {
         repaint();
-        if (!renderLogDirty && !renderLogWatchTrial) return;
+        if (!renderLogDirty && !renderLogWatchState) return;
         var d = renderer.DiagnosticsSnapshot();
         if (d.Partial) return;
         if (d.Triangles <= 0)
         {
             renderLogDirty = false;
-            renderLogWatchTrial = false;
+            renderLogWatchState = false;
             return;
         }
         renderLogDirty = false;
-        var key = d.ModelGeneration + ":" + d.TrialState;
+        var key = d.ModelGeneration + ":" + d.BackendState;
         if (key == renderLogKey) return;
         renderLogKey = key;
-        renderLogWatchTrial = d.TrialState == "pending";
+        renderLogWatchState = d.BackendState == "pending";
         AppLog.Info(d.ToLogLine());
     }
 
@@ -299,7 +299,7 @@ internal sealed class ThreeDViewport : Control
         if (!isPartial)
         {
             renderLogDirty = true;
-            renderLogWatchTrial = false;
+            renderLogWatchState = false;
         }
         var b = session.Bbox;
         var diag = b != null

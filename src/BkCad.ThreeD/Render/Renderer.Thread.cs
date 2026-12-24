@@ -131,7 +131,7 @@ public sealed partial class Renderer
                         if (_warmGpu)
                         {
                             _warmGpu = false;
-                            if (_gpu is null && _gpuFaster is null && Backend != BackendMode.Cpu && _gpuThread < 0)
+                            if (_gpu is null && !_gpuUnavailable && Backend != BackendMode.Cpu && _gpuThread < 0)
                             {
                                 _gpuThread = Environment.CurrentManagedThreadId;
                                 EnsureGpu();

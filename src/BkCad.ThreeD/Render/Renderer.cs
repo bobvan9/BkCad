@@ -549,11 +549,9 @@ public sealed partial class Renderer
             RequestRender();
             return;
         }
-        // The backend trial times whole frames, so both sides pay for the overlay equally.
         var interactive = _interactive;
         var renderScale = _renderScale;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var timed = Backend == BackendMode.Auto && _gpuFaster is null && !SkipGpuTrial && GpuEligible();
         try
         {
             TryGpuFaces();
@@ -586,7 +584,6 @@ public sealed partial class Renderer
             Volatile.Write(ref _drawing, 0);
             var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
                 / System.Diagnostics.Stopwatch.Frequency;
-            if (timed) TrialFrame(ms);
             if (interactive) RecordInteractionLocked(ms, renderScale);
         }
         // A pumped host paints the published buffer, not these arrays, which it may not read while
