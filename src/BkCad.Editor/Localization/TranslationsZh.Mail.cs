@@ -140,6 +140,38 @@ public static partial class TranslationsZh
         m["Added at the end of every new message, and above the quoted text in a reply. Leave it empty to sign nothing."] =
             "添加在每封新邮件的末尾，回复时位于引用内容之前。留空则不添加签名。";
         m["Could not save the mail settings: {0}"] = "无法保存邮件设置：{0}";
+        m["Added at the end of every new message, and above the quoted text in a reply. The style and logo below apply to it; leave text and logo empty to sign nothing."] =
+            "添加在每封新邮件的末尾，回复时位于引用内容之前。下方的样式和 Logo 会应用到签名；文字和 Logo 都留空则不添加签名。";
+        m["Signature font"] = "签名字体";
+        m["Signature size"] = "签名字号";
+        m["Signature colour"] = "签名颜色";
+        m["Signature bold"] = "签名加粗";
+        m["Signature logo"] = "签名 Logo";
+        m["Shown below the signature text. PNG, JPEG or GIF up to 256 KB."] =
+            "显示在签名文字下方。支持 PNG、JPEG 或 GIF，最大 256 KB。";
+        m["Choose logo..."] = "选择 Logo...";
+        m["Choose a signature logo"] = "选择签名 Logo";
+        m["Remove logo"] = "移除 Logo";
+        m["No logo"] = "无 Logo";
+        m["The logo image could not be read. {0}"] = "无法读取 Logo 图片。{0}";
+        m["The logo file is empty."] = "Logo 文件为空。";
+        m["The logo image is too large. Choose an image up to 256 KB."] = "Logo 图片过大，请选择不超过 256 KB 的图片。";
+        m["The logo must be a PNG, JPEG or GIF image."] = "Logo 必须是 PNG、JPEG 或 GIF 图片。";
+        m["Sans serif"] = "无衬线";
+        m["Serif"] = "衬线";
+        m["Fixed width"] = "等宽";
+        m["Wide"] = "宽";
+        m["Narrow"] = "窄";
+        m["Microsoft YaHei"] = "微软雅黑";
+        m["SimSun"] = "宋体";
+        m["SimHei"] = "黑体";
+        m["KaiTi"] = "楷体";
+        m["FangSong"] = "仿宋";
+        m["DengXian"] = "等线";
+        m["Calibri"] = "Calibri";
+        m["Grey"] = "灰色";
+        m["Orange"] = "橙色";
+        m["Purple"] = "紫色";
 
         // Attachment download folder.
         m["Attachments"] = "附件";

@@ -119,6 +119,14 @@ describe('cleanHtml: the editor vocabulary', () => {
       expect(cleanHtml(`<span style="color: ${color.value}">x</span>`)).toContain('color');
     }
   });
+
+  it('offers common Chinese and Windows fonts and keeps their family names', () => {
+    for (const label of ['Microsoft YaHei', 'SimSun', 'SimHei', 'KaiTi', 'FangSong', 'DengXian', 'Calibri']) {
+      expect(FONTS.some((font) => font.label === label)).toBe(true);
+    }
+    expect(cleanHtml('<span style=\'font-family: "微软雅黑", sans-serif\'>x</span>'))
+      .toContain('微软雅黑');
+  });
 });
 
 describe('htmlToText', () => {

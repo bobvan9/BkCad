@@ -226,7 +226,32 @@ internal static class RoamPayload
                 AttachmentFolder = prefs.ContainsKey("attachmentFolder")
                     ? ReadString(prefs, "attachmentFolder") ?? ""
                     : localPreferences.AttachmentFolder,
-            }.Normalized();
+            };
+            if (prefs["signatureFormat"] is JsonObject format)
+            {
+                p.SignatureFontFamily = ReadString(format, "fontFamily") ?? "";
+                p.SignatureFontSize = ReadInt(format, "fontSize", 0);
+                p.SignatureColor = ReadString(format, "color") ?? "";
+                p.SignatureBold = format["bold"] is JsonValue boldValue &&
+                                  boldValue.TryGetValue<bool>(out var bold) && bold;
+                if (format["logo"] is JsonObject logo)
+                {
+                    p.SignatureLogoName = ReadString(logo, "name") ?? "";
+                    p.SignatureLogoType = ReadString(logo, "type") ?? "";
+                    p.SignatureLogoData = ReadString(logo, "data") ?? "";
+                }
+            }
+            else
+            {
+                p.SignatureFontFamily = localPreferences.SignatureFontFamily;
+                p.SignatureFontSize = localPreferences.SignatureFontSize;
+                p.SignatureColor = localPreferences.SignatureColor;
+                p.SignatureBold = localPreferences.SignatureBold;
+                p.SignatureLogoName = localPreferences.SignatureLogoName;
+                p.SignatureLogoType = localPreferences.SignatureLogoType;
+                p.SignatureLogoData = localPreferences.SignatureLogoData;
+            }
+            p = p.Normalized();
             try
             {
                 MailPreferencesStore.Save(p);
@@ -399,6 +424,21 @@ internal static class RoamPayload
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
                 ["attachmentFolder"] = prefs.AttachmentFolder,
+                ["signatureFormat"] = new JsonObject
+                {
+                    ["fontFamily"] = prefs.SignatureFontFamily,
+                    ["fontSize"] = prefs.SignatureFontSize,
+                    ["color"] = prefs.SignatureColor,
+                    ["bold"] = prefs.SignatureBold,
+                    ["logo"] = prefs.SignatureLogoData.Length == 0
+                        ? null
+                        : new JsonObject
+                        {
+                            ["name"] = prefs.SignatureLogoName,
+                            ["type"] = prefs.SignatureLogoType,
+                            ["data"] = prefs.SignatureLogoData,
+                        },
+                },
             },
             ["storage"] = new JsonObject
             {

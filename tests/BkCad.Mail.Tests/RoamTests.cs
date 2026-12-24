@@ -432,6 +432,71 @@ public sealed class RoamTests
     }
 
     [Fact]
+    public void RichSignatureIsUploadedAndRestoredWithLegacyFallback()
+    {
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 5, 6, 7 };
+        Assert.True(MailPreferences.TryCreateSignatureLogo("logo.png", png, out var logoName, out var logoType, out var logoData, out _));
+        var font = MailPreferences.SignatureFonts[0];
+        var payload = BuildPayloadInFreshProfile(() =>
+        {
+            MailPreferencesStore.Save(new MailPreferences
+            {
+                Signature = "Bob",
+                SignatureFontFamily = font,
+                SignatureFontSize = 18,
+                SignatureColor = "#137333",
+                SignatureBold = true,
+                SignatureLogoName = logoName,
+                SignatureLogoType = logoType,
+                SignatureLogoData = logoData,
+            });
+        });
+        var uploaded = payload["mail"]!["preferences"]!["signatureFormat"]!.AsObject();
+        Assert.Equal(font, (string?)uploaded["fontFamily"]);
+        Assert.Equal(18, (int?)uploaded["fontSize"]);
+        Assert.Equal("#137333", (string?)uploaded["color"]);
+        Assert.Equal(true, (bool?)uploaded["bold"]);
+        Assert.Equal(logoType, (string?)uploaded["logo"]!["type"]);
+        Assert.Equal(logoData, (string?)uploaded["logo"]!["data"]);
+
+        using var scope = new DataDirScope();
+        MailPreferencesStore.Save(new MailPreferences { Signature = "Local" });
+        var result = RoamPayload.Apply(payload);
+        Assert.True(result.Mail);
+        Assert.False(result.Failed);
+        var prefs = MailPreferencesStore.Load();
+        Assert.Equal("Bob", prefs.Signature);
+        Assert.Equal(font, prefs.SignatureFontFamily);
+        Assert.Equal(18, prefs.SignatureFontSize);
+        Assert.Equal("#137333", prefs.SignatureColor);
+        Assert.True(prefs.SignatureBold);
+        Assert.Equal(logoName, prefs.SignatureLogoName);
+        Assert.Equal(logoType, prefs.SignatureLogoType);
+        Assert.Equal(logoData, prefs.SignatureLogoData);
+
+        // Older cloud payloads have no signatureFormat: local styling and logo stay.
+        var legacy = payload.DeepClone().AsObject();
+        legacy["mail"]!["preferences"]!.AsObject().Remove("signatureFormat");
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            Signature = "Old",
+            SignatureFontFamily = font,
+            SignatureFontSize = 14,
+            SignatureColor = "#1967d2",
+            SignatureLogoName = logoName,
+            SignatureLogoType = logoType,
+            SignatureLogoData = logoData,
+        });
+        Assert.True(RoamPayload.Apply(legacy).Mail);
+        var kept = MailPreferencesStore.Load();
+        Assert.Equal("Bob", kept.Signature);
+        Assert.Equal(font, kept.SignatureFontFamily);
+        Assert.Equal(14, kept.SignatureFontSize);
+        Assert.Equal("#1967d2", kept.SignatureColor);
+        Assert.Equal(logoData, kept.SignatureLogoData);
+    }
+
+    [Fact]
     public void ApplyRestoresCloudMailboxPasswordAndClearsWhenEmpty()
     {
         var payload = BuildPayloadInFreshProfile(SaveSampleProfile);

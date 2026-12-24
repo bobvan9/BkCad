@@ -260,6 +260,11 @@ internal sealed class ErpWorkspace : Panel
                 });
               };
               window.__bkcadErpClear = function () { post("bkcad.erp.clear"); };
+              window.__bkcadErpThemePicked = function (theme) {
+                var n = Number(theme);
+                if (!isFinite(n)) return;
+                post("bkcad.erp.themePicked", { theme: n });
+              };
             })();
             """;
     }
@@ -375,6 +380,17 @@ internal sealed class ErpWorkspace : Panel
             case "bkcad.erp.restoreRequest":
                 ReplyHostSession(root);
                 break;
+            case "bkcad.erp.themePicked":
+            {
+                if (!root.TryGetProperty("theme", out var themeEl) || themeEl.ValueKind != JsonValueKind.Number ||
+                    !themeEl.TryGetInt32(out var picked) || !Enum.IsDefined(typeof(ErpTheme), picked))
+                    break;
+                var current = _erpTheme.Normalized();
+                // The page picked a colour inside BkCad: keep it by stopping the app-theme follow.
+                if (current.FollowAppTheme)
+                    ErpThemeStore.Save(new ErpThemeSettings(false, current.LightTheme, current.DarkTheme));
+                break;
+            }
         }
     }
 

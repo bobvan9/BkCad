@@ -47,6 +47,13 @@ export const FONTS = [
   { id: 'mono', label: 'Fixed width', stack: '"Courier New", Courier, monospace' },
   { id: 'wide', label: 'Wide', stack: 'Verdana, Geneva, sans-serif' },
   { id: 'narrow', label: 'Narrow', stack: '"Arial Narrow", Arial, sans-serif' },
+  { id: 'yahei', label: 'Microsoft YaHei', stack: '"Microsoft YaHei", "微软雅黑", sans-serif' },
+  { id: 'simsun', label: 'SimSun', stack: 'SimSun, "宋体", serif' },
+  { id: 'simhei', label: 'SimHei', stack: 'SimHei, "黑体", sans-serif' },
+  { id: 'kaiti', label: 'KaiTi', stack: 'KaiTi, "楷体", serif' },
+  { id: 'fangsong', label: 'FangSong', stack: 'FangSong, "仿宋", serif' },
+  { id: 'dengxian', label: 'DengXian', stack: 'DengXian, "等线", sans-serif' },
+  { id: 'calibri', label: 'Calibri', stack: 'Calibri, Candara, sans-serif' },
 ];
 
 /**
@@ -133,7 +140,8 @@ const CSS_WIDE = /^(inherit|initial|unset|revert(-layer)?)$/i;
  * match its pattern is dropped rather than repaired.
  */
 const STYLE_VALUES = {
-  'font-family': /^[\w\s,'"-]{1,120}$/,
+  // Unicode letters/marks let non-ASCII family names such as "微软雅黑" through.
+  'font-family': /^[\p{L}\p{N}\p{M}\s,'"\-.]{1,120}$/u,
   'font-size': /^(\d{1,3}(\.\d+)?(px|pt|em|rem|%)|x?x-(small|large)|small|medium|large|smaller|larger)$/,
   'font-weight': /^(normal|bold|bolder|lighter|[1-9]00)$/,
   'font-style': /^(normal|italic|oblique)$/,

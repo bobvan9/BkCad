@@ -348,6 +348,19 @@ internal sealed class MailWorkspace : Panel
         ["density"] = p.Density,
         ["undoSend"] = p.UndoSendSeconds,
         ["signature"] = p.Signature,
+        ["signatureFormat"] = new Dictionary<string, object?>
+        {
+            ["fontFamily"] = p.SignatureFontFamily,
+            ["fontSize"] = p.SignatureFontSize,
+            ["color"] = p.SignatureColor,
+            ["bold"] = p.SignatureBold,
+            ["logo"] = p.SignatureLogoData.Length == 0 ? null : new Dictionary<string, object?>
+            {
+                ["name"] = p.SignatureLogoName,
+                ["type"] = p.SignatureLogoType,
+                ["data"] = p.SignatureLogoData,
+            },
+        },
     };
 
     private static MailPreferences ReadPreferences(JsonElement p, MailPreferences fallback)
@@ -356,6 +369,28 @@ internal sealed class MailWorkspace : Panel
         if (ReadStringOrNull(p, "density") is { } density) next.Density = density;
         if (ReadIntOrNull(p, "undoSend") is { } undo) next.UndoSendSeconds = undo;
         if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
+        if (p.TryGetProperty("signatureFormat", out var format) && format.ValueKind == JsonValueKind.Object)
+        {
+            if (ReadStringOrNull(format, "fontFamily") is { } fontFamily) next.SignatureFontFamily = fontFamily;
+            if (ReadIntOrNull(format, "fontSize") is { } fontSize) next.SignatureFontSize = fontSize;
+            if (ReadStringOrNull(format, "color") is { } color) next.SignatureColor = color;
+            next.SignatureBold = ReadBool(format, "bold");
+            if (format.TryGetProperty("logo", out var logo))
+            {
+                if (logo.ValueKind == JsonValueKind.Object)
+                {
+                    next.SignatureLogoName = ReadString(logo, "name");
+                    next.SignatureLogoType = ReadString(logo, "type");
+                    next.SignatureLogoData = ReadString(logo, "data");
+                }
+                else if (logo.ValueKind == JsonValueKind.Null)
+                {
+                    next.SignatureLogoName = "";
+                    next.SignatureLogoType = "";
+                    next.SignatureLogoData = "";
+                }
+            }
+        }
         return next.Normalized();
     }
 

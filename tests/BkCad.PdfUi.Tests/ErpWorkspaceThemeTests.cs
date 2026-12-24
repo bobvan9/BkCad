@@ -209,6 +209,104 @@ public sealed class ErpWorkspaceThemeTests
         }
     }
 
+    [Fact]
+    public async Task ErpWorkspacePageThemePickStopsFollowingAppTheme()
+    {
+        try
+        {
+            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            return;
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+        var dataDir = Path.Combine(root, "data");
+        Directory.CreateDirectory(dataDir);
+        var stubPath = Path.Combine(root, "erp-stub.html");
+        File.WriteAllText(stubPath, StubHtml);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousUrl = Environment.GetEnvironmentVariable("BkCad_ERP_URL");
+        var previousMode = ThemeManager.Mode;
+        var originalSettings = ErpThemeStore.Load();
+        Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+        Environment.SetEnvironmentVariable("BkCad_ERP_URL", new Uri(stubPath).AbsoluteUri);
+        try
+        {
+            await UiHost.RunAsync(async () =>
+            {
+                ThemeManager.Set(ThemeMode.Light);
+                Assert.True(ErpThemeStore.Save(new ErpThemeSettings(true, ErpTheme.Skyblue, ErpTheme.Indigo)));
+                using var form = new Form
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(20, 20),
+                    Size = new Size(1000, 700),
+                };
+                var workspace = new ErpWorkspace { Dock = DockStyle.Fill };
+                form.Controls.Add(workspace);
+                form.Show();
+                try
+                {
+                    workspace.Activate();
+                    var webView = (PdfWebView)typeof(ErpWorkspace).GetField("_webView", AnyInstance)!.GetValue(workspace)!;
+                    CoreWebView2? core = null;
+                    for (var i = 0; i < 80 && core == null; i++)
+                    {
+                        await Task.Delay(200);
+                        core = webView.CoreWebView2;
+                    }
+                    Assert.NotNull(core);
+                    var web = core!;
+
+                    await WaitForStateAsync(web,
+                        r => r.GetProperty("ready").GetString() == "complete" &&
+                             r.GetProperty("registered").GetBoolean() &&
+                             r.GetProperty("className").GetString() == "skyblue" &&
+                             InvokedValues(r).SequenceEqual(new[] { 1 }),
+                        "initial skyblue theme before the page picks its own");
+
+                    // The page picker inside BkCad wins: host stops following the app theme.
+                    await web.ExecuteScriptAsync("window.__bkcadErpThemePicked(2)");
+                    var deadline = DateTime.UtcNow.AddSeconds(10);
+                    while (ErpThemeStore.Load().FollowAppTheme && DateTime.UtcNow < deadline)
+                        await Task.Delay(50);
+                    var picked = ErpThemeStore.Load();
+                    Assert.False(picked.FollowAppTheme);
+                    Assert.Equal(ErpTheme.Skyblue, picked.LightTheme);
+                    Assert.Equal(ErpTheme.Indigo, picked.DarkTheme);
+
+                    // Invalid picks leave the stored preference untouched.
+                    await web.ExecuteScriptAsync("window.__bkcadErpThemePicked('abc'); window.__bkcadErpThemePicked(999);");
+                    await Task.Delay(200);
+                    Assert.False(ErpThemeStore.Load().FollowAppTheme);
+
+                    // Subsequent app theme changes no longer override the page choice.
+                    ThemeManager.Set(ThemeMode.Dark);
+                    workspace.ApplyTheme(ThemeMode.Dark);
+                    await Task.Delay(350);
+                    var state = Parse(await EvalTextAsync(web, StateExpression));
+                    Assert.Equal("skyblue", state.GetProperty("className").GetString());
+                    Assert.Equal(new[] { 1 }, InvokedValues(state));
+                }
+                finally
+                {
+                    try { workspace.Dispose(); } catch { }
+                    try { if (!form.IsDisposed) form.Close(); } catch { try { form.Dispose(); } catch { } }
+                    ThemeManager.Set(previousMode);
+                    ErpThemeStore.Save(originalSettings);
+                }
+            }, TimeSpan.FromSeconds(120));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            Environment.SetEnvironmentVariable("BkCad_ERP_URL", previousUrl);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static JsonElement Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);

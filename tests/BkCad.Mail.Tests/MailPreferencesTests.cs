@@ -72,6 +72,101 @@ public sealed class MailPreferencesTests
     }
 
     [Fact]
+    public void RichSignatureRoundTripsAndRejectsInvalidValues()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "preferences.json");
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 };
+        var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3 };
+        var gif = "GIF89a1234"u8.ToArray();
+        Assert.True(MailPreferences.TryCreateSignatureLogo("Logo.PNG", png, out var name, out var type, out var data, out var error));
+        Assert.Equal("Logo.PNG", name);
+        Assert.Equal("image/png", type);
+        Assert.Equal("", error);
+        Assert.True(MailPreferences.TryCreateSignatureLogo("photo.dat", jpeg, out _, out var jpegType, out _, out _));
+        Assert.Equal("image/jpeg", jpegType);
+        Assert.True(MailPreferences.TryCreateSignatureLogo("", gif, out var gifName, out var gifType, out _, out _));
+        Assert.Equal("image/gif", gifType);
+        Assert.Equal("logo.gif", gifName);
+        Assert.False(MailPreferences.TryCreateSignatureLogo("x.png", "not an image"u8.ToArray(), out _, out _, out _, out var badError));
+        Assert.Contains("PNG", badError);
+        Assert.False(MailPreferences.TryCreateSignatureLogo("big.png", new byte[MailPreferences.MaxSignatureLogoBytes + 1], out _, out _, out _, out var bigError));
+        Assert.Contains("too large", bigError);
+
+        var font = MailPreferences.SignatureFonts[5];
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            Signature = "Ada\nSoftware",
+            SignatureFontFamily = font,
+            SignatureFontSize = 16,
+            SignatureColor = "#C5221F",
+            SignatureBold = true,
+            SignatureLogoName = name,
+            SignatureLogoType = "image/jpeg",
+            SignatureLogoData = data,
+        }, path);
+        var loaded = MailPreferencesStore.Load(path);
+        Assert.Equal("Ada\nSoftware", loaded.Signature);
+        Assert.Equal(font, loaded.SignatureFontFamily);
+        Assert.Equal(16, loaded.SignatureFontSize);
+        Assert.Equal("#c5221f", loaded.SignatureColor);
+        Assert.True(loaded.SignatureBold);
+        Assert.Equal("Logo.PNG", loaded.SignatureLogoName);
+        Assert.Equal("image/png", loaded.SignatureLogoType);
+        Assert.Equal(data, loaded.SignatureLogoData);
+        Assert.True(loaded.SameAs(new MailPreferences
+        {
+            Signature = "Ada\nSoftware",
+            SignatureFontFamily = font,
+            SignatureFontSize = 16,
+            SignatureColor = "#c5221f",
+            SignatureBold = true,
+            SignatureLogoName = "Logo.PNG",
+            SignatureLogoType = "image/jpeg",
+            SignatureLogoData = data,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            Signature = "Ada\nSoftware", SignatureFontFamily = font, SignatureFontSize = 16,
+            SignatureColor = "#1967d2", SignatureBold = true, SignatureLogoName = name,
+            SignatureLogoData = data,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            Signature = "Ada\nSoftware", SignatureFontFamily = font, SignatureFontSize = 16,
+            SignatureColor = "#c5221f", SignatureBold = true, SignatureLogoName = "",
+        }));
+
+        var invalid = new MailPreferences
+        {
+            Signature = "Ada",
+            SignatureFontFamily = "Comic Sans; background: url(x)",
+            SignatureFontSize = 13,
+            SignatureColor = "red",
+            SignatureLogoName = "bad.png",
+            SignatureLogoType = "image/png",
+            SignatureLogoData = "not base64",
+        }.Normalized();
+        Assert.Equal("", invalid.SignatureFontFamily);
+        Assert.Equal(0, invalid.SignatureFontSize);
+        Assert.Equal("", invalid.SignatureColor);
+        Assert.Equal("", invalid.SignatureLogoName);
+        Assert.Equal("", invalid.SignatureLogoType);
+        Assert.Equal("", invalid.SignatureLogoData);
+
+        // A valid image with whitespace in its stored base64 is canonicalised,
+        // and its type comes from the bytes rather than the stored label.
+        var spaced = new MailPreferences
+        {
+            SignatureLogoName = "logo.png",
+            SignatureLogoType = "image/jpeg",
+            SignatureLogoData = " " + data[..8] + "\n" + data[8..] + " ",
+        }.Normalized();
+        Assert.Equal("image/png", spaced.SignatureLogoType);
+        Assert.Equal(data, spaced.SignatureLogoData);
+    }
+
+    [Fact]
     public void OlderAndDamagedFilesFallBackToDefaults()
     {
         using var tmp = new TempDir();

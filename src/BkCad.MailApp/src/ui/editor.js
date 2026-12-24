@@ -424,7 +424,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     return FONTS.map((font) => ({
       // The name of a font, set in it: the only description of a typeface
       // that does not need words.
-      label: el('span', { style: { fontFamily: font.stack } }, font.label),
+      label: el('span', { style: { fontFamily: font.stack } }, t(font.label)),
       checked: Boolean(current) && sameStack(current, font.stack),
       onSelect: () => setFont(font.stack),
     }));
@@ -433,7 +433,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   const sizeMenu = menuButton('textSize', 'Size', () => {
     const current = caretStyle()?.fontSize ?? '';
     return SIZES.map((size) => ({
-      label: el('span', { style: { fontSize: size.css } }, size.label),
+      label: el('span', { style: { fontSize: size.css } }, t(size.label)),
       checked: current === size.css,
       onSelect: () => setSize(size.css),
     }));

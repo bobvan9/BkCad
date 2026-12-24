@@ -8,10 +8,11 @@ import { t, tf } from '../lib/i18n.js';
 import {
   PUTER_DOMAINS, ADDRESS_RE, parseAddresses, draftProblem, draftProblemField, buildMessage,
   safeFilename, withSignature, withHtmlSignature, isSignatureOnly, MAX_ATTACHMENT_BYTES,
-  mentionsAttachment, bytesToBase64,
+  mentionsAttachment, bytesToBase64, hasRichSignature, signatureHtmlStart, signatureSpec,
+  subjectFromFilename, SIGNATURE_LOGO_CID,
 } from '../lib/compose.js';
 import { inlineImageType, isInlineCid, isRasterImageType, referencedCids } from '../lib/mime.js';
-import { htmlToText, messageHtml } from '../lib/richtext.js';
+import { htmlToText, messageHtml, textToHtml } from '../lib/richtext.js';
 import { mergeContacts, rankContacts } from '../lib/contacts.js';
 import { readClipboard } from '../lib/clipboard.js';
 import { formatSize, initialFor, hueFor } from '../lib/format.js';
@@ -267,7 +268,15 @@ export function openCompose({
     if (start.html && quotedHtml) {
       start.html = withHtmlSignature(start.html, signature);
     } else if (!start.html) {
-      start.body = withSignature(start.body, signature);
+      if (hasRichSignature(signature)) {
+        const body = String(start.body ?? '');
+        start.html = body.trim()
+          ? withHtmlSignature(textToHtml(body.replace(/^\n+/, '')), signature)
+          : signatureHtmlStart(signature);
+        start.body = '';
+      } else {
+        start.body = withSignature(start.body, signature);
+      }
     }
   }
   // References travel as a string in the draft store and as an array from a
@@ -1344,6 +1353,23 @@ export function openCompose({
     Promise.resolve().then(() => entry.read?.()).then(adopt).catch(() => {});
   };
 
+  // The rich signature's logo travels through the same inline part path as
+  // pasted pictures, so drafts keep it and outgoing mail sends it by Content-ID.
+  const adoptSignatureLogo = () => {
+    const spec = signatureSpec(signature);
+    if (!spec?.logo) return;
+    if (!referencedCids(editor.getHtml()).has(SIGNATURE_LOGO_CID)) return;
+    const image = inlineRecord({
+      cid: SIGNATURE_LOGO_CID,
+      filename: spec.logo.name || 'logo',
+      type: spec.logo.type,
+      bytes: spec.logo.bytes,
+    });
+    if (!image) return;
+    editor.resolveInlineImages([{ cid: image.cid, src: inlineSrc(image) }]);
+    saveFiles();
+  };
+
   // Forwarding carries the original attachments over. They are already
   // decoded in the open message, so `read` just hands the bytes across.
 
@@ -1442,8 +1468,12 @@ export function openCompose({
     target.input.focus();
   };
 
+  const formId = idFor('compose-form');
   const sendBtn = el('button.btn.btn-primary', {
     type: 'submit',
+  }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
+  const topSendBtn = el('button.btn.btn-primary.compose-send-top', {
+    type: 'submit', form: formId,
   }, el('span.btn-icon', { html: icon('send', 15) }), 'Send');
 
   /**
@@ -1458,8 +1488,11 @@ export function openCompose({
     for (const control of form.querySelectorAll('input, select, button')) control.disabled = on;
     editor.body.setAttribute('contenteditable', String(!on));
     editor.body.setAttribute('aria-readonly', String(on));
-    sendBtn.classList.toggle('is-busy', on);
-    sendBtn.setAttribute('aria-busy', String(on));
+    for (const button of [sendBtn, topSendBtn]) {
+      button.disabled = on;
+      button.classList.toggle('is-busy', on);
+      button.setAttribute('aria-busy', String(on));
+    }
     if (discardBtn) discardBtn.disabled = on;
   };
 
@@ -1517,7 +1550,7 @@ export function openCompose({
   };
   if (draftNote) syncDraftNote();
 
-  const form = el('form.compose-form', {},
+  const form = el('form.compose-form', { id: formId },
     el('div.compose-content', {},
       el('div.compose-from', {},
         el('span.compose-from-label', {}, 'From'),
@@ -1572,7 +1605,16 @@ export function openCompose({
     event.preventDefault();
     endDrag();
     if (status.classList.contains('error')) clearProblem();
-    addFiles([...(event.dataTransfer.files ?? [])]);
+    const dropped = [...(event.dataTransfer.files ?? [])];
+    addFiles(dropped);
+    if (!subject.input.value.trim()) {
+      const inferred = subjectFromFilename(dropped.find((file) => file?.name)?.name);
+      if (inferred) {
+        subject.input.value = inferred;
+        if (subject.input.getAttribute('aria-invalid')) clearProblem();
+        queueSave();
+      }
+    }
   });
 
   // -- context menu -----------------------------------------------------------
@@ -1842,8 +1884,10 @@ export function openCompose({
     onclick: () => toggleComposeExpanded(),
   });
   const closeDialogBtn = modal.panel.querySelector(`[aria-label="${t('Close dialog')}"]`);
-  modal.panel.querySelector('.modal-head').insertBefore(minimizeBtn, closeDialogBtn);
-  modal.panel.querySelector('.modal-head').insertBefore(expandBtn, closeDialogBtn);
+  const head = modal.panel.querySelector('.modal-head');
+  head.insertBefore(minimizeBtn, closeDialogBtn);
+  head.insertBefore(expandBtn, closeDialogBtn);
+  head.insertBefore(topSendBtn, minimizeBtn);
 
   const composeSizeKey = `${COMPOSE_SIZE_LS_PREFIX}${username || 'local'}`;
   const composeBounds = () => {
@@ -2013,6 +2057,7 @@ export function openCompose({
   });
   for (const attachment of prefill.attachments ?? []) attach(attachment);
   for (const image of prefill.inlineImages ?? []) adoptPrefillInline(image);
+  adoptSignatureLogo();
   if (!draft) untouchedKey = keyOf(currentDraft());
   if ((missingFiles || missingInlineCount()) && drafts?.loadAttachments) {
     restoringFiles = true;

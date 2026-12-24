@@ -1476,7 +1476,20 @@ puter-user-menu::part(apps-panel) {
   cursor: nwse-resize !important;
   user-select: none !important;
 }
-.compose-panel .modal-title { margin-right: auto; }
+.compose-panel .modal-title {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-send-top {
+  flex: none;
+  margin-right: 4px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+.compose-send-top .btn-icon { margin-right: 6px; }
 .compose-save-state { margin-left: auto; font-size: 11px; color: var(--ink-3); text-align: right; }
 .compose-save-state.error { color: var(--danger); }
 .rte-link-panel { padding: 12px; background: var(--hover); border-bottom: 1px solid var(--hairline); }

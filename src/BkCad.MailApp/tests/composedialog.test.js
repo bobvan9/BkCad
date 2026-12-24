@@ -454,6 +454,35 @@ describe('openCompose', () => {
     expect(typedIn(modal, 'to')).toBe('');
     modal.close(true);
   });
+
+  it('puts a Send button at the top as well as the foot of the dialog', () => {
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail', prefill: null, drafts: draftStore(),
+    });
+    const head = modal.panel.querySelector('.modal-head');
+    const top = head.querySelector('.compose-send-top');
+    const bottom = modal.panel.querySelector('.compose-footer .compose-actions .btn-primary');
+    const form = modal.panel.querySelector('.compose-form');
+
+    expect(top).not.toBe(null);
+    expect(bottom).not.toBe(null);
+    expect(top.type).toBe('submit');
+    expect(bottom.type).toBe('submit');
+    expect(top.textContent).toContain('Send');
+    expect(bottom.textContent).toContain('Send');
+    expect(top.getAttribute('form')).toBe(form.id);
+    // The top Send sits with the dialog controls, before minimize/expand/close.
+    expect([...head.children].indexOf(top)).toBeLessThan(
+      [...head.children].indexOf(head.querySelector('[aria-label="Minimize composer"]')),
+    );
+
+    let submits = 0;
+    form.addEventListener('submit', (event) => { event.preventDefault(); submits++; });
+    top.click();
+    bottom.click();
+    expect(submits).toBe(2);
+    modal.close(true);
+  });
 });
 
 /**
@@ -540,9 +569,11 @@ describe('the Enter key in the compose form', () => {
     modal.close(true);
   });
 
-  it('does not advertise a send chord on the button', () => {
+  it('does not advertise a send chord on either Send button', () => {
     const modal = open();
-    expect(modal.panel.querySelector('.btn-primary').title).toBe('');
+    const buttons = [...modal.panel.querySelectorAll('.btn-primary')];
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) expect(button.title).toBe('');
     modal.close(true);
   });
 });
@@ -578,26 +609,31 @@ describe('a send in flight', () => {
 
   afterEach(() => { delete globalThis.fetch; });
 
-  it('says on the button that it is sending, and refuses to be sent again', async () => {
+  it('says on both Send buttons that it is sending, and refuses to be sent again', async () => {
     const modal = ready(draftStore());
     const flight = held();
-    const sendBtn = modal.panel.querySelector('.btn-primary');
+    const topBtn = modal.panel.querySelector('.compose-send-top');
+    const bottomBtn = modal.panel.querySelector('.compose-footer .btn-primary');
 
     modal.panel.querySelector('.compose-form')
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await flush();
 
-    expect(sendBtn.disabled).toBe(true);
-    expect(sendBtn.classList.contains('is-busy')).toBe(true);
-    expect(sendBtn.getAttribute('aria-busy')).toBe('true');
+    for (const sendBtn of [topBtn, bottomBtn]) {
+      expect(sendBtn.disabled).toBe(true);
+      expect(sendBtn.classList.contains('is-busy')).toBe(true);
+      expect(sendBtn.getAttribute('aria-busy')).toBe('true');
+    }
     // A message already on its way is not one to throw away underneath itself.
     expect(modal.panel.querySelector('[aria-label="Discard draft"]').disabled).toBe(true);
 
     flight.fail('Nope.');
     await flush();
 
-    expect(sendBtn.disabled).toBe(false);
-    expect(sendBtn.classList.contains('is-busy')).toBe(false);
+    for (const sendBtn of [topBtn, bottomBtn]) {
+      expect(sendBtn.disabled).toBe(false);
+      expect(sendBtn.classList.contains('is-busy')).toBe(false);
+    }
     modal.close(true);
   });
 

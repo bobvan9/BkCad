@@ -9,11 +9,11 @@
  */
 
 import {
-  parseAddressList, inlineImageType, isRasterImageType, isInlineCid,
+  parseAddressList, inlineImageType, isRasterImageType, isInlineCid, base64ToBytes,
 } from './mime.js';
 import { formatSize } from './format.js';
 import { t, tf } from './i18n.js';
-import { textToHtml } from './richtext.js';
+import { textToHtml, htmlToText } from './richtext.js';
 
 // The domains a sender may claim in `From:`. Recipients are unrestricted;
 // these only decide what this user is allowed to send *as*.
@@ -503,6 +503,121 @@ export const draftProblemField = (draft) => firstProblem(draft)?.field ?? null;
 
 // -- the signature -------------------------------------------------------------------
 
+/** A subject suggested by a dropped attachment's file name, without its extension. */
+export const subjectFromFilename = (name = '') => {
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) return '';
+  const leaf = (trimmed.split(/[\\/]/).pop() ?? '').trim();
+  if (!leaf) return '';
+  const base = leaf.replace(/\.[^.]+$/, '').trim();
+  return (base || leaf).slice(0, 200);
+};
+
+/** Content-ID shared by the signature logo in every message, adopted as an inline part. */
+export const SIGNATURE_LOGO_CID = 'bkcad-signature-logo@bkcad.local';
+
+const SIGNATURE_FONT = /^[\p{L}\p{N}\p{M}\s,'"\-.]{1,120}$/u;
+const SIGNATURE_SIZE = /^(?:[89]|[1-6]\d|7[0-2])px$/;
+const SIGNATURE_COLOR = /^#[0-9a-f]{6}$/i;
+const SIGNATURE_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif']);
+
+/**
+ * The signature as a plain string or a structured value carrying the desktop
+ * host's preset font, size, colour, bold flag and embedded logo.
+ */
+export const signatureSpec = (signature) => {
+  if (signature == null) return null;
+  const object = typeof signature === 'object' && !Array.isArray(signature);
+  const raw = object ? signature : { text: signature };
+  const text = String(raw.text ?? '').replace(/\r\n?/g, '\n').trim();
+  let fontFamily = typeof raw.fontFamily === 'string' ? raw.fontFamily.trim() : '';
+  if (!SIGNATURE_FONT.test(fontFamily)) fontFamily = '';
+  let fontSize = '';
+  if (typeof raw.fontSize === 'number' && Number.isInteger(raw.fontSize)) {
+    if (raw.fontSize >= 8 && raw.fontSize <= 72) fontSize = `${raw.fontSize}px`;
+  } else if (typeof raw.fontSize === 'string' && SIGNATURE_SIZE.test(raw.fontSize.trim())) {
+    fontSize = raw.fontSize.trim();
+  }
+  const colorRaw = typeof raw.color === 'string' ? raw.color.trim().toLowerCase() : '';
+  const color = SIGNATURE_COLOR.test(colorRaw) ? colorRaw : '';
+  const bold = raw.bold === true;
+  let logo = null;
+  if (raw.logo && typeof raw.logo === 'object') {
+    let bytes = null;
+    if (raw.logo.bytes instanceof Uint8Array) {
+      bytes = raw.logo.bytes;
+    } else if (typeof raw.logo.data === 'string' && raw.logo.data.trim()) {
+      try { bytes = base64ToBytes(raw.logo.data.trim()); } catch { bytes = null; }
+    }
+    if (bytes?.length) {
+      const type = inlineImageType('', bytes, '');
+      if (SIGNATURE_LOGO_TYPES.has(type) && bytes.length <= 256 * 1024) {
+        const name = safeFilename(raw.logo.name || 'logo');
+        logo = { name, type, bytes };
+      }
+    }
+  }
+  const rich = Boolean(fontFamily || fontSize || color || bold || logo);
+  if (!text && !rich) return null;
+  return { text, fontFamily, fontSize, color, bold, logo };
+};
+
+/** Whether a signature carries something beyond plain text lines. */
+export const hasRichSignature = (signature) => {
+  const spec = signatureSpec(signature);
+  return Boolean(spec && (spec.fontFamily || spec.fontSize || spec.color || spec.bold || spec.logo));
+};
+
+const signatureStyle = (spec) => {
+  const rules = [];
+  if (spec.fontFamily) rules.push(`font-family: ${spec.fontFamily}`);
+  if (spec.fontSize) rules.push(`font-size: ${spec.fontSize}`);
+  if (spec.color) rules.push(`color: ${spec.color}`);
+  if (spec.bold) rules.push('font-weight: bold');
+  return rules.join('; ');
+};
+
+const signatureText = (line) => String(line)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/ {2,}/g, (run) => `${'&nbsp;'.repeat(run.length - 1)} `);
+
+const signatureAttr = (value) => String(value)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const signatureBodyHtml = (spec) => {
+  const lines = [];
+  if (spec.text) {
+    lines.push('<div>-- </div>');
+    const style = signatureStyle(spec);
+    const attr = style ? ` style="${signatureAttr(style)}"` : '';
+    for (const line of spec.text.split('\n')) {
+      lines.push(line ? `<div${attr}>${signatureText(line)}</div>` : '<div><br></div>');
+    }
+  }
+  if (spec.logo) {
+    lines.push(`<div><img src="cid:${SIGNATURE_LOGO_CID}" data-inline-id="${SIGNATURE_LOGO_CID}"`
+      + ` alt="${signatureAttr(spec.logo.name)}" style="max-width: 220px; height: auto"></div>`);
+  }
+  return lines.join('');
+};
+
+/** The opening blank lines and rich signature for a brand-new message. */
+export const signatureHtmlStart = (signature = '') => {
+  if (!hasRichSignature(signature)) return '';
+  return `<div><br></div><div><br></div>${signatureBodyHtml(signatureSpec(signature))}`;
+};
+
+/** Picks the signature out of settings, keeping plain strings as they were. */
+export const signatureFromSettings = (settings) => {
+  if (!settings || typeof settings.get !== 'function') return '';
+  const text = settings.get('signature', '');
+  const format = settings.get('signatureFormat');
+  if (!format || typeof format !== 'object' || Array.isArray(format)) return text;
+  const spec = signatureSpec({ ...format, text });
+  if (!spec) return text;
+  return hasRichSignature(spec) ? spec : spec.text;
+};
+
 /**
  * The signature as it goes into a message: on its own lines, under the
  * standard `-- ` separator (RFC 3676), which is what lets a receiving client
@@ -511,7 +626,8 @@ export const draftProblemField = (draft) => firstProblem(draft)?.field ?? null;
  * at all.
  */
 export const signatureBlock = (signature = '') => {
-  const text = String(signature ?? '').replace(/\r\n?/g, '\n').trim();
+  const spec = signatureSpec(signature);
+  const text = spec ? spec.text : '';
   return text ? `\n\n-- \n${text}` : '';
 };
 
@@ -540,6 +656,9 @@ export const withSignature = (body = '', signature = '') => {
 export const withHtmlSignature = (html = '', signature = '') => {
   const body = String(html ?? '');
   if (!body) return body;
+  if (hasRichSignature(signature)) {
+    return `<div><br></div><div><br></div>${signatureBodyHtml(signatureSpec(signature))}<div><br></div>${body}`;
+  }
   const block = signatureBlock(signature);
   const prefix = block ? textToHtml(`${block}\n`) : '<div><br></div><div><br></div>';
   return `${prefix}${body}`;
@@ -554,8 +673,6 @@ export const withHtmlSignature = (html = '', signature = '') => {
  * `--` where a fresh one holds `-- `.
  */
 export const isSignatureOnly = (body = '', signature = '') => {
-  const block = signatureBlock(signature);
-  if (!block) return false;
   // Line by line and walked back: `/[ \t]+\n/g` is quadratic on a long run
   // of spaces with no line break after it.
   const squash = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => {
@@ -563,5 +680,11 @@ export const isSignatureOnly = (body = '', signature = '') => {
     while (end && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
     return line.slice(0, end);
   }).join('\n').trim();
+  if (hasRichSignature(signature)) {
+    const expected = squash(htmlToText(signatureBodyHtml(signatureSpec(signature))));
+    return expected.length > 0 && squash(body) === expected;
+  }
+  const block = signatureBlock(signature);
+  if (!block) return false;
   return squash(body) === squash(block);
 };

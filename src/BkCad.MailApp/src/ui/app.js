@@ -50,7 +50,7 @@ import {
 } from '../lib/format.js';
 import {
   replyRecipients, replySubject, forwardSubject, forwardBlock, bytesToBase64, safeFilename,
-  PUTER_DOMAINS,
+  PUTER_DOMAINS, signatureFromSettings,
 } from '../lib/compose.js';
 import {
   parseQuery, matchesQuery, needsIndexFor, needsSearchRead, mayMatchSubject, createSearchIndex,
@@ -925,7 +925,7 @@ export function renderApp(root, ctx) {
     contacts: () => searchIndex.addresses(),
     // Read when the dialog opens rather than once at launch, so a signature
     // saved a moment ago is on the next message.
-    signature: settings.get('signature', ''),
+    signature: signatureFromSettings(settings),
     undoSend: undoSendSeconds(),
     onReplied: (name) => {
       if (!name) return;

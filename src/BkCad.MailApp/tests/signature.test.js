@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  signatureBlock, withSignature, withHtmlSignature, isSignatureOnly,
+  signatureBlock, withSignature, withHtmlSignature, isSignatureOnly, signatureSpec,
+  hasRichSignature, signatureHtmlStart, signatureFromSettings, SIGNATURE_LOGO_CID,
 } from '../src/lib/compose.js';
+import { createHostSettings } from '../src/lib/hostprefs.js';
 import { openCompose } from '../src/ui/compose.js';
 import { openSignatureDialog } from '../src/ui/signature.js';
 
@@ -83,6 +85,138 @@ describe('isSignatureOnly', () => {
     expect(isSignatureOnly('hi\n\n-- \nAna', 'Ana')).toBe(false);
     expect(isSignatureOnly('', 'Ana')).toBe(false);
     expect(isSignatureOnly('-- \nAna', '')).toBe(false);
+  });
+});
+
+describe('rich signatures', () => {
+  const PNG = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6,
+  ]);
+  const rich = {
+    text: 'Ana\nPuter',
+    fontFamily: 'Microsoft YaHei',
+    fontSize: 16,
+    color: '#1967d2',
+    bold: true,
+    logo: { name: 'logo.png', type: 'image/png', bytes: PNG },
+  };
+
+  it('normalises the preset style and logo, dropping unsafe values', () => {
+    expect(hasRichSignature(rich)).toBe(true);
+    expect(hasRichSignature('Ana')).toBe(false);
+    const spec = signatureSpec(rich);
+    expect(spec).toMatchObject({
+      text: 'Ana\nPuter', fontFamily: 'Microsoft YaHei', fontSize: '16px',
+      color: '#1967d2', bold: true,
+    });
+    expect(spec.logo).toMatchObject({ name: 'logo.png', type: 'image/png' });
+    expect([...spec.logo.bytes]).toEqual([...PNG]);
+
+    const bad = signatureSpec({
+      text: 'Ana', fontFamily: 'x; background: url(y)', fontSize: 400,
+      color: 'red', bold: false, logo: { name: 'x.png', data: 'not base64' },
+    });
+    expect(bad).toEqual({
+      text: 'Ana', fontFamily: '', fontSize: '', color: '', bold: false, logo: null,
+    });
+    expect(signatureSpec('')).toBe(null);
+  });
+
+  it('puts the style and logo into the HTML signature', () => {
+    expect(signatureBlock(rich)).toBe('\n\n-- \nAna\nPuter');
+    const html = signatureHtmlStart(rich);
+    expect(html).toContain('<div><br></div><div><br></div><div>-- </div>');
+    expect(html).not.toContain('quote');
+    expect(html).toMatch(/<div style="[^"]*font-family: Microsoft YaHei[^"]*">Ana<\/div>/);
+    expect(html).toContain('font-size: 16px');
+    expect(html).toContain('color: #1967d2');
+    expect(html).toContain('font-weight: bold');
+    expect(html).toContain(`src="cid:${SIGNATURE_LOGO_CID}"`);
+    expect(html).toContain(`data-inline-id="${SIGNATURE_LOGO_CID}"`);
+    expect(html).toContain('alt="logo.png"');
+    const signed = withHtmlSignature('<div>quote</div>', rich);
+    const quoteAt = signed.indexOf('<div>quote</div>');
+    expect(quoteAt).toBeGreaterThan(signed.indexOf('Ana'));
+    expect(signed.slice(quoteAt)).toBe('<div>quote</div>');
+    expect(signed).toContain(`src="cid:${SIGNATURE_LOGO_CID}"`);
+    expect(isSignatureOnly('-- \nAna\nPuter\n[logo.png]', rich)).toBe(true);
+    expect(isSignatureOnly('hi\n-- \nAna\nPuter\n[logo.png]', rich)).toBe(false);
+  });
+
+  it('reads the host signature format from settings', () => {
+    const data = btoa(String.fromCharCode(...PNG));
+    const settings = createHostSettings({
+      signature: 'Ana',
+      signatureFormat: {
+        fontFamily: 'Arial, Helvetica, sans-serif',
+        fontSize: 16,
+        color: '#c5221f',
+        bold: true,
+        logo: { name: 'logo.png', type: 'image/png', data },
+      },
+    });
+    const signature = signatureFromSettings(settings);
+    expect(signature).toMatchObject({
+      text: 'Ana', fontFamily: 'Arial, Helvetica, sans-serif',
+      fontSize: '16px', color: '#c5221f', bold: true,
+    });
+    expect(signature.logo.name).toBe('logo.png');
+    expect([...signature.logo.bytes]).toEqual([...PNG]);
+    expect(signatureFromSettings(createHostSettings({ signature: 'Ana' }))).toBe('Ana');
+    expect(signatureFromSettings(createHostSettings({}))).toBe('');
+  });
+
+  it('starts a new message with the formatted signature and inline logo', () => {
+    const drafts = draftStore();
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail', prefill: null, drafts, signature: rich,
+    });
+    const body = modal.panel.querySelector('.rte-body');
+    const styled = [...body.querySelectorAll('div')].find((node) => node.textContent === 'Ana');
+    expect(styled.getAttribute('style')).toContain('font-family: Microsoft YaHei');
+    expect(styled.getAttribute('style')).toContain('font-size: 16px');
+    expect(styled.getAttribute('style')).toContain('color: #1967d2');
+    expect(styled.getAttribute('style')).toContain('font-weight: bold');
+    const img = body.querySelector('img');
+    expect(img.getAttribute('data-inline-id')).toBe(SIGNATURE_LOGO_CID);
+    expect(img.getAttribute('src')).toMatch(/^(blob:|data:image\/png;base64,)/);
+
+    body.firstChild.textContent = 'hello';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    modal.close();
+    expect(drafts.count).toBe(1);
+    const html = drafts.list()[0].html;
+    expect(html).toContain(`<img src="cid:${SIGNATURE_LOGO_CID}" alt="logo.png"`);
+    expect(html).toContain('font-family: Microsoft YaHei');
+    expect(drafts.list()[0].inlineImages).toBe(1);
+  });
+
+  it('puts the rich signature above the quoted text of a reply', () => {
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail',
+      prefill: { kind: 'reply', to: 'leo@example.com', subject: 'Re: hi', body: '\n\nOn Monday, Leo wrote:\n> hi' },
+      drafts: draftStore(),
+      signature: rich,
+    });
+    const body = modal.panel.querySelector('.rte-body');
+    const styled = [...body.querySelectorAll('div')].find((node) => node.textContent === 'Ana');
+    expect(styled.getAttribute('style')).toContain('font-family: Microsoft YaHei');
+    expect(styled.getAttribute('style')).toContain('font-size: 16px');
+    expect(body.querySelector('img').getAttribute('data-inline-id')).toBe(SIGNATURE_LOGO_CID);
+    expect(body.querySelector('blockquote').textContent).toBe('hi');
+    const html = body.innerHTML;
+    expect(html.indexOf('Ana')).toBeLessThan(html.indexOf('On Monday, Leo wrote:'));
+    expect(html.indexOf('On Monday, Leo wrote:')).toBeLessThan(html.indexOf('<blockquote>'));
+    modal.close(true);
+  });
+
+  it('leaves no draft behind when a rich-signed message is closed untouched', () => {
+    const drafts = draftStore();
+    const modal = openCompose({
+      username: 'me', mailPath: '/me/.mail', prefill: null, drafts, signature: rich,
+    });
+    modal.close();
+    expect(drafts.count).toBe(0);
   });
 });
 

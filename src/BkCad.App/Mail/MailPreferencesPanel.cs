@@ -9,14 +9,38 @@ namespace BkCad.App.Mail;
 
 internal sealed class MailPreferencesPanel : TableLayoutPanel
 {
-    private readonly ComboBox _density, _undoSend;
+    private static readonly string[] SignatureFontLabels =
+    {
+        "Sans serif", "Serif", "Fixed width", "Wide", "Narrow", "Microsoft YaHei",
+        "SimSun", "SimHei", "KaiTi", "FangSong", "DengXian", "Calibri",
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> SignatureColorLabels = new Dictionary<string, string>
+    {
+        ["#1f2328"] = "Black",
+        ["#5f6368"] = "Grey",
+        ["#c5221f"] = "Red",
+        ["#b06000"] = "Orange",
+        ["#137333"] = "Green",
+        ["#1967d2"] = "Blue",
+        ["#8430ce"] = "Purple",
+    };
+
+    private readonly ComboBox _density, _undoSend, _signatureFont, _signatureSize, _signatureColor;
+    private readonly CheckBox _signatureBold;
     private readonly TextBox _signature, _attachmentFolder;
-    private readonly Label _message;
+    private readonly Label _message, _logoNameLabel;
+    private readonly PictureBox _logoPreview;
+    private readonly Button _logoRemove;
     private readonly MailPreferences _initial;
+    private string _logoName, _logoType, _logoData;
 
     public MailPreferencesPanel(MailPreferences preferences, int hintWidth = 380, bool cards = false)
     {
         _initial = preferences.Clone().Normalized();
+        _logoName = _initial.SignatureLogoName;
+        _logoType = _initial.SignatureLogoType;
+        _logoData = _initial.SignatureLogoData;
         ColumnCount = 1;
         RowCount = 0;
         AutoSize = true;
@@ -53,12 +77,83 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         _signature.AcceptsReturn = true;
         _signature.ScrollBars = ScrollBars.Vertical;
         _signature.Height = 72;
+
+        var fontOptions = new List<ComboOption> { new("", "Default") };
+        for (var i = 0; i < MailPreferences.SignatureFonts.Count && i < SignatureFontLabels.Length; i++)
+            fontOptions.Add(new ComboOption(MailPreferences.SignatureFonts[i], SignatureFontLabels[i]));
+        _signatureFont = Dlg.Combo(fontOptions, _initial.SignatureFontFamily, 220);
+
+        var sizeOptions = new List<ComboOption>();
+        foreach (var size in MailPreferences.SignatureFontSizes)
+            sizeOptions.Add(new ComboOption(size, size == 0 ? "Default" : Loc.F("{0} px", size)));
+        _signatureSize = Dlg.Combo(sizeOptions, _initial.SignatureFontSize, 120);
+
+        var colorOptions = new List<ComboOption> { new("", "Default") };
+        foreach (var color in MailPreferences.SignatureColors)
+            colorOptions.Add(new ComboOption(color,
+                SignatureColorLabels.TryGetValue(color, out var colorLabel) ? colorLabel : color));
+        _signatureColor = Dlg.Combo(colorOptions, _initial.SignatureColor, 160);
+        _signatureBold = Dlg.Check("Bold", _initial.SignatureBold);
+
+        _logoPreview = new PictureBox
+        {
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Width = 150,
+            Height = 40,
+            BorderStyle = BorderStyle.FixedSingle,
+            Margin = new Padding(0, 2, 0, 4),
+            BackColor = ThemeManager.Active.BgInput,
+            Visible = false,
+        };
+        _logoNameLabel = Dlg.Label("No logo", muted: true);
+        var chooseLogo = Dlg.SmallButton("Choose logo...");
+        chooseLogo.Click += (_, _) => PickSignatureLogo();
+        _logoRemove = Dlg.SmallButton("Remove logo");
+        _logoRemove.Click += (_, _) => SetSignatureLogo("", "", "");
+        var logoButtons = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+        };
+        logoButtons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        logoButtons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        logoButtons.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        logoButtons.Controls.Add(chooseLogo, 0, 0);
+        logoButtons.Controls.Add(_logoRemove, 1, 0);
+        var logoBox = new TableLayoutPanel
+        {
+            ColumnCount = 1,
+            RowCount = 3,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0),
+        };
+        logoBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var i = 0; i < 3; i++) logoBox.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        logoBox.Controls.Add(_logoPreview, 0, 0);
+        logoBox.Controls.Add(_logoNameLabel, 0, 1);
+        logoBox.Controls.Add(logoButtons, 0, 2);
+        SetSignatureLogo(_initial.SignatureLogoName, _initial.SignatureLogoType, _initial.SignatureLogoData);
+
         AddRow(Group("Writing",
             MakeField("Undo send", _undoSend, null, out _, fill: !cards),
             MakeField("Signature", _signature,
-                "Added at the end of every new message, and above the quoted text in a reply. Leave it empty to sign nothing.",
-                out var signatureHint)));
+                "Added at the end of every new message, and above the quoted text in a reply. The style and logo below apply to it; leave text and logo empty to sign nothing.",
+                out var signatureHint),
+            MakeField("Signature font", _signatureFont, null, out _, fill: !cards),
+            MakeField("Signature size", _signatureSize, null, out _, fill: !cards),
+            MakeField("Signature colour", _signatureColor, null, out _, fill: !cards),
+            MakeField("Signature bold", _signatureBold, null, out _, fill: !cards),
+            MakeField("Signature logo", logoBox,
+                "Shown below the signature text. PNG, JPEG or GIF up to 256 KB.",
+                out var logoHint)));
         signatureHint!.MaximumSize = new Size(hintWidth, 0);
+        logoHint!.MaximumSize = new Size(hintWidth, 0);
 
         _attachmentFolder = Dlg.Input(_initial.AttachmentFolder);
         var browse = Dlg.SmallButton("Browse...");
@@ -93,6 +188,63 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             Visible = false,
         };
         AddRow(_message);
+    }
+
+    private void PickSignatureLogo()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = Loc.T("Choose a signature logo"),
+            Filter = "Images|*.png;*.jpg;*.jpeg;*.gif",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            ShowError(Loc.F("The logo image could not be read. {0}", ex.Message));
+            return;
+        }
+        if (!MailPreferences.TryCreateSignatureLogo(
+                dialog.FileName, bytes, out var name, out var type, out var data, out var error))
+        {
+            ShowError(Loc.T(error));
+            return;
+        }
+        ClearError();
+        SetSignatureLogo(name, type, data);
+    }
+
+    private void SetSignatureLogo(string name, string type, string data)
+    {
+        _logoName = name;
+        _logoType = type;
+        _logoData = data;
+        _logoNameLabel.Text = data.Length == 0 ? Loc.T("No logo") : name;
+        _logoRemove.Enabled = data.Length > 0;
+        _logoPreview.Image?.Dispose();
+        _logoPreview.Image = null;
+        _logoPreview.Visible = false;
+        if (data.Length > 0)
+        {
+            try
+            {
+                using var ms = new MemoryStream(Convert.FromBase64String(data));
+                using var image = Image.FromStream(ms);
+                _logoPreview.Image = new Bitmap(image);
+                _logoPreview.Visible = true;
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or OutOfMemoryException)
+            {
+                _logoPreview.Image = null;
+                _logoPreview.Visible = false;
+            }
+        }
+        Invalidate();
     }
 
     private void PickAttachmentFolder()
@@ -145,6 +297,13 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
                 ? seconds
                 : MailPreferences.DefaultUndoSendSeconds,
             Signature = _signature.Text,
+            SignatureFontFamily = Dlg.SelectedValue<string>(_signatureFont) ?? "",
+            SignatureFontSize = Dlg.SelectedValue<int>(_signatureSize),
+            SignatureColor = Dlg.SelectedValue<string>(_signatureColor) ?? "",
+            SignatureBold = _signatureBold.Checked,
+            SignatureLogoName = _logoName,
+            SignatureLogoType = _logoType,
+            SignatureLogoData = _logoData,
             AttachmentFolder = folder,
         }.Normalized();
     }
@@ -159,4 +318,10 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     public void ClearError() => ShowError("");
 
     public bool HasChanges(MailPreferences next) => !_initial.SameAs(next);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _logoPreview.Image?.Dispose();
+        base.Dispose(disposing);
+    }
 }

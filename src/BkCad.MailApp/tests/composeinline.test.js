@@ -597,3 +597,23 @@ describe('replying to an HTML message with inline images', () => {
     await vi.waitFor(() => expect(modal.panel.isConnected).toBe(false));
   });
 });
+
+describe('subject from a dropped attachment', () => {
+  const pdf = (name) => ({
+    name, type: 'application/pdf', size: 4, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+  });
+
+  it('fills an empty subject from the first dropped file name without its extension', () => {
+    const modal = ready({ prefill: null });
+    drop(modal, [pdf('报价单 2026.pdf'), pdf('notes.docx')]);
+    expect(modal.panel.querySelector('#compose-subject').value).toBe('报价单 2026');
+    modal.close(true);
+  });
+
+  it('keeps a subject that already has text', () => {
+    const modal = ready({ prefill: { to: 'ana@example.com', subject: 'Quarterly report' } });
+    drop(modal, [pdf('other.pdf')]);
+    expect(modal.panel.querySelector('#compose-subject').value).toBe('Quarterly report');
+    modal.close(true);
+  });
+});
