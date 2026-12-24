@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.19":
+                return Loc.IsZh ? Zh_1_0_6_19 : En_1_0_6_19;
             case "1.0.6.18":
                 return Loc.IsZh ? Zh_1_0_6_18 : En_1_0_6_18;
             case "1.0.6.17":
@@ -123,6 +125,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_19 =
+        "• 新增窗口拖出：将 2D 图纸标签或 PDF / PIC / 3D 工作区窗口标签拖到标签栏外，即可在落点附近打开新的 BkCad 主窗口同时查看多个文档；文档内容、未保存修改、撤销历史和视图状态保持不变，标签右键菜单也提供“在新窗口中打开”，拖出最后一个标签后原窗口回到空白仍可继续使用。\n" +
+        "• 邮件链接处理：邮件中的外部网页链接改为在系统默认浏览器中打开；mailto 链接直接在写信窗口中打开并自动填入收件人、抄送、主题和正文。\n" +
+        "• 安装程序在安装或升级时把安装目录加入 Microsoft Defender 排除项（完整卸载时移除；受第三方杀毒软件或策略限制时自动跳过，不影响安装），减少首次打开 3D 文件时的实时扫描等待。\n" +
+        "• “关于 BkCad”对话框新增“打开日志文件夹”按钮；3D 导入日志补充 Parasolid 转换与 STEP 校验耗时。\n" +
+        "• 未安装内置 WireGuard 隧道引擎时不再自动下发隧道配置或启动隧道监控；隧道连通性探测间隔由 10 分钟缩短为 2 分钟，断线后更快自动恢复。";
+
+    private const string En_1_0_6_19 =
+        "• Detached windows: drag a 2D drawing tab or a PDF / PIC / 3D workspace window tab outside its tab strip to open a new BkCad app window near the drop point and view multiple documents side by side; document content, unsaved changes, undo history and view state are preserved, the tab context menu also offers \"Open in new window\", and detaching the last tab leaves the source window blank and usable.\n" +
+        "• Mail links: external web links in mail open in the system default browser; mailto links open the compose window with recipient, cc, subject and body prefilled.\n" +
+        "• Setup adds the install folder to Microsoft Defender exclusions during install or upgrade and removes it on full uninstall (best effort; skipped without failing setup when blocked by third-party antivirus or policy), reducing real-time scanning delays on the first 3D open.\n" +
+        "• About BkCad now has an Open log folder button; 3D import logging now records Parasolid conversion and STEP validation timings.\n" +
+        "• Automatic WireGuard provisioning and tunnel monitoring are skipped when the built-in tunnel engine is not installed; the tunnel probe interval is reduced from 10 minutes to 2 minutes for faster recovery.";
 
     private const string Zh_1_0_6_18 =
         "• 修复安装包在未安装“内置 WireGuard 隧道引擎 / 内置远程协助引擎”时的升级与卸载问题：此前升级会先卸载旧版本，随后因清理动作引用未安装功能的文件而报错中断（MSI 2753 / 1603），导致 BkCad 被卸载且新版装不上；现在只会在该组件确实已安装时执行清理，默认不勾选可选组件也能正常升级和卸载。";
