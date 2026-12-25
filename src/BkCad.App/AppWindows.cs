@@ -53,6 +53,10 @@ internal sealed class AppWindows : IDisposable
         // listener and the roaming service marshal onto the UI thread through it.
         _marshal = new Control();
         _ = _marshal.Handle;
+        // The background translation service takes over the global shortcuts
+        // while the app runs; bind it before the tray window attaches them.
+        TranslateBackgroundService.EnsureInitialized();
+        TranslateBackgroundService.StartHost();
         _wgMonitor = new WireGuardConnectionMonitor(
             WireGuardTunnelController.Shared,
             ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
@@ -591,6 +595,7 @@ internal sealed class AppWindows : IDisposable
         _remoteAutoNotices.Reset();
         RunOnUi(() =>
         {
+            TranslateBackgroundService.SyncSession();
             TranslateAccess.Reset();
             ScreenTranslator.Load();
             if (!active) OnlineTranslateWindow.CloseOpen();
@@ -849,6 +854,7 @@ internal sealed class AppWindows : IDisposable
         RoamService.Shared.Applied -= OnRoamApplied;
         if (ReferenceEquals(Current, this)) Current = null;
         _tray.Dispose();
+        TranslateBackgroundService.HostStopped(forUpdate: _updateExit);
         _marshal.Dispose();
     }
 }

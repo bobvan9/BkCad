@@ -25,12 +25,14 @@ internal sealed class SingleInstance : IDisposable
 
     // Keyed by the data directory (one profile) and the login session, so two
     // Windows users each keep their own instance.
-    private static string InstanceKey()
+    internal static string ProfileSessionId()
     {
         var dir = Path.GetFullPath(AppStore.Dir).TrimEnd(Path.DirectorySeparatorChar).ToLowerInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dir)), 0, 8);
-        return $"BkCad.App.{hash}.{Process.GetCurrentProcess().SessionId}";
+        return $"{hash}.{Process.GetCurrentProcess().SessionId}";
     }
+
+    private static string InstanceKey() => $"BkCad.App.{ProfileSessionId()}";
 
     /// <summary>Takes the instance role, or null when another instance already holds it.</summary>
     public static SingleInstance? Acquire()

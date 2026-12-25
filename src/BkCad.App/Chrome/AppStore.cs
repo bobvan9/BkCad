@@ -107,6 +107,19 @@ internal static class AppStore
     public static string? LoadWindowHotkey() =>
         TryReadText("translate-hotkey.txt", out var text) ? text.Trim() : null;
 
+    public static bool HasSavedTranslateServiceSetting() =>
+        File.Exists(Path.Combine(Dir, "translate-service.txt"));
+
+    public static bool LoadTranslateServiceEnabled() =>
+        !TryReadText("translate-service.txt", out var text) ||
+        !string.Equals(text.Trim(), "off", StringComparison.OrdinalIgnoreCase);
+
+    public static bool SaveTranslateServiceEnabled(bool enabled)
+    {
+        var saved = Write("translate-service.txt", enabled ? "on" : "off");
+        return saved;
+    }
+
     public static bool SaveWindowHotkey(string gesture)
     {
         var saved = Write("translate-hotkey.txt", gesture);

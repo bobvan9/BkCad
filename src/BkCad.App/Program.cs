@@ -9,6 +9,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using BkCad.App.Chrome;
+using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Rendering;
 using SkiaSharp;
@@ -39,6 +40,11 @@ static class Program
         if (args.Length >= 1 && args[0] == "--upload-logs")
         {
             Environment.ExitCode = LogUploadService.RunHeadlessAsync().GetAwaiter().GetResult();
+            return;
+        }
+        if (args.Length >= 1 && args[0] == TranslateServiceProtocol.ServiceArgument)
+        {
+            Environment.ExitCode = TranslateServiceHost.Run(args);
             return;
         }
         using var guard = SingleInstance.Acquire();

@@ -89,6 +89,50 @@ internal sealed class RoamService
         }
     }
 
+    /// <summary>Adopts the session handed over by the foreground app over the local service pipe.</summary>
+    internal void ApplyHostSession(string username, string accessToken, bool remember = true, string? profileJson = null)
+    {
+        username = (username ?? "").Trim().ToLowerInvariant();
+        accessToken = (accessToken ?? "").Trim();
+        if (!IsValidUsername(username) || !IsValidToken(accessToken))
+        {
+            ClearHostSession();
+            return;
+        }
+        var profile = NormalizeProfile(profileJson);
+        lock (_stateLock)
+        {
+            if (!string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase))
+                _state = new RoamState { Username = username, Token = accessToken };
+            else
+                _state.Token = accessToken;
+            _remember = remember;
+            _profileJson = profile;
+        }
+        Raise(() => SessionChanged?.Invoke(true, username));
+    }
+
+    internal void ClearHostSession()
+    {
+        string username;
+        bool wasConnected;
+        lock (_stateLock)
+        {
+            wasConnected = _state.Username.Length > 0 && _state.Token.Length > 0;
+            username = _state.Username;
+            if (!wasConnected)
+            {
+                _remember = false;
+                _profileJson = "";
+                return;
+            }
+            _state.Token = "";
+            _profileJson = "";
+            _remember = false;
+        }
+        Raise(() => SessionChanged?.Invoke(false, username));
+    }
+
     private static HttpClient SharedHttpClient() => new(new SocketsHttpHandler
     {
         ConnectTimeout = TimeSpan.FromSeconds(4),

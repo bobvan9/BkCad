@@ -206,6 +206,16 @@ internal static class ScreenTranslator
         if (notice is { IsClosed: false }) notice.Close();
     }
 
+    /// <summary>Closes any screen capture, result overlay or notice before the background service hands hotkeys to the app.</summary>
+    internal static void CloseOverlays()
+    {
+        ScreenCaptureOverlay.CancelActive();
+        CloseNotice();
+        var overlay = _overlay;
+        _overlay = null;
+        if (overlay is { IsClosed: false }) overlay.Close();
+    }
+
     private static async Task TranslateCaptureAsync(ScreenCapture capture)
     {
         var region = capture.Region;

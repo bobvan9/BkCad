@@ -100,6 +100,9 @@ public static partial class TranslationsZh
         m["Start with Windows"] = "随系统自动启动";
         m["Launch BkCad automatically when you sign in to Windows."] = "登录 Windows 后自动启动 BkCad。";
         m["Could not change the Windows startup setting."] = "无法修改 Windows 启动项设置。";
+        m["Run translation as a background service"] = "翻译功能以服务在后台运行";
+        m["Keep translation shortcuts working in the background after BkCad exits."] = "BkCad 退出后，翻译快捷键仍在后台可用。";
+        m["Could not change the background translation service setting."] = "无法修改后台翻译服务设置。";
         m["Language, modules, startup and tray behavior."] = "语言、模块、启动与托盘行为。";
         m["Choose how the application window looks."] = "选择应用窗口的外观。";
         m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";

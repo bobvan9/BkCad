@@ -22,11 +22,12 @@ internal sealed class AutoStartRegistration
 
     public AutoStartRegistration(string? command = null, string runKey = DefaultRunKey, string approvedKey = DefaultApprovedKey, string valueName = DefaultValueName)
     {
+        var defaultExecutable = Environment.ProcessPath ?? "";
         _runKey = runKey;
         _approvedKey = approvedKey;
         _valueName = valueName;
-        _executable = Environment.ProcessPath ?? "";
-        _command = command ?? (_executable.Length > 0 ? "\"" + _executable + "\"" : "");
+        _command = command ?? (defaultExecutable.Length > 0 ? "\"" + defaultExecutable + "\"" : "");
+        _executable = _command.Length > 0 ? ExecutableOf(_command) : defaultExecutable;
     }
 
     public string Command => _command;

@@ -2012,7 +2012,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
             AutoStart.IsEnabled, AutoStart.SetEnabled,
             SaveIdleTabMinutes: SaveIdleTabSettings,
-            SaveModuleShortcuts: SaveModuleShortcutSettings);
+            SaveModuleShortcuts: SaveModuleShortcutSettings,
+            GetTranslateService: TranslateBackgroundService.IsSettingEnabled,
+            SetTranslateService: TranslateBackgroundService.SetEnabled);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);

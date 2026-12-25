@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using BkCad.App.Mail;
 using BkCad.App.Roam;
+using BkCad.App.Translate;
 using BkCad.App.ThreeD;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -158,7 +159,9 @@ internal static class StandaloneSettings
             ApplySetting, SetTheme, SetLanguage,
             GetThreeD, SetThreeD, OpenDrafting,
             book, storage, prefs, ApplyMailAccounts, ApplyMailPreferences,
-            AutoStart.IsEnabled, AutoStart.SetEnabled);
+            AutoStart.IsEnabled, AutoStart.SetEnabled,
+            GetTranslateService: TranslateBackgroundService.IsSettingEnabled,
+            SetTranslateService: TranslateBackgroundService.SetEnabled);
         var outcome = SettingsDialog.Show(owner, settings, theme, actions);
         if (outcome is SettingsDialogOutcome.DownloadCloud or SettingsDialogOutcome.UploadCloud)
             _ = RunRoamFromOptionsAsync(outcome == SettingsDialogOutcome.UploadCloud, owner, refresh);

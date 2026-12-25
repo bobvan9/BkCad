@@ -42,6 +42,8 @@ internal static class ScreenCaptureOverlay
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
+    private static CaptureWindow? _active;
+
     /// <summary>Lets the user drag a rectangle over a frozen screenshot; null when cancelled.</summary>
     public static async Task<ScreenCapture?> PickAsync()
     {
@@ -56,9 +58,19 @@ internal static class ScreenCaptureOverlay
             snapshot.Dispose();
             throw;
         }
-        window.Show();
-        return await window.Result;
+        _active = window;
+        try
+        {
+            window.Show();
+            return await window.Result;
+        }
+        finally
+        {
+            if (ReferenceEquals(_active, window)) _active = null;
+        }
     }
+
+    internal static void CancelActive() => _active?.CancelPick();
 
     private static (Bitmap Bitmap, Rectangle Bounds) GrabVirtualScreen()
     {
@@ -325,6 +337,8 @@ internal static class ScreenCaptureOverlay
             _result.TrySetResult(null);
             Close();
         }
+
+        internal void CancelPick() => Cancel();
 
         internal void Draw(WpfDrawingContext dc, double w, double h)
         {

@@ -39,7 +39,9 @@ internal sealed record SettingsDialogActions(
     Func<ErpThemeSettings>? GetErpTheme = null,
     Func<ErpThemeSettings, bool>? SetErpTheme = null,
     Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null,
-    Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null);
+    Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null,
+    Func<bool>? GetTranslateService = null,
+    Func<bool, bool>? SetTranslateService = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -48,6 +50,8 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly RadioButton _langEn, _langZh;
     private readonly CheckBox _autoStart;
     private readonly bool _autoStartInitial;
+    private readonly CheckBox _translateService;
+    private readonly bool _translateServiceInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
     private readonly Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>> _shortcutBoxes = new();
@@ -109,6 +113,10 @@ internal sealed class SettingsDialog : ShellDialog
         _autoStart = Dlg.Check("Start with Windows", autoStartInitial);
         _autoStartInitial = autoStartInitial;
         var autoStartHint = SettingsUi.Hint("Launch BkCad automatically when you sign in to Windows.", SettingsUi.CardInnerWidth, 20);
+        var translateServiceInitial = actions.GetTranslateService?.Invoke() ?? AppStore.LoadTranslateServiceEnabled();
+        _translateService = Dlg.Check("Run translation as a background service", translateServiceInitial);
+        _translateServiceInitial = translateServiceInitial;
+        var translateServiceHint = SettingsUi.Hint("Keep translation shortcuts working in the background after BkCad exits.", SettingsUi.CardInnerWidth, 20);
 
         var moduleGrid = new TableLayoutPanel
         {
@@ -261,7 +269,7 @@ internal sealed class SettingsDialog : ShellDialog
         var pageGeneral = SettingsUi.Page(
             SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
             SettingsUi.Card("Language", langRow, langHint),
-            SettingsUi.Card("Startup", _autoStart, autoStartHint),
+            SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
@@ -1081,6 +1089,16 @@ internal sealed class SettingsDialog : ShellDialog
             if (!setAutoStart(_autoStart.Checked))
             {
                 MessageBox.Show(this, Loc.T("Could not change the Windows startup setting."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+        if (_translateService.Checked != _translateServiceInitial)
+        {
+            var setTranslateService = _actions.SetTranslateService ?? TranslateBackgroundService.SetEnabled;
+            if (!setTranslateService(_translateService.Checked))
+            {
+                MessageBox.Show(this, Loc.T("Could not change the background translation service setting."),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
