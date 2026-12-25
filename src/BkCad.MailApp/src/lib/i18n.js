@@ -309,7 +309,7 @@ const STRINGS = {
   "Search unavailable": "搜索不可用",
   "Listing {x} messages…": "正在列出 {x} 封邮件…",
   "Could not search this folder: {x}": "无法搜索此文件夹：{x}",
-  "Search covers the sender, subject, and preview line of every message in this folder.": "搜索范围包括此文件夹中每封邮件的发件人、主题和预览行。",
+  "Search covers the sender, recipients, subject, and full body of every message in this folder.": "搜索范围包括此文件夹中每封邮件的发件人、收件人、主题和完整正文。",
   "{x} · could not read {x}": "{x} · 有 {x} 无法读取",
   "{x} · searching {x} of {x}": "{x} · 正在搜索第 {x} 封，共 {x} 封",
   "Some messages could not be read. Search again to retry.": "部分邮件无法读取。请重新搜索以重试。",

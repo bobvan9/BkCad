@@ -3,12 +3,12 @@ import { t } from './i18n.js';
 /**
  * Search over a mailbox listing.
  *
- * Two things make this possible without downloading every message. The
- * filename carries the subject (`<uuidv7>--<base64url subject>`), so a
- * complete subject search needs no reads at all. Everything else -- sender
- * and preview line -- comes from the 8 KB head read the list already does per
- * row, kept in an index so it is paid for once per message rather than once
- * per search.
+ * Filenames carry the subject (`<uuidv7>--<base64url subject>`), so a subject
+ * search needs no reads at all. Sender, recipients and the preview line come
+ * from the 8 KB head read the list already does per row, kept in a local
+ * index so they are paid for once per message. Terms that can live in the
+ * body read the whole message -- through the desktop host's slim view, which
+ * leaves attachment bytes behind -- and cache the extracted text separately.
  *
  * Matching is a pure function over an entry and its flags, so the awkward
  * cases are tested here rather than in the DOM.
@@ -103,6 +103,34 @@ export const needsIndex = (query) =>
 const has = (value, needle) => Boolean(value) && value.toLowerCase().includes(needle);
 
 /**
+ * Body text is cached lowercased with runs of whitespace collapsed, so a
+ * quoted phrase crosses line breaks and scanning thousands of bodies avoids
+ * lowercasing each one for every term.
+ */
+export const normalizeSearchText = (text = '') =>
+  String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Whether any term may be answered by the message's full body text. */
+export const needsBody = (query) =>
+  query.terms.some((term) => term.field === 'any' || term.field === 'body');
+
+const hasBody = (entry, value) =>
+  typeof entry.bodyText === 'string' && entry.bodyText.includes(value);
+
+const matchesMetadataAny = (term, entry) => {
+  // A failed read supplies a display label, not a sender from the message.
+  // The subject is still real metadata and remains searchable.
+  const sender = entry.unreadable ? [] : [entry.from?.name, entry.from?.email];
+  return has(entry.subject, term.value)
+    || sender.some((value) => has(value, term.value))
+    || has(entry.snippet, term.value)
+    // Recipients matter in Sent and Drafts, where they are what the row
+    // shows.
+    || (entry.to ?? []).some((address) =>
+      has(address.name, term.value) || has(address.email, term.value));
+};
+
+/**
  * The day a message belongs to, for a date term: the folder it is filed under,
  * which every listed message has before anything is read, so a date query is
  * complete the moment the folder is listed. The header's own date is used
@@ -130,7 +158,7 @@ const matchesTerm = (term, entry) => {
     case 'subject':
       return has(entry.subject, term.value);
     case 'body':
-      return has(entry.snippet, term.value);
+      return has(entry.snippet, term.value) || hasBody(entry, term.value);
     // `after:` includes the day named and `before:` excludes it, which is how
     // Gmail reads them: `after:2026-08-01 before:2026-09-01` is August.
     case 'after':
@@ -140,13 +168,7 @@ const matchesTerm = (term, entry) => {
       return Boolean(day) && day < term.value;
     }
     default:
-      return has(entry.subject, term.value)
-        || sender.some((value) => has(value, term.value))
-        || has(entry.snippet, term.value)
-        // Recipients matter in Sent and Drafts, where they are what the row
-        // shows.
-        || (entry.to ?? []).some((address) =>
-          has(address.name, term.value) || has(address.email, term.value));
+      return matchesMetadataAny(term, entry) || hasBody(entry, term.value);
   }
 };
 
@@ -162,10 +184,10 @@ const matchesFlag = (flag, entry, state) => {
 };
 
 /**
- * Every term and flag has to match. An entry whose header has not been read
- * yet simply has no sender or preview to match against, so it does not match
- * -- and the caller says the search is still running rather than reporting a
- * complete result.
+ * Every term and flag has to match. An entry whose header or body has not
+ * been read yet simply has nothing there to match against, so it does not
+ * match -- and the caller says the search is still running rather than
+ * reporting a complete result.
  */
 export const matchesQuery = (query, entry, state = {}) =>
   query.terms.every((term) => matchesTerm(term, entry))
@@ -180,6 +202,36 @@ export const mayMatchSubject = (query, entry) =>
 export const needsSearchRead = (query, entry) =>
   (needsIndex(query) || (query.terms.some((term) => term.field === 'subject') && !entry.subject))
   && mayMatchSubject(query, entry);
+
+/**
+ * Whether deciding this entry still requires its full body. A term already
+ * matched by the subject, sender, recipients or preview needs no body -- and
+ * the preview is cut from the body, so a preview hit is a body hit. A header
+ * term that is already known to fail rules out the whole query.
+ */
+export const needsBodyRead = (query, entry) => {
+  if (!needsBody(query) || !entry.path || entry.bodyUnreadable
+    || typeof entry.bodyText === 'string') return false;
+  const headerKnown = entry.from !== undefined && !entry.unreadable;
+  for (const term of query.terms) {
+    if (term.field === 'body' || term.field === 'any') continue;
+    if (term.field === 'subject') {
+      if (entry.subject && !has(entry.subject, term.value)) return false;
+    } else if (term.field === 'after' || term.field === 'before') {
+      if (!matchesTerm(term, entry)) return false;
+    } else if (headerKnown && !matchesTerm(term, entry)) {
+      return false;
+    }
+  }
+  for (const term of query.terms) {
+    if (term.field === 'body') {
+      if (!has(entry.snippet, term.value)) return true;
+    } else if (term.field === 'any') {
+      if (!matchesMetadataAny(term, entry)) return true;
+    }
+  }
+  return false;
+};
 
 /**
  * Whether answering this query over these listed entries needs header reads.

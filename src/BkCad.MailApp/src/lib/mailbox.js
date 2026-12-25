@@ -11,8 +11,9 @@
 
 import {
   splitMessage, parseHeaders, parseContentType, parseAddress, parseAddressList,
-  decodeWords, subjectFromFilename, previewText, paramValue,
+  decodeWords, subjectFromFilename, previewText, paramValue, extractSearchText,
 } from './mime.js';
+import { normalizeSearchText } from './search.js';
 import { bytesToBase64 } from './compose.js';
 import { cleanSnippet } from './format.js';
 import { splitQuotedTail } from './message.js';
@@ -784,6 +785,85 @@ export function createMailbox({ fs, objectsPath, box = 'inbox', pageSize = PAGE_
   };
 }
 
+const metadataPatch = (message, head, body) => {
+  const headers = parseHeaders(head);
+  const contentType = parseContentType(headers.get('content-type') || '');
+  const disposition = parseContentType(headers.get('content-disposition') || '');
+  const namedFile = Boolean(paramValue(disposition.attrs, 'filename') || paramValue(contentType.attrs, 'name'));
+  // A message with no From header, or one that names nobody, still needs a
+  // sender to show. Said in words, not as a comment the address parser
+  // would rightly strip to nothing.
+  const from = parseAddress(headers.get('from') || '');
+  if (!from.name && !from.email) from.name = t('(unknown sender)');
+  const patch = {
+    from,
+    to: parseAddressList(headers.get('to') || ''),
+    // The preview line is what the writer wrote, not the copy of the message
+    // they were answering: a reply of one line used to run straight into
+    // "On Wednesday, Tom wrote: > ..." and the row said nothing about the
+    // reply itself.
+    snippet: cleanSnippet(splitQuotedTail(previewText(body, headers)).text),
+    // A single-part message that is a file is a message with an attachment,
+    // however it is disposed: with no HTML around it, nothing can be showing
+    // an "inline" part, and the reader lists it as the file it is.
+    hasAttachments: contentType.type === 'multipart/mixed'
+      || contentType.type === 'message/rfc822'
+      || disposition.type === 'attachment' || namedFile,
+    unreadable: false,
+    searchIncomplete: false,
+  };
+  const date = new Date(headers.get('date') || '');
+  if (!Number.isNaN(date.valueOf())) patch.date = date;
+  if (!message.subject) patch.subject = decodeWords(headers.get('subject') || '');
+  return { headers, patch };
+};
+
+const unreadablePatch = () => ({
+  from: { name: '(unreadable)', email: '' },
+  to: [],
+  snippet: '',
+  hasAttachments: false,
+  unreadable: true,
+});
+
+export const readWholeMessage = async (fs, message) => {
+  if (typeof fs?.readView === 'function') {
+    try {
+      return await fs.readView(message.path);
+    } catch {
+      // Fall through to the raw file when the host view is unavailable.
+    }
+  }
+  return fs.read(message.path);
+};
+
+/**
+ * Read the whole message for full-body search. The host's slim view leaves
+ * attachment bytes behind, and the caller supplies the raw file when it is
+ * absent. Metadata comes along so a body-only read still fills a row.
+ */
+export async function enrichMessageBody(fs, message) {
+  try {
+    const blob = await readWholeMessage(fs, message);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const { head, body } = splitMessage(bytes);
+    const metadataComplete = message.from !== undefined && !message.unreadable
+      && !message.searchIncomplete;
+    if (metadataComplete) {
+      return { bodyText: normalizeSearchText(extractSearchText(body, parseHeaders(head))) };
+    }
+    const { headers, patch } = metadataPatch(message, head, body);
+    patch.bodyText = normalizeSearchText(extractSearchText(body, headers));
+    return patch;
+  } catch {
+    return {
+      bodyUnreadable: true,
+      searchIncomplete: false,
+      ...(message.from !== undefined ? {} : unreadablePatch()),
+    };
+  }
+}
+
 /**
  * Fill in sender, date, and a preview line by reading only the head of the
  * file. A message can be 25MB; the list needs the first few KB.
@@ -808,48 +888,12 @@ export async function enrichMessage(fs, message, headerBytes = HEADER_BYTES) {
         throw new Error(t('Message headers exceed the bounded read'));
       }
     }
-    const { head, body } = split;
-    const headers = parseHeaders(head);
-    const contentType = parseContentType(headers.get('content-type') || '');
-    const disposition = parseContentType(headers.get('content-disposition') || '');
-    const namedFile = Boolean(paramValue(disposition.attrs, 'filename') || paramValue(contentType.attrs, 'name'));
-    // A message with no From header, or one that names nobody, still needs a
-    // sender to show. Said in words, not as a comment the address parser
-    // would rightly strip to nothing.
-    const from = parseAddress(headers.get('from') || '');
-    if (!from.name && !from.email) from.name = t('(unknown sender)');
-    const patch = {
-      from,
-      to: parseAddressList(headers.get('to') || ''),
-      // The preview line is what the writer wrote, not the copy of the message
-      // they were answering: a reply of one line used to run straight into
-      // "On Wednesday, Tom wrote: > ..." and the row said nothing about the
-      // reply itself.
-      snippet: cleanSnippet(splitQuotedTail(previewText(body, headers)).text),
-      // A single-part message that is a file is a message with an attachment,
-      // however it is disposed: with no HTML around it, nothing can be showing
-      // an "inline" part, and the reader lists it as the file it is.
-      hasAttachments: contentType.type === 'multipart/mixed'
-        || contentType.type === 'message/rfc822'
-        || disposition.type === 'attachment' || namedFile,
-      unreadable: false,
-      searchIncomplete: false,
-    };
-    const date = new Date(headers.get('date') || '');
-    if (!Number.isNaN(date.valueOf())) patch.date = date;
-    if (!message.subject) patch.subject = decodeWords(headers.get('subject') || '');
-    return patch;
+    return metadataPatch(message, split.head, split.body).patch;
   } catch {
     // `unreadable` marks this as a fact about the read, not about the message:
     // the caller must not cache it, or one network blip would leave the row
     // saying "(unreadable)" for good.
-    return {
-      from: { name: '(unreadable)', email: '' },
-      to: [],
-      snippet: '',
-      hasAttachments: false,
-      unreadable: true,
-    };
+    return unreadablePatch();
   }
 }
 

@@ -20,9 +20,10 @@ import {
   pushHealth, subscriptionIssue, healthText, healthAction, openUnblockHint,
 } from './push.js';
 import {
-  createMailbox, enrichMessage, moveMessage, boxPath, BOX_DIRS, dayFolder, messageOrder,
+  createMailbox, enrichMessage, enrichMessageBody, moveMessage, boxPath, BOX_DIRS, dayFolder, messageOrder,
 } from '../lib/mailbox.js';
 import { createMessageReads } from '../lib/messagereads.js';
+import { createBodyIndex } from '../lib/bodyindex.js';
 import { yieldTask } from '../lib/work.js';
 import { mailSubject, locate, planChanges } from '../lib/watch.js';
 import {
@@ -55,6 +56,7 @@ import {
 } from '../lib/compose.js';
 import {
   parseQuery, matchesQuery, needsIndexFor, needsSearchRead, mayMatchSubject, createSearchIndex,
+  needsBody, needsBodyRead, normalizeSearchText,
 } from '../lib/search.js';
 import {
   parseMessageId, parseReferences,
@@ -182,6 +184,7 @@ export function renderApp(root, ctx) {
         message.to = message.to.map((person) => ({
           ...person, name: names.get(person.email.toLowerCase()) || person.name,
         }));
+        message.bodyText = normalizeSearchText(draft.body ?? '');
         return message;
       }));
       return [...messages];
@@ -523,6 +526,9 @@ export function renderApp(root, ctx) {
   // Sender and preview per filename, so the mailbox is read once for search
   // rather than once per search.
   const searchIndex = createSearchIndex(scope, storage);
+  // Full body text is much larger than header metadata, so it lives in its
+  // own bounded IndexedDB cache rather than the synchronous header index.
+  const bodyIndex = createBodyIndex(scope, ctx.sample ? null : globalThis.indexedDB);
 
   const view = () => VIEWS.find((v) => v.id === folder) ?? VIEWS[0];
   const mailbox = () => boxes[view().box];
@@ -3241,6 +3247,9 @@ export function renderApp(root, ctx) {
   // carries no subject -- the host lists the older mail of a large folder by
   // date and size only.
   let headReadNeeded = false;
+  // Whether terms may match text beyond the preview line, requiring each
+  // candidate's full body to be read and cached.
+  let bodyNeeded = false;
 
   /**
    * Whether an entry has been read successfully, or there is no file to read.
@@ -3250,12 +3259,15 @@ export function renderApp(root, ctx) {
    */
   const searched = (entry) => (entry.from !== undefined && !entry.unreadable && !entry.searchIncomplete) || !entry.path;
 
-  const searchState = () => ({
-    total: searchEntries.length,
-    indexed: indexedCount,
-    failed: headReadNeeded ? unreadableCount : 0,
-    complete: !headReadNeeded || indexedCount >= searchEntries.length,
-  });
+  const searchState = () => {
+    const needsReads = headReadNeeded || bodyNeeded;
+    return {
+      total: searchEntries.length,
+      indexed: indexedCount,
+      failed: needsReads ? unreadableCount : 0,
+      complete: !needsReads || indexedCount >= searchEntries.length,
+    };
+  };
 
   const updateSearchMeta = () => {
     meta.classList.toggle('loading-delayed', searchStatus !== 'Search unavailable'
@@ -3285,7 +3297,7 @@ export function renderApp(root, ctx) {
     noResultsTitle.textContent = failed ? t('No matching messages found so far.') : t('No messages match your search.');
     noResultsNote.textContent = complete
       ? failed ? t('Some messages could not be read. Search again to retry.')
-        : t('Search covers the sender, subject, and preview line of every message in this folder.')
+        : t('Search covers the sender, recipients, subject, and full body of every message in this folder.')
       : t('Still reading the rest of this folder…');
   };
 
@@ -3298,7 +3310,7 @@ export function renderApp(root, ctx) {
     // Only immutable subject mismatches are excluded. Rebuild after folder
     // mutations; header progress and result-page navigation reuse this set.
     if (rescan) searchCandidates = searchEntries.filter(entry => mayMatchSubject(query, entry));
-    const indexNeeded = headReadNeeded;
+    const indexNeeded = headReadNeeded || bodyNeeded;
     indexedCount = indexNeeded ? searchEntries.length - searchCandidates.length : searchEntries.length;
     unreadableCount = 0;
     for (const entry of searchCandidates) {
@@ -3306,9 +3318,12 @@ export function renderApp(root, ctx) {
       // Failed attempts are finished for progress, but not successful reads:
       // report the gap instead of claiming a complete answer or waiting forever.
       if (indexNeeded) {
-        const needsRead = needsSearchRead(query, entry);
-        if (!needsRead || searched(entry) || entry.unreadable) indexedCount++;
-        if (needsRead && entry.unreadable) unreadableCount++;
+        const metaNeeds = headReadNeeded && needsSearchRead(query, entry);
+        const bodyNeeds = bodyNeeded && needsBodyRead(query, entry);
+        const metaDone = !metaNeeds || searched(entry) || entry.unreadable;
+        const bodyDone = !bodyNeeds || typeof entry.bodyText === 'string' || entry.bodyUnreadable;
+        if (metaDone && bodyDone) indexedCount++;
+        if ((metaNeeds && entry.unreadable) || (bodyNeeded && entry.bodyUnreadable)) unreadableCount++;
       }
     }
 
@@ -3380,6 +3395,17 @@ export function renderApp(root, ctx) {
   let indexNext = 0;
   let indexRunning = 0;
   let flushTimer = null;
+  let bodyFlushTimer = null;
+
+  const rememberBody = (name, text) => {
+    if (typeof text !== 'string') return;
+    bodyIndex.set(name, text);
+    if (bodyFlushTimer) return;
+    bodyFlushTimer = setTimeout(() => {
+      bodyFlushTimer = null;
+      bodyIndex.flush();
+    }, INDEX_FLUSH_MS);
+  };
 
   const remember = (message) => {
     // A read that failed says nothing about the message, so it is not worth
@@ -3450,11 +3476,16 @@ export function renderApp(root, ctx) {
     }
     while (indexRunning < INDEX_CONCURRENCY && indexNext < indexQueue.length) {
       const message = indexQueue[indexNext++];
-      if (searched(message) || !needsSearchRead(query, message)) continue;
+      const wantBody = needsBodyRead(query, message);
+      const wantHead = !searched(message) && needsSearchRead(query, message);
+      if (!wantBody && !wantHead) continue;
       indexRunning++;
-      enrichMessage(messageReads, message)
+      (wantBody
+        ? enrichMessageBody(ctx.fs, message)
+        : enrichMessage(messageReads, message))
         .then((patch) => {
           Object.assign(message, patch);
+          if (typeof patch.bodyText === 'string') rememberBody(message.name, patch.bodyText);
           remember(message);
           repaint(message);
         })
@@ -3468,17 +3499,22 @@ export function renderApp(root, ctx) {
       indexQueue.length = 0;
       indexNext = 0;
       searchIndex.flush();
+      bodyIndex.flush();
       if (searching()) renderResults({ rescan: false });
     }
   };
 
-  /** Queue the heads the index does not have yet, and read them. */
+  /** Queue the heads and bodies the index does not have yet, and read them. */
   const indexMore = (entries) => {
     // Only entries with a file behind them. Queueing a draft read its
     // non-existent path, failed, and overwrote the row with the failure: no
     // preview line and "(no recipient)" where the draft's own recipient had
     // been.
-    for (const entry of entries) if (!searched(entry) && needsSearchRead(query, entry)) indexQueue.push(entry);
+    for (const entry of entries) {
+      if ((!searched(entry) && needsSearchRead(query, entry)) || needsBodyRead(query, entry)) {
+        indexQueue.push(entry);
+      }
+    }
     pumpIndex();
   };
 
@@ -3514,6 +3550,8 @@ export function renderApp(root, ctx) {
     indexedCount = 0;
     unreadableCount = 0;
     headReadNeeded = false;
+    bodyNeeded = false;
+    const wantsBody = needsBody(query);
     if (!relist) {
       if (frame.classList.contains('reading')) closeReader({ focusRow: false });
       clearSelection();
@@ -3556,6 +3594,10 @@ export function renderApp(root, ctx) {
     if (signal.aborted || token !== searchToken || box !== mailbox()) return;
     syncLoadedFolderIds(box.box, entries, true);
     updateNavCounts();
+    if (wantsBody) {
+      await bodyIndex.load();
+      if (signal.aborted || token !== searchToken || box !== mailbox()) return;
+    }
 
     // Everything the index already knows costs nothing to fill in. A row may
     // already exist for one of these -- built by the folder listing before it
@@ -3571,6 +3613,11 @@ export function renderApp(root, ctx) {
       }
       const entry = entries[i];
       if (!mayMatchSubject(query, entry)) continue;
+      if (wantsBody && entry.path) {
+        const cached = bodyIndex.get(entry.name);
+        if (cached !== undefined) entry.bodyText = cached;
+        else delete entry.bodyUnreadable;
+      }
       candidates.push(entry);
       if (entry.from === undefined && hydrate(entry)) repaint(entry);
     }
@@ -3578,6 +3625,7 @@ export function renderApp(root, ctx) {
     searchCandidates = candidates;
     searchStatus = '';
     headReadNeeded = needsIndexFor(query, entries);
+    bodyNeeded = wantsBody;
     if (relist) {
       // The listing built new entries for the same files. What was open or
       // ticked follows its file to the entry that replaced it, and goes if
@@ -3611,8 +3659,9 @@ export function renderApp(root, ctx) {
     renderResults({ force: true, rescan: false });
 
     // Subjects come from the filenames, so a subject-only query over named
-    // messages is already complete; anything else needs the heads read.
-    if (headReadNeeded) buildIndex(candidates);
+    // messages is already complete; anything else needs the heads and bodies
+    // read.
+    if (headReadNeeded || bodyNeeded) buildIndex(candidates);
   };
 
   const renderList = () => {
@@ -6569,7 +6618,7 @@ export function renderApp(root, ctx) {
         // folder was indexed before this message existed, so without this the
         // "searching 11 of 12" line never finished and the message matched
         // nothing but its own subject.
-        if (headReadNeeded) indexMore(added);
+        if (headReadNeeded || bodyNeeded) indexMore(added);
         renderResults();
       } else if (optionsEl.isConnected) {
         joinArrived(added);
@@ -6920,6 +6969,8 @@ export function renderApp(root, ctx) {
     searchController?.abort();
     indexQueue.length = 0;
     enrichQueue.length = 0;
+    searchIndex.flush();
+    bodyIndex.flush();
     for (const box of Object.values(boxes)) box.cancelLoad?.();
     releaseCards();
     messageReads.forget();
@@ -6952,6 +7003,7 @@ export function renderApp(root, ctx) {
         // A tab put away may not come back, and what it has read is worth
         // keeping.
         searchIndex.flush();
+        bodyIndex.flush();
         originState.flush();
         return;
       }

@@ -309,6 +309,59 @@ describe('searching a folder', () => {
       .toEqual(['Q3 usage report attached']);
   });
 
+  it('matches text deep in the body and reuses the cached body on the next search', async () => {
+    const { fs, mailPath, objectsPath } = createSampleMailbox();
+    const fullReads = [];
+    const tracked = { ...fs, read: async (path, options) => {
+      if (!options?.byte_count) fullReads.push(path);
+      return fs.read(path, options);
+    } };
+    renderApp(root, {
+      fs: tracked, mailPath, objectsPath, sample: true, account: { username: 'sample' },
+    });
+    await settle(300);
+
+    await search('"read/unread state"');
+    await settle(500);
+    expect(rows().map((row) => row.querySelector('.row-subject').textContent))
+      .toEqual(['Welcome to your Puter mailbox']);
+    expect(root.querySelector('.list-meta').textContent).toBe('1 result in 14 messages');
+    const afterFirst = fullReads.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await search('body:"cache node was recycled"');
+    await settle(500);
+    expect(rows().map((row) => row.querySelector('.row-subject').textContent))
+      .toEqual(['Resolved: elevated API latency in eu-central']);
+    expect(root.querySelector('.list-meta').textContent).toBe('1 result in 14 messages');
+    expect(fullReads.length).toBe(afterFirst);
+  });
+
+  it('finishes a body search when full reads fail, and retries on the next search', async () => {
+    const { fs, mailPath, objectsPath } = createSampleMailbox();
+    let failBodies = true;
+    const flaky = { ...fs, read: async (path, options) => {
+      if (failBodies && !options?.byte_count) throw new Error('offline');
+      return fs.read(path, options);
+    } };
+    renderApp(root, {
+      fs: flaky, mailPath, objectsPath, sample: true, account: { username: 'sample' }, pageSize: 3,
+    });
+    await settle(300);
+
+    await search('body:"read/unread state"');
+    await settle(500);
+    expect(rows()).toHaveLength(0);
+    expect(root.querySelector('.list-meta').textContent).toBe('0 results · could not read 14 messages');
+
+    failBodies = false;
+    root.querySelector('.search-input').dispatchEvent(new Event('search', { bubbles: true }));
+    await settle(500);
+    expect(rows().map((row) => row.querySelector('.row-subject').textContent))
+      .toEqual(['Welcome to your Puter mailbox']);
+    expect(root.querySelector('.list-meta').textContent).toBe('1 result in 14 messages');
+  });
+
   it('waits for search completion before showing an empty result', async () => {
     // A small page, so the search lists more of the folder than the rows
     // have read; and reads that wait until they are let through, so the
@@ -336,7 +389,7 @@ describe('searching a folder', () => {
     expect(root.querySelector('.loading-list')).toBeNull();
     // The result set did not change -- there is still nothing -- but what the
     // panel says about the reading has to.
-    expect(note()).toBe('Search covers the sender, subject, and preview line of every message in this folder.');
+    expect(note()).toBe('Search covers the sender, recipients, subject, and full body of every message in this folder.');
   });
 
   it('leaves a draft row intact: there is no file to read behind one', async () => {

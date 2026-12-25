@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseQuery, matchesQuery, needsIndex, createSearchIndex,
+  normalizeSearchText, needsBody, needsBodyRead,
 } from '../src/lib/search.js';
 import { memoryStorage } from '../src/lib/readstate.js';
 import { enrichMessage } from '../src/lib/mailbox.js';
@@ -95,6 +96,52 @@ describe('needsIndex', () => {
   });
 });
 
+describe('full-body reads', () => {
+  const indexed = (over = {}) => entry({
+    path: '/mail/message',
+    bodyText: normalizeSearchText('The invoice is attached.\n\nKind regards'),
+    ...over,
+  });
+
+  it('normalizes case and whitespace for body matching', () => {
+    expect(normalizeSearchText('  Hello\r\n\t WORLD  ')).toBe('hello world');
+    expect(normalizeSearchText(undefined)).toBe('');
+  });
+
+  it('needs body text only for plain or body: terms', () => {
+    expect(needsBody(parseQuery('subject:usage from:ana has:attachment'))).toBe(false);
+    expect(needsBody(parseQuery('invoice'))).toBe(true);
+    expect(needsBody(parseQuery('body:invoice'))).toBe(true);
+    expect(needsBody(parseQuery('subject:usage invoice'))).toBe(true);
+  });
+
+  it('does not read a body already satisfied by metadata or the preview', () => {
+    expect(needsBodyRead(parseQuery('ana'), indexed({ bodyText: undefined }))).toBe(false);
+    expect(needsBodyRead(parseQuery('usage'), indexed({ bodyText: undefined }))).toBe(false);
+    expect(needsBodyRead(parseQuery('body:export'), indexed({ bodyText: undefined }))).toBe(false);
+    expect(needsBodyRead(parseQuery('body:"invoice" invoice'), indexed())).toBe(false);
+  });
+
+  it('reads a body when a term may live past the preview', () => {
+    const unreadBody = entry({ path: '/mail/message' });
+    expect(needsBodyRead(parseQuery('blueprint'), unreadBody)).toBe(true);
+    expect(needsBodyRead(parseQuery('body:blueprint'), unreadBody)).toBe(true);
+    expect(needsBodyRead(parseQuery('"invoice is"'), unreadBody)).toBe(true);
+  });
+
+  it('skips the body when a known header term already rules the message out', () => {
+    const message = entry({ path: '/mail/message' });
+    expect(needsBodyRead(parseQuery('from:leo blueprint'), message)).toBe(false);
+    expect(needsBodyRead(parseQuery('subject:roadmap blueprint'), message)).toBe(false);
+    expect(needsBodyRead(parseQuery('after:2026-09-01 blueprint'), message)).toBe(false);
+  });
+
+  it('does not need a body for drafts or already unreadable bodies', () => {
+    expect(needsBodyRead(parseQuery('blueprint'), entry())).toBe(false);
+    expect(needsBodyRead(parseQuery('blueprint'), entry({ path: '/x', bodyUnreadable: true }))).toBe(false);
+  });
+});
+
 describe('matchesQuery', () => {
   it('does not search a failed-read placeholder as though it were the sender', async () => {
     const patch = await enrichMessage({ read: async () => { throw new Error('offline'); } }, { path: '/message' });
@@ -142,6 +189,16 @@ describe('matchesQuery', () => {
     const sent = entry({ to: [{ name: 'Leo Tanaka', email: 'leo@puter.com' }] });
     expect(match('tanaka', sent)).toBe(true);
     expect(match('leo@puter.com', sent)).toBe(true);
+  });
+
+  it('matches the full body text, both by default and with body:', () => {
+    const body = entry({ bodyText: normalizeSearchText('Hi Ana,\n\n  The INVOICE follows in the attachment.') });
+    expect(match('body:invoice', body)).toBe(true);
+    expect(match('invoice', body)).toBe(true);
+    expect(match('"in the attachment"', body)).toBe(true);
+    expect(match('body:"the invoice follows"', body)).toBe(true);
+    expect(match('body:petrova', body)).toBe(false);
+    expect(match('invoice nowhere', body)).toBe(false);
   });
 
   it('reads the flags from the state it is given, not from the entry', () => {

@@ -645,6 +645,34 @@ export const extractText = (body, headers, depth = 0) =>
   extractBodyText(body, headers, depth).text;
 
 /**
+ * All readable body text of a message, for full-body search. Unlike the
+ * reader body this keeps every textual part -- both sides of an alternative,
+ * mixed siblings, flattened HTML -- while still skipping attachments.
+ */
+export const extractSearchText = (body, headers, depth = 0) => {
+  if (isBodyAttachment(headers)) return '';
+  const { type, attrs } = parseContentType(headers.get('content-type') || 'text/plain');
+
+  if (type.startsWith('multipart/') && attrs.boundary && depth < MAX_MULTIPART_DEPTH) {
+    const pieces = [];
+    for (const part of splitParts(body, attrs.boundary)) {
+      if (isNamed(part.headers)) continue;
+      const text = extractSearchText(part.body, part.headers, depth + 1);
+      if (text.trim()) pieces.push(text);
+    }
+    return pieces.join('\n');
+  }
+
+  if (type === 'text/calendar' || (type && !type.startsWith('text/'))) return '';
+  const text = decodeBody(body, headers);
+  if (type === 'text/html') return htmlToText(text);
+  if (type === 'text/plain' && /^flowed$/i.test(attrs.format || '')) {
+    return unflow(text, /^yes$/i.test(attrs.delsp || ''));
+  }
+  return text;
+};
+
+/**
  * The `text/html` body of a message, decoded but not sanitized -- that
  * is sanitize.js's job, and it happens on the way into the sandboxed frame.
  * Parts marked as attachments are skipped: an attached .html file is a file,
