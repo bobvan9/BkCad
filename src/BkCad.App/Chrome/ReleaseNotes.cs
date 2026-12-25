@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.25":
+                return Loc.IsZh ? Zh_1_0_6_25 : En_1_0_6_25;
             case "1.0.6.24":
                 return Loc.IsZh ? Zh_1_0_6_24 : En_1_0_6_24;
             case "1.0.6.23":
@@ -135,6 +137,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_25 =
+        "• 邮件搜索现在可以匹配完整正文：默认搜索和 body: 都会检索整封邮件的正文内容（不包含附件），同时保留只查主题、发件人、日期等方式的快速路径。\n" +
+        "• 邮件全文搜索在后台渐进执行并显示进度；正文按账号缓存到本地，重复搜索无需重新读取，首次搜索大文件夹时结果会边找边显示。\n" +
+        "• 手动上传或下载本地配置到云端后，现在会弹出提示告知操作是否成功。";
+
+    private const string En_1_0_6_25 =
+        "• Mail search now matches the complete message body: both plain queries and body: search the full body text (attachments are excluded), while subject, sender and date queries keep their fast paths.\n" +
+        "• Full-body mail search runs progressively in the background with visible progress; body text is cached locally per account so repeat searches do not reread messages, and results appear as they are found on a large folder's first search.\n" +
+        "• Manually uploading or downloading local configuration to the cloud now shows a confirmation dialog reporting whether it succeeded.";
 
     private const string Zh_1_0_6_24 =
         "• 远程协助后台服务新增主动心跳：完成远程主机登记后，后台服务会定期向 ERP 上报在线状态，即使 BkCad 主程序未运行也能保持远程主机在线（远程协助引擎版本更新至 1.0.0.5）。\n" +
