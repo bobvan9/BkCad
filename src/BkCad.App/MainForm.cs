@@ -164,7 +164,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Icon = AppIcon.Small;
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        ApplyInitialWindowSize();
+        ApplyInitialWindowSize(!detached);
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -329,26 +329,26 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ShowToast("The app is also open in another window. Drawings in this window are not kept for recovery, so save your work.", error: false);
     }
 
-    private const double InitialWidthFraction = 0.75;
-    private const double InitialHeightFraction = 0.875;
-
     /// <summary>
-    /// Starts windowed at 75% of the primary screen's width and 87.5% of its
-    /// height; a screen too small for that to stay above the minimum window
-    /// size starts maximized.
+    /// Starts windowed at the configured percentage of the primary screen's
+    /// width and height, or maximized when requested or when that size falls
+    /// below the minimum window size.
     /// </summary>
-    internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum)
+    internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum, StartupWindowSettings? settings = null)
     {
-        var w = (int)Math.Round(screen.Width * InitialWidthFraction);
-        var h = (int)Math.Round(screen.Height * InitialHeightFraction);
+        var s = (settings ?? StartupWindowSettings.Default).Normalized();
+        if (s.Mode == StartupWindowMode.Maximized) return (Size.Empty, true);
+        var w = (int)Math.Round(screen.Width * s.WidthPercent / 100.0);
+        var h = (int)Math.Round(screen.Height * s.HeightPercent / 100.0);
         return w < minimum.Width || h < minimum.Height
             ? (Size.Empty, true)
             : (new Size(w, h), false);
     }
 
-    private void ApplyInitialWindowSize()
+    private void ApplyInitialWindowSize(bool applyStartupChoice)
     {
-        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize);
+        var settings = applyStartupChoice ? AppStore.LoadStartupWindow() : StartupWindowSettings.Default;
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, settings);
         if (maximized) WindowState = FormWindowState.Maximized;
         else Size = size;
     }

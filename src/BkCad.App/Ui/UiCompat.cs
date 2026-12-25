@@ -580,6 +580,15 @@ public sealed class Screen
             return FromPhysical(bounds, work, scale);
         }
     }
+
+    public static Size PrimaryPhysicalSize()
+    {
+        var scale = Win32Screen.SystemScale();
+        var bounds = PrimaryScreen.Bounds;
+        return new Size(
+            (int)Math.Round(bounds.Width * scale),
+            (int)Math.Round(bounds.Height * scale));
+    }
 }
 
 public sealed class Cursor

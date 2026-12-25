@@ -88,7 +88,8 @@ internal sealed class AppWindows : IDisposable
     /// <summary>Opens the first window, or the chooser first when the launch named no file.</summary>
     public void Start(string[] args)
     {
-        if (Program.ResolveStartup(args) is { } startup)
+        var startup = Program.ResolveStartup(args);
+        if (startup != null)
         {
             if (ModuleOf(startup.Kind) is { } module && !AppModules.IsEnabled(module))
             {
@@ -98,8 +99,16 @@ internal sealed class AppWindows : IDisposable
             OpenWindow(startup);
             return;
         }
+        if (StartsInTray(AppStore.LoadStartupWindow()))
+        {
+            HandleStartupChoice(new StartupChoice(StartupKind.Minimize));
+            return;
+        }
         HandleStartupChoice(PickStartup());
     }
+
+    internal static bool StartsInTray(StartupWindowSettings settings) =>
+        settings.Normalized().Mode == StartupWindowMode.MinimizedToTray;
 
     /// <summary>Called on the pipe listener thread when a later launch handed its command line over.</summary>
     public void OnSecondLaunch(string[] args)
@@ -318,7 +327,7 @@ internal sealed class AppWindows : IDisposable
         if (choice.Kind == StartupKind.Minimize)
         {
             _trayOnly = true;
-            AppLog.Info("Start page minimized to the tray.");
+            AppLog.Info("Started minimized to the tray.");
             ShowTrayHintOnce();
             return;
         }

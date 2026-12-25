@@ -52,6 +52,10 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly bool _autoStartInitial;
     private readonly CheckBox _translateService;
     private readonly bool _translateServiceInitial;
+    private readonly RadioButton _startupPercent, _startupMaximized, _startupTray;
+    private readonly TextBox _startupWidth, _startupHeight;
+    private readonly Label _startupSizeLabel;
+    private readonly StartupWindowSettings _startupInitial;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
     private readonly Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>> _shortcutBoxes = new();
@@ -117,6 +121,57 @@ internal sealed class SettingsDialog : ShellDialog
         _translateService = Dlg.Check("Run translation as a background service", translateServiceInitial);
         _translateServiceInitial = translateServiceInitial;
         var translateServiceHint = SettingsUi.Hint("Keep translation shortcuts working in the background after BkCad exits.", SettingsUi.CardInnerWidth, 20);
+
+        _startupInitial = AppStore.LoadStartupWindow().Normalized();
+        var physical = Screen.PrimaryPhysicalSize();
+        var resolutionLabel = Dlg.Label(Loc.F("Screen resolution: {0} × {1}", physical.Width, physical.Height));
+        resolutionLabel.Margin = new Padding(0, 0, 0, 4);
+        _startupPercent = Dlg.Radio("By screen percentage", _startupInitial.Mode == StartupWindowMode.Percent);
+        _startupMaximized = Dlg.Radio("Maximized", _startupInitial.Mode == StartupWindowMode.Maximized);
+        _startupTray = Dlg.Radio("Minimized to the tray", _startupInitial.Mode == StartupWindowMode.MinimizedToTray);
+        var startupModeRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 4),
+        };
+        startupModeRow.Controls.Add(_startupPercent);
+        startupModeRow.Controls.Add(_startupMaximized);
+        startupModeRow.Controls.Add(_startupTray);
+        _startupWidth = Dlg.Input(FormatPercent(_startupInitial.WidthPercent), 110);
+        _startupWidth.Margin = new Padding(0, 2, 12, 2);
+        _startupHeight = Dlg.Input(FormatPercent(_startupInitial.HeightPercent), 110);
+        _startupHeight.Margin = new Padding(0, 2, 0, 2);
+        var widthCaption = Dlg.Label("Width", muted: true);
+        widthCaption.Margin = new Padding(0, 6, 8, 0);
+        var heightCaption = Dlg.Label("Height", muted: true);
+        heightCaption.Margin = new Padding(0, 6, 8, 0);
+        var startupPercentRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        startupPercentRow.Controls.Add(widthCaption);
+        startupPercentRow.Controls.Add(_startupWidth);
+        startupPercentRow.Controls.Add(heightCaption);
+        startupPercentRow.Controls.Add(_startupHeight);
+        var startupPercentField = SettingsUi.Field("Percentage (%)", startupPercentRow, null, out _);
+        _startupSizeLabel = Dlg.Label("", muted: true);
+        _startupSizeLabel.Margin = new Padding(0, 2, 0, 2);
+        var startupWindowHint = SettingsUi.Hint(
+            "Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. If the percentage is smaller than the minimum window size (900 × 600), the window starts maximized.",
+            SettingsUi.CardInnerWidth);
+        _startupPercent.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupMaximized.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupTray.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupWidth.TextChanged += (_, _) => UpdateStartupWindowPreview();
+        _startupHeight.TextChanged += (_, _) => UpdateStartupWindowPreview();
+        UpdateStartupWindowControls();
 
         var moduleGrid = new TableLayoutPanel
         {
@@ -270,6 +325,7 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
+            SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel, startupWindowHint),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
@@ -961,8 +1017,73 @@ internal sealed class SettingsDialog : ShellDialog
         return AppStore.NormalizeIdleTabMinutes(minutes);
     }
 
+    private static string FormatPercent(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static bool TryParseStartupPercent(string text, out double percent) =>
+        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out percent) &&
+        double.IsFinite(percent) &&
+        percent >= StartupWindowSettings.MinPercent &&
+        percent <= StartupWindowSettings.MaxPercent;
+
+    private void UpdateStartupWindowControls()
+    {
+        var editPercent = _startupPercent.Checked;
+        _startupWidth.Enabled = editPercent;
+        _startupHeight.Enabled = editPercent;
+        UpdateStartupWindowPreview();
+    }
+
+    private void UpdateStartupWindowPreview()
+    {
+        if (_startupMaximized.Checked)
+        {
+            _startupSizeLabel.Text = Loc.T("Starts maximized.");
+            return;
+        }
+        if (_startupTray.Checked)
+        {
+            _startupSizeLabel.Text = Loc.T("Starts minimized to the tray.");
+            return;
+        }
+        if (!TryParseStartupPercent(_startupWidth.Text, out var widthPercent) ||
+            !TryParseStartupPercent(_startupHeight.Text, out var heightPercent))
+        {
+            _startupSizeLabel.Text = Loc.T("Enter a width and height percentage between 10 and 100.");
+            return;
+        }
+        var physical = Screen.PrimaryPhysicalSize();
+        _startupSizeLabel.Text = Loc.F(
+            "Startup size: {0} × {1}",
+            (int)Math.Round(physical.Width * widthPercent / 100.0),
+            (int)Math.Round(physical.Height * heightPercent / 100.0));
+    }
+
     private bool Apply()
     {
+        var startupWidth = _startupInitial.WidthPercent;
+        var startupHeight = _startupInitial.HeightPercent;
+        if (_startupPercent.Checked)
+        {
+            if (!TryParseStartupPercent(_startupWidth.Text, out startupWidth) ||
+                !TryParseStartupPercent(_startupHeight.Text, out startupHeight))
+            {
+                MessageBox.Show(this, Loc.T("Enter a width and height percentage between 10 and 100."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _frame.Select(0);
+                _startupWidth.Focus();
+                return false;
+            }
+        }
+        else
+        {
+            if (TryParseStartupPercent(_startupWidth.Text, out var validWidth)) startupWidth = validWidth;
+            if (TryParseStartupPercent(_startupHeight.Text, out var validHeight)) startupHeight = validHeight;
+        }
+        var startupMode = _startupMaximized.Checked ? StartupWindowMode.Maximized
+            : _startupTray.Checked ? StartupWindowMode.MinimizedToTray
+            : StartupWindowMode.Percent;
+        var startupWindow = new StartupWindowSettings(startupMode, startupWidth, startupHeight).Normalized();
+
         var shortcuts = new Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>();
         foreach (var (module, boxes) in _shortcutBoxes)
         {
@@ -1100,6 +1221,16 @@ internal sealed class SettingsDialog : ShellDialog
             {
                 MessageBox.Show(this, Loc.T("Could not change the background translation service setting."),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+        if (startupWindow != _startupInitial)
+        {
+            if (!AppStore.SaveStartupWindow(startupWindow))
+            {
+                MessageBox.Show(this, Loc.T("Could not save the startup window setting."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _frame.Select(0);
                 return false;
             }
         }

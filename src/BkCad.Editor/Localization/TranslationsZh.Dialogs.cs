@@ -103,6 +103,19 @@ public static partial class TranslationsZh
         m["Run translation as a background service"] = "翻译功能以服务在后台运行";
         m["Keep translation shortcuts working in the background after BkCad exits."] = "BkCad 退出后，翻译快捷键仍在后台可用。";
         m["Could not change the background translation service setting."] = "无法修改后台翻译服务设置。";
+        m["Startup window"] = "启动窗口";
+        m["Screen resolution: {0} × {1}"] = "本机分辨率：{0} × {1}";
+        m["By screen percentage"] = "按屏幕百分比";
+        m["Maximized"] = "最大化";
+        m["Minimized to the tray"] = "最小化到托盘";
+        m["Percentage (%)"] = "百分比 (%)";
+        m["Startup size: {0} × {1}"] = "启动窗口大小：{0} × {1}";
+        m["Starts maximized."] = "以最大化启动。";
+        m["Starts minimized to the tray."] = "以最小化到托盘启动。";
+        m["Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. If the percentage is smaller than the minimum window size (900 × 600), the window starts maximized."] =
+            "打开 BkCad 主窗口时使用。仅“最小化到托盘”在未打开文件时生效；从资源管理器或命令行打开文件时仍会打开窗口。若百分比换算后的窗口小于最小尺寸（900 × 600），则以最大化启动。";
+        m["Enter a width and height percentage between 10 and 100."] = "请输入 10 到 100 之间的宽度和高度百分比。";
+        m["Could not save the startup window setting."] = "无法保存启动窗口设置。";
         m["Language, modules, startup and tray behavior."] = "语言、模块、启动与托盘行为。";
         m["Choose how the application window looks."] = "选择应用窗口的外观。";
         m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";

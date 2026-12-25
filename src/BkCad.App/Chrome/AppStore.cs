@@ -20,6 +20,31 @@ public sealed class DockState
     public int Width;
 }
 
+internal enum StartupWindowMode
+{
+    Percent,
+    Maximized,
+    MinimizedToTray,
+}
+
+internal sealed record StartupWindowSettings(StartupWindowMode Mode, double WidthPercent, double HeightPercent)
+{
+    public const double DefaultWidthPercent = 75;
+    public const double DefaultHeightPercent = 87.5;
+    public const double MinPercent = 10;
+    public const double MaxPercent = 100;
+
+    public static StartupWindowSettings Default => new(StartupWindowMode.Percent, DefaultWidthPercent, DefaultHeightPercent);
+
+    public StartupWindowSettings Normalized() => new(
+        Enum.IsDefined(Mode) ? Mode : StartupWindowMode.Percent,
+        NormalizePercent(WidthPercent, DefaultWidthPercent),
+        NormalizePercent(HeightPercent, DefaultHeightPercent));
+
+    private static double NormalizePercent(double value, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinPercent, MaxPercent) : fallback;
+}
+
 internal static class AppStore
 {
     public static string Dir =>
@@ -269,6 +294,61 @@ internal static class AppStore
 
     public static bool SaveTrayDoubleClick(string? key) =>
         Write("tray-double-click.txt", (key ?? "").Trim().ToLowerInvariant());
+
+    /// <summary>The main-window startup size; missing or damaged falls back to the default proportions.</summary>
+    public static StartupWindowSettings LoadStartupWindow()
+    {
+        var fallback = StartupWindowSettings.Default;
+        if (!TryReadText("startup-window.json", out var text)) return fallback;
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject saved) return fallback;
+            var mode = fallback.Mode;
+            if (saved["mode"] is JsonValue mv && mv.TryGetValue<string>(out var modeText))
+            {
+                mode = modeText switch
+                {
+                    "percent" => StartupWindowMode.Percent,
+                    "maximized" => StartupWindowMode.Maximized,
+                    "minimizedToTray" => StartupWindowMode.MinimizedToTray,
+                    _ => mode,
+                };
+            }
+            var width = ReadFiniteDouble(saved["widthPercent"]) ?? fallback.WidthPercent;
+            var height = ReadFiniteDouble(saved["heightPercent"]) ?? fallback.HeightPercent;
+            return new StartupWindowSettings(mode, width, height).Normalized();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: startup-window.json is damaged; defaults used.", ex);
+            return fallback;
+        }
+    }
+
+    public static bool SaveStartupWindow(StartupWindowSettings settings)
+    {
+        var normalized = settings.Normalized();
+        var json = new JsonObject
+        {
+            ["mode"] = normalized.Mode switch
+            {
+                StartupWindowMode.Maximized => "maximized",
+                StartupWindowMode.MinimizedToTray => "minimizedToTray",
+                _ => "percent",
+            },
+            ["widthPercent"] = normalized.WidthPercent,
+            ["heightPercent"] = normalized.HeightPercent,
+        };
+        return Write("startup-window.json", json.ToJsonString());
+    }
+
+    private static double? ReadFiniteDouble(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<double>(out var number) && double.IsFinite(number)) return number;
+        if (value.TryGetValue<int>(out var integer)) return integer;
+        return null;
+    }
 
     private static List<string> LoadStringArray(string name, string damagedMessage)
     {

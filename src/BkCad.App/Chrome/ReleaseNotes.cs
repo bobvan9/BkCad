@@ -143,11 +143,13 @@ internal static class ReleaseNotes
     private const string Zh_1_0_6_26 =
         "• 翻译功能新增后台服务 `BKTranslateService`：BkCad 关闭后，截屏翻译（Alt+D）和翻译窗口（Ctrl+Alt+T）全局快捷键仍可在后台使用；服务随系统启动，默认开启。\n" +
         "• 设置 → 通用 → 启动 新增“翻译功能以服务在后台运行”选项，默认勾选，可随时关闭；关闭后会停止后台服务并移除其启动项。\n" +
+        "• 设置 → 通用 新增“启动窗口”选项：显示本机分辨率，可按屏幕宽高百分比（10–100，默认 75% × 87.5%）设置启动窗口，也可选择以最大化或最小化到托盘启动；最小化到托盘仅在未打开文件启动时生效。\n" +
         "• 邮件搜索框为空时恢复显示当前文件夹的邮件列表或空状态，不再停留在搜索结果提示；无结果提示更加醒目并说明了搜索范围。";
 
     private const string En_1_0_6_26 =
         "• Translation now has a background service `BKTranslateService`: after BkCad closes, the screenshot translation (Alt+D) and translation window (Ctrl+Alt+T) global shortcuts keep working in the background; the service starts with Windows and is enabled by default.\n" +
         "• Options > General > Startup now has a \"Run translation as a background service\" option, checked by default and can be turned off; turning it off stops the background service and removes its startup entry.\n" +
+        "• Options > General now has a \"Startup window\" section that shows the local screen resolution and lets you set the startup window as a percentage of screen width and height (10–100, 75% × 87.5% by default), or start maximized or minimized to the tray; minimized to the tray applies when BkCad starts without opening a file.\n" +
         "• In Mail, an empty search box now returns to the folder's message list or empty state instead of leaving a search result notice on screen, and the no-results notice is more prominent and explains the search scope.";
 
     private const string Zh_1_0_6_25 =
