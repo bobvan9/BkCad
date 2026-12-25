@@ -222,7 +222,7 @@ internal sealed class ErpWorkspace : Panel
         }
     }
 
-    private static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
+    internal static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
     {
         lock (EnvGate)
         {
@@ -575,16 +575,28 @@ internal sealed class ErpWorkspace : Panel
         _ = PushShortcutsAsync();
     }
 
+    internal static bool IsInternalHost(Uri uri)
+    {
+        var host = uri.Host;
+        return string.Equals(host, "bkerp.cn", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".bkerp.cn", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
-        var host = uri.Host;
-        var internalHost = string.Equals(host, "bkerp.cn", StringComparison.OrdinalIgnoreCase) ||
-                           host.EndsWith(".bkerp.cn", StringComparison.OrdinalIgnoreCase);
-        if (internalHost) _webView.CoreWebView2?.Navigate(uri.AbsoluteUri);
-        else AppInfo.OpenUrl(uri.AbsoluteUri);
+        try
+        {
+            if (IsInternalHost(uri)) ErpPopupWindow.Show(FindForm(), uri.AbsoluteUri);
+            else AppInfo.OpenUrl(uri.AbsoluteUri);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("ERP: could not open a new window; falling back to the browser.", ex);
+            AppInfo.OpenUrl(uri.AbsoluteUri);
+        }
     }
 
     protected override void Dispose(bool disposing)
