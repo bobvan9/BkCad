@@ -3290,14 +3290,14 @@ export function renderApp(root, ctx) {
   // still being read, or -- once it has been -- what the search covered. It
   // changes without the (empty) result set changing, so it is brought up to
   // date on its own.
-  const noResultsTitle = el('p');
+  const noResultsTitle = el('p.no-results-title');
   const noResultsNote = el('p.center-note');
   const syncNoResultsNote = () => {
     const { complete, failed } = searchState();
     noResultsTitle.textContent = failed ? t('No matching messages found so far.') : t('No messages match your search.');
     noResultsNote.textContent = complete
       ? failed ? t('Some messages could not be read. Search again to retry.')
-        : t('Search covers the sender, recipients, subject, and full body of every message in this folder.')
+        : t('With text in the search box, search covers the sender, recipients, subject, and full body of every message in this folder.')
       : t('Still reading the rest of this folder…');
   };
 
@@ -3306,6 +3306,12 @@ export function renderApp(root, ctx) {
     // after that listing failed. It may populate the cache, but it cannot
     // turn a pending or failed search into an answer from the previous one.
     if (searchStatus || searchBox !== mailbox()) return;
+    // The search panel only belongs to a query in the box; otherwise the
+    // folder's own list or empty state is what should be on screen.
+    if (!searchInput.value.trim()) {
+      if (!searching()) renderList();
+      return;
+    }
     results = [];
     // Only immutable subject mismatches are excluded. Rebuild after folder
     // mutations; header progress and result-page navigation reuse this set.
@@ -3350,7 +3356,7 @@ export function renderApp(root, ctx) {
         clear(listEl).append(loadingPlaceholder('list', 'Searching your messages'));
       } else {
         syncNoResultsNote();
-        clear(listEl).append(el('div.center', {},
+        clear(listEl).append(el('div.center.no-results', {},
           el('span.center-icon', { html: icon('search', 28, 1.4) }),
           noResultsTitle,
           noResultsNote));

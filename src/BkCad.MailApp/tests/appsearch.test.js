@@ -389,7 +389,13 @@ describe('searching a folder', () => {
     expect(root.querySelector('.loading-list')).toBeNull();
     // The result set did not change -- there is still nothing -- but what the
     // panel says about the reading has to.
-    expect(note()).toBe('Search covers the sender, recipients, subject, and full body of every message in this folder.');
+    expect(note()).toBe('With text in the search box, search covers the sender, recipients, subject, and full body of every message in this folder.');
+    expect(root.querySelector('.center.no-results')).not.toBeNull();
+
+    await search('');
+    await settle(200);
+    expect(root.querySelector('.center.no-results')).toBeNull();
+    expect(root.textContent).not.toContain('No messages match your search.');
   });
 
   it('leaves a draft row intact: there is no file to read behind one', async () => {

@@ -412,6 +412,29 @@ body {
   color: var(--ink-2);
 }
 .center p { margin: 0; max-width: 46ch; }
+.center.no-results { gap: 12px; }
+.center.no-results .center-icon {
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.center.no-results p { max-width: 58ch; }
+.center.no-results .no-results-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.center.no-results .center-note {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--accent);
+}
 /* A panel with something after it -- the Starred view's "nothing starred in
    the messages loaded so far", with the Load older messages button under it
    -- cannot take the whole scroller: the note told the reader to load older
