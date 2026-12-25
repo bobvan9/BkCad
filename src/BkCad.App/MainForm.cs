@@ -3093,7 +3093,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
             _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
         };
-        NotifyRoam(text);
+        MessageBox.Show(this, text, "BkCad", MessageBoxButtons.OK,
+            result == RoamManualResult.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     /// <summary>Manual "Get WireGuard config for this PC" from every workspace's Tools menu.</summary>
