@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.24":
+                return Loc.IsZh ? Zh_1_0_6_24 : En_1_0_6_24;
             case "1.0.6.23":
                 return Loc.IsZh ? Zh_1_0_6_23 : En_1_0_6_23;
             case "1.0.6.22":
@@ -133,6 +135,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_24 =
+        "• 远程协助后台服务新增主动心跳：完成远程主机登记后，后台服务会定期向 ERP 上报在线状态，即使 BkCad 主程序未运行也能保持远程主机在线（远程协助引擎版本更新至 1.0.0.5）。\n" +
+        "• ERP 工作区中通过新窗口打开的站内链接（例如 PDF 预览）改为在独立的 BkCad 窗口中打开，与主工作区共享登录状态且不影响当前页面。\n" +
+        "• 最小化 BkCad 窗口时保留在任务栏，不再收进通知区域托盘；关闭最后一个窗口仍会收进托盘，只有托盘菜单的“退出”才退出程序。";
+
+    private const string En_1_0_6_24 =
+        "• The remote assistance background service now sends an active heartbeat: after a remote host is registered it periodically reports online status to ERP, keeping the host online even when the BkCad main application is not running (remote assistance engine updated to 1.0.0.5).\n" +
+        "• Internal ERP links that open in a new window (such as PDF previews) now open in a separate BkCad window that shares the signed-in session and leaves the current page untouched.\n" +
+        "• Minimizing a BkCad window now keeps it on the taskbar instead of hiding it to the notification area; closing the last window still hides it to the tray, and only Exit in the tray menu quits the application.";
 
     private const string Zh_1_0_6_23 =
         "• 图片（PIC）工作区绘图区新增右键菜单：可粘贴、复制、剪切、保存、另存为、旋转 / 翻转、调整图片大小以及缩放（放大、缩小、适应窗口、实际大小），查看模式下编辑相关命令自动禁用。\n" +
