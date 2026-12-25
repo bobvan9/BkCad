@@ -266,27 +266,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
         ThemeManager.Changed += ApplyTheme;
         AppModules.Changed += OnModulesChanged;
-        Resize += (_, _) =>
-        {
-            if (WindowState == FormWindowState.Minimized && Visible && !_restoring)
-            {
-                if (Environment.TickCount64 < _restoreGraceUntil)
-                {
-                    // The second click of a double-click on the app/taskbar icon
-                    // can land on the just-restored taskbar button and minimize
-                    // it before the user sees the window; keep it on screen.
-                    _restoring = true;
-                    try { WindowState = FormWindowState.Normal; }
-                    finally { _restoring = false; }
-                    Activate();
-                }
-                else
-                {
-                    HideToTray();
-                }
-            }
-            ArrangeChrome();
-        };
+        Resize += (_, _) => ArrangeChrome();
         DpiChanged += (_, _) =>
         {
             if (_dock.Width < (int)(320 * ChromeStyle.Scale(this)))
@@ -779,12 +759,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     }
 
     // Notification area -----------------------------------------------------
-    // Closing a window closes it, except the last one: that goes to the tray icon,
-    // as does minimizing any window; only the tray's Exit ends the app.
-
-    private bool _restoring;
-    private long _restoreGraceUntil;
-    private const int RestoreMinimizeGraceMs = 1000;
+    // Closing the last window puts it away to the tray icon; minimizing any
+    // window stays on the taskbar, and only the tray's Exit ends the app.
 
     private void HideToTray()
     {
@@ -795,17 +771,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     internal void RestoreFromTray()
     {
         if (IsDisposed) return;
-        _restoring = true;
-        try
-        {
-            if (!Visible) Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        }
-        finally
-        {
-            _restoring = false;
-        }
-        _restoreGraceUntil = Environment.TickCount64 + RestoreMinimizeGraceMs;
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
         var hwnd = Hwnd;
