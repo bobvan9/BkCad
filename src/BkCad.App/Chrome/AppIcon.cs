@@ -1,16 +1,16 @@
-using System.Drawing.Drawing2D;
-using WColor = System.Windows.Media.Color;
-using WGradientStop = System.Windows.Media.GradientStop;
-using WLinearGradientBrush = System.Windows.Media.LinearGradientBrush;
-using WPoint = System.Windows.Point;
-using WRect = System.Windows.Rect;
-
 namespace BkCad.App.Chrome;
 
 internal static class AppIcon
 {
     private const string IconResource = "BkCad.App.Resources.bkcad.ico";
+    private const string StemPath = "M509.110653 468.575015l-18.010922 5.220557C548.003803 900.576112 317.516209 966.616159 317.516209 966.616159a46.985014 46.985014 0 0 0 10.96317 45.418846 50.117348 50.117348 0 0 0 39.415205 11.485226s234.141984-135.212428 141.216069-554.945216z";
+    private const string LeavesPath = "M916.053076 348.76323C839.571915 425.244391 531.036993 466.225764 511.198876 444.560452s19.577089-328.895095 96.841333-405.898312c85.356108-85.356108 173.061467-18.794005 212.476673 96.580306 115.113283 40.198289 180.892302 128.164676 95.536194 213.520784zM106.344676 540.357674C182.825837 463.876513 491.360759 422.89514 511.198876 444.560452s-19.577089 328.895095-96.841334 405.898312c-85.356108 85.356108-173.061467 18.794005-212.476672-96.580306-115.113283-40.198289-180.892302-128.164676-95.536194-213.520784z M415.401654 39.706252C491.882815 116.187413 532.864188 424.722335 511.198876 444.560452s-328.895095-19.577089-405.898312-96.841333c-84.311997-84.311997-17.749894-172.017355 97.624417-211.432561 39.154178-116.157395 127.120565-181.936414 212.476673-96.580306zM606.996098 849.414653C530.514937 772.933492 489.533564 464.398569 511.198876 444.560452s328.895095 19.577089 405.898312 96.841334c85.356108 85.356108 18.794005 173.061467-96.580306 212.476672-40.198289 115.113283-128.164676 180.892302-213.520784 95.536195z";
+    private static readonly System.Windows.Media.Geometry StemGeometry = CreateGeometry(StemPath);
+    private static readonly System.Windows.Media.Geometry LeavesGeometry = CreateGeometry(LeavesPath);
+    private static readonly System.Windows.Media.Brush StemBrush = CreateBrush(0x43, 0xA0, 0x47);
+    private static readonly System.Windows.Media.Brush LeafBrush = CreateBrush(0x4C, 0xAF, 0x50);
     private static Icon? _small;
+    private static Icon? _tray;
 
     public static Icon? Small
     {
@@ -30,86 +30,50 @@ internal static class AppIcon
         }
     }
 
-    private static readonly WLinearGradientBrush TileBrush = MakeTileBrush();
-
-    private static WLinearGradientBrush MakeTileBrush()
+    public static Icon? Tray
     {
-        var b = new WLinearGradientBrush { StartPoint = new WPoint(0, 0), EndPoint = new WPoint(1, 1) };
-        void Stop(double at, uint rgb) =>
-            b.GradientStops.Add(new WGradientStop(WColor.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb), at));
-        Stop(0.00, 0x3798FF);
-        Stop(0.12, 0x3192FF);
-        Stop(0.50, 0x0C73FA);
-        Stop(0.85, 0x0049C5);
-        Stop(1.00, 0x0045C2);
-        b.Freeze();
-        return b;
+        get
+        {
+            if (_tray != null) return _tray;
+            try
+            {
+                using var s = typeof(AppIcon).Assembly.GetManifestResourceStream(IconResource);
+                var size = Math.Max(16, (int)Math.Round(16 * Win32Screen.SystemScale()));
+                if (s != null) _tray = new Icon(s, new Size(size, size));
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Tray icon resource could not be loaded.", ex);
+            }
+            return _tray;
+        }
     }
 
-    /// <summary>Draws the BkCad logo as vectors: the blue tile with the gauge ring, set square,
-    /// compass arm, pivot ring and cyan point, on the 256 grid of the brand artwork.</summary>
+    /// <summary>Draws the green four-leaf clover mark from the original SVG paths.</summary>
     public static void Draw(UiGraphics g, RectangleF box)
     {
         if (box.Width <= 0 || box.Height <= 0) return;
-        var k = Math.Min(box.Width, box.Height) / 256f;
+        var k = Math.Min(box.Width, box.Height) / 1024f;
         if (k <= 0) return;
         var state = g.Save();
         g.TranslateTransform(box.X, box.Y);
         g.ScaleTransform(k, k);
-
-        g.Context.DrawRoundedRectangle(TileBrush, null, new WRect(0, 0, 256, 256), 56, 56);
-
-        var white = Color.White;
-        // Fine strokes get a floor in CSS pixels so the mark stays legible at 22px in the title bar.
-        float W(float units, float minCss) => Math.Max(units, minCss / k);
-
-        // Gauge ring, cut at the baseline, with the right edge continuing down from the tangent.
-        var ringState = g.Save();
-        g.SetClip(new RectangleF(0, 0, 256, 207.4f));
-        using (var pen = new Pen(white, W(2.5f, 0.55f)))
-            g.DrawEllipse(pen, 127.5f - 108.8f, 138.5f - 108.8f, 217.6f, 217.6f);
-        g.Restore(ringState);
-        using (var pen = new Pen(white, W(2.5f, 0.55f)))
-        {
-            g.DrawLine(pen, 236.5f, 138.5f, 236.5f, 207.2f);
-            g.DrawLine(pen, 180f, 207.2f, 236.5f, 207.2f);
-        }
-
-        // Baseline under the set square, the wide left arm and the right arm.
-        using (var brush = new SolidBrush(white))
-        {
-            g.FillRectangle(brush, 55.5f, 204.9f, 125f, W(4.6f, 0.85f));
-            g.FillPolygon(brush, new[]
-            {
-                new PointF(138.2f, 124.5f), new PointF(48f, 205f), new PointF(64.5f, 205f), new PointF(135.5f, 133f),
-            });
-            g.FillPolygon(brush, new[]
-            {
-                new PointF(137.5f, 124.5f), new PointF(180.5f, 206.8f), new PointF(173f, 206.8f), new PointF(135f, 133.5f),
-            });
-        }
-
-        // Compass arm, pivot ring and the cut-out triangle inside the square.
-        using (var pen = new Pen(white, W(2.3f, 0.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawLine(pen, 50.5f, 198.5f, 126.5f, 105.8f);
-        using (var pen = new Pen(white, W(5.3f, 0.95f)))
-            g.DrawEllipse(pen, 47f - 11.35f, 209f - 11.35f, 22.7f, 22.7f);
-        using (var tri = new GraphicsPath())
-        using (var pen = new Pen(white, W(2f, 0.45f)) { LineJoin = LineJoin.Miter })
-        {
-            tri.AddLines(new[]
-            {
-                new PointF(128.8f, 166.5f), new PointF(141.5f, 184.8f), new PointF(107.5f, 184.8f),
-            });
-            tri.CloseFigure();
-            g.DrawPath(pen, tri);
-        }
-
-        // Cyan point of the gauge.
-        var dotR = Math.Max(5f, 0.7f / k);
-        using (var brush = new SolidBrush(Color.FromArgb(0x12, 0xDC, 0xFF)))
-            g.FillEllipse(brush, 188.5f - dotR, 138f - dotR, dotR * 2, dotR * 2);
-
+        g.Context.DrawGeometry(StemBrush, null, StemGeometry);
+        g.Context.DrawGeometry(LeafBrush, null, LeavesGeometry);
         g.Restore(state);
+    }
+
+    private static System.Windows.Media.Geometry CreateGeometry(string path)
+    {
+        var geometry = System.Windows.Media.Geometry.Parse("F1 " + path);
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private static System.Windows.Media.Brush CreateBrush(byte r, byte g, byte b)
+    {
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 }

@@ -316,7 +316,7 @@ internal sealed class TrayIcon : IDisposable
         ScreenTranslator.Load();
         ScreenTranslateHotkey.Attach(_window.Handle);
         TranslateWindowHotkey.Attach(_window.Handle);
-        var icon = AppIcon.Small ?? SystemIcons.Application;
+        var icon = AppIcon.Tray ?? AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
         AddIcon();
     }
