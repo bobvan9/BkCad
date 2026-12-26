@@ -18,14 +18,23 @@ internal sealed class ScmException : Exception
 internal sealed record ServiceRecord(
     string Name, string ImagePath, string State, int ProcessId, int Win32ExitCode, int ServiceSpecificExitCode);
 
+internal sealed record ServiceFailureAction(uint Type, TimeSpan Delay)
+{
+    public const uint Restart = 1;
+}
+
+internal sealed record ServiceFailurePolicy(TimeSpan ResetPeriod, IReadOnlyList<ServiceFailureAction> Actions);
+
 internal sealed record ServiceSpec(
-    string Name, string DisplayName, string Description, string ImagePath, uint StartType, string[] Dependencies);
+    string Name, string DisplayName, string Description, string ImagePath, uint StartType, string[] Dependencies,
+    bool DelayedAutoStart = false, ServiceFailurePolicy? FailureActions = null);
 
 internal interface IScm : IDisposable
 {
     ServiceRecord? Query(string name);
     IReadOnlyList<ServiceRecord> Enumerate(string namePrefix);
     void Create(ServiceSpec spec);
+    void Configure(string name, bool delayedAutoStart, ServiceFailurePolicy? failureActions);
     void Delete(string name);
     void Start(string name, TimeSpan timeout);
     void Stop(string name, TimeSpan timeout);
@@ -60,6 +69,7 @@ internal sealed class WindowsScm : IScm
     private const uint SC_MANAGER_CONNECT = 0x0001;
     private const uint SC_MANAGER_ENUMERATE_SERVICE = 0x0004;
     private const uint SERVICE_QUERY_CONFIG = 0x0001;
+    private const uint SERVICE_CHANGE_CONFIG = 0x0002;
     private const uint SERVICE_QUERY_STATUS = 0x0004;
     private const uint SERVICE_START = 0x0010;
     private const uint SERVICE_STOP = 0x0020;
@@ -71,6 +81,9 @@ internal sealed class WindowsScm : IScm
     private const uint SERVICE_CONTROL_STOP = 0x1;
     private const uint SERVICE_CONTROL_SHUTDOWN = 0x5;
     private const uint SERVICE_CONFIG_DESCRIPTION = 1;
+    private const uint SERVICE_CONFIG_FAILURE_ACTIONS = 2;
+    private const uint SERVICE_CONFIG_DELAYED_AUTO_START_INFO = 3;
+    private const uint SERVICE_CONFIG_FAILURE_ACTIONS_FLAG = 4;
     private const uint SERVICE_CONFIG_SERVICE_SID_INFO = 5;
     private const uint SERVICE_SID_TYPE_UNRESTRICTED = 1;
     private const int SC_STATUS_PROCESS_INFO = 0;
@@ -201,6 +214,7 @@ internal sealed class WindowsScm : IScm
                 {
                     Marshal.FreeHGlobal(descText);
                 }
+                ApplyHardening(svc, spec.Name, spec.DelayedAutoStart, spec.FailureActions);
             }
             finally
             {
@@ -210,6 +224,76 @@ internal sealed class WindowsScm : IScm
         finally
         {
             CloseServiceHandle(scm);
+        }
+    }
+
+    public void Configure(string name, bool delayedAutoStart, ServiceFailurePolicy? failureActions)
+    {
+        IntPtr scm = OpenScm();
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG);
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err is ERROR_SERVICE_DOES_NOT_EXIST or ERROR_SERVICE_MARKED_FOR_DELETE)
+                    throw new ScmException($"Service {name} does not exist.", err);
+                throw Error($"OpenService({name})", err);
+            }
+            try
+            {
+                ApplyHardening(svc, name, delayedAutoStart, failureActions);
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    private static void ApplyHardening(IntPtr svc, string name, bool delayedAutoStart, ServiceFailurePolicy? failureActions)
+    {
+        if (delayedAutoStart)
+        {
+            var delayed = new SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart = true };
+            if (!ChangeServiceConfig2Delayed(svc, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, ref delayed))
+                throw Error($"ChangeServiceConfig2(DelayedAutoStart, {name})", Marshal.GetLastWin32Error());
+        }
+        if (failureActions == null) return;
+
+        int count = failureActions.Actions.Count;
+        int actionSize = Marshal.SizeOf<SC_ACTION>();
+        IntPtr buffer = count == 0 ? IntPtr.Zero : Marshal.AllocHGlobal(actionSize * count);
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                ServiceFailureAction action = failureActions.Actions[i];
+                uint delayMs = (uint)Math.Clamp((long)action.Delay.TotalMilliseconds, 0, uint.MaxValue);
+                var native = new SC_ACTION { Type = action.Type, Delay = delayMs };
+                Marshal.StructureToPtr(native, IntPtr.Add(buffer, i * actionSize), false);
+            }
+            var info = new SERVICE_FAILURE_ACTIONS
+            {
+                dwResetPeriod = (uint)Math.Clamp((long)failureActions.ResetPeriod.TotalSeconds, 0, uint.MaxValue),
+                lpRebootMsg = IntPtr.Zero,
+                lpCommand = IntPtr.Zero,
+                cActions = (uint)count,
+                lpsaActions = buffer,
+            };
+            if (!ChangeServiceConfig2Failure(svc, SERVICE_CONFIG_FAILURE_ACTIONS, ref info))
+                throw Error($"ChangeServiceConfig2(FailureActions, {name})", Marshal.GetLastWin32Error());
+            var flag = new SERVICE_FAILURE_ACTIONS_FLAG { fFailureActionsOnNonCrashFailures = true };
+            if (!ChangeServiceConfig2FailureFlag(svc, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, ref flag))
+                throw Error($"ChangeServiceConfig2(FailureActionsFlag, {name})", Marshal.GetLastWin32Error());
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
         }
     }
 
@@ -429,6 +513,37 @@ internal sealed class WindowsScm : IScm
         public IntPtr lpDescription;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_DELAYED_AUTO_START_INFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fDelayedAutostart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_FAILURE_ACTIONS_FLAG
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fFailureActionsOnNonCrashFailures;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_FAILURE_ACTIONS
+    {
+        public uint dwResetPeriod;
+        public IntPtr lpRebootMsg;
+        public IntPtr lpCommand;
+        public uint cActions;
+        public IntPtr lpsaActions;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SC_ACTION
+    {
+        public uint Type;
+        public uint Delay;
+    }
+
     [DllImport("advapi32.dll", EntryPoint = "OpenSCManagerW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr OpenSCManagerW(string? machineName, string? databaseName, uint access);
 
@@ -453,6 +568,18 @@ internal sealed class WindowsScm : IScm
     [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ChangeServiceConfig2Desc(IntPtr service, uint infoLevel, ref SERVICE_DESCRIPTION info);
+
+    [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeServiceConfig2Delayed(IntPtr service, uint infoLevel, ref SERVICE_DELAYED_AUTO_START_INFO info);
+
+    [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeServiceConfig2Failure(IntPtr service, uint infoLevel, ref SERVICE_FAILURE_ACTIONS info);
+
+    [DllImport("advapi32.dll", EntryPoint = "ChangeServiceConfig2W", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeServiceConfig2FailureFlag(IntPtr service, uint infoLevel, ref SERVICE_FAILURE_ACTIONS_FLAG info);
 
     [DllImport("advapi32.dll", EntryPoint = "StartServiceW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

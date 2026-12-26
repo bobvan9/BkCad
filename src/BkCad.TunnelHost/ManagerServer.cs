@@ -37,7 +37,7 @@ internal sealed class ManagerServer
     {
         try
         {
-            _manager.Reconcile();
+            _manager.ReconcileOnStartup();
         }
         catch (Exception ex)
         {

@@ -83,6 +83,17 @@ public sealed class WireGuardTunnelTests
             Services[spec.Name] = new Entry { Spec = spec };
         }
 
+        public void Configure(string name, bool delayedAutoStart, ServiceFailurePolicy? failureActions)
+        {
+            if (!Services.TryGetValue(name, out Entry? entry) || entry.Deleted)
+                throw new ScmException($"Service {name} does not exist.", 1060);
+            entry.Spec = entry.Spec with
+            {
+                DelayedAutoStart = delayedAutoStart,
+                FailureActions = failureActions,
+            };
+        }
+
         public void Delete(string name)
         {
             if (Services.TryGetValue(name, out Entry? entry) && !entry.Deleted)
@@ -121,6 +132,79 @@ public sealed class WireGuardTunnelTests
     private static TunnelManager NewManager(FakeScm scm, TunnelPaths paths, List<string>? logs = null) =>
         new(scm, paths, HostExe, m => logs?.Add(m),
             _ => new TunnelStats(100, 200, 1_700_000_000), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+
+    private static void AssertTunnelHardening(FakeScm.Entry entry)
+    {
+        Assert.True(entry.Spec.DelayedAutoStart);
+        ServiceFailurePolicy policy = Assert.IsType<ServiceFailurePolicy>(entry.Spec.FailureActions);
+        Assert.Equal(TimeSpan.FromDays(1), policy.ResetPeriod);
+        Assert.Equal(3, policy.Actions.Count);
+        Assert.All(policy.Actions, action => Assert.Equal(ServiceFailureAction.Restart, action.Type));
+        Assert.Equal(
+            new[] { TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60) },
+            policy.Actions.Select(action => action.Delay).ToArray());
+    }
+
+    [Fact]
+    public void StartupReconcileHardensExistingServicesWithoutStartingThem()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(dir);
+            Directory.CreateDirectory(paths.ConfigsDir);
+            File.WriteAllText(paths.ConfigPath("pc-1"), SampleConfig);
+            var scm = new FakeScm();
+            string imagePath = CommandLine.Quote(HostExe) + " --tunnel-service " + CommandLine.Quote(paths.ConfigPath("pc-1"));
+            FakeScm.Entry existing = scm.Seed("BKTunnel$pc-1", imagePath, TunnelStates.Stopped);
+            Assert.False(existing.Spec.DelayedAutoStart);
+            Assert.Null(existing.Spec.FailureActions);
+            TunnelManager manager = NewManager(scm, paths);
+
+            manager.ReconcileOnStartup();
+
+            Assert.Equal(TunnelStates.Stopped, existing.State);
+            Assert.Equal(0, existing.Starts);
+            AssertTunnelHardening(existing);
+
+            manager.Reconcile();
+
+            Assert.Equal(TunnelStates.Running, existing.State);
+            Assert.Equal(1, existing.Starts);
+            AssertTunnelHardening(existing);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
+
+    [Fact]
+    public void ApplyHardensExistingOwnedService()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            var paths = new TunnelPaths(dir);
+            Directory.CreateDirectory(paths.ConfigsDir);
+            File.WriteAllText(paths.ConfigPath("pc-1"), SampleConfig);
+            var scm = new FakeScm();
+            string imagePath = CommandLine.Quote(HostExe) + " --tunnel-service " + CommandLine.Quote(paths.ConfigPath("pc-1"));
+            FakeScm.Entry existing = scm.Seed("BKTunnel$pc-1", imagePath, TunnelStates.Running);
+            TunnelManager manager = NewManager(scm, paths);
+
+            TunnelResponse applied = manager.Apply("pc-1", SampleConfig);
+
+            Assert.True(applied.Ok);
+            Assert.False(applied.Started);
+            Assert.Equal(0, existing.Starts);
+            AssertTunnelHardening(existing);
+        }
+        finally
+        {
+            DeleteTempDir(dir);
+        }
+    }
 
     [Fact]
     public void TunnelEngineVersionIsIndependentFourPartVersion()
@@ -671,6 +755,7 @@ public sealed class WireGuardTunnelTests
             Assert.Equal(1_700_000_000, first.Tunnel.LastHandshakeUnix);
             FakeScm.Entry entry = scm.Services["BKTunnel$pc-1"];
             Assert.Equal(ServiceStates.AutoStart, entry.Spec.StartType);
+            AssertTunnelHardening(entry);
             Assert.Equal(new[] { "Nsi", "TcpIp" }, entry.Spec.Dependencies);
             Assert.Equal(
                 CommandLine.Quote(HostExe) + " --tunnel-service " + CommandLine.Quote(paths.ConfigPath("pc-1")),

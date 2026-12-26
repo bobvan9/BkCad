@@ -8,6 +8,18 @@ internal sealed class TunnelManager
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
+    // Start after the network stack is up (delayed auto start) and let the SCM restart the
+    // tunnel if it fails; a tunnel started before the WLAN NIC has an IP binds its UDP socket
+    // to the wrong interface and never completes a handshake.
+    private static readonly ServiceFailurePolicy TunnelFailurePolicy = new(
+        TimeSpan.FromDays(1),
+        new[]
+        {
+            new ServiceFailureAction(ServiceFailureAction.Restart, TimeSpan.FromSeconds(10)),
+            new ServiceFailureAction(ServiceFailureAction.Restart, TimeSpan.FromSeconds(60)),
+            new ServiceFailureAction(ServiceFailureAction.Restart, TimeSpan.FromSeconds(60)),
+        });
+
     private readonly IScm _scm;
     private readonly TunnelPaths _paths;
     private readonly string _hostExePath;
@@ -77,13 +89,7 @@ internal sealed class TunnelManager
         {
             try
             {
-                _scm.Create(new ServiceSpec(
-                    serviceName,
-                    "BkCad WireGuard Tunnel: " + tunnelName,
-                    "BkCad built-in WireGuard tunnel for ERP device " + tunnelName + ".",
-                    BuildImagePath(confPath),
-                    ServiceStates.AutoStart,
-                    new[] { "Nsi", "TcpIp" }));
+                _scm.Create(BuildServiceSpec(serviceName, tunnelName, BuildImagePath(confPath)));
                 _scm.Start(serviceName, _startTimeout);
             }
             catch (ScmException ex)
@@ -93,6 +99,16 @@ internal sealed class TunnelManager
                 return Fail(TunnelErrorCodes.StartFailed, ex.Message);
             }
             return OkTunnel(tunnelName, TunnelStates.Running, started: true);
+        }
+
+        try
+        {
+            _scm.Configure(serviceName, delayedAutoStart: true, TunnelFailurePolicy);
+        }
+        catch (ScmException ex)
+        {
+            _log($"apply {tunnelName}: could not configure tunnel service: {ex.Message}");
+            return ServiceError(ex);
         }
 
         if (record.State == TunnelStates.Running)
@@ -140,6 +156,7 @@ internal sealed class TunnelManager
         if (record.State == TunnelStates.Running) return OkTunnel(tunnelName, TunnelStates.Running, started: false);
         try
         {
+            _scm.Configure(serviceName, delayedAutoStart: true, TunnelFailurePolicy);
             _scm.Start(serviceName, _startTimeout);
         }
         catch (ScmException ex)
@@ -274,7 +291,13 @@ internal sealed class TunnelManager
         return new TunnelResponse { Ok = true, Tunnels = tunnels };
     }
 
-    public void Reconcile()
+    public void Reconcile() => Reconcile(restoreStopped: true);
+
+    // At service startup, leave stopped delayed auto-start tunnels to the SCM. Starting them
+    // here would run them before Windows has brought the network interfaces online.
+    public void ReconcileOnStartup() => Reconcile(restoreStopped: false);
+
+    private void Reconcile(bool restoreStopped)
     {
         EnsureDirectories();
         if (!Directory.Exists(_paths.ConfigsDir)) return;
@@ -308,18 +331,19 @@ internal sealed class TunnelManager
                 }
                 if (record == null)
                 {
-                    _scm.Create(new ServiceSpec(
-                        serviceName,
-                        "BkCad WireGuard Tunnel: " + tunnelName,
-                        "BkCad built-in WireGuard tunnel for ERP device " + tunnelName + ".",
-                        BuildImagePath(_paths.ConfigPath(tunnelName)),
-                        ServiceStates.AutoStart,
-                        new[] { "Nsi", "TcpIp" }));
+                    _scm.Create(BuildServiceSpec(serviceName, tunnelName, BuildImagePath(_paths.ConfigPath(tunnelName))));
                     _scm.Start(serviceName, _startTimeout);
                     _log($"reconcile {tunnelName}: created and started");
+                    continue;
                 }
-                else if (record.State is TunnelStates.Stopped or TunnelStates.StopPending or TunnelStates.StartPending or TunnelStates.Paused)
+                _scm.Configure(serviceName, delayedAutoStart: true, TunnelFailurePolicy);
+                if (record.State is TunnelStates.Stopped or TunnelStates.StopPending or TunnelStates.StartPending or TunnelStates.Paused)
                 {
+                    if (!restoreStopped)
+                    {
+                        _log($"reconcile {tunnelName}: startup left running to delayed auto start");
+                        continue;
+                    }
                     if (record.State != TunnelStates.Stopped)
                         _scm.Stop(serviceName, _stopTimeout);
                     _scm.Start(serviceName, _startTimeout);
@@ -332,6 +356,16 @@ internal sealed class TunnelManager
             }
         }
     }
+
+    private static ServiceSpec BuildServiceSpec(string serviceName, string tunnelName, string imagePath) => new(
+        serviceName,
+        "BkCad WireGuard Tunnel: " + tunnelName,
+        "BkCad built-in WireGuard tunnel for ERP device " + tunnelName + ".",
+        imagePath,
+        ServiceStates.AutoStart,
+        new[] { "Nsi", "TcpIp" },
+        DelayedAutoStart: true,
+        FailureActions: TunnelFailurePolicy);
 
     private (string ServiceName, ServiceRecord? Record) Locate(string tunnelName)
     {
