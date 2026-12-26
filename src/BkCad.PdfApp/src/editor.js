@@ -59,6 +59,7 @@ import { createAccessibilityReport } from './accessibility-report.js';
 import {
   MAX_DIMENSION_IMAGE_BYTES,
   combineRecognizedDimensions,
+  formatElapsedTime,
 } from './core/dimension-recognition.js';
 import { createFormDesigner, fieldTypeLabel } from './form-designer.js';
 import {
@@ -12239,6 +12240,12 @@ export function createEditor({
     const thisPdf = pdf;
     const totalPages = Math.max(1, thisPdf.numPages);
     const controller = new AbortController();
+    const timer = el(
+      'p',
+      { class: 'dimension-wait-timer', 'aria-live': 'off' },
+      t('Elapsed 00:00'),
+    );
+    const bar = el('progress', { 'aria-label': 'Recognize dimensions' });
     const progress = el(
       'p',
       { class: 'muted', role: 'status' },
@@ -12247,10 +12254,15 @@ export function createEditor({
     const hint = el('p', { class: 'muted' }, 'This may take a while for a dense drawing.');
     const progressDialog = modal(
       'Recognize dimensions',
-      el('div', { class: 'stack' }, progress, hint),
+      el('div', { class: 'stack dimension-wait' }, timer, bar, progress, hint),
       [button('Cancel', null, () => controller.abort())],
       dialogOptions,
     );
+    const startedAt = Date.now();
+    const updateTimer = () => {
+      timer.textContent = t(`Elapsed ${formatElapsedTime(Date.now() - startedAt)}`);
+    };
+    const timerId = setInterval(updateTimer, 1000);
     let finished = false;
     progressDialog.addEventListener('close', () => {
       if (!finished) controller.abort();
@@ -12327,6 +12339,7 @@ export function createEditor({
         failure = error;
     } finally {
       finished = true;
+      clearInterval(timerId);
       if (progressDialog.open) progressDialog.close();
       busy = readingOnly = false;
       if (!destroyed) updateStatus();

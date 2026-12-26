@@ -10,6 +10,7 @@ import {
   defaultInspectTool,
   dimensionIssues,
   dimensionTypeName,
+  formatElapsedTime,
   inspectToolName,
   isNumericDimensionType,
   layoutBadges,
@@ -183,6 +184,18 @@ describe('dimension types and normalization', () => {
     expect(parseDecimalInput('12abc')).toBeNull();
     expect(parseDecimalInput('1e3')).toBeNull();
     expect(parseDecimalInput('1,5')).toBeNull();
+  });
+});
+
+describe('wait timer formatting', () => {
+  it('formats elapsed milliseconds as mm:ss', () => {
+    expect(formatElapsedTime(0)).toBe('00:00');
+    expect(formatElapsedTime(999)).toBe('00:00');
+    expect(formatElapsedTime(1000)).toBe('00:01');
+    expect(formatElapsedTime(61000)).toBe('01:01');
+    expect(formatElapsedTime(600000)).toBe('10:00');
+    expect(formatElapsedTime(-5000)).toBe('00:00');
+    expect(formatElapsedTime(Number.NaN)).toBe('00:00');
   });
 });
 

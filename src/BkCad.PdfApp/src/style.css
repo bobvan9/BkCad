@@ -2176,6 +2176,15 @@ dialog.leave-save-dialog {
   width: 100%;
   accent-color: var(--accent);
 }
+.dimension-wait .dimension-wait-timer {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dimension-wait progress {
+  margin: 0;
+}
 .dialog-body label {
   display: block;
   font-size: 12px;

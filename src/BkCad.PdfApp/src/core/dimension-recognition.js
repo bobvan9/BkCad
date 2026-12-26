@@ -206,6 +206,14 @@ export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
   return renumberDimensions(items);
 }
 
+/** Format a wait duration as mm:ss for the recognition progress dialog timer. */
+export function formatElapsedTime(elapsedMs) {
+  const totalSeconds = Math.max(0, Math.floor((Number(elapsedMs) || 0) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 /** Combine per-page recognition results into one continuous list numbered across pages. */
 export function combineRecognizedDimensions(pages) {
   const items = [];

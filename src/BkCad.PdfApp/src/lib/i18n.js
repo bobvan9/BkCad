@@ -1760,6 +1760,7 @@ const STRINGS = {
   "This may take a while for a dense drawing.": "图纸复杂时可能需要一些时间。",
   "Sending the page to the vision model…": "正在上传页面并调用大模型识别…",
   "Sending page {x} of {x} to the vision model…": "正在上传第 {x} 页（共 {x} 页）并调用大模型识别…",
+  "Elapsed {x}": "已等待 {x}",
   "Opening dimension window…": "正在打开尺寸确认窗口…",
   "Loading drawing preview…": "正在加载图纸预览…",
   "The dimension window data is invalid.": "尺寸确认窗口的数据无效。",

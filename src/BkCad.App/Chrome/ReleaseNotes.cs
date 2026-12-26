@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.32":
+                return Loc.IsZh ? Zh_1_0_6_32 : En_1_0_6_32;
             case "1.0.6.31":
                 return Loc.IsZh ? Zh_1_0_6_31 : En_1_0_6_31;
             case "1.0.6.30":
@@ -149,6 +151,12 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_32 =
+        "• 尺寸识别进度弹窗新增动态等待条和“已等待 mm:ss”计时器：渲染页面、调用大模型以及打开确认窗口期间持续显示等待时长，取消或完成后自动停止计时。";
+
+    private const string En_1_0_6_32 =
+        "• The dimension recognition progress dialog now shows an animated waiting bar and an “Elapsed mm:ss” timer while rendering pages, calling the vision model, and opening the results window, stopping when cancelled or finished.";
 
     private const string Zh_1_0_6_31 =
         "• 尺寸识别导出的文件名改为英文并附加时间戳：尺寸表格为“原文件名_dimension_table_yyyyMMdd-HHmmss.xlsx”，编号 PDF 为“原文件名_numbered_yyyyMMdd-HHmmss.pdf”，两者共用同一导出时间戳。\n" +
