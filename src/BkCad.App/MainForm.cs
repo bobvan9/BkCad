@@ -353,6 +353,30 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         else Size = size;
     }
 
+    internal void ApplyStartupWindowNow(StartupWindowSettings settings)
+    {
+        if (IsDisposed) return;
+        settings = settings.Normalized();
+        if (settings.Mode == StartupWindowMode.MinimizedToTray)
+        {
+            HideToTray();
+            return;
+        }
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, settings);
+        if (maximized)
+        {
+            if (WindowState != FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+            return;
+        }
+        if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+        var work = Screen.FromControl(this).WorkingArea;
+        var x = Math.Clamp(Left + (Width - size.Width) / 2,
+            work.Left, Math.Max(work.Left, work.Right - size.Width));
+        var y = Math.Clamp(Top + (Height - size.Height) / 2,
+            work.Top, Math.Max(work.Top, work.Bottom - size.Height));
+        Bounds = new Rectangle(x, y, size.Width, size.Height);
+    }
+
     private void SyncCanvasCameraSize()
     {
         var w = _canvas.ClientSize.Width;
@@ -2014,7 +2038,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SaveIdleTabMinutes: SaveIdleTabSettings,
             SaveModuleShortcuts: SaveModuleShortcutSettings,
             GetTranslateService: TranslateBackgroundService.IsSettingEnabled,
-            SetTranslateService: TranslateBackgroundService.SetEnabled);
+            SetTranslateService: TranslateBackgroundService.SetEnabled,
+            ApplyStartupWindow: ApplyStartupWindowNow);
         var outcome = SettingsDialog.Show(this, _editor.Settings, _themePref, actions);
         if (outcome == SettingsDialogOutcome.DownloadCloud) RunRoamManualAsync(upload: false);
         else if (outcome == SettingsDialogOutcome.UploadCloud) RunRoamManualAsync(upload: true);

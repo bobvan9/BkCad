@@ -25,6 +25,11 @@ internal sealed class RemoteHostListControl : Control
     private const float NasMinTileW = 190f;
     private const float NasBannerH = 34f;
     private const float MaxHostCardW = 760f;
+    private const float ColumnGap = 24f;
+    private const float TwoColumnMinW = 880f;
+    private const float LeftColumnRatio = 0.58f;
+    private const float LeftColumnMinW = 480f;
+    private const float LeftColumnMaxW = 900f;
 
     private enum Part { None, Connect, Edit, Visibility, Retry, NasRetry }
 
@@ -55,6 +60,8 @@ internal sealed class RemoteHostListControl : Control
         public RectangleF EmptyRect;
         public readonly List<RowLayout> Rows = new();
     }
+
+    private readonly record struct LayoutColumns(float CardW, float HostW, float RightX, float RightW, bool Split);
 
     private IReadOnlyList<RemoteHostRowDto> _hosts = Array.Empty<RemoteHostRowDto>();
     private IReadOnlyList<RemoteNasFolderDto> _nasFolders = Array.Empty<RemoteNasFolderDto>();
@@ -157,6 +164,15 @@ internal sealed class RemoteHostListControl : Control
 
     private static PointF CssPoint(Point p, float s) => new(p.X / s, p.Y / s);
 
+    private static LayoutColumns MeasureColumns(float w)
+    {
+        float cardW = Math.Max(140f, w - PadX * 2f - ScrollW - 4f);
+        if (cardW < TwoColumnMinW)
+            return new LayoutColumns(cardW, Math.Min(cardW, MaxHostCardW), PadX, cardW, false);
+        float hostW = Math.Clamp(cardW * LeftColumnRatio, LeftColumnMinW, LeftColumnMaxW);
+        return new LayoutColumns(cardW, hostW, PadX + hostW + ColumnGap, cardW - hostW - ColumnGap, true);
+    }
+
     private static float TextTop(string error, IReadOnlyList<RemoteHostRowDto> hosts) =>
         HeaderH + (error.Length > 0 && hosts.Count > 0 ? BannerH : 0f);
 
@@ -209,16 +225,16 @@ internal sealed class RemoteHostListControl : Control
         }
 
         float contentTop = TextTop(_error, _hosts);
+        var cols = MeasureColumns(w);
         if (_error.Length > 0)
         {
-            var banner = new RectangleF(PadX, bodyTop + 7f,
-                Math.Min(Math.Max(140f, w - PadX * 2 - ScrollW - 4f), MaxHostCardW), 30f);
+            var banner = new RectangleF(PadX, bodyTop + 7f, Math.Max(140f, cols.HostW), 30f);
             PaintBanner(g, t, banner);
         }
         float contentH = Math.Max(10f, h - contentTop);
         _contentTop = contentTop;
         _contentBottom = contentTop + contentH;
-        BuildLayout(g, w, contentTop, contentH);
+        BuildLayout(g, cols, contentTop, contentH);
 
         var state = g.Save();
         g.SetClip(new RectangleF(0, contentTop, w, contentH), CombineMode.Intersect);
@@ -323,7 +339,7 @@ internal sealed class RemoteHostListControl : Control
             new RectangleF(textX, tile.Card.Y, Math.Max(0, tile.Card.Right - 10f - textX), tile.Card.Height));
     }
 
-    private void BuildLayout(UiGraphics? g, float w, float contentTop, float contentH)
+    private void BuildLayout(UiGraphics? g, LayoutColumns cols, float contentTop, float contentH)
     {
         _sections.Clear();
         _rows.Clear();
@@ -333,17 +349,16 @@ internal sealed class RemoteHostListControl : Control
         _nasErrorRect = RectangleF.Empty;
         _nasTitle = "";
         _nasInfoText = "";
-        float cardW = Math.Max(140f, w - PadX * 2f - ScrollW - 4f);
-        float hostW = Math.Min(cardW, MaxHostCardW);
-        float y = contentTop - _scroll;
+        float top = contentTop - _scroll;
+        float y = top;
         if (_hosts.Count > 0)
         {
             var own = new List<RemoteHostRowDto>();
             var others = new List<RemoteHostRowDto>();
             foreach (var host in _hosts) (host.IsOwn ? own : others).Add(host);
-            y = AddSection(g, y, hostW, Loc.F("My hosts ({0})", own.Count), own);
+            y = AddSection(g, y, cols.HostW, Loc.F("My hosts ({0})", own.Count), own);
             y += 10f;
-            y = AddSection(g, y, hostW, Loc.F("Other users' hosts ({0})", others.Count), others);
+            y = AddSection(g, y, cols.HostW, Loc.F("Other users' hosts ({0})", others.Count), others);
         }
         else
         {
@@ -352,30 +367,38 @@ internal sealed class RemoteHostListControl : Control
                 Title = "",
                 Header = RectangleF.Empty,
                 Empty = _emptyText,
-                EmptyRect = new RectangleF(PadX + 2f, y + 14f, hostW - 4f, 20f),
+                EmptyRect = new RectangleF(PadX + 2f, y + 14f, cols.HostW - 4f, 20f),
             };
             _sections.Add(empty);
             y += 48f;
         }
-        y += 10f;
-        y = LayoutNas(g, y, cardW);
+        float nasY;
+        if (cols.Split)
+        {
+            nasY = LayoutNas(g, top, cols.RightX, cols.RightW);
+        }
+        else
+        {
+            y += 10f;
+            nasY = LayoutNas(g, y, PadX, cols.CardW);
+        }
 
-        _contentHeight = Math.Max(0f, y - (contentTop - _scroll));
+        _contentHeight = Math.Max(0f, Math.Max(y, nasY) - top);
         _maxScroll = Math.Max(0f, _contentHeight - contentH);
         if (_scroll > _maxScroll) _scroll = _maxScroll;
         if (_scroll < 0) _scroll = 0;
     }
 
-    private float LayoutNas(UiGraphics? g, float y, float cardW)
+    private float LayoutNas(UiGraphics? g, float y, float x, float colW)
     {
         _nasTitle = _nasLoading && _nasFolders.Count == 0
             ? Loc.T("NAS folders")
             : Loc.F("NAS folders ({0})", _nasFolders.Count);
-        _nasHeaderRect = new RectangleF(PadX + 2f, y + 10f, cardW - 4f, 20f);
+        _nasHeaderRect = new RectangleF(x + 2f, y + 10f, colW - 4f, 20f);
         y += SectionH;
         if (_nasError.Length > 0)
         {
-            _nasErrorRect = new RectangleF(PadX, y, cardW, NasBannerH);
+            _nasErrorRect = new RectangleF(x, y, colW, NasBannerH);
             y += NasBannerH + 8f;
         }
         if (_nasFolders.Count == 0)
@@ -384,18 +407,18 @@ internal sealed class RemoteHostListControl : Control
             else if (_nasError.Length == 0) _nasInfoText = Loc.T("No accessible NAS folders.");
             if (_nasInfoText.Length > 0)
             {
-                _nasInfoRect = new RectangleF(PadX + 2f, y + 2f, cardW - 4f, 20f);
+                _nasInfoRect = new RectangleF(x + 2f, y + 2f, colW - 4f, 20f);
                 y += 28f;
             }
             return y;
         }
-        int cols = Math.Max(1, (int)Math.Floor((cardW + NasTileGap) / (NasMinTileW + NasTileGap)));
-        float tileW = (cardW - NasTileGap * (cols - 1)) / cols;
+        int cols = Math.Max(1, (int)Math.Floor((colW + NasTileGap) / (NasMinTileW + NasTileGap)));
+        float tileW = (colW - NasTileGap * (cols - 1)) / cols;
         for (int i = 0; i < _nasFolders.Count; i++)
         {
             int col = i % cols;
             int row = i / cols;
-            var card = new RectangleF(PadX + col * (tileW + NasTileGap), y + row * (NasTileH + NasTileGap), tileW, NasTileH);
+            var card = new RectangleF(x + col * (tileW + NasTileGap), y + row * (NasTileH + NasTileGap), tileW, NasTileH);
             _nasTiles.Add(new NasTileLayout { Folder = _nasFolders[i], Card = card });
         }
         int rows = (_nasFolders.Count + cols - 1) / cols;

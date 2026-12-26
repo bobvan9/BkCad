@@ -51,7 +51,7 @@ internal sealed class RemoteHostEditDialog : ShellDialog
         Add(_message);
 
         Action("Cancel", primary: false);
-        _saveButton = Footer("Save", OnSave);
+        _saveButton = Footer("Save", OnSave, primary: true);
     }
 
     internal static RemoteHostRowDto? Show(IWin32Window? owner, RemoteHostRowDto row, ErpRemoteClient client)

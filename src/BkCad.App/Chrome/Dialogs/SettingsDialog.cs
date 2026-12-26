@@ -41,7 +41,8 @@ internal sealed record SettingsDialogActions(
     Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null,
     Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null,
     Func<bool>? GetTranslateService = null,
-    Func<bool, bool>? SetTranslateService = null);
+    Func<bool, bool>? SetTranslateService = null,
+    Action<StartupWindowSettings>? ApplyStartupWindow = null);
 
 internal sealed class SettingsDialog : ShellDialog
 {
@@ -53,9 +54,13 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly CheckBox _translateService;
     private readonly bool _translateServiceInitial;
     private readonly RadioButton _startupPercent, _startupMaximized, _startupTray;
+    private readonly RadioButton _startupApplyNow, _startupApplyNextLaunch;
     private readonly TextBox _startupWidth, _startupHeight;
     private readonly Label _startupSizeLabel;
     private readonly StartupWindowSettings _startupInitial;
+    private bool _startupApplyChoiceChanged;
+    private StartupWindowSettings? _startupWindowToApply;
+    internal StartupWindowSettings? StartupWindowToApply => _startupWindowToApply;
     private readonly Dictionary<AppModule, CheckBox> _modules = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
     private readonly Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>> _shortcutBoxes = new();
@@ -163,6 +168,22 @@ internal sealed class SettingsDialog : ShellDialog
         var startupPercentField = SettingsUi.Field("Percentage (%)", startupPercentRow, null, out _);
         _startupSizeLabel = Dlg.Label("", muted: true);
         _startupSizeLabel.Margin = new Padding(0, 2, 0, 2);
+        _startupApplyNow = Dlg.Radio("Apply now (adjust the current window)", true);
+        _startupApplyNextLaunch = Dlg.Radio("On next app launch (keep the current window unchanged)", false);
+        var startupApplyLabel = Dlg.Label("When to apply", muted: true);
+        startupApplyLabel.Margin = new Padding(0, 0, 0, 2);
+        var startupApplyRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 2),
+        };
+        startupApplyRow.Controls.Add(_startupApplyNow);
+        startupApplyRow.Controls.Add(_startupApplyNextLaunch);
+        _startupApplyNow.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
+        _startupApplyNextLaunch.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
         var startupWindowHint = SettingsUi.Hint(
             "Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. If the percentage is smaller than the minimum window size (900 × 600), the window starts maximized.",
             SettingsUi.CardInnerWidth);
@@ -325,7 +346,8 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
-            SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel, startupWindowHint),
+            SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel,
+                SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
@@ -604,6 +626,8 @@ internal sealed class SettingsDialog : ShellDialog
         using var dlg = new SettingsDialog(settings, theme, actions);
         if (owner == null) dlg.StartPosition = FormStartPosition.CenterScreen;
         dlg.ShowDialog(owner);
+        if (dlg.StartupWindowToApply is { } startupWindow)
+            actions.ApplyStartupWindow?.Invoke(startupWindow);
         return dlg.Outcome;
     }
 
@@ -1060,6 +1084,7 @@ internal sealed class SettingsDialog : ShellDialog
 
     private bool Apply()
     {
+        _startupWindowToApply = null;
         var startupWidth = _startupInitial.WidthPercent;
         var startupHeight = _startupInitial.HeightPercent;
         if (_startupPercent.Checked)
@@ -1322,6 +1347,8 @@ internal sealed class SettingsDialog : ShellDialog
         if (threeD != null) _actions.SetThreeD(threeD);
         if (mailPrefs != null) _actions.ApplyMailPreferences(mailPrefs);
         if (mail != null) _actions.ApplyMail(mail);
+        if (_startupApplyNow.Checked && (startupWindow != _startupInitial || _startupApplyChoiceChanged))
+            _startupWindowToApply = startupWindow;
         return true;
     }
 }

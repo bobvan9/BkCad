@@ -1,7 +1,9 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
+using BkCad.Core;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
@@ -114,6 +116,72 @@ public sealed class StartupWindowSettingsTests
     }
 
     [Fact]
+    public void MainForm_ApplyStartupWindowNow_UpdatesCurrentWindow()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        try
+        {
+            UiHost.Run(() =>
+            {
+                Exception? error = null;
+                using var form = new MainForm(new Drawing(), "Drawing1")
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(20, 20),
+                    Size = new Size(1280, 800),
+                };
+                form.Shown += (_, _) =>
+                {
+                    try
+                    {
+                        var percent = new StartupWindowSettings(StartupWindowMode.Percent, 50, 50);
+                        var (expectedSize, expectedMaximized) =
+                            MainForm.InitialWindowFor(Screen.PrimaryScreen.Bounds, form.MinimumSize, percent);
+                        form.ApplyStartupWindowNow(percent);
+                        Assert.Equal(expectedMaximized, form.WindowState == FormWindowState.Maximized);
+                        if (!expectedMaximized) Assert.Equal(expectedSize, form.Size);
+
+                        form.ApplyStartupWindowNow(new StartupWindowSettings(StartupWindowMode.Maximized, 50, 50));
+                        Assert.Equal(FormWindowState.Maximized, form.WindowState);
+
+                        form.ApplyStartupWindowNow(percent);
+                        Assert.Equal(expectedMaximized, form.WindowState == FormWindowState.Maximized);
+                        if (!expectedMaximized) Assert.Equal(expectedSize, form.Size);
+
+                        form.ApplyStartupWindowNow(new StartupWindowSettings(StartupWindowMode.MinimizedToTray, 50, 50));
+                        Assert.False(form.Visible);
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            if (!form.IsDisposed)
+                            {
+                                form.RestoreFromTray();
+                                form.Close();
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                };
+                Application.Run(form);
+                if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+            }, TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
     public void SettingsDialog_StartupWindowShowsResolutionValidatesPercentagesAndSaves()
     {
         UiHost.Run(() =>
@@ -130,6 +198,8 @@ public sealed class StartupWindowSettingsTests
                 var widthField = typeof(SettingsDialog).GetField("_startupWidth", AnyInstance)!;
                 var heightField = typeof(SettingsDialog).GetField("_startupHeight", AnyInstance)!;
                 var sizeLabelField = typeof(SettingsDialog).GetField("_startupSizeLabel", AnyInstance)!;
+                var applyNowField = typeof(SettingsDialog).GetField("_startupApplyNow", AnyInstance)!;
+                var applyNextField = typeof(SettingsDialog).GetField("_startupApplyNextLaunch", AnyInstance)!;
                 var actions = new SettingsDialogActions(
                     (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
@@ -143,6 +213,7 @@ public sealed class StartupWindowSettingsTests
                     ok.PerformClick();
                 }
 
+                StartupWindowSettings? applied;
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var percent = (RadioButton)percentField.GetValue(dialog)!;
@@ -151,13 +222,19 @@ public sealed class StartupWindowSettingsTests
                     var width = (TextBox)widthField.GetValue(dialog)!;
                     var height = (TextBox)heightField.GetValue(dialog)!;
                     var sizeLabel = (Label)sizeLabelField.GetValue(dialog)!;
+                    var applyNow = (RadioButton)applyNowField.GetValue(dialog)!;
+                    var applyNext = (RadioButton)applyNextField.GetValue(dialog)!;
 
                     Assert.Equal("By screen percentage", percent.Text);
                     Assert.Equal("Maximized", maximized.Text);
                     Assert.Equal("Minimized to the tray", tray.Text);
+                    Assert.Equal("Apply now (adjust the current window)", applyNow.Text);
+                    Assert.Equal("On next app launch (keep the current window unchanged)", applyNext.Text);
                     Assert.True(percent.Checked);
                     Assert.False(maximized.Checked);
                     Assert.False(tray.Checked);
+                    Assert.True(applyNow.Checked);
+                    Assert.False(applyNext.Checked);
                     Assert.Equal("75", width.Text);
                     Assert.Equal("87.5", height.Text);
                     Assert.True(width.Enabled);
@@ -205,9 +282,12 @@ public sealed class StartupWindowSettingsTests
 
                     maximized.Checked = true;
                     ClickOk(dialog);
+                    applied = dialog.StartupWindowToApply;
                 }
                 Assert.Equal(new StartupWindowSettings(StartupWindowMode.Maximized, 60, 70), AppStore.LoadStartupWindow());
+                Assert.Equal(new StartupWindowSettings(StartupWindowMode.Maximized, 60, 70), applied);
 
+                applied = null;
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var percent = (RadioButton)percentField.GetValue(dialog)!;
@@ -216,6 +296,8 @@ public sealed class StartupWindowSettingsTests
                     var width = (TextBox)widthField.GetValue(dialog)!;
                     var height = (TextBox)heightField.GetValue(dialog)!;
                     var sizeLabel = (Label)sizeLabelField.GetValue(dialog)!;
+                    var applyNow = (RadioButton)applyNowField.GetValue(dialog)!;
+                    var applyNext = (RadioButton)applyNextField.GetValue(dialog)!;
 
                     Assert.True(maximized.Checked);
                     Assert.False(percent.Checked);
@@ -223,11 +305,29 @@ public sealed class StartupWindowSettingsTests
                     Assert.Equal("60", width.Text);
                     Assert.Equal("70", height.Text);
                     Assert.Equal("Starts maximized.", sizeLabel.Text);
+                    Assert.True(applyNow.Checked);
+                    Assert.False(applyNext.Checked);
 
                     tray.Checked = true;
+                    applyNext.Checked = true;
+                    Assert.False(applyNow.Checked);
                     ClickOk(dialog);
+                    applied = dialog.StartupWindowToApply;
                 }
                 Assert.Equal(new StartupWindowSettings(StartupWindowMode.MinimizedToTray, 60, 70), AppStore.LoadStartupWindow());
+                Assert.Null(applied);
+
+                applied = null;
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var applyNow = (RadioButton)applyNowField.GetValue(dialog)!;
+                    var applyNext = (RadioButton)applyNextField.GetValue(dialog)!;
+                    applyNext.Checked = true;
+                    applyNow.Checked = true;
+                    ClickOk(dialog);
+                    applied = dialog.StartupWindowToApply;
+                }
+                Assert.Equal(new StartupWindowSettings(StartupWindowMode.MinimizedToTray, 60, 70), applied);
 
                 Loc.Set(Lang.Zh);
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
@@ -236,9 +336,14 @@ public sealed class StartupWindowSettingsTests
                     var maximized = (RadioButton)maximizedField.GetValue(dialog)!;
                     var tray = (RadioButton)trayField.GetValue(dialog)!;
                     var sizeLabel = (Label)sizeLabelField.GetValue(dialog)!;
+                    var applyNow = (RadioButton)applyNowField.GetValue(dialog)!;
+                    var applyNext = (RadioButton)applyNextField.GetValue(dialog)!;
                     Assert.Equal("按屏幕百分比", percent.Text);
                     Assert.Equal("最大化", maximized.Text);
                     Assert.Equal("最小化到托盘", tray.Text);
+                    Assert.Equal("马上启用（调整现有窗口）", applyNow.Text);
+                    Assert.Equal("下次软件启动时启用（现有窗口不变）", applyNext.Text);
+                    Assert.True(applyNow.Checked);
                     Assert.True(tray.Checked);
                     Assert.Equal("以最小化到托盘启动。", sizeLabel.Text);
                     var labels = dialog.Controls.SelectMany(Descendants).OfType<Label>().Select(l => l.Text).ToList();

@@ -194,6 +194,14 @@ internal static class SettingsUi
         return label;
     }
 
+    public static Panel Divider(int top = 8, int bottom = 8) => new()
+    {
+        Height = 1,
+        Dock = DockStyle.Top,
+        BackColor = ThemeManager.Active.Border,
+        Margin = new Padding(0, top, 0, bottom),
+    };
+
     public static NoticeCard NoticeCard(string icon, string title, string body) => new(icon, title, body);
 
     private static Label MakeHint(string text, int width)
@@ -324,7 +332,11 @@ internal sealed class SettingsNav : Control
             var r = ItemRect(i);
             var (title, icon) = _items[i];
             var selected = i == _selected;
-            if (selected) ChromeStyle.Fill(g, r, 8f, t.AccentSoft);
+            if (selected)
+            {
+                ChromeStyle.Fill(g, r, 8f, t.AccentSoft);
+                ChromeStyle.Fill(g, new RectangleF(r.X + 3, r.Y + 9, 3, r.Height - 18), 1.5f, t.Accent);
+            }
             else if (i == _hover) ChromeStyle.Fill(g, r, 8f, t.BgHover);
             var fg = selected ? t.AccentText : i == _hover ? t.Fg : t.FgMuted;
             ChromeStyle.Icon(g, icon, new RectangleF(r.X + IconLeft, r.Y + (r.Height - IconSize) / 2f, IconSize, IconSize), fg);

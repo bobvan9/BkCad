@@ -98,7 +98,7 @@ internal sealed class MailAccountDialog : ShellDialog
         _loading = false;
 
         Action("Cancel", primary: false);
-        _saveButton = Footer("Save", OnSave);
+        _saveButton = Footer("Save", OnSave, primary: true);
     }
 
     private static MailAccount NewAccountDefaults()

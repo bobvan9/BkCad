@@ -47,7 +47,7 @@ internal static class Dlg
         AutoSize = true,
         BackColor = ThemeManager.Active.BgElev,
         ForeColor = ThemeManager.Active.Fg,
-        Margin = new Padding(0, 3, 0, 3),
+        Margin = new Padding(0, 3, 12, 3),
     };
 
     public static ComboBox Combo(IEnumerable<ComboOption> options, object? selected, int widthCss = 0)
@@ -100,8 +100,9 @@ internal static class Dlg
             Text = Loc.T(text),
             AutoSize = true,
             FlatStyle = FlatStyle.Flat,
+            MinimumSize = new Size(80, 30),
             Margin = new Padding(6, 0, 0, 0),
-            Padding = new Padding(10, 3, 10, 4),
+            Padding = new Padding(14, 3, 14, 4),
             BackColor = primary ? t.Accent : t.BgElev,
             ForeColor = primary ? t.AccentFg : t.Fg,
         };
@@ -303,9 +304,9 @@ internal abstract class ShellDialog : Form
     }
 
     /// <summary>A plain button in the footer that does not close the dialog.</summary>
-    protected Button Footer(string text, Action onClick)
+    protected Button Footer(string text, Action onClick, bool primary = false)
     {
-        var b = Dlg.Action(text);
+        var b = Dlg.Action(text, primary);
         b.Click += (_, _) => onClick();
         _footer.Controls.Add(b);
         _footer.Controls.SetChildIndex(b, 0);
@@ -353,7 +354,7 @@ internal sealed class TabStrip : TableLayoutPanel
             Text = Loc.T(title),
             AutoSize = true,
             FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 0, 4, 0),
+            Margin = new Padding(0, 0, 6, 0),
             Padding = new Padding(10, 2, 10, 3),
         };
         b.FlatAppearance.BorderSize = 1;
@@ -378,7 +379,7 @@ internal sealed class TabStrip : TableLayoutPanel
         {
             var sel = j == i;
             _tabs[j].BackColor = sel ? t.BgElev : t.BgChrome;
-            _tabs[j].ForeColor = sel ? t.Fg : t.FgMuted;
+            _tabs[j].ForeColor = sel ? t.AccentText : t.FgMuted;
             _tabs[j].FlatAppearance.BorderColor = sel ? t.Accent : t.Border;
             _panels[j].Visible = sel;
         }

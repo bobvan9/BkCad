@@ -72,7 +72,7 @@ public sealed class UiTheme
         AccentStrong = Hex("#1f6feb"),
         AccentFg = Hex("#ffffff"),
         AccentText = Hex("#1659c7"),
-        AccentSoft = Color.FromArgb(31, 111, 235, 31),
+        AccentSoft = Color.FromArgb(31, 31, 111, 235),
         Danger = Hex("#c93636"),
         Warning = Hex("#b26b00"),
         Success = Hex("#1e7f45"),
