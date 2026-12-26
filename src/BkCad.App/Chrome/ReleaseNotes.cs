@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.27":
+                return Loc.IsZh ? Zh_1_0_6_27 : En_1_0_6_27;
             case "1.0.6.26":
                 return Loc.IsZh ? Zh_1_0_6_26 : En_1_0_6_26;
             case "1.0.6.25":
@@ -139,6 +141,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_27 =
+        "• 设置 → 通用 → 启动 的“启动窗口”新增生效时机单选：修改后可直接“马上启用”调整现有窗口，也可选择“下次软件启动时启用”，现有窗口保持不变。\n" +
+        "• 远程协助工作区在宽屏和中等宽度窗口下改为左右两列：主机列表在左，NAS 文件夹（共享文件夹）移到右侧；窗口较窄时仍按原上下布局显示。\n" +
+        "• 界面细节优化：设置页选中项增加强调色指示条并调整间距与分隔线；修复浅色主题强调色的颜色偏差；统一对话框底部按钮尺寸与主按钮（保存）样式，改进标签页与单选按钮的排版。";
+
+    private const string En_1_0_6_27 =
+        "• The Startup window setting under Options > General > Startup now includes a \"When to apply\" choice: apply immediately adjusts the current window, while apply on next launch keeps the current window unchanged.\n" +
+        "• The Remote assistance workspace now uses two columns on wide and medium windows: hosts stay on the left and NAS folders (shared folders) move to the right; narrow windows keep the original stacked layout.\n" +
+        "• UI refinements: the Settings page adds an accent indicator for the selected item and adjusts spacing and dividers; the light theme accent color is corrected; dialog footer buttons now use consistent sizing and primary (Save) styling, and tabs and radio buttons are laid out more cleanly.";
 
     private const string Zh_1_0_6_26 =
         "• 翻译功能新增后台服务 `BKTranslateService`：BkCad 关闭后，截屏翻译（Alt+D）和翻译窗口（Ctrl+Alt+T）全局快捷键仍可在后台使用；服务随系统启动，默认开启。\n" +
