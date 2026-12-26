@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.29":
+                return Loc.IsZh ? Zh_1_0_6_29 : En_1_0_6_29;
             case "1.0.6.28":
                 return Loc.IsZh ? Zh_1_0_6_28 : En_1_0_6_28;
             case "1.0.6.27":
@@ -143,6 +145,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_29 =
+        "• 修复安装程序自动升级失败后旧版本被提前卸载、三个后台服务残留且无法替换的问题：升级时旧版本卸载改为可回滚，引擎服务改为按安装路径调用，不再触发 MSI 2753 错误。\n" +
+        "• 全新安装时可自动识别残留服务所在的旧安装目录，并重新安装、替换隧道、远程协助与更新服务；卸载或取消组件时也能正确移除对应服务。";
+
+    private const string En_1_0_6_29 =
+        "• Fixed failed in-app upgrades leaving the old product uninstalled with the three engine services stranded and unreplaceable: old-product removal is now rollback-protected and engine services are invoked by installed path, avoiding MSI error 2753.\n" +
+        "• A fresh install now detects the previous installation folder from leftover services and reinstalls/replaces the tunnel, remote assistance, and update services; uninstall and feature removal also remove the matching services correctly.";
 
     private const string Zh_1_0_6_28 =
         "• 全新绿色四叶草品牌图标：应用窗口、主程序、托盘、安装包与内置矢量标志统一换新。\n" +
