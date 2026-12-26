@@ -54,6 +54,35 @@ describe('standalone dimension window bridge', () => {
     expect(sent.some((message) => message.type === 'dimension-open-fail')).toBe(false);
   });
 
+  it('uploads one preview buffer per page for a multi-page snapshot', async () => {
+    vi.resetModules();
+    const { hostOpenDimensionWindow } = await import('../src/lib/host.js');
+    const sent = fakeHost();
+    const documentBytes = Uint8Array.of(1, 2, 3);
+    const previewOne = Uint8Array.of(4, 5);
+    const previewTwo = Uint8Array.of(6);
+    const previewThree = Uint8Array.of(7, 8, 9);
+    const meta = {
+      version: 2,
+      pages: [
+        { pageNumber: 1, frame: { width: 100, height: 200 } },
+        { pageNumber: 2, frame: { width: 200, height: 100 } },
+        { pageNumber: 3, frame: { width: 100, height: 100 } },
+      ],
+    };
+
+    await hostOpenDimensionWindow(meta, [documentBytes, previewOne, previewTwo, previewThree]);
+
+    const begin = sent.find((message) => message.type === 'dimension-open-begin');
+    expect(begin).toMatchObject({
+      meta,
+      lengths: [documentBytes.length, previewOne.length, previewTwo.length, previewThree.length],
+    });
+    expect(sent.filter((message) => message.type === 'dimension-open-chunk')).toHaveLength(4);
+    expect(sent.some((message) => message.type === 'dimension-open-end')).toBe(true);
+    expect(sent.some((message) => message.type === 'dimension-open-fail')).toBe(false);
+  });
+
   it('removes the temporary transfer when the upload is aborted or rejected', async () => {
     vi.resetModules();
     const { hostOpenDimensionWindow } = await import('../src/lib/host.js');

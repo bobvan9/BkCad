@@ -1759,6 +1759,7 @@ const STRINGS = {
   "Rendering page {x}…": "正在渲染第 {x} 页…",
   "This may take a while for a dense drawing.": "图纸复杂时可能需要一些时间。",
   "Sending the page to the vision model…": "正在上传页面并调用大模型识别…",
+  "Sending page {x} of {x} to the vision model…": "正在上传第 {x} 页（共 {x} 页）并调用大模型识别…",
   "Opening dimension window…": "正在打开尺寸确认窗口…",
   "Loading drawing preview…": "正在加载图纸预览…",
   "The dimension window data is invalid.": "尺寸确认窗口的数据无效。",
@@ -1766,6 +1767,7 @@ const STRINGS = {
   "Dimension recognition is available in the BkCad desktop app.":
     "请在 BkCad 桌面端使用尺寸识别。",
   "No dimensions were recognized on this page.": "当前页未识别到尺寸。",
+  "No dimensions were recognized in this PDF.": "该 PDF 未识别到任何尺寸。",
   "The drawing is too large to send for dimension recognition.": "图纸页面过大，无法发送识别。",
   "Dimension recognition failed.": "尺寸识别失败。",
   "Dimension recognition timed out. Please try again later.": "尺寸识别超时，请稍后重试。",
@@ -1777,6 +1779,7 @@ const STRINGS = {
   "Dimension {x}: enter a valid lower tolerance.": "尺寸 {x}：请输入有效的下公差。",
   "Dimension {x}: enter the nominal text.": "尺寸 {x}：请输入标称文本。",
   "Page {x} · {x} dimensions recognized": "第 {x} 页 · 识别到 {x} 项尺寸",
+  "{x} pages · {x} dimensions recognized": "共 {x} 页 · 识别到 {x} 项尺寸",
   "Model time {x} s": "模型耗时 {x} 秒",
   "The model reached its output limit, so some dimensions may be missing from this list.":
     "模型达到输出上限，列表可能缺少部分尺寸。",
@@ -1784,6 +1787,8 @@ const STRINGS = {
   "Default tolerance: not specified on drawing · ISO 2768-F · {x} dimensions filled":
     "默认公差：图纸未注明 · ISO 2768-F · 已补填 {x} 项尺寸",
   "Drawing preview": "图纸预览",
+  "Ctrl + mouse wheel to zoom": "按住 Ctrl 滚动鼠标滚轮可缩放",
+  "Drag to move the number; click to locate its dimension.": "拖动可移动编号；点击可定位到对应尺寸。",
   "Recognized dimensions": "识别到的尺寸",
   "Select all": "全选",
   "Unselect all": "取消全选",

@@ -58,7 +58,7 @@ import {
 import { createAccessibilityReport } from './accessibility-report.js';
 import {
   MAX_DIMENSION_IMAGE_BYTES,
-  normalizeRecognizedDimensions,
+  combineRecognizedDimensions,
 } from './core/dimension-recognition.js';
 import { createFormDesigner, fieldTypeLabel } from './form-designer.js';
 import {
@@ -12229,7 +12229,7 @@ export function createEditor({
     throw new Error('The drawing is too large to send for dimension recognition.');
   }
 
-  /** Recognize the current page with the company vision model, then open it in its own window. */
+  /** Recognize every page with the company vision model, then open the results in their own window. */
   async function recognizeDimensionsDialog() {
     if (destroyed || busy || !pdf) return;
     if (!hostAvailable())
@@ -12237,9 +12237,13 @@ export function createEditor({
     requireAccess('copy');
     await hostRecognizeAccess();
     const thisPdf = pdf;
-    const pageNumber = pageIndex + 1;
+    const totalPages = Math.max(1, thisPdf.numPages);
     const controller = new AbortController();
-    const progress = el('p', { class: 'muted', role: 'status' }, `Rendering page ${pageNumber}…`);
+    const progress = el(
+      'p',
+      { class: 'muted', role: 'status' },
+      t(`Rendering page ${totalPages > 1 ? `1 of ${totalPages}` : '1'}…`),
+    );
     const hint = el('p', { class: 'muted' }, 'This may take a while for a dense drawing.');
     const progressDialog = modal(
       'Recognize dimensions',
@@ -12255,39 +12259,64 @@ export function createEditor({
     updateStatus();
     let failure = null;
     try {
-      const page = await waitFor(() => thisPdf.getPage(pageNumber), controller.signal);
-      controller.signal.throwIfAborted();
-      const natural = page.getViewport({ scale: 1 });
-      const frame = { width: natural.width, height: natural.height };
-      const blob = await renderDimensionImage(thisPdf, pageNumber - 1, frame, controller.signal);
-      controller.signal.throwIfAborted();
-      progress.textContent = t('Sending the page to the vision model…');
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const result = await hostRecognizeDimensions(bytes, {
-        page: pageNumber,
-        fileName: name,
-        signal: controller.signal,
-      });
-      controller.signal.throwIfAborted();
-      const items = normalizeRecognizedDimensions(result?.dimensions, { page: pageNumber });
-      if (!items.length) throw new Error('No dimensions were recognized on this page.');
+      const frames = [];
+      const previews = [];
+      const results = [];
+      for (let pageNumber = 1; pageNumber <= totalPages; pageNumber++) {
+        controller.signal.throwIfAborted();
+        progress.textContent = t(
+          totalPages > 1
+            ? `Rendering page ${pageNumber} of ${totalPages}…`
+            : `Rendering page ${pageNumber}…`,
+        );
+        const page = await waitFor(() => thisPdf.getPage(pageNumber), controller.signal);
+        controller.signal.throwIfAborted();
+        const natural = page.getViewport({ scale: 1 });
+        const frame = { width: natural.width, height: natural.height };
+        const blob = await renderDimensionImage(thisPdf, pageNumber - 1, frame, controller.signal);
+        controller.signal.throwIfAborted();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        frames.push({ pageNumber, frame });
+        previews.push(bytes);
+        controller.signal.throwIfAborted();
+        progress.textContent = t(
+          totalPages > 1
+            ? `Sending page ${pageNumber} of ${totalPages} to the vision model…`
+            : 'Sending the page to the vision model…',
+        );
+        const result = await hostRecognizeDimensions(bytes, {
+          page: pageNumber,
+          fileName: name,
+          signal: controller.signal,
+        });
+        controller.signal.throwIfAborted();
+        results.push({ page: pageNumber, result });
+      }
+      const { items, truncated, elapsedMs, defaultTolerance } = combineRecognizedDimensions(results);
+      if (!items.length)
+        throw new Error(
+          totalPages > 1
+            ? 'No dimensions were recognized in this PDF.'
+            : 'No dimensions were recognized on this page.',
+        );
+      const first = frames[0];
       const snapshot = {
-        version: 1,
-        pageNumber,
-        frame,
+        version: 2,
+        pageNumber: first.pageNumber,
+        frame: first.frame,
+        pages: frames,
         name,
         path: path || null,
         protection: serializeProtection(protection),
         initialItems: items,
-        truncated: !!result.truncated,
-        elapsedMs: Number(result.elapsedMs) || 0,
-        defaultTolerance: result?.defaultTolerance ?? null,
+        truncated,
+        elapsedMs,
+        defaultTolerance,
       };
       const documentBytes = session.bytes.slice();
-      const previewBytes = new Uint8Array(await blob.arrayBuffer());
       controller.signal.throwIfAborted();
       progress.textContent = t('Opening dimension window…');
-      await hostOpenDimensionWindow(snapshot, [documentBytes, previewBytes], {
+      await hostOpenDimensionWindow(snapshot, [documentBytes, ...previews], {
         signal: controller.signal,
       });
     } catch (error) {

@@ -74,7 +74,7 @@ export async function exportDocumentBytes(bytes, protection) {
   return output;
 }
 
-const ZOOM_LEVELS = [1, 1.5, 2, 3, 4];
+const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 const DEFAULT_TOLERANCE_KIND_LABELS = Object.freeze({
   ISO2768F: 'ISO 2768-F',
@@ -119,6 +119,7 @@ export function openDimensionResultsDialog({
   frame,
   previewBlob,
   contentMap,
+  pages: inputPages,
   initialItems,
   truncated,
   elapsedMs,
@@ -136,20 +137,62 @@ export function openDimensionResultsDialog({
   let working = false;
   let picker = null;
   let dialog = null;
-  const previewUrl = URL.createObjectURL(previewBlob);
+  const pages =
+    Array.isArray(inputPages) && inputPages.length
+      ? inputPages.map((page, index) => ({
+          pageNumber:
+            Number.isInteger(page?.pageNumber) && page.pageNumber > 0
+              ? page.pageNumber
+              : index + 1,
+          frame: page.frame,
+          previewBlob: page.previewBlob,
+          contentMap: page.contentMap ?? null,
+        }))
+      : [
+          {
+            pageNumber: Number.isInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1,
+            frame,
+            previewBlob,
+            contentMap: contentMap ?? null,
+          },
+        ];
+  const previewUrls = pages.map((page) => URL.createObjectURL(page.previewBlob));
+  const pageByNumber = new Map(pages.map((page) => [page.pageNumber, page]));
+  const frameForPage = (page) => pageByNumber.get(page)?.frame ?? pages[0].frame;
+  const occupancyForPage = (page) => pageByNumber.get(page)?.contentMap ?? null;
+  const multiPage = pages.length > 1;
 
-  const previewImg = el('img', { src: previewUrl, draggable: 'false' });
-  previewImg.alt = t('Drawing preview');
-  const overlay = svgEl('svg', {
-    class: 'dimension-overlay',
-    viewBox: `0 0 ${frame.width} ${frame.height}`,
-    preserveAspectRatio: 'none',
-    'aria-hidden': 'true',
+  const pageViews = pages.map((page, index) => {
+    const img = el('img', { src: previewUrls[index], draggable: 'false' });
+    img.alt = t('Drawing preview');
+    const overlay = svgEl('svg', {
+      class: 'dimension-overlay',
+      viewBox: `0 0 ${page.frame.width} ${page.frame.height}`,
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true',
+    });
+    const element = el(
+      'div',
+      { class: 'dimension-preview-page', 'data-page': String(page.pageNumber) },
+      img,
+      overlay,
+      multiPage
+        ? el('span', { class: 'dimension-preview-page-label' }, `Page ${page.pageNumber}`)
+        : null,
+    );
+    return { ...page, img, overlay, element };
   });
-  const preview = el('div', { class: 'dimension-preview' }, previewImg, overlay);
+  const fallbackPageView = pageViews[0];
+  const preview = el(
+    'div',
+    { class: 'dimension-preview' },
+    ...pageViews.map((view) => view.element),
+  );
   const previewScroll = el('div', { class: 'dimension-preview-scroll' }, preview);
   let zoomLevel = 1;
   let pan = null;
+  let badgeDrag = null;
+  const lifecycle = new AbortController();
   const zoomOutBtn = iconButton('Zoom out', 'ZoomOut', () => stepZoom(-1), {
     class: 'icon-btn dimension-zoom-btn',
   });
@@ -157,7 +200,14 @@ export function openDimensionResultsDialog({
   const zoomInBtn = iconButton('Zoom in', 'ZoomIn', () => stepZoom(1), {
     class: 'icon-btn dimension-zoom-btn',
   });
-  const zoomTools = el('div', { class: 'dimension-preview-tools' }, zoomOutBtn, zoomFitBtn, zoomInBtn);
+  const zoomTools = el(
+    'div',
+    { class: 'dimension-preview-tools' },
+    el('span', { class: 'dimension-zoom-hint' }, 'Ctrl + mouse wheel to zoom'),
+    zoomOutBtn,
+    zoomFitBtn,
+    zoomInBtn,
+  );
   const previewPane = el(
     'section',
     { class: 'dimension-pane' },
@@ -192,7 +242,9 @@ export function openDimensionResultsDialog({
     el(
       'span',
       { class: 'dimension-title' },
-      `Page ${pageNumber} · ${items.length} dimensions recognized`,
+      multiPage
+        ? `${pages.length} pages · ${items.length} dimensions recognized`
+        : `Page ${pages[0].pageNumber} · ${items.length} dimensions recognized`,
     ),
     elapsedMs > 0
       ? el('span', { class: 'muted' }, `Model time ${(elapsedMs / 1000).toFixed(1)} s`)
@@ -273,7 +325,8 @@ export function openDimensionResultsDialog({
     'close',
     () => {
       closePicker(false);
-      URL.revokeObjectURL(previewUrl);
+      lifecycle.abort();
+      for (const url of previewUrls) URL.revokeObjectURL(url);
       onClosed?.();
     },
     { once: true },
@@ -312,26 +365,35 @@ export function openDimensionResultsDialog({
     zoomInBtn.disabled = working || zoomLevel >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
   }
 
-  function applyZoom(preserveCenter = false) {
-    const centerX = previewScroll.scrollLeft + previewScroll.clientWidth / 2;
-    const centerY = previewScroll.scrollTop + previewScroll.clientHeight / 2;
+  /** Change the zoom while keeping a focal point (or the viewport centre) in place. */
+  function applyZoom({ preserve = false, focal = null } = {}) {
+    const rect = previewScroll.getBoundingClientRect();
     const oldWidth = previewScroll.scrollWidth;
     const oldHeight = previewScroll.scrollHeight;
+    let viewX = 0;
+    let viewY = 0;
+    let anchorX = null;
+    let anchorY = null;
+    if (focal) {
+      viewX = focal.x - rect.left;
+      viewY = focal.y - rect.top;
+      anchorX = (previewScroll.scrollLeft + viewX) / Math.max(1, oldWidth);
+      anchorY = (previewScroll.scrollTop + viewY) / Math.max(1, oldHeight);
+    } else if (preserve && oldWidth > 0 && oldHeight > 0) {
+      viewX = previewScroll.clientWidth / 2;
+      viewY = previewScroll.clientHeight / 2;
+      anchorX = (previewScroll.scrollLeft + viewX) / oldWidth;
+      anchorY = (previewScroll.scrollTop + viewY) / oldHeight;
+    }
     const zoomed = zoomLevel > 1;
     previewScroll.classList.toggle('dimension-zoomed', zoomed);
-    preview.style.width = zoomed ? `${zoomLevel * 100}%` : '';
-    previewImg.style.width = zoomed ? '100%' : '';
-    if (preserveCenter && oldWidth > 0 && oldHeight > 0) {
-      const newWidth = previewScroll.scrollWidth;
-      const newHeight = previewScroll.scrollHeight;
+    preview.style.width = zoomLevel === 1 ? '' : `${zoomLevel * 100}%`;
+    if (anchorX != null) {
       previewScroll.scrollLeft = Math.max(
         0,
-        (centerX * newWidth) / oldWidth - previewScroll.clientWidth / 2,
+        anchorX * previewScroll.scrollWidth - viewX,
       );
-      previewScroll.scrollTop = Math.max(
-        0,
-        (centerY * newHeight) / oldHeight - previewScroll.clientHeight / 2,
-      );
+      previewScroll.scrollTop = Math.max(0, anchorY * previewScroll.scrollHeight - viewY);
     } else if (!zoomed) {
       previewScroll.scrollLeft = 0;
       previewScroll.scrollTop = 0;
@@ -339,24 +401,73 @@ export function openDimensionResultsDialog({
     updateZoomControls();
   }
 
-  function stepZoom(direction) {
+  function zoomBy(direction, focal = null) {
     if (working) return;
-    const index = ZOOM_LEVELS.indexOf(zoomLevel);
-    const nextIndex = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index + direction));
-    const next = ZOOM_LEVELS[nextIndex];
-    if (next === zoomLevel) return;
+    const next =
+      direction > 0
+        ? ZOOM_LEVELS.find((level) => level > zoomLevel + 1e-6)
+        : [...ZOOM_LEVELS].reverse().find((level) => level < zoomLevel - 1e-6);
+    if (next == null) return;
     zoomLevel = next;
-    applyZoom(true);
+    applyZoom(focal ? { focal } : { preserve: true });
+  }
+
+  function stepZoom(direction) {
+    zoomBy(direction);
   }
 
   function resetZoom() {
-    if (working || zoomLevel === 1) return;
+    if (working) return;
     zoomLevel = 1;
-    applyZoom(false);
+    applyZoom();
   }
+
+  previewScroll.addEventListener(
+    'wheel',
+    (event) => {
+      if (working || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (!event.deltaY) return;
+      zoomBy(event.deltaY < 0 ? 1 : -1, { x: event.clientX, y: event.clientY });
+    },
+    { passive: false },
+  );
+
+  dialog.addEventListener(
+    'keydown',
+    (event) => {
+      if (working || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      const editable =
+        event.target instanceof Element &&
+        !!event.target.closest('input, textarea, select, [contenteditable="true"]');
+      if (editable && event.key !== '0') return;
+      if (
+        event.key === '+' ||
+        event.key === '=' ||
+        event.code === 'NumpadAdd' ||
+        event.code === 'Equal'
+      ) {
+        event.preventDefault();
+        stepZoom(1);
+      } else if (
+        event.key === '-' ||
+        event.key === '_' ||
+        event.code === 'NumpadSubtract' ||
+        event.code === 'Minus'
+      ) {
+        event.preventDefault();
+        stepZoom(-1);
+      } else if (event.key === '0' || event.code === 'Numpad0' || event.code === 'Digit0') {
+        event.preventDefault();
+        resetZoom();
+      }
+    },
+    { signal: lifecycle.signal },
+  );
 
   previewScroll.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || zoomLevel <= 1 || working || !preview.contains(event.target)) return;
+    if (event.target instanceof Element && event.target.closest('.dimension-overlay-badge')) return;
     pan = {
       id: event.pointerId,
       x: event.clientX,
@@ -383,6 +494,81 @@ export function openDimensionResultsDialog({
   };
   previewScroll.addEventListener('pointerup', endPan);
   previewScroll.addEventListener('pointercancel', endPan);
+
+  preview.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || working) return;
+    const target =
+      event.target instanceof Element ? event.target.closest('.dimension-overlay-badge') : null;
+    if (!target) return;
+    const id = Number(target.dataset.id);
+    const item = items.find((entry) => entry.id === id);
+    const marker = overlayMarkers().find((entry) => entry.item.id === id);
+    const pageView = pageViews.find((view) => view.pageNumber === item?.page);
+    if (!item || !marker || !pageView) return;
+    event.preventDefault();
+    event.stopPropagation();
+    preview.setPointerCapture?.(event.pointerId);
+    badgeDrag = {
+      id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      item,
+      marker,
+      pageView,
+    };
+    setActive(id);
+  });
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!badgeDrag || event.pointerId !== badgeDrag.pointerId) return;
+      const drag = badgeDrag;
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3) return;
+        drag.moved = true;
+      }
+      const rect = drag.pageView.img.getBoundingClientRect();
+      if (!(rect.width > 0) || !(rect.height > 0)) return;
+      const { marker, pageView } = drag;
+      const frame = pageView.frame;
+      const margin = Math.min(marker.radius + 2, frame.width / 2, frame.height / 2);
+      const clampValue = (value, min, max) => Math.min(max, Math.max(min, value));
+      const rawU = ((event.clientX - rect.left) / rect.width) * frame.width;
+      const rawV = (1 - (event.clientY - rect.top) / rect.height) * frame.height;
+      const u = clampValue(rawU, margin, Math.max(margin, frame.width - margin));
+      const v = clampValue(rawV, margin, Math.max(margin, frame.height - margin));
+      drag.item.badgeU = (u / frame.width) * 1000;
+      drag.item.badgeV = (v / frame.height) * 1000;
+      marker.u = u;
+      marker.v = v;
+      marker.targetU = clampValue(u, marker.box.u0, marker.box.u1);
+      marker.targetV = clampValue(v, marker.box.vBottom, marker.box.vTop);
+      markerKey = markerCacheKey(orderedDimensions(items));
+      renderOverlay();
+      event.preventDefault();
+    },
+    { signal: lifecycle.signal },
+  );
+
+  const finishBadgeDrag = (event) => {
+    if (!badgeDrag || (event.pointerId != null && event.pointerId !== badgeDrag.pointerId)) return;
+    const drag = badgeDrag;
+    badgeDrag = null;
+    try {
+      preview.releasePointerCapture?.(drag.pointerId);
+    } catch {}
+    if (drag.moved) {
+      markerKey = '';
+      renderOverlay();
+    } else {
+      revealRow(drag.id);
+    }
+  };
+  window.addEventListener('pointerup', finishBadgeDrag, { signal: lifecycle.signal });
+  window.addEventListener('pointercancel', finishBadgeDrag, { signal: lifecycle.signal });
 
   function fieldWrap(label, control, extraClass = '') {
     return el(
@@ -443,23 +629,113 @@ export function openDimensionResultsDialog({
     renderOverlay();
   }
 
+  function revealRow(id) {
+    const row = list.querySelector(`.dimension-row[data-id="${id}"]`);
+    row?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  }
+
   let markers = [];
   let markerKey = '';
+  function markerCacheKey(ordered) {
+    return ordered
+      .map((entry) => {
+        const manual =
+          Number.isFinite(entry.badgeU) && Number.isFinite(entry.badgeV)
+            ? `m:${entry.badgeU},${entry.badgeV}`
+            : '';
+        return `${entry.id}:${entry.page}:${entry.left},${entry.top},${entry.right},${entry.bottom}:${manual}`;
+      })
+      .join('|');
+  }
+
   function overlayMarkers() {
     const ordered = orderedDimensions(items);
-    const key = ordered.map((entry) => entry.id).join(',');
+    const key = markerCacheKey(ordered);
     if (key !== markerKey) {
       markerKey = key;
-      markers = layoutBadges(ordered, frame, contentMap);
+      markers = layoutBadges(ordered, frameForPage, occupancyForPage);
     }
     return markers;
   }
 
+  function badgeNode(marker) {
+    const frame = marker.frame;
+    const x = marker.u;
+    const y = frame.height - marker.v;
+    const targetX = marker.targetU;
+    const targetY = frame.height - marker.targetV;
+    const dx = marker.targetU - marker.u;
+    const dy = marker.targetV - marker.v;
+    const distance = Math.hypot(dx, dy);
+    const startX = distance > marker.radius ? marker.u + (dx / distance) * marker.radius : marker.u;
+    const startY = distance > marker.radius ? marker.v + (dy / distance) * marker.radius : marker.v;
+    const strokeWidth = Math.min(1.6, Math.max(0.5, marker.radius * 0.13));
+    const active = marker.item.id === activeId;
+    const dragging = !!badgeDrag?.moved && badgeDrag.id === marker.item.id;
+    const group = svgEl('g', {
+      class: `dimension-overlay-badge${active ? ' active' : ''}${dragging ? ' dragging' : ''}`,
+      'data-id': marker.item.id,
+      'data-page': marker.item.page,
+    });
+    const tooltip = svgEl('title');
+    tooltip.textContent = t('Drag to move the number; click to locate its dimension.');
+    group.append(tooltip);
+    if (distance > marker.radius) {
+      group.append(
+        svgEl('line', {
+          x1: startX,
+          y1: frame.height - startY,
+          x2: targetX,
+          y2: targetY,
+          class: 'dimension-overlay-leader',
+          stroke: '#db2121',
+          'stroke-width': Math.min(1.2, Math.max(0.5, marker.radius * 0.11)),
+          'stroke-linecap': 'round',
+        }),
+      );
+    }
+    group.append(
+      svgEl('circle', {
+        cx: x,
+        cy: y,
+        r: marker.radius * 1.45,
+        class: 'dimension-badge-hit',
+      }),
+      svgEl('circle', {
+        cx: x,
+        cy: y,
+        r: marker.radius,
+        class: 'dimension-badge-ring',
+        fill: 'none',
+        stroke: '#db2121',
+        'stroke-width': active ? strokeWidth * 1.5 : strokeWidth,
+      }),
+    );
+    const label = String(marker.seqNo);
+    const scale = label.length <= 2 ? 1.12 : label.length === 3 ? 0.9 : 0.62;
+    const text = svgEl('text', {
+      x,
+      y,
+      class: 'dimension-badge-label',
+      fill: '#db2121',
+      'text-anchor': 'middle',
+      'dominant-baseline': 'central',
+      'font-family': 'Arial, Helvetica, sans-serif',
+      'font-weight': '700',
+      'font-size': marker.radius * scale,
+    });
+    text.textContent = label;
+    group.append(text);
+    return group;
+  }
+
   function renderOverlay() {
-    overlay.replaceChildren();
+    for (const view of pageViews) view.overlay.replaceChildren();
     const active = items.find((item) => item.id === activeId && item.included);
     if (active) {
-      overlay.append(
+      const view = pageViews.find((entry) => entry.pageNumber === active.page) ?? fallbackPageView;
+      const frame = view.frame;
+      view.overlay.append(
         svgEl('rect', {
           x: (active.left / 1000) * frame.width,
           y: (active.top / 1000) * frame.height,
@@ -470,50 +746,14 @@ export function openDimensionResultsDialog({
         }),
       );
     }
+    const byPage = new Map();
     for (const marker of overlayMarkers()) {
-      const x = marker.u;
-      const y = frame.height - marker.v;
-      const targetX = marker.targetU;
-      const targetY = frame.height - marker.targetV;
-      const dx = marker.targetU - marker.u;
-      const dy = marker.targetV - marker.v;
-      const distance = Math.hypot(dx, dy);
-      const startX = distance > marker.radius ? marker.u + (dx / distance) * marker.radius : marker.u;
-      const startY = distance > marker.radius ? marker.v + (dy / distance) * marker.radius : marker.v;
-      const strokeWidth = Math.min(1.6, Math.max(0.5, marker.radius * 0.13));
-      overlay.append(
-        svgEl('line', {
-          x1: startX,
-          y1: frame.height - startY,
-          x2: targetX,
-          y2: targetY,
-          stroke: '#db2121',
-          'stroke-width': Math.min(1.2, Math.max(0.5, marker.radius * 0.11)),
-          'stroke-linecap': 'round',
-        }),
-        svgEl('circle', {
-          cx: x,
-          cy: y,
-          r: marker.radius,
-          fill: 'none',
-          stroke: '#db2121',
-          'stroke-width': strokeWidth,
-        }),
-      );
-      const label = String(marker.seqNo);
-      const scale = label.length <= 2 ? 1.12 : label.length === 3 ? 0.9 : 0.62;
-      const text = svgEl('text', {
-        x,
-        y,
-        fill: '#db2121',
-        'text-anchor': 'middle',
-        'dominant-baseline': 'central',
-        'font-family': 'Arial, Helvetica, sans-serif',
-        'font-weight': '700',
-        'font-size': marker.radius * scale,
-      });
-      text.textContent = label;
-      overlay.append(text);
+      const list = byPage.get(marker.item.page) ?? [];
+      list.push(marker);
+      byPage.set(marker.item.page, list);
+    }
+    for (const view of pageViews) {
+      for (const marker of byPage.get(view.pageNumber) ?? []) view.overlay.append(badgeNode(marker));
     }
   }
 
@@ -722,7 +962,7 @@ export function openDimensionResultsDialog({
     try {
       const workbook = buildDimensionWorkbook(items);
       const annotated = await annotateDimensions(documentBytes.slice(), items, {
-        occupancy: contentMap,
+        occupancy: occupancyForPage,
       });
       if (!isAlive()) return;
       const pdfOutput = await exportDocumentBytes(annotated, protection);
@@ -821,6 +1061,7 @@ export function openDimensionResultsDialog({
       { class: 'dimension-row-head' },
       include,
       seq,
+      multiPage ? el('span', { class: 'dimension-page-tag' }, `Page ${item.page}`) : null,
       raw,
       remove,
     );

@@ -11,9 +11,8 @@ import {
   hostTransferImportResult,
   hostWindowToast,
 } from './lib/host.js';
-import { deserializeProtection } from './core/security.js';
+import { readDimensionSnapshot } from './core/dimension-snapshot.js';
 import { previewContentMap, openDimensionResultsDialog } from './dimension-results.js';
-import { safeName } from './core/file-limits.js';
 import { t } from './lib/i18n.js';
 
 const root = document.querySelector('#dimension-root');
@@ -61,72 +60,6 @@ async function reportImport(ok, error = '') {
   } catch {}
 }
 
-function readDefaultTolerance(value) {
-  if (!value || typeof value !== 'object') return null;
-  const kind = typeof value.kind === 'string' ? value.kind.trim() : '';
-  if (!kind) return null;
-  const source = typeof value.source === 'string' ? value.source.trim() : '';
-  const rawText = typeof value.rawText === 'string' ? value.rawText.trim() : '';
-  const appliedCount = Number.isFinite(Number(value.appliedCount))
-    ? Math.max(0, Math.trunc(Number(value.appliedCount)))
-    : 0;
-  const ranges = Array.isArray(value.ranges)
-    ? value.ranges
-        .filter((range) => range && typeof range === 'object')
-        .map((range) => ({
-          minSize: Number(range.minSize) || 0,
-          maxSize: Number.isFinite(Number(range.maxSize)) && range.maxSize !== null && range.maxSize !== ''
-            ? Number(range.maxSize)
-            : null,
-          upperTolerance: Math.abs(Number(range.upperTolerance) || 0),
-          lowerTolerance: Math.abs(Number(range.lowerTolerance) || 0),
-        }))
-    : [];
-  return { kind, source, rawText, appliedCount, ranges };
-}
-
-function readSnapshot(meta, buffers) {
-  const invalid = () => new Error('The dimension window data is invalid.');
-  if (!meta || typeof meta !== 'object') throw invalid();
-  const frame = meta.frame;
-  if (
-    !frame ||
-    !Number.isFinite(frame.width) ||
-    frame.width <= 0 ||
-    !Number.isFinite(frame.height) ||
-    frame.height <= 0
-  )
-    throw invalid();
-  if (
-    !Array.isArray(meta.initialItems) ||
-    !meta.initialItems.length ||
-    !meta.initialItems.every((item) => item && typeof item === 'object')
-  )
-    throw invalid();
-  if (
-    !Array.isArray(buffers) ||
-    buffers.length < 2 ||
-    !(buffers[0] instanceof Uint8Array) ||
-    !(buffers[1] instanceof Uint8Array) ||
-    !buffers[0].length ||
-    !buffers[1].length
-  )
-    throw invalid();
-  return {
-    frame: { width: frame.width, height: frame.height },
-    pageNumber: Number.isInteger(meta.pageNumber) && meta.pageNumber > 0 ? meta.pageNumber : 1,
-    name: safeName(typeof meta.name === 'string' ? meta.name : 'drawing.pdf'),
-    drawingPath: typeof meta.path === 'string' && meta.path.trim() ? meta.path : null,
-    protection: deserializeProtection(meta.protection),
-    initialItems: meta.initialItems,
-    truncated: !!meta.truncated,
-    elapsedMs: Number(meta.elapsedMs) || 0,
-    defaultTolerance: readDefaultTolerance(meta.defaultTolerance),
-    documentBytes: buffers[0],
-    previewBytes: buffers[1],
-  };
-}
-
 function writeFile(drawingPath) {
   return async (
     bytes,
@@ -158,18 +91,27 @@ async function start() {
   if (!hostAvailable()) throw new Error('Dimension recognition is available in the BkCad desktop app.');
   if (!token) throw new Error('The dimension window data is invalid.');
   const { meta, buffers } = await hostTransferImport(token);
-  const snapshot = readSnapshot(meta, buffers);
+  const snapshot = readDimensionSnapshot(meta, buffers);
   await reportImport(true);
-  const previewBlob = new Blob([snapshot.previewBytes], { type: 'image/png' });
-  const contentMap = await previewContentMap(previewBlob, snapshot.frame).catch(() => null);
+  const previewBlobs = snapshot.pages.map(
+    (page) => new Blob([page.previewBytes], { type: 'image/png' }),
+  );
+  const contentMaps = await Promise.all(
+    snapshot.pages.map((page, index) =>
+      previewContentMap(previewBlobs[index], page.frame).catch(() => null),
+    ),
+  );
+  const pages = snapshot.pages.map((page, index) => ({
+    pageNumber: page.pageNumber,
+    frame: page.frame,
+    previewBlob: previewBlobs[index],
+    contentMap: contentMaps[index],
+  }));
   const titleName = snapshot.name.replace(/\.pdf$/i, '');
   document.title = `${t('Confirm recognized dimensions')} — ${titleName}`;
   openDimensionResultsDialog({
     name: snapshot.name,
-    pageNumber: snapshot.pageNumber,
-    frame: snapshot.frame,
-    previewBlob,
-    contentMap,
+    pages,
     initialItems: snapshot.initialItems,
     truncated: snapshot.truncated,
     elapsedMs: snapshot.elapsedMs,

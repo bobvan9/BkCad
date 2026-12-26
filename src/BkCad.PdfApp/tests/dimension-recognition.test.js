@@ -6,12 +6,14 @@ import {
   annotateDimensions,
   buildContentMap,
   buildPartQcDimensions,
+  combineRecognizedDimensions,
   defaultInspectTool,
   dimensionIssues,
   dimensionTypeName,
   inspectToolName,
   isNumericDimensionType,
   layoutBadges,
+  manualBadgeSpot,
   normalizeRecognizedDimensions,
   orderedDimensions,
   parseDecimalInput,
@@ -294,6 +296,166 @@ describe('BKERP C payload', () => {
     expect(inspectToolName(505)).toBe('膜厚测试仪');
     expect(inspectToolName(901)).toBe('其他');
     expect(inspectToolName(9999)).toBe('其他');
+  });
+});
+
+describe('multi-page recognition', () => {
+  it('numbers recognized dimensions continuously across pages', () => {
+    const combined = combineRecognizedDimensions([
+      {
+        page: 1,
+        result: {
+          dimensions: [
+            rawDimension({ left: 100, top: 100, right: 200, bottom: 130 }),
+            rawDimension({ left: 300, top: 400, right: 420, bottom: 430, nominalValue: 12 }),
+          ],
+          elapsedMs: 1200,
+          defaultTolerance: {
+            kind: 'ISO2768F',
+            source: 'iso2768F',
+            rawText: 'ISO 2768-F',
+            appliedCount: 1,
+            ranges: [],
+          },
+        },
+      },
+      {
+        page: 2,
+        result: {
+          dimensions: [rawDimension({ left: 50, top: 200, right: 160, bottom: 230 })],
+          elapsedMs: 800,
+          truncated: true,
+          defaultTolerance: {
+            kind: 'FIXED',
+            source: 'drawing',
+            rawText: '未注公差 ±0.2',
+            appliedCount: 2,
+            ranges: [],
+          },
+        },
+      },
+    ]);
+
+    expect(combined.items.map((entry) => [entry.id, entry.page, entry.seqNo])).toEqual([
+      [1, 1, 1],
+      [2, 1, 2],
+      [3, 2, 3],
+    ]);
+    expect(combined.items.every((entry) => entry.included)).toBe(true);
+    expect(combined.truncated).toBe(true);
+    expect(combined.elapsedMs).toBe(2000);
+    expect(combined.defaultTolerance).toMatchObject({
+      kind: 'FIXED',
+      rawText: '未注公差 ±0.2',
+      appliedCount: 3,
+    });
+  });
+
+  it('falls back to the ISO 2768-F summary and handles empty input', () => {
+    const combined = combineRecognizedDimensions([
+      {
+        page: 1,
+        result: {
+          dimensions: [],
+          defaultTolerance: {
+            kind: 'ISO2768F',
+            source: 'iso2768F',
+            rawText: 'ISO 2768-F',
+            appliedCount: 2,
+          },
+        },
+      },
+      {
+        page: 2,
+        result: {
+          dimensions: [rawDimension()],
+          defaultTolerance: {
+            kind: 'ISO2768F',
+            source: 'iso2768F',
+            rawText: 'ISO 2768-F',
+            appliedCount: 1,
+          },
+        },
+      },
+    ]);
+    expect(combined.items).toHaveLength(1);
+    expect(combined.items[0]).toMatchObject({ page: 2, seqNo: 1 });
+    expect(combined.defaultTolerance).toMatchObject({ kind: 'ISO2768F', appliedCount: 3 });
+    expect(combineRecognizedDimensions([])).toMatchObject({
+      items: [],
+      truncated: false,
+      elapsedMs: 0,
+      defaultTolerance: null,
+    });
+  });
+});
+
+describe('manual badge placement', () => {
+  it('clamps a dragged badge inside the page and points at the nearest box edge', () => {
+    const frame = { width: 1000, height: 500 };
+    const box = { u0: 100, u1: 200, vBottom: 275, vTop: 300 };
+    const spot = manualBadgeSpot(box, 12, frame, 2000, -50);
+    expect(spot.u).toBeCloseTo(986, 6);
+    expect(spot.v).toBeCloseTo(14, 6);
+    expect(spot.targetU).toBeCloseTo(200, 6);
+    expect(spot.targetV).toBeCloseTo(275, 6);
+  });
+
+  it('keeps a dragged badge position in the shared layout used by the numbered PDF', () => {
+    const frame = { width: 1000, height: 500 };
+    const items = [
+      item({
+        id: 1,
+        page: 1,
+        top: 400,
+        left: 100,
+        right: 200,
+        bottom: 450,
+        badgeU: 500,
+        badgeV: 500,
+      }),
+    ];
+    const [marker] = layoutBadges(items, frame);
+    expect(marker.u).toBeCloseTo(500, 6);
+    expect(marker.v).toBeCloseTo(250, 6);
+    expect(marker.targetU).toBeCloseTo(200, 6);
+    expect(marker.targetV).toBeCloseTo(275, 6);
+  });
+
+  it('lays out badges against each page frame', () => {
+    const frames = {
+      1: { width: 600, height: 800 },
+      2: { width: 1000, height: 400 },
+    };
+    const items = [
+      item({ id: 1, page: 1, top: 100, left: 100, right: 200, bottom: 130 }),
+      item({ id: 2, page: 2, top: 100, left: 100, right: 200, bottom: 130 }),
+    ];
+    const markers = layoutBadges(items, (page) => frames[page], () => null);
+    expect(markers.map((marker) => marker.seqNo)).toEqual([1, 2]);
+    expect(markers[0].frame).toBe(frames[1]);
+    expect(markers[1].frame).toBe(frames[2]);
+  });
+
+  it('draws numbers on every included dimension page', async () => {
+    const { bytes } = await buildPdf([['First sheet 30±0.1'], ['Second sheet 50±0.2']]);
+    const items = [
+      item({ id: 1, page: 1, top: 160, left: 150, right: 320, bottom: 200 }),
+      item({
+        id: 2,
+        page: 2,
+        top: 260,
+        left: 180,
+        right: 360,
+        bottom: 300,
+        badgeU: 500,
+        badgeV: 500,
+      }),
+    ];
+    const out = await annotateDimensions(bytes, items, { occupancy: () => null });
+    const drawn = await textItems(out);
+    expect(drawn[0]).toContain('1');
+    expect(drawn[1]).toContain('2');
   });
 });
 

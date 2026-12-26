@@ -3435,13 +3435,23 @@ dialog.dimension-dialog.picker-open {
 }
 .dimension-preview {
   position: relative;
-  display: inline-block;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
   max-width: 100%;
   margin: auto;
   line-height: 0;
 }
+.dimension-preview-page {
+  position: relative;
+  flex: none;
+  width: 100%;
+  line-height: 0;
+}
 .dimension-preview img {
   display: block;
+  width: 100%;
   max-width: 100%;
   height: auto;
   border-radius: 2px;
@@ -3449,6 +3459,20 @@ dialog.dimension-dialog.picker-open {
   box-shadow: 0 1px 5px #00000024;
   user-select: none;
   -webkit-user-drag: none;
+}
+.dimension-preview-page-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
 }
 .dimension-overlay {
   position: absolute;
@@ -3461,6 +3485,30 @@ dialog.dimension-dialog.picker-open {
   fill: color-mix(in srgb, #db2121 16%, transparent);
   stroke: #db2121;
   stroke-dasharray: 5 4;
+}
+.dimension-overlay-badge {
+  pointer-events: all;
+  cursor: grab;
+}
+.dimension-overlay-badge.dragging {
+  cursor: grabbing;
+}
+.dimension-badge-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+.dimension-badge-ring,
+.dimension-badge-label {
+  pointer-events: all;
+}
+.dimension-overlay-leader {
+  pointer-events: none;
+}
+.dimension-overlay-badge:hover .dimension-badge-ring {
+  fill: rgba(219, 33, 33, 0.1);
+}
+.dimension-overlay-badge.active .dimension-badge-ring {
+  fill: rgba(219, 33, 33, 0.16);
 }
 .dimension-list {
   flex: 1 1 auto;
@@ -3529,6 +3577,21 @@ dialog.dimension-dialog.picker-open {
   background: transparent;
   border: 1px dashed var(--strong);
   color: var(--muted);
+}
+.dimension-page-tag {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 .dimension-raw {
   flex: 1 1 auto;

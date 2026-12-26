@@ -206,6 +206,45 @@ export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
   return renumberDimensions(items);
 }
 
+/** Combine per-page recognition results into one continuous list numbered across pages. */
+export function combineRecognizedDimensions(pages) {
+  const items = [];
+  let truncated = false;
+  let elapsedMs = 0;
+  const tolerances = [];
+  for (const { page, result } of Array.isArray(pages) ? pages : []) {
+    const normalized = normalizeRecognizedDimensions(result?.dimensions, { page });
+    for (const item of normalized) {
+      item.id = items.length + 1;
+      items.push(item);
+    }
+    truncated ||= !!result?.truncated;
+    elapsedMs += Number(result?.elapsedMs) || 0;
+    if (result?.defaultTolerance && typeof result.defaultTolerance === 'object')
+      tolerances.push(result.defaultTolerance);
+  }
+  renumberDimensions(items);
+  return { items, truncated, elapsedMs, defaultTolerance: combineDefaultTolerances(tolerances) };
+}
+
+/** Summarize the default tolerance reported by each page, preferring a drawing declaration. */
+function combineDefaultTolerances(list) {
+  const valid = (Array.isArray(list) ? list : []).filter(
+    (entry) => entry && typeof entry === 'object' && String(entry.kind ?? '').trim(),
+  );
+  if (!valid.length) return null;
+  const isFallback = (entry) => String(entry.source ?? '').toLowerCase() === 'iso2768f';
+  const primary = valid.find((entry) => !isFallback(entry)) ?? valid[0];
+  const appliedCount = valid.reduce(
+    (sum, entry) => sum + Math.max(0, Math.trunc(Number(entry.appliedCount) || 0)),
+    0,
+  );
+  return {
+    ...primary,
+    appliedCount,
+  };
+}
+
 /** Rows in drawing order: page, then top to bottom, then left to right. */
 export function sortDimensions(items) {
   return [...items].sort(
@@ -462,11 +501,24 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
   return finish(chosen);
 }
 
+/** A manually dragged badge position (normalized 0-1000, reader coordinates) on the page. */
+export function manualBadgeSpot(box, radius, frame, badgeU, badgeV) {
+  const margin = Math.min(radius + 2, frame.width / 2, frame.height / 2);
+  const u = clamp((clamp(badgeU, 0, 1000) / 1000) * frame.width, margin, Math.max(margin, frame.width - margin));
+  const v = clamp((clamp(badgeV, 0, 1000) / 1000) * frame.height, margin, Math.max(margin, frame.height - margin));
+  return {
+    u,
+    v,
+    targetU: clamp(u, box.u0, box.u1),
+    targetV: clamp(v, box.vBottom, box.vTop),
+  };
+}
+
 /**
  * Badge, leader line and box for every included row, sharing the same layout between the
  * dialog preview and the numbered PDF. `frames` is a frame or a function mapping a page
  * number (1-based) to its upright frame; `occupancy` is an optional content map or a function
- * mapping a page number to one.
+ * mapping a page number to one. Rows with `badgeU`/`badgeV` keep the position dragged by hand.
  */
 export function layoutBadges(ordered, frames, occupancy = null) {
   const frameFor = typeof frames === 'function' ? frames : () => frames;
@@ -477,7 +529,10 @@ export function layoutBadges(ordered, frames, occupancy = null) {
     const box = boxOf(item, frame);
     const radius = badgeRadius(frame);
     const placed = placedByPage.get(item.page) ?? [];
-    const spot = placeBadge(box, radius, frame, placed, occupancyFor(item.page));
+    const manual = Number.isFinite(item.badgeU) && Number.isFinite(item.badgeV);
+    const spot = manual
+      ? manualBadgeSpot(box, radius, frame, item.badgeU, item.badgeV)
+      : placeBadge(box, radius, frame, placed, occupancyFor(item.page));
     placed.push({ u: spot.u, v: spot.v });
     placedByPage.set(item.page, placed);
     return { item, seqNo: index + 1, frame, box, radius, ...spot };

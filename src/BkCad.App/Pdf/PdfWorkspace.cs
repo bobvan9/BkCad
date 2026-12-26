@@ -724,7 +724,14 @@ internal sealed class PdfWorkspace : Panel
                     if (!p.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
                         throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
                     var lengths = ReadLongArray(p, "lengths");
-                    if (lengths.Count != 2)
+                    var expectedBuffers = 2;
+                    if (meta.TryGetProperty("pages", out var pages) && pages.ValueKind != JsonValueKind.Null)
+                    {
+                        if (pages.ValueKind != JsonValueKind.Array || pages.GetArrayLength() == 0)
+                            throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                        expectedBuffers = pages.GetArrayLength() + 1;
+                    }
+                    if (lengths.Count != expectedBuffers)
                         throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
                     var token = Guid.NewGuid().ToString("N");
                     try
