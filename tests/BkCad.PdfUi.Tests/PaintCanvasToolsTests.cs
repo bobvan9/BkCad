@@ -223,18 +223,29 @@ public sealed class PaintCanvasToolsTests
             Assert.Equal(4, state.Height);
             Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
 
-            // Opened files are view-only: editing entries stay visible but disabled.
+            // Opened files are view-only: editing entries stay visible but disabled, while quarter turns rotate the view.
             var samplePath = WriteSamplePng(fileDir);
             Invoke(paint, "OpenPath", samplePath);
             Pump();
             Assert.True((bool)Get(paint, "Viewing"));
+            var sampleState = Get(paint, "State");
             var viewing = Items();
             Assert.True(viewing.Single(item => item.Label == "保存").Disabled);
             Assert.True(viewing.Single(item => item.Label == "另存为...").Disabled);
-            Assert.True(viewing.Single(item => item.Label == "向右旋转 90°").Disabled);
+            Assert.True(viewing.Single(item => item.Label == "按角度旋转...").Disabled);
             Assert.True(viewing.Single(item => item.Label == "剪切").Disabled);
+            Assert.False(viewing.Single(item => item.Label == "向左旋转 90°").Disabled);
+            Assert.False(viewing.Single(item => item.Label == "向右旋转 90°").Disabled);
             Assert.False(viewing.Single(item => item.Label == "复制").Disabled);
             Assert.False(viewing.Single(item => item.Label == "粘贴").Disabled);
+            viewing.Single(item => item.Label == "向右旋转 90°").Action!();
+            Pump();
+            Assert.Equal(1, (int)Get(canvas, "ViewRotation"));
+            Assert.Same(sampleState, Get(paint, "State"));
+            Assert.False((bool)Get(paint, "Dirty"));
+            viewing.Single(item => item.Label == "向左旋转 90°").Action!();
+            Pump();
+            Assert.Equal(0, (int)Get(canvas, "ViewRotation"));
         });
     }
 

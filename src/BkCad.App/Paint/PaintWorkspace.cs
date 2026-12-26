@@ -225,12 +225,22 @@ internal sealed partial class PaintWorkspace : Panel
     public void SetViewing(bool on)
     {
         if (_history == null || _viewing == on) return;
+        var viewRotation = on ? 0 : _canvas.TakeViewRotation();
         _viewing = on;
         _pointerText = "";
         if (on)
         {
             _canvas.CancelDraft();
             _tool = PaintTool.Pen;
+        }
+        else if (viewRotation != 0)
+        {
+            PushTransform(viewRotation switch
+            {
+                1 => b => ImageTransforms.Rotate90(b, true),
+                2 => ImageTransforms.Rotate180,
+                _ => b => ImageTransforms.Rotate90(b, false),
+            });
         }
         _canvas.OnViewingChanged();
         RefreshTabs();
@@ -517,8 +527,15 @@ internal sealed partial class PaintWorkspace : Panel
 
     // Transforms ------------------------------------------------------------
 
-    public void Rotate(int direction) =>
+    public void Rotate(int direction)
+    {
+        if (_viewing)
+        {
+            _canvas.RotateView(direction);
+            return;
+        }
         PushTransform(b => ImageTransforms.Rotate90(b, direction > 0));
+    }
 
     public void Flip(bool horizontal) =>
         PushTransform(b => ImageTransforms.Flip(b, horizontal));
@@ -783,8 +800,8 @@ internal sealed partial class PaintWorkspace : Panel
         items.Add(Item("Save", "save", () => Save(), editing, _shortcuts[ModuleShortcutAction.Save].Format()));
         items.Add(Item("Save As...", "save-all", () => SaveAs(), editing, _shortcuts[ModuleShortcutAction.SaveAs].Format()));
         items.Add(Sep());
-        items.Add(Item("Rotate left 90°", "rotate-ccw", () => Rotate(-1), editing));
-        items.Add(Item("Rotate right 90°", "rotate-cw", () => Rotate(1), editing));
+        items.Add(Item("Rotate left 90°", "rotate-ccw", () => Rotate(-1), hasImage));
+        items.Add(Item("Rotate right 90°", "rotate-cw", () => Rotate(1), hasImage));
         items.Add(Item("Rotate by angle...", "rotate", RotateByAngle, editing));
         items.Add(Item("Flip horizontal", "flip-horizontal", () => Flip(true), editing));
         items.Add(Item("Flip vertical", "flip-vertical", () => Flip(false), editing));

@@ -15,7 +15,7 @@ namespace BkCad.App.Paint;
 internal sealed partial class PaintWorkspace : IWindowTabSource
 {
     /// <summary>The canvas framing kept while a window is not shown.</summary>
-    internal readonly record struct CanvasView(float Zoom, SKPoint Offset, bool FitMode);
+    internal readonly record struct CanvasView(float Zoom, SKPoint Offset, bool FitMode, int Rotation = 0);
 
     /// <summary>One open picture: its document and the editing state kept while it is not shown.</summary>
     private sealed class PictureWindow

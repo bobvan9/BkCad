@@ -37,6 +37,7 @@ internal sealed class PaintCanvas : Control
     private float _zoom = 1f;
     private SKPoint _offset;
     private bool _fitMode = true;
+    private int _viewRotation;
 
     private DragKind _drag = DragKind.None;
     private SKPoint _dragStart;
@@ -52,8 +53,12 @@ internal sealed class PaintCanvas : Control
     private readonly List<(RectangleF Rect, int Action)> _startRects = new();
     private int _startHot = -1;
     private RectangleF _editRect;
+    private RectangleF _rotateLeftRect;
+    private RectangleF _rotateRightRect;
     private bool _editHover;
     private bool _editDown;
+    private int _rotateHover;
+    private int _rotateDown;
     private ResizeHandle _hoverHandle;
     private bool _blockHover;
     private ResizeHandle _resizeHandle;
@@ -74,6 +79,12 @@ internal sealed class PaintCanvas : Control
     }
 
     public float Zoom => _zoom;
+    public int ViewRotation => _viewRotation;
+
+    private int ActiveRotation => _ws.Viewing ? _viewRotation : 0;
+
+    private static (int Width, int Height) DisplaySize(PaintState state, int rotation) =>
+        (rotation & 1) == 0 ? (state.Width, state.Height) : (state.Height, state.Width);
 
     public void OnCanvasResized(int x, int y)
     {
@@ -81,6 +92,9 @@ internal sealed class PaintCanvas : Control
     }
 
     private SKPoint ToImage(PointF css) => new((css.X - _offset.X) / _zoom, (css.Y - _offset.Y) / _zoom);
+
+    private int RotateHit(PointF css) =>
+        _rotateLeftRect.Contains(css) ? -1 : _rotateRightRect.Contains(css) ? 1 : 0;
 
     private RectangleF ImageRectCss(SKRect rect) =>
         new(_offset.X + rect.Left * _zoom, _offset.Y + rect.Top * _zoom, rect.Width * _zoom, rect.Height * _zoom);
@@ -200,12 +214,13 @@ internal sealed class PaintCanvas : Control
         var s = ChromeStyle.Scale(this);
         var cw = Width / s;
         var ch = Height / s;
+        var (dw, dh) = DisplaySize(state, ActiveRotation);
         var z = cw > 1 && ch > 1
-            ? MathF.Min(1f, MathF.Min((cw - FitPad * 2) / state.Width, (ch - FitPad * 2) / state.Height))
+            ? MathF.Min(1f, MathF.Min((cw - FitPad * 2) / dw, (ch - FitPad * 2) / dh))
             : 1f;
         if (!float.IsFinite(z) || z <= 0) z = 1f;
         _zoom = Math.Clamp(z, MinZoom, MaxZoom);
-        _offset = new SKPoint((cw - state.Width * _zoom) / 2, (ch - state.Height * _zoom) / 2);
+        _offset = new SKPoint((cw - dw * _zoom) / 2, (ch - dh * _zoom) / 2);
     }
 
     public void ZoomBy(float factor, PointF? anchorCss = null)
@@ -215,9 +230,9 @@ internal sealed class PaintCanvas : Control
         var s = ChromeStyle.Scale(this);
         var anchor = anchorCss ?? new PointF(Width / s / 2, Height / s / 2);
         var z = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
-        var img = ToImage(anchor);
+        var local = new SKPoint((anchor.X - _offset.X) / _zoom, (anchor.Y - _offset.Y) / _zoom);
         _zoom = z;
-        _offset = new SKPoint(anchor.X - img.X * _zoom, anchor.Y - img.Y * _zoom);
+        _offset = new SKPoint(anchor.X - local.X * _zoom, anchor.Y - local.Y * _zoom);
         _fitMode = false;
         Invalidate();
         _ws.RefreshStatus();
@@ -228,9 +243,9 @@ internal sealed class PaintCanvas : Control
         if (_ws.State == null) return;
         var s = ChromeStyle.Scale(this);
         var anchor = new PointF(Width / s / 2, Height / s / 2);
-        var img = ToImage(anchor);
+        var local = new SKPoint((anchor.X - _offset.X) / _zoom, (anchor.Y - _offset.Y) / _zoom);
         _zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
-        _offset = new SKPoint(anchor.X - img.X * _zoom, anchor.Y - img.Y * _zoom);
+        _offset = new SKPoint(anchor.X - local.X * _zoom, anchor.Y - local.Y * _zoom);
         _fitMode = false;
         Invalidate();
         _ws.RefreshStatus();
@@ -240,16 +255,21 @@ internal sealed class PaintCanvas : Control
     {
         CancelDraft();
         _fitMode = true;
+        _viewRotation = 0;
         _hoverImg = null;
         _editHover = false;
         _editDown = false;
+        _rotateHover = 0;
+        _rotateDown = 0;
+        _rotateLeftRect = RectangleF.Empty;
+        _rotateRightRect = RectangleF.Empty;
         FitCore();
         UpdateCursor();
         Invalidate();
     }
 
     /// <summary>The canvas framing, kept while its window is not shown.</summary>
-    public PaintWorkspace.CanvasView SaveView() => new(_zoom, _offset, _fitMode);
+    public PaintWorkspace.CanvasView SaveView() => new(_zoom, _offset, _fitMode, _viewRotation);
 
     /// <summary>Shows another window's document: its saved framing, or a fresh fit.</summary>
     public void OnDocumentSwitched(PaintWorkspace.CanvasView? view)
@@ -258,16 +278,22 @@ internal sealed class PaintCanvas : Control
         _hoverImg = null;
         _editHover = false;
         _editDown = false;
+        _rotateHover = 0;
+        _rotateDown = 0;
+        _rotateLeftRect = RectangleF.Empty;
+        _rotateRightRect = RectangleF.Empty;
         if (view is { } v)
         {
             _zoom = v.Zoom;
             _offset = v.Offset;
             _fitMode = v.FitMode;
+            _viewRotation = v.Rotation;
             if (_fitMode) FitCore();
         }
         else
         {
             _fitMode = true;
+            _viewRotation = 0;
             FitCore();
         }
         UpdateCursor();
@@ -279,9 +305,44 @@ internal sealed class PaintCanvas : Control
         CancelDraft();
         _editHover = false;
         _editDown = false;
+        _rotateHover = 0;
+        _rotateDown = 0;
+        _rotateLeftRect = RectangleF.Empty;
+        _rotateRightRect = RectangleF.Empty;
+        _viewRotation = 0;
         _hoverImg = null;
         _ws.SetPointer(null);
         UpdateCursor();
+        Invalidate();
+    }
+
+    public int TakeViewRotation()
+    {
+        var rotation = _viewRotation;
+        _viewRotation = 0;
+        return rotation;
+    }
+
+    public void RotateView(int direction)
+    {
+        var state = _ws.State;
+        if (state == null || !_ws.Viewing || direction == 0) return;
+        var oldRotation = _viewRotation;
+        var next = ((oldRotation + direction) % 4 + 4) % 4;
+        if (_fitMode)
+        {
+            _viewRotation = next;
+            FitCore();
+        }
+        else
+        {
+            var oldSize = DisplaySize(state, oldRotation);
+            var newSize = DisplaySize(state, next);
+            var cx = _offset.X + oldSize.Width * _zoom / 2f;
+            var cy = _offset.Y + oldSize.Height * _zoom / 2f;
+            _viewRotation = next;
+            _offset = new SKPoint(cx - newSize.Width * _zoom / 2f, cy - newSize.Height * _zoom / 2f);
+        }
         Invalidate();
     }
 
@@ -305,6 +366,7 @@ internal sealed class PaintCanvas : Control
         _eraseBitmap = null;
         _rightDown = false;
         _editDown = false;
+        _rotateDown = 0;
         _hoverHandle = ResizeHandle.None;
         _blockHover = false;
         _resizeHandle = ResizeHandle.None;
@@ -326,7 +388,7 @@ internal sealed class PaintCanvas : Control
         }
         if (_ws.Viewing)
         {
-            Cursor = _drag == DragKind.Pan ? Cursors.SizeAll : _editHover ? Cursors.Hand : Cursors.Default;
+            Cursor = _drag == DragKind.Pan ? Cursors.SizeAll : _editHover || _rotateHover != 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
         if (_drag == DragKind.Pan || _drag == DragKind.MoveBlock || _blockHover)
@@ -395,6 +457,8 @@ internal sealed class PaintCanvas : Control
         if (state == null)
         {
             _editRect = RectangleF.Empty;
+            _rotateLeftRect = RectangleF.Empty;
+            _rotateRightRect = RectangleF.Empty;
             ChromeStyle.BeginScale(g, this);
             PaintStartScreen(g, w / s, h / s, theme);
             return;
@@ -411,10 +475,12 @@ internal sealed class PaintCanvas : Control
         var sx = _offset.X * sc;
         var sy = _offset.Y * sc;
         var scaleDev = _zoom * sc;
+        var rotation = ActiveRotation;
+        var (dispW, dispH) = DisplaySize(state, rotation);
         var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
         var bounds = resizing
             ? new SKRect(_resizeBounds.Left, _resizeBounds.Top, _resizeBounds.Right, _resizeBounds.Bottom)
-            : new SKRect(0, 0, state.Width, state.Height);
+            : new SKRect(0, 0, dispW, dispH);
         var imgDev = new SKRect(sx + bounds.Left * scaleDev, sy + bounds.Top * scaleDev,
             sx + bounds.Right * scaleDev, sy + bounds.Bottom * scaleDev);
         var light = theme.BgCanvas.R + theme.BgCanvas.G + theme.BgCanvas.B > 380;
@@ -434,8 +500,28 @@ internal sealed class PaintCanvas : Control
         }
         else
         {
+            if (rotation != 0)
+            {
+                canvas.Save();
+                switch (rotation)
+                {
+                    case 1:
+                        canvas.Translate(dispW, 0);
+                        canvas.RotateDegrees(90);
+                        break;
+                    case 2:
+                        canvas.Translate(dispW, dispH);
+                        canvas.RotateDegrees(180);
+                        break;
+                    case 3:
+                        canvas.Translate(0, dispH);
+                        canvas.RotateDegrees(-90);
+                        break;
+                }
+            }
             PaintRenderer.Draw(canvas, state, sampling);
             if (_draft != null) AnnotationPainter.Draw(canvas, _draft, state.Base);
+            if (rotation != 0) canvas.Restore();
         }
         canvas.Restore();
 
@@ -465,6 +551,8 @@ internal sealed class PaintCanvas : Control
         else
         {
             _editRect = RectangleF.Empty;
+            _rotateLeftRect = RectangleF.Empty;
+            _rotateRightRect = RectangleF.Empty;
             DrawCanvasOverlays(g, w / s, h / s, theme, state);
         }
     }
@@ -526,6 +614,24 @@ internal sealed class PaintCanvas : Control
         ChromeStyle.Icon(g, "pencil", new RectangleF(rect.X + padX, rect.Y + (height - iconSize) / 2, iconSize, iconSize), theme.AccentFg);
         ChromeStyle.Text(g, label, font, theme.AccentFg,
             new RectangleF(rect.X + padX + iconSize + gap, rect.Y, textW + 2, height), StringAlignment.Near, ellipsis: false);
+        const float rotateHeight = 36f, rotateGap = 8f;
+        var rotateY = rect.Bottom + 8f;
+        var rotateWidth = MathF.Floor((rect.Width - rotateGap) / 2f);
+        _rotateLeftRect = new RectangleF(rect.X, rotateY, rotateWidth, rotateHeight);
+        _rotateRightRect = new RectangleF(rect.Right - rotateWidth, rotateY, rotateWidth, rotateHeight);
+        DrawViewIconButton(g, theme, _rotateLeftRect, "rotate-ccw", _rotateHover == -1);
+        DrawViewIconButton(g, theme, _rotateRightRect, "rotate-cw", _rotateHover == 1);
+    }
+
+    private static void DrawViewIconButton(UiGraphics g, UiTheme theme, RectangleF rect, string icon, bool hot)
+    {
+        var fill = hot ? theme.AccentStrong : theme.BgElev;
+        var border = hot ? theme.AccentStrong : theme.BorderStrong;
+        var fg = hot ? theme.AccentFg : theme.Fg;
+        ChromeStyle.Box(g, rect, 8f, fill, border);
+        const float iconSize = 18f;
+        ChromeStyle.Icon(g, icon,
+            new RectangleF(rect.X + (rect.Width - iconSize) / 2f, rect.Y + (rect.Height - iconSize) / 2f, iconSize, iconSize), fg);
     }
 
     private static void DrawCheckerboard(SKCanvas canvas, SKRect visible, float originX, float originY, float cell, SKColor c1, SKColor c2)
@@ -644,10 +750,19 @@ internal sealed class PaintCanvas : Control
         if (state == null) return;
         if (_ws.Viewing)
         {
-            if (e.Button == MouseButtons.Left && _editRect.Contains(css))
+            if (e.Button == MouseButtons.Left)
             {
-                _editDown = true;
-                return;
+                if (_editRect.Contains(css))
+                {
+                    _editDown = true;
+                    return;
+                }
+                var rotate = RotateHit(css);
+                if (rotate != 0)
+                {
+                    _rotateDown = rotate;
+                    return;
+                }
             }
             if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Middle)
             {
@@ -768,9 +883,11 @@ internal sealed class PaintCanvas : Control
         if (_ws.Viewing)
         {
             var overEdit = _editRect.Contains(css);
-            if (overEdit != _editHover)
+            var overRotate = RotateHit(css);
+            if (overEdit != _editHover || overRotate != _rotateHover)
             {
                 _editHover = overEdit;
+                _rotateHover = overRotate;
                 UpdateCursor();
                 Invalidate();
             }
@@ -899,6 +1016,19 @@ internal sealed class PaintCanvas : Control
         }
         if (_ws.Viewing)
         {
+            if (_rotateDown != 0)
+            {
+                var rotate = _rotateDown;
+                _rotateDown = 0;
+                if (e.Button == MouseButtons.Left && RotateHit(css) == rotate)
+                {
+                    if (Capture) Capture = false;
+                    _drag = DragKind.None;
+                    _ws.Rotate(rotate);
+                    UpdateCursor();
+                }
+                return;
+            }
             if (_editDown)
             {
                 _editDown = false;
@@ -1068,9 +1198,11 @@ internal sealed class PaintCanvas : Control
             _startHot = -1;
             Invalidate();
         }
-        if (_editHover)
+        if (_editHover || _rotateHover != 0 || _rotateDown != 0)
         {
             _editHover = false;
+            _rotateHover = 0;
+            _rotateDown = 0;
             UpdateCursor();
             Invalidate();
         }

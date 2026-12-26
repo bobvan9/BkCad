@@ -3,9 +3,12 @@ using System.Drawing;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using BkCad.App;
+using BkCad.App.Paint;
 using BkCad.Core;
 using BkCad.Editor;
+using BkCad.Imaging;
 using SkiaSharp;
+using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -41,6 +44,133 @@ public sealed class PictureViewTests
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    [Fact]
+    public void ViewingRotation_ChangesOnlyTheView_ThenAppliesWhenEditing()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+        var dataDir = Path.Combine(root, "data");
+        var workDir = Path.Combine(root, "files");
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(workDir);
+        var firstPath = WriteSamplePng(workDir);
+        var secondPath = WriteSamplePng(workDir, "view-sample-2.png");
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+        try
+        {
+            RunOnSta(
+                () => new MainForm(new Drawing(), "Drawing1")
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(20, 20),
+                    Size = new Size(1280, 800),
+                },
+                form => RunRotationScenario(form, firstPath, secondPath));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void RunRotationScenario(MainForm form, string firstPath, string secondPath)
+    {
+        form.SetLanguage(Lang.Zh);
+        form.SetPaintMode(true);
+        Pump();
+
+        var paint = typeof(MainForm).GetField("_paint", AnyInstance)!.GetValue(form)!;
+        var paintType = paint.GetType();
+        var canvas = (Control)paintType.GetField("_canvas", AnyInstance)!.GetValue(paint)!;
+        var stateProp = paintType.GetProperty("State")!;
+        var viewingProp = paintType.GetProperty("Viewing")!;
+        var dirtyProp = paintType.GetProperty("Dirty")!;
+        bool Viewing() => (bool)viewingProp.GetValue(paint)!;
+
+        typeof(MainForm).GetMethod("OpenPath", AnyInstance)!.Invoke(form, new object[] { firstPath });
+        Pump();
+        Assert.True(Viewing());
+        var original = Assert.IsType<PaintState>(stateProp.GetValue(paint));
+        var editRect = (RectangleF)Field(canvas, "_editRect")!;
+        var leftRect = (RectangleF)Field(canvas, "_rotateLeftRect")!;
+        var rightRect = (RectangleF)Field(canvas, "_rotateRightRect")!;
+        Assert.True(leftRect.Width > 20 && leftRect.Height > 20, $"Rotate left button was not painted: {leftRect}");
+        Assert.True(rightRect.Width > 20 && rightRect.Height > 20, $"Rotate right button was not painted: {rightRect}");
+        Assert.True(leftRect.Top >= editRect.Bottom && rightRect.Top >= editRect.Bottom,
+            $"Rotate buttons are not below Edit: edit={editRect} left={leftRect} right={rightRect}");
+        Assert.True(rightRect.Right <= editRect.Right + 0.5f && rightRect.Right > canvas.Width * 0.6f,
+            $"Rotate buttons are not under the top-right Edit button: {rightRect}");
+
+        var rightCenter = new Point((int)MathF.Round(rightRect.X + rightRect.Width / 2),
+            (int)MathF.Round(rightRect.Y + rightRect.Height / 2));
+        SendMouse(canvas, "OnMouseMove", MouseButtons.None, rightCenter);
+        Assert.Equal(1, (int)Field(canvas, "_rotateHover")!);
+        Assert.Same(Cursors.Hand, canvas.Cursor);
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, rightCenter);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, rightCenter);
+        Pump();
+
+        // Looking at a rotated picture never changes the document or marks it dirty.
+        Assert.True(Viewing());
+        Assert.Equal(1, (int)Get(canvas, "ViewRotation")!);
+        Assert.Same(original, stateProp.GetValue(paint));
+        Assert.False((bool)dirtyProp.GetValue(paint)!);
+
+        // The right-click menu offers both quarter turns while viewing.
+        List<MenuItem> Menu() => (List<MenuItem>)typeof(PaintWorkspace).GetMethod("BuildCanvasContextMenu", AnyInstance)!
+            .Invoke(paint, null)!;
+        var viewingMenu = Menu();
+        Assert.True(viewingMenu.Single(item => item.Label == "按角度旋转...").Disabled);
+        Assert.False(viewingMenu.Single(item => item.Label == "向左旋转 90°").Disabled);
+        Assert.False(viewingMenu.Single(item => item.Label == "向右旋转 90°").Disabled);
+        viewingMenu.Single(item => item.Label == "向左旋转 90°").Action!();
+        Pump();
+        Assert.Equal(0, (int)Get(canvas, "ViewRotation")!);
+        Menu().Single(item => item.Label == "向右旋转 90°").Action!();
+        Pump();
+        Assert.Equal(1, (int)Get(canvas, "ViewRotation")!);
+        Assert.Same(original, stateProp.GetValue(paint));
+        Assert.False((bool)dirtyProp.GetValue(paint)!);
+
+        // Each picture window remembers its own viewing rotation.
+        typeof(MainForm).GetMethod("OpenPath", AnyInstance)!.Invoke(form, new object[] { secondPath });
+        Pump();
+        Assert.True(Viewing());
+        Assert.Equal(0, (int)Get(canvas, "ViewRotation")!);
+        var activate = paintType.GetMethod("ActivatePath", AnyInstance)!;
+        Assert.True((bool)activate.Invoke(paint, new object[] { firstPath })!);
+        Pump();
+        Assert.True(Viewing());
+        Assert.Equal(1, (int)Get(canvas, "ViewRotation")!);
+        Assert.Same(original, stateProp.GetValue(paint));
+
+        // Clicking Edit commits the viewed rotation to the picture as one undoable step.
+        var editCenter = new Point((int)MathF.Round(editRect.X + editRect.Width / 2),
+            (int)MathF.Round(editRect.Y + editRect.Height / 2));
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, editCenter);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, editCenter);
+        Pump();
+        Assert.False(Viewing());
+        Assert.Equal(0, (int)Get(canvas, "ViewRotation")!);
+        Assert.True((bool)Get(paint, "CanUndo")!);
+        Assert.True((bool)dirtyProp.GetValue(paint)!);
+        var rotated = Assert.IsType<PaintState>(stateProp.GetValue(paint));
+        Assert.Equal(400, rotated.Width);
+        Assert.Equal(640, rotated.Height);
+        using (var flat = PaintRenderer.Flatten(rotated))
+        {
+            Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), flat.GetPixel(215, 460));
+            Assert.Equal(new SKColor(0x2E, 0x7D, 0x32), flat.GetPixel(185, 180));
+        }
+        Invoke(paint, "Undo");
+        Pump();
+        Assert.Same(original, stateProp.GetValue(paint));
+        Assert.False((bool)dirtyProp.GetValue(paint)!);
+        Assert.Equal(640, original.Width);
+        Assert.Equal(400, original.Height);
     }
 
     private static void RunScenario(MainForm form, string picturePath)
@@ -206,6 +336,27 @@ public sealed class PictureViewTests
     private static object? Invoke(object target, string method, params object?[] args) =>
         target.GetType().GetMethod(method, AnyInstance)!.Invoke(target, args);
 
+    private static object? Get(object target, string property) =>
+        target.GetType().GetProperty(property, AnyInstance)!.GetValue(target);
+
+    private static object? Field(object target, string field) =>
+        target.GetType().GetField(field, AnyInstance)!.GetValue(target);
+
+    private static void MarkPaintClean(MainForm form)
+    {
+        var paint = typeof(MainForm).GetField("_paint", AnyInstance)?.GetValue(form);
+        if (paint == null) return;
+        var windows = (IEnumerable)typeof(PaintWorkspace).GetField("_windows", AnyInstance)!.GetValue(paint)!;
+        foreach (var w in windows)
+        {
+            var t = w!.GetType();
+            var history = t.GetField("History", AnyInstance)!.GetValue(w);
+            if (history == null) continue;
+            var current = history.GetType().GetProperty("Current", AnyInstance)!.GetValue(history);
+            t.GetField("SavedState", AnyInstance)!.SetValue(w, current);
+        }
+    }
+
     private static string ReadMenus(MainForm form)
     {
         var menus = (Array)typeof(MainForm).GetMethod("PicTitleMenus", AnyInstance)!.Invoke(form, null)!;
@@ -289,9 +440,9 @@ public sealed class PictureViewTests
         }
     }
 
-    private static string WriteSamplePng(string dir)
+    private static string WriteSamplePng(string dir, string fileName = "view-sample.png")
     {
-        var path = Path.Combine(dir, "view-sample.png");
+        var path = Path.Combine(dir, fileName);
         using var bmp = new SKBitmap(640, 400);
         using (var c = new SKCanvas(bmp))
         {
@@ -333,6 +484,7 @@ public sealed class PictureViewTests
                 }
                 finally
                 {
+                    try { MarkPaintClean(form); } catch { }
                     try { if (!form.IsDisposed) form.Close(); } catch { }
                 }
             };
