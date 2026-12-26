@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
@@ -54,6 +55,16 @@ internal sealed class PdfWorkspace : Panel
     private TaskCompletionSource<bool>? _importWait;
     private string? _importToken;
     private Dictionary<string, string> _shortcuts;
+
+    internal static string ResolveDimensionLogUser(string? signedInUser, string? windowsUser)
+    {
+        var user = (signedInUser ?? "").Trim();
+        if (user.Length == 0) user = (windowsUser ?? "").Trim();
+        return user.Length > 128 ? user[..128] : user;
+    }
+
+    private static string DimensionLogUser() =>
+        ResolveDimensionLogUser(RoamService.Shared.Username, Environment.UserName);
 
     private Dictionary<string, object> BeginRecognition()
     {
@@ -724,6 +735,9 @@ internal sealed class PdfWorkspace : Panel
                         throw new InvalidOperationException(Loc.T("Too many dimension windows are being opened."));
                     if (!p.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
                         throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                    if (JsonNode.Parse(meta.GetRawText()) is not JsonObject snapshotMeta)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                    snapshotMeta["user"] = DimensionLogUser();
                     var lengths = ReadLongArray(p, "lengths");
                     var expectedBuffers = 1;
                     if (meta.TryGetProperty("pages", out var pages) && pages.ValueKind != JsonValueKind.Null)
@@ -737,7 +751,7 @@ internal sealed class PdfWorkspace : Panel
                     var token = Guid.NewGuid().ToString("N");
                     try
                     {
-                        PdfTransfers.Create(token, meta.GetRawText(), lengths);
+                        PdfTransfers.Create(token, snapshotMeta.ToJsonString(), lengths);
                     }
                     catch
                     {

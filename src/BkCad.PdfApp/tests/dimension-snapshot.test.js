@@ -16,6 +16,7 @@ describe('dimension window snapshot', () => {
       ],
       name: 'part.pdf',
       path: 'C:\\work\\part.pdf',
+      user: ' alice ',
       initialItems: [item, { ...item, id: 2, page: 2 }],
       truncated: true,
       elapsedMs: 1500,
@@ -40,6 +41,7 @@ describe('dimension window snapshot', () => {
     expect(snapshot).toMatchObject({
       name: 'part.pdf',
       drawingPath: 'C:\\work\\part.pdf',
+      user: 'alice',
       truncated: true,
       elapsedMs: 1500,
       defaultTolerance: { kind: 'ISO2768F', appliedCount: 4 },
@@ -57,6 +59,7 @@ describe('dimension window snapshot', () => {
     expect(snapshot.pages).toEqual([
       { pageNumber: 3, frame: { width: 100, height: 200 }, previewBytes: expect.any(Uint8Array) },
     ]);
+    expect(snapshot.user).toBe('');
   });
 
   it('rejects missing previews, duplicate pages and invalid frames', () => {

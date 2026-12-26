@@ -68,6 +68,9 @@ internal sealed partial class TitleBarControl : Control
     private const float H = 40;
 
     private readonly ITitleHost _host;
+    private readonly bool _standalone;
+    private readonly string? _modeName;
+    private readonly ModuleKind? _module;
     private string _title = "Drawing1";
     private bool _edited;
     private readonly List<Region> _regions = new();
@@ -85,9 +88,12 @@ internal sealed partial class TitleBarControl : Control
         public ModuleKind? Kind;
     }
 
-    public TitleBarControl(ITitleHost host)
+    public TitleBarControl(ITitleHost host, bool standalone = false, string? modeName = null, ModuleKind? module = null)
     {
         _host = host;
+        _standalone = standalone;
+        _modeName = modeName;
+        _module = module;
         _drag = new TabDragGesture(this);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -150,13 +156,15 @@ internal sealed partial class TitleBarControl : Control
     private static float ModeSwitchWidth() => ModeSwitchWidth(null);
 
     private ModuleKind ActiveModule() =>
-        _host.PdfMode ? ModuleKind.Pdf
+        _module ?? (_host.PdfMode ? ModuleKind.Pdf
         : _host.PaintMode ? ModuleKind.Pic
         : _host.MailMode ? ModuleKind.Mail
         : _host.ErpMode ? ModuleKind.Erp
         : _host.RemoteMode ? ModuleKind.Remote
         : _host.ThreeDMode ? ModuleKind.ThreeD
-        : ModuleKind.TwoD;
+        : ModuleKind.TwoD);
+
+    private float ModeSwitchWidthForPaint(UiGraphics? g) => _standalone ? 0f : ModeSwitchWidth(g);
 
     private float ModeSwitch(UiGraphics g, UiTheme theme, float x)
     {

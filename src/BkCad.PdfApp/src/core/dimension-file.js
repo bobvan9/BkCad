@@ -304,6 +304,7 @@ export async function buildDimensionFileBytes({
   truncated = false,
   elapsedMs = 0,
   defaultTolerance = null,
+  user = '',
   log = null,
   now = new Date(),
 } = {}) {
@@ -345,6 +346,7 @@ export async function buildDimensionFileBytes({
             truncated,
             elapsedMs,
             defaultTolerance: tolerance,
+            user,
             now,
           })
         : normalizeDimensionLog(log);

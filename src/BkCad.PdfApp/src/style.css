@@ -3351,30 +3351,6 @@ dialog.dimension-dialog.picker-open {
   flex-direction: column;
   gap: 12px;
 }
-.dimension-meta-row {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.dimension-meta {
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.dimension-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.dimension-meta .muted {
-  font-size: 12px;
-  white-space: nowrap;
-}
 .dimension-warning {
   flex: none;
   margin: 0;
@@ -3385,24 +3361,112 @@ dialog.dimension-dialog.picker-open {
   font-size: 12.5px;
   line-height: 1.45;
 }
-.dimension-default-tolerance {
+.dimension-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(220px, 21%, 280px) minmax(0, 1fr) clamp(340px, 34%, 480px);
+  gap: 12px;
+}
+.dimension-sidebar {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dimension-sidebar-section {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.dimension-default-tolerance-card {
   flex: none;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--border));
   background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+.dimension-sidebar-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dimension-sidebar-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.dimension-default-tolerance {
+  margin: 0;
   color: var(--ink);
   font-size: 12.5px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.dimension-columns {
+.dimension-default-tolerance.is-empty {
+  color: var(--muted);
+}
+.dimension-log-section {
+  flex: 1 1 auto;
+}
+.dimension-log-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.dimension-log-list {
   flex: 1 1 auto;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(280px, 0.82fr) minmax(0, 1.18fr);
-  gap: 16px;
+  margin: 0;
+  padding: 0 3px 0 0;
+  overflow-y: auto;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.dimension-log-entry {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 0 5px 8px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.dimension-log-entry + .dimension-log-entry {
+  margin-top: 5px;
+}
+.dimension-log-entry[data-action="delete"] {
+  border-left-color: var(--danger);
+}
+.dimension-log-time {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dimension-log-text {
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.dimension-log-empty {
+  margin: 0;
+  padding: 14px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 .dimension-pane {
   min-width: 0;
@@ -3424,11 +3488,40 @@ dialog.dimension-dialog.picker-open {
   font-weight: 600;
   color: var(--muted);
 }
+.dimension-pane-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dimension-add-number,
 .dimension-select-toggle {
   min-height: 30px;
   padding: 4px 10px;
   font-size: 12.5px;
   gap: 5px;
+}
+.dimension-add-number.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+.dimension-add-hint {
+  flex: none;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.dimension-preview-scroll.dimension-adding,
+.dimension-preview-scroll.dimension-adding .dimension-preview-page,
+.dimension-preview-scroll.dimension-adding .dimension-preview img,
+.dimension-preview-scroll.dimension-adding .dimension-overlay-badge {
+  cursor: crosshair;
 }
 .dimension-preview-scroll {
   flex: 1 1 auto;
@@ -3781,8 +3874,21 @@ dialog.dimension-dialog.picker-open {
     max-height: calc(100dvh - 24px);
   }
   .dimension-columns {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 38%, 380px);
     grid-template-rows: auto minmax(0, 1fr);
+  }
+  .dimension-sidebar {
+    grid-column: 1 / -1;
+    max-height: 150px;
+    flex-direction: row;
+  }
+  .dimension-default-tolerance-card {
+    flex: 0 1 230px;
+    overflow-y: auto;
+  }
+  .dimension-log-section {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .dimension-preview-scroll {
     max-height: 230px;
@@ -3794,6 +3900,20 @@ dialog.dimension-dialog.picker-open {
   }
 }
 @media (max-width: 620px) {
+  .dimension-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .dimension-sidebar {
+    grid-column: auto;
+    max-height: 140px;
+  }
+  .dimension-preview-scroll {
+    max-height: 180px;
+  }
+  .dimension-preview img {
+    max-height: 160px;
+  }
   .dimension-fields {
     grid-template-columns: minmax(0, 1fr);
   }

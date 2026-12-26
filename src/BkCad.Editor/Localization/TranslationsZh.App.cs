@@ -144,6 +144,14 @@ public static partial class TranslationsZh
             "未安装 Microsoft Edge WebView2 运行时。请从 https://aka.ms/webview2 安装后使用 PDF 功能。";
         m["The PDF workspace could not start. {0}"] = "PDF 工作区无法启动。{0}";
         m["Confirm recognized dimensions"] = "确认识别到的尺寸";
+        m["Add number"] = "添加编号";
+        m["Cancel adding"] = "取消添加";
+        m["Unselect all"] = "取消全选";
+        m["Dimension editor tools"] = "尺寸编辑器工具";
+        m["Click a page to place a new number. Press Esc to cancel."] =
+            "在图纸上单击以放置新编号。按 Esc 取消。";
+        m["Click a page to place a new number; click again to cancel"] =
+            "在图纸上单击以放置新编号；再次单击可取消。";
         m["The dimension window component is missing. Reinstall BkCad to restore it."] =
             "尺寸确认窗口组件缺失，请重新安装 BkCad 以恢复。";
         m["The dimension window could not start. {0}"] = "尺寸确认窗口无法启动。{0}";

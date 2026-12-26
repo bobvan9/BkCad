@@ -155,6 +155,42 @@ export function applyDimensionType(item, type) {
   return item;
 }
 
+/**
+ * Create an editable dimension centered on a clicked point of a page (normalized 0-1000,
+ * top-left origin). The badge and its target share that point until the badge is moved.
+ */
+export function createManualDimension({ id, page, x, y }) {
+  const size = 10;
+  const centerX = clamp(Number.isFinite(x) ? x : 500, 0, 1000);
+  const centerY = clamp(Number.isFinite(y) ? y : 500, 0, 1000);
+  const left = Math.round(clamp(centerX - size / 2, 0, 1000 - size));
+  const top = Math.round(clamp(centerY - size / 2, 0, 1000 - size));
+  const round = (value) => Math.round(value * 1000) / 1000;
+  const item = {
+    id: Number.isInteger(id) && id > 0 ? id : 1,
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+    left,
+    top,
+    right: left + size,
+    bottom: top + size,
+    type: 2,
+    isNumeric: true,
+    nominalText: '',
+    nominalValue: '',
+    upperTolerance: '',
+    lowerTolerance: '',
+    inspectTool: 0,
+    importance: 0,
+    remarks: '',
+    rawText: '',
+    included: true,
+    seqNo: 0,
+    badgeU: round(centerX),
+    badgeV: round(1000 - centerY),
+  };
+  return applyDimensionType(item, item.type);
+}
+
 /** Turn one server response into editable rows, ordered by position and numbered from 1. */
 export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
   const items = [];

@@ -59,5 +59,6 @@ export function readDimensionSnapshot(meta, buffers) {
     truncated: !!meta.truncated,
     elapsedMs: Number(meta.elapsedMs) || 0,
     defaultTolerance: readDefaultTolerance(meta.defaultTolerance),
+    user: typeof meta.user === 'string' ? meta.user.trim().slice(0, 128) : '',
   };
 }

@@ -402,3 +402,8 @@ export function hostWindowDirty(dirty) {
 export function hostWindowToast(message) {
   notify('window-toast', { message: String(message || '') });
 }
+
+/** Report the dimension editor state to the desktop host's title bar and toolbar. */
+export function hostWindowState(state) {
+  notify('window-state', state || {});
+}

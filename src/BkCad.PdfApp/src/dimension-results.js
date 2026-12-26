@@ -8,6 +8,7 @@ import {
   DIMENSION_TYPE_NAMES,
   applyDimensionType,
   buildContentMap,
+  createManualDimension,
   dimensionTypeName,
   layoutBadges,
   orderedDimensions,
@@ -19,6 +20,7 @@ import {
   createDimensionLog,
   dimensionItemEditState,
   emptyDimensionLog,
+  logAdd,
   logBadgeMove,
   logDelete,
   logFieldUpdate,
@@ -75,18 +77,140 @@ const DEFAULT_TOLERANCE_KIND_LABELS = Object.freeze({
   IT12: 'IT12',
 });
 
-/** Banner text explaining which default tolerance filled the rows and how many were filled. */
-export function defaultToleranceMessage(info) {
+const LOG_FIELD_LABELS = Object.freeze({
+  nominalValue: 'Nominal value',
+  upperTolerance: 'Upper tolerance',
+  lowerTolerance: 'Lower tolerance',
+  nominalText: 'Nominal text',
+  remarks: 'Remarks',
+  importance: 'Importance',
+  included: 'Include status',
+  inspectTool: 'Inspect tool',
+  rawText: 'Raw text',
+});
+const LOG_IMPORTANCE_LABELS = Object.freeze(['General', 'Major', 'Critical']);
+
+function defaultToleranceDetail(info) {
   if (!info || typeof info !== 'object') return '';
   const kind = String(info.kind ?? '').trim();
   if (!kind) return '';
   const count = Math.max(0, Math.trunc(Number(info.appliedCount) || 0));
   const source = String(info.source ?? '').trim();
   if (source === 'iso2768F' || source.toLowerCase() === 'iso2768f') {
-    return t(`Default tolerance: not specified on drawing · ISO 2768-F · ${count} dimensions filled`);
+    return t(`Not specified on drawing · ISO 2768-F · ${count} dimensions filled`);
   }
   const detail = String(info.rawText ?? '').trim() || DEFAULT_TOLERANCE_KIND_LABELS[kind] || kind;
-  return t(`Default tolerance: ${detail} · ${count} dimensions filled`);
+  return t(`${detail} · ${count} dimensions filled`);
+}
+
+function defaultToleranceName(info) {
+  if (!info || typeof info !== 'object') return '';
+  const kind = String(info.kind ?? '').trim();
+  if (!kind) return '';
+  const source = String(info.source ?? '').trim();
+  if (source === 'iso2768F' || source.toLowerCase() === 'iso2768f') {
+    return t('ISO 2768-F (not specified on drawing)');
+  }
+  return String(info.rawText ?? '').trim() || DEFAULT_TOLERANCE_KIND_LABELS[kind] || kind;
+}
+
+/** Banner text explaining which default tolerance filled the rows and how many were filled. */
+export function defaultToleranceMessage(info) {
+  const detail = defaultToleranceDetail(info);
+  return detail ? t(`Default tolerance: ${detail}`) : '';
+}
+
+function formatLogTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const pad = (part) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function formatLogPoint(point) {
+  if (!point || typeof point !== 'object') return '—';
+  const u = Number(point.u);
+  const v = Number(point.v);
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return '—';
+  const round = (value) => String(Math.round(value * 10) / 10);
+  return `(${round(u)}, ${round(v)})`;
+}
+
+function formatLogFieldValue(field, value) {
+  if (value == null || value === '') return t('(empty)');
+  if (field === 'included') return value === true || value === 'true' ? t('Yes') : t('No');
+  if (field === 'importance') {
+    const label = LOG_IMPORTANCE_LABELS[Number(value)];
+    if (label) return t(label);
+  }
+  if (typeof value === 'boolean') return value ? t('Yes') : t('No');
+  return String(value);
+}
+
+function typeNameFromLog(state) {
+  if (!state || typeof state !== 'object') return '—';
+  const name = String(state.typeName || dimensionTypeName(state.type) || '').trim();
+  return name || '—';
+}
+
+/** Human-readable description of an event from the `.bk2d` modification log. */
+export function dimensionLogDescription(event) {
+  if (!event || typeof event !== 'object') return '';
+  const seqNo = Number.isInteger(event.seqNo)
+    ? event.seqNo
+    : Number.isInteger(event.item?.seqNo)
+      ? event.item.seqNo
+      : 0;
+  const number = seqNo > 0 ? seqNo : null;
+  switch (event.action) {
+    case 'create': {
+      const pages = Math.max(0, Math.trunc(Number(event.pages) || 0));
+      const dimensions = Math.max(0, Math.trunc(Number(event.dimensions) || 0));
+      const user = String(event.user ?? '').trim().slice(0, 128) || t('Unknown user');
+      const tolerance = defaultToleranceName(event.defaultTolerance) || t('Not recognized');
+      const filled = Math.max(
+        0,
+        Math.trunc(Number(event.defaultTolerance?.appliedCount) || 0),
+      );
+      return pages > 1
+        ? t(
+            `User ${user} called dimension recognition: ${pages} pages, ${dimensions} dimensions recognized. Default drawing tolerance: ${tolerance}, ${filled} items filled.`,
+          )
+        : t(
+            `User ${user} called dimension recognition: page 1, ${dimensions} dimensions recognized. Default drawing tolerance: ${tolerance}, ${filled} items filled.`,
+          );
+    }
+    case 'add':
+      return number == null ? t('Added number') : t(`Added number #${number}`);
+    case 'delete':
+      return number == null ? t('Deleted number') : t(`Deleted number #${number}`);
+    case 'update': {
+      const label = LOG_FIELD_LABELS[event.field]
+        ? t(LOG_FIELD_LABELS[event.field])
+        : String(event.field ?? '');
+      const from = formatLogFieldValue(event.field, event.from);
+      const to = formatLogFieldValue(event.field, event.to);
+      return number == null
+        ? t(`Updated ${label}: ${from} → ${to}`)
+        : t(`Updated #${number} ${label}: ${from} → ${to}`);
+    }
+    case 'set-type': {
+      const from = typeNameFromLog(event.from);
+      const to = typeNameFromLog(event.to);
+      return number == null
+        ? t(`Changed type: ${from} → ${to}`)
+        : t(`Changed type of #${number}: ${from} → ${to}`);
+    }
+    case 'move-badge': {
+      const from = formatLogPoint(event.from);
+      const to = formatLogPoint(event.to);
+      return number == null
+        ? t(`Moved number: ${from} → ${to}`)
+        : t(`Moved number #${number}: ${from} → ${to}`);
+    }
+    default:
+      return String(event.action ?? '');
+  }
 }
 
 export function openDimensionResultsDialog({
@@ -100,6 +224,7 @@ export function openDimensionResultsDialog({
   truncated,
   elapsedMs,
   defaultTolerance = null,
+  user = '',
   log: inputLog = null,
   savedPath: initialSavedPath = null,
   savedName: initialSavedName = null,
@@ -110,9 +235,12 @@ export function openDimensionResultsDialog({
   dialogOptions = {},
   onClosed = null,
   onDirtyChange = null,
+  onStateChange = null,
 }) {
   let items = initialItems;
   let activeId = null;
+  let addingNumber = false;
+  let logRendered = false;
   let working = false;
   let picker = null;
   let dialog = null;
@@ -153,6 +281,7 @@ export function openDimensionResultsDialog({
             truncated,
             elapsedMs,
             defaultTolerance,
+            user,
           });
   const previewUrls = pages.map((page) => URL.createObjectURL(page.previewBlob));
   const pageByNumber = new Map(pages.map((page) => [page.pageNumber, page]));
@@ -190,21 +319,13 @@ export function openDimensionResultsDialog({
   let zoomLevel = 1;
   let pan = null;
   let badgeDrag = null;
+  let lastStateJson = '';
   const lifecycle = new AbortController();
-  const zoomOutBtn = iconButton('Zoom out', 'ZoomOut', () => stepZoom(-1), {
-    class: 'icon-btn dimension-zoom-btn',
-  });
-  const zoomFitBtn = button('Fit width', null, resetZoom, 'btn dimension-zoom-label');
-  const zoomInBtn = iconButton('Zoom in', 'ZoomIn', () => stepZoom(1), {
-    class: 'icon-btn dimension-zoom-btn',
-  });
-  const zoomTools = el(
-    'div',
-    { class: 'dimension-preview-tools' },
-    el('span', { class: 'dimension-zoom-hint' }, 'Ctrl + mouse wheel to zoom'),
-    zoomOutBtn,
-    zoomFitBtn,
-    zoomInBtn,
+  const zoomStatus = el('span', { class: 'dimension-zoom-status' });
+  const addHint = el(
+    'p',
+    { class: 'dimension-add-hint', role: 'status', hidden: true },
+    'Click a page to place a new number. Press Esc to cancel.',
   );
   const previewPane = el(
     'section',
@@ -213,41 +334,24 @@ export function openDimensionResultsDialog({
       'div',
       { class: 'dimension-pane-head' },
       el('span', { class: 'dimension-pane-title' }, 'Drawing preview'),
-      zoomTools,
+      zoomStatus,
     ),
+    addHint,
     previewScroll,
   );
 
   const list = el('div', { class: 'dimension-list' });
-  const selectToggle = button('Select all', 'ListChecks', () => {
-    if (!working) toggleSelectAll();
-  }, 'btn dimension-select-toggle');
   const listPane = el(
     'section',
     { class: 'dimension-pane' },
     el(
       'div',
       { class: 'dimension-pane-head' },
-      el('span', { class: 'dimension-pane-title' }, 'Recognized dimensions'),
-      selectToggle,
+      el('span', { class: 'dimension-pane-title' }, 'Dimensions'),
     ),
     list,
   );
 
-  const meta = el(
-    'div',
-    { class: 'dimension-meta dimension-meta-row' },
-    el(
-      'span',
-      { class: 'dimension-title' },
-      multiPage
-        ? `${pages.length} pages · ${items.length} dimensions recognized`
-        : `Page ${pages[0].pageNumber} · ${items.length} dimensions recognized`,
-    ),
-    elapsedMs > 0
-      ? el('span', { class: 'muted' }, `Model time ${(elapsedMs / 1000).toFixed(1)} s`)
-      : null,
-  );
   const warning = truncated
     ? el(
         'p',
@@ -255,55 +359,57 @@ export function openDimensionResultsDialog({
         'The model reached its output limit, so some dimensions may be missing from this list.',
       )
     : null;
-  const defaultToleranceNote = defaultToleranceMessage(defaultTolerance);
-  const defaultToleranceBanner = defaultToleranceNote
-    ? el(
-        'p',
-        { class: 'dimension-default-tolerance', role: 'status' },
-        defaultToleranceNote,
-      )
-    : null;
+  const defaultToleranceText = defaultToleranceDetail(defaultTolerance);
+  const defaultToleranceNote = el(
+    'p',
+    {
+      class: `dimension-default-tolerance${defaultToleranceText ? '' : ' is-empty'}`,
+      role: 'status',
+    },
+    defaultToleranceText || 'No default tolerance',
+  );
+  const logCount = el('span', { class: 'dimension-log-count' });
+  const logList = el('ol', {
+    class: 'dimension-log-list',
+    'aria-label': 'Modification log',
+  });
+  const sidebar = el(
+    'aside',
+    { class: 'dimension-sidebar' },
+    el(
+      'section',
+      { class: 'dimension-sidebar-section dimension-default-tolerance-card' },
+      el('h3', { class: 'dimension-sidebar-title' }, 'Default tolerance'),
+      defaultToleranceNote,
+    ),
+    el(
+      'section',
+      { class: 'dimension-sidebar-section dimension-log-section' },
+      el(
+        'div',
+        { class: 'dimension-sidebar-head' },
+        el('h3', { class: 'dimension-sidebar-title' }, 'Modification log'),
+        logCount,
+      ),
+      logList,
+    ),
+  );
   const columns = el(
     'div',
     { class: 'dimension-columns' },
+    sidebar,
     previewPane,
     listPane,
   );
   const body = el(
     'div',
     { class: 'dimension-dialog-body' },
-    meta,
     warning,
-    defaultToleranceBanner,
     columns,
   );
 
   const summary = el('span', { class: 'dimension-summary', role: 'status' });
-  const cancelBtn = button('Close', null, () => {
-    void requestClose();
-  }, 'btn dimension-cancel');
-  const saveAsBtn = button(
-    'Save as…',
-    null,
-    () => {
-      void saveDimensionFile({ saveAs: true });
-    },
-    'btn dimension-save-as',
-  );
-  const generateBtn = button(
-    'Save dimension file',
-    null,
-    () => {
-      void saveDimensionFile({ saveAs: false });
-    },
-    'btn primary dimension-generate',
-  );
-  const actions = el(
-    'div',
-    { class: 'dimension-actions-inner' },
-    summary,
-    el('div', { class: 'dimension-action-buttons' }, cancelBtn, saveAsBtn, generateBtn),
-  );
+  const actions = el('div', { class: 'dimension-actions-inner' }, summary);
 
   dialog = modal('Confirm recognized dimensions', body, [actions], dialogOptions);
   dialog.classList.add('dimension-dialog');
@@ -319,6 +425,11 @@ export function openDimensionResultsDialog({
       if (picker) {
         event.preventDefault();
         closePicker(true);
+        return;
+      }
+      if (addingNumber) {
+        event.preventDefault();
+        setAddMode(false);
         return;
       }
       event.preventDefault();
@@ -370,14 +481,6 @@ export function openDimensionResultsDialog({
     );
   }
 
-  function setButtonText(btn, label) {
-    const text = t(label);
-    const span = btn.querySelector('span');
-    if (span) span.textContent = text;
-    btn.setAttribute('aria-label', text);
-    btn.title = text;
-  }
-
   function clearFeedback() {
     const feedback = dialog.querySelector('.dialog-error');
     if (!feedback) return;
@@ -401,26 +504,43 @@ export function openDimensionResultsDialog({
     document.title = `${dirty ? '* ' : ''}${base}`;
   }
 
+  function emitState() {
+    if (!onStateChange) return;
+    const total = items.length;
+    const selected = items.filter((item) => item.included).length;
+    const state = {
+      title: savedName || dimensionFileName(name),
+      dirty,
+      saved: !!savedPath,
+      busy: working,
+      addingNumber,
+      total,
+      selected,
+      allSelected: total > 0 && selected === total,
+      zoomLevel,
+      canZoomIn: !working && zoomLevel < ZOOM_LEVELS[ZOOM_LEVELS.length - 1] - 1e-6,
+      canZoomOut: !working && zoomLevel > ZOOM_LEVELS[0] + 1e-6,
+      canFitWidth: !working && Math.abs(zoomLevel - 1) > 1e-6,
+    };
+    const json = JSON.stringify(state);
+    if (json === lastStateJson) return;
+    lastStateJson = json;
+    onStateChange(state);
+  }
+
   function setDirty(value) {
     const next = !!value;
     if (dirty === next) return;
     dirty = next;
     updateTitle();
     onDirtyChange?.(dirty);
+    emitState();
   }
 
   function markDirty() {
     clearStatus();
     clearFeedback();
     setDirty(true);
-  }
-
-  function updateSaveControls() {
-    saveAsBtn.hidden = !savedPath;
-    setButtonText(
-      generateBtn,
-      working ? 'Saving…' : savedPath ? 'Save' : 'Save dimension file',
-    );
   }
 
   function clearStatus() {
@@ -447,17 +567,35 @@ export function openDimensionResultsDialog({
       summary.textContent = statusMessage;
       return;
     }
+    if (working) {
+      summary.textContent = t('Saving…');
+      return;
+    }
     const total = items.length;
     const selected = items.filter((item) => item.included).length;
     summary.textContent = t(`${selected} of ${total} selected`);
   }
 
+  function updateAddMode() {
+    addHint.hidden = !addingNumber;
+    previewScroll.classList.toggle('dimension-adding', addingNumber);
+    emitState();
+  }
+
+  function setAddMode(on) {
+    const next = !!on;
+    if (addingNumber === next) return;
+    addingNumber = next;
+    if (addingNumber) {
+      if (picker) closePicker(false);
+      if (pan) endPan({});
+    }
+    updateAddMode();
+  }
+
   function updateZoomControls() {
-    setButtonText(zoomFitBtn, `${Math.round(zoomLevel * 100)}%`);
-    zoomFitBtn.title = t('Fit width');
-    zoomFitBtn.setAttribute('aria-label', t('Fit width'));
-    zoomOutBtn.disabled = working || zoomLevel <= ZOOM_LEVELS[0];
-    zoomInBtn.disabled = working || zoomLevel >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
+    zoomStatus.textContent = `${Math.round(zoomLevel * 100)}%`;
+    emitState();
   }
 
   /** Change the zoom while keeping a focal point (or the viewport centre) in place. */
@@ -532,6 +670,11 @@ export function openDimensionResultsDialog({
     'keydown',
     (event) => {
       if (working || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.key === 's' || event.key === 'S') {
+        event.preventDefault();
+        void saveDimensionFile({ saveAs: event.shiftKey });
+        return;
+      }
       const editable =
         event.target instanceof Element &&
         !!event.target.closest('input, textarea, select, [contenteditable="true"]');
@@ -592,6 +735,16 @@ export function openDimensionResultsDialog({
 
   preview.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || working) return;
+    if (addingNumber) {
+      const pageElement =
+        event.target instanceof Element ? event.target.closest('.dimension-preview-page') : null;
+      const pageView = pageViews.find((view) => view.element === pageElement);
+      if (!pageView) return;
+      event.preventDefault();
+      event.stopPropagation();
+      addNumberAt(pageView, event.clientX, event.clientY);
+      return;
+    }
     const target =
       event.target instanceof Element ? event.target.closest('.dimension-overlay-badge') : null;
     if (!target) return;
@@ -671,6 +824,7 @@ export function openDimensionResultsDialog({
     if (drag.moved) {
       markerKey = '';
       renderOverlay();
+      renderLog();
     } else {
       revealRow(drag.id);
     }
@@ -709,6 +863,7 @@ export function openDimensionResultsDialog({
       const pending = pendingText.get(key);
       if (pending) amendDimensionLogEvent(log, pending, { to: next });
       else pendingText.set(key, logFieldUpdate(log, item, field, previous, next));
+      renderLog();
       markDirty();
     });
     input.addEventListener('blur', () => pendingText.delete(key));
@@ -722,12 +877,8 @@ export function openDimensionResultsDialog({
   }
 
   function syncControls() {
-    const total = items.length;
-    const selected = items.filter((item) => item.included).length;
-    const allSelected = total > 0 && selected === total;
-    selectToggle.disabled = working || total === 0;
-    setButtonText(selectToggle, allSelected ? 'Unselect all' : 'Select all');
     updateSummary();
+    emitState();
   }
 
   function toggleSelectAll() {
@@ -740,6 +891,7 @@ export function openDimensionResultsDialog({
       logFieldUpdate(log, item, 'included', allSelected, next);
     }
     if (!allSelected) activeId = null;
+    renderLog();
     clearFeedback();
     markDirty();
     renumberDimensions(items);
@@ -757,6 +909,48 @@ export function openDimensionResultsDialog({
   function revealRow(id) {
     const row = list.querySelector(`.dimension-row[data-id="${id}"]`);
     row?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  }
+
+  function nextItemId() {
+    let max = 0;
+    for (const item of items)
+      if (Number.isInteger(item.id) && item.id > max) max = item.id;
+    return max + 1;
+  }
+
+  function addNumberAt(pageView, clientX, clientY) {
+    const rect = pageView.img.getBoundingClientRect();
+    if (
+      !(rect.width > 0) ||
+      !(rect.height > 0) ||
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    )
+      return;
+    const x = Math.min(1000, Math.max(0, ((clientX - rect.left) / rect.width) * 1000));
+    const y = Math.min(1000, Math.max(0, ((clientY - rect.top) / rect.height) * 1000));
+    const item = createManualDimension({
+      id: nextItemId(),
+      page: pageView.pageNumber,
+      x,
+      y,
+    });
+    items.push(item);
+    renumberDimensions(items);
+    logAdd(log, item);
+    renderLog();
+    setAddMode(false);
+    activeId = item.id;
+    markDirty();
+    renderList();
+    revealRow(item.id);
+    const nominal = list.querySelector(
+      `.dimension-row[data-id="${item.id}"] [data-field="nominalValue"]`,
+    );
+    nominal?.focus({ preventScroll: true });
+    nominal?.select?.();
   }
 
   let markers = [];
@@ -967,6 +1161,7 @@ export function openDimensionResultsDialog({
       const before = dimensionItemEditState(item);
       applyDimensionType(item, type);
       logTypeChange(log, item, before);
+      renderLog();
       markDirty();
       renderList();
       focusRowControl(item.id, '.dimension-type-button');
@@ -1071,6 +1266,7 @@ export function openDimensionResultsDialog({
   async function requestClose() {
     if (working || closingPrompt) return;
     closePicker(false);
+    setAddMode(false);
     if (!dirty) {
       if (dialog?.open) dialog.close();
       return;
@@ -1128,8 +1324,9 @@ export function openDimensionResultsDialog({
       if (!written) return false;
       savedPath = written.path || savedPath;
       savedName = written.name || targetName;
-      updateSaveControls();
+      updateTitle();
       setDirty(false);
+      emitState();
       showStatus(t(`Saved dimension file ${savedName}.`));
       return true;
     } catch (error) {
@@ -1143,20 +1340,16 @@ export function openDimensionResultsDialog({
   }
 
   function setWorking(on) {
+    if (on) setAddMode(false);
     working = on;
     dialog.classList.toggle('dimension-working', on);
     dialog.setAttribute('aria-busy', String(on));
     body.inert = on;
     if (closeBtn) closeBtn.disabled = on;
-    cancelBtn.disabled = on;
-    saveAsBtn.disabled = on;
-    generateBtn.disabled = on;
-    if (on) {
-      if (pan) endPan({});
-      selectToggle.disabled = true;
-    } else syncControls();
-    updateSaveControls();
+    if (on && pan) endPan({});
+    updateSummary();
     updateZoomControls();
+    emitState();
   }
 
   function dimensionRow(item) {
@@ -1171,6 +1364,7 @@ export function openDimensionResultsDialog({
       const next = include.checked;
       item.included = next;
       if (previous !== next) logFieldUpdate(log, item, 'included', previous, next);
+      renderLog();
       if (!item.included && activeId === item.id) activeId = null;
       clearFeedback();
       markDirty();
@@ -1191,6 +1385,7 @@ export function openDimensionResultsDialog({
       'Trash2',
       () => {
         logDelete(log, item);
+        renderLog();
         items = items.filter((entry) => entry.id !== item.id);
         if (activeId === item.id) activeId = null;
         clearFeedback();
@@ -1252,6 +1447,7 @@ export function openDimensionResultsDialog({
       const next = Number(importance.value);
       item.importance = next;
       if (previous !== next) logFieldUpdate(log, item, 'importance', previous, next);
+      renderLog();
       markDirty();
     });
 
@@ -1302,6 +1498,41 @@ export function openDimensionResultsDialog({
     return row;
   }
 
+  function renderLog() {
+    const events = Array.isArray(log?.events) ? log.events : [];
+    const stickToBottom =
+      !logRendered || logList.scrollHeight - logList.scrollTop - logList.clientHeight < 24;
+    logCount.textContent = t(`${events.length} entries`);
+    if (!events.length) {
+      logList.replaceChildren(
+        el('li', { class: 'dimension-log-empty' }, 'No log entries yet.'),
+      );
+    } else {
+      logList.replaceChildren(
+        ...events.map((event) => {
+          const time = el('time', {
+            class: 'dimension-log-time',
+            datetime: typeof event?.time === 'string' ? event.time : '',
+          });
+          time.textContent = formatLogTime(event?.time);
+          const text = el('span', { class: 'dimension-log-text' });
+          text.textContent = dimensionLogDescription(event);
+          return el(
+            'li',
+            {
+              class: 'dimension-log-entry',
+              'data-action': String(event?.action ?? ''),
+            },
+            time,
+            text,
+          );
+        }),
+      );
+    }
+    logRendered = true;
+    if (stickToBottom) logList.scrollTop = logList.scrollHeight;
+  }
+
   function renderList() {
     closePicker(false);
     pendingText.clear();
@@ -1311,7 +1542,7 @@ export function openDimensionResultsDialog({
         el(
           'p',
           { class: 'dimension-empty' },
-          'No dimensions left. Close this dialog and recognize again.',
+          'No dimensions yet. Use Add number to place one on the drawing.',
         ),
       );
     }
@@ -1320,12 +1551,30 @@ export function openDimensionResultsDialog({
   }
 
   updateTitle();
-  updateSaveControls();
   updateZoomControls();
+  updateAddMode();
   renderList();
+  renderLog();
   onDirtyChange?.(dirty);
+  emitState();
   return {
     save: () => saveDimensionFile({ saveAs: false }),
+    saveAs: () => saveDimensionFile({ saveAs: true }),
+    toggleAddNumber: () => {
+      if (!working) setAddMode(!addingNumber);
+    },
+    toggleSelectAll: () => {
+      if (!working) toggleSelectAll();
+    },
+    zoomIn: () => {
+      if (!working) stepZoom(1);
+    },
+    zoomOut: () => {
+      if (!working) stepZoom(-1);
+    },
+    fitWidth: () => {
+      if (!working) resetZoom();
+    },
     close: () => requestClose(),
     isDirty: () => dirty,
   };

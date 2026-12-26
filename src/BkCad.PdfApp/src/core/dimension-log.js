@@ -68,6 +68,7 @@ export function createDimensionLog({
   truncated = false,
   elapsedMs = 0,
   defaultTolerance = null,
+  user = '',
   now = new Date(),
 } = {}) {
   const time = isoTime(now);
@@ -75,6 +76,7 @@ export function createDimensionLog({
     seq: 1,
     time,
     action: 'create',
+    user: String(user ?? '').trim().slice(0, 128),
     pages: Math.max(0, Math.trunc(Number(pageCount) || 0)),
     dimensions: Math.max(0, Math.trunc(Number(itemCount) || 0)),
     truncated: !!truncated,
@@ -200,6 +202,18 @@ export function logBadgeMove(log, item, { from = null, to, event = null, now = n
       ...itemRef(item),
       from: previous,
       to: position,
+    },
+    now,
+  );
+}
+
+export function logAdd(log, item, now = new Date()) {
+  return appendDimensionLogEvent(
+    log,
+    {
+      action: 'add',
+      ...itemRef(item),
+      item: dimensionItemSnapshot(item),
     },
     now,
   );

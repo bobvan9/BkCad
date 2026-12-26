@@ -5,14 +5,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
 using AppThemeMode = BkCad.App.Chrome.ThemeMode;
+using MenuItem = BkCad.App.Chrome.MenuItem;
 
 namespace BkCad.App.Pdf;
 
-internal sealed class DimensionWindow : Form
+internal sealed class DimensionWindow : Form, ITitleHost
 {
     private static readonly object Gate = new();
     private static readonly List<DimensionWindow> Windows = new();
@@ -20,13 +22,26 @@ internal sealed class DimensionWindow : Form
     private readonly Form? _owner;
     private readonly string? _token;
     private readonly string _url;
+    private readonly TitleBarControl _title;
+    private readonly RibbonBar _ribbon;
+    private readonly Panel _content;
     private readonly PdfWebView _webView;
     private readonly Label _fallback;
     private readonly PdfSaveHost _saveHost;
     private AppThemeMode _theme = ThemeManager.Mode;
     private string? _filePath;
+    private string _docTitle;
     private bool _started;
     private bool _dirty;
+    private bool _saved;
+    private bool _pageReady;
+    private bool _busy;
+    private bool _addingNumber;
+    private bool _allSelected;
+    private int _totalCount;
+    private bool _canZoomIn;
+    private bool _canZoomOut;
+    private bool _canFitWidth;
     private bool _allowClose;
     private bool _closePrompting;
     private TaskCompletionSource<bool>? _saveWait;
@@ -39,7 +54,8 @@ internal sealed class DimensionWindow : Form
         _url = filePath != null
             ? $"https://{PdfWorkspace.VirtualHost}/dimension.html?mode=file"
             : $"https://{PdfWorkspace.VirtualHost}/dimension.html?token={Uri.EscapeDataString(token ?? "")}";
-        Text = filePath != null ? Path.GetFileName(filePath) : Loc.T("Confirm recognized dimensions");
+        _docTitle = filePath != null ? Path.GetFileName(filePath) : Loc.T("Confirm recognized dimensions");
+        Text = _docTitle;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
@@ -56,6 +72,18 @@ internal sealed class DimensionWindow : Form
         var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         BackColor = theme.BgApp;
         if (owner?.Icon is { } icon) Icon = icon;
+        _title = new TitleBarControl(this, standalone: true, modeName: "BK2D", module: ModuleKind.Pdf)
+        {
+            AccessibleName = Loc.T("Dimension editor tools"),
+        };
+        _title.SetTitle(_docTitle, false);
+        _ribbon = new RibbonBar
+        {
+            AccessibleName = Loc.T("Dimension editor tools"),
+            Theme = static () => ModuleTheme.Ui(ModuleKind.Pdf),
+        };
+        _ribbon.SetTabs(BuildRibbonTabs());
+        _ribbon.HeightChanged += ArrangeChrome;
         _webView = new PdfWebView { Dock = DockStyle.Fill, DefaultBackgroundColor = theme.BgApp };
         _fallback = new Label
         {
@@ -64,11 +92,18 @@ internal sealed class DimensionWindow : Form
             Visible = false,
             Padding = new Padding(32),
         };
-        Controls.Add(_webView);
-        Controls.Add(_fallback);
+        _content = new Panel { BackColor = theme.BgApp };
+        _content.Controls.Add(_webView);
+        _content.Controls.Add(_fallback);
+        Controls.Add(_content);
+        Controls.Add(_ribbon);
+        Controls.Add(_title);
+        Resize += (_, _) => ArrangeChrome();
+        DpiChanged += (_, _) => ArrangeChrome();
         _saveHost = new PdfSaveHost(() => this);
         ThemeManager.Changed += OnThemeChanged;
         ApplyTheme(ThemeManager.Mode);
+        ArrangeChrome();
         lock (Gate) Windows.Add(this);
         Shown += async (_, _) => await StartAsync();
     }
@@ -200,9 +235,12 @@ internal sealed class DimensionWindow : Form
         if (IsDisposed) return;
         var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         BackColor = theme.BgApp;
+        _content.BackColor = theme.BgApp;
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _webView.DefaultBackgroundColor = theme.BgApp;
+        _title.Invalidate();
+        _ribbon.RefreshState();
         if (IsHandleCreated) NativeTheme.TitleBar(Handle, theme.IsDark);
         if (_webView.CoreWebView2 is not { } core) return;
         core.Profile.PreferredColorScheme = mode switch
@@ -211,6 +249,315 @@ internal sealed class DimensionWindow : Form
             AppThemeMode.Dark => CoreWebView2PreferredColorScheme.Dark,
             _ => CoreWebView2PreferredColorScheme.Auto,
         };
+    }
+
+    private void ArrangeChrome()
+    {
+        if (IsDisposed) return;
+        var s = ChromeStyle.Scale(this);
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        var titleH = (int)Math.Ceiling(40 * s);
+        var ribbonH = (int)MathF.Ceiling(_ribbon.HeightCss * s);
+        _title.SetBounds(0, 0, w, titleH);
+        _ribbon.SetBounds(0, titleH, w, ribbonH);
+        _content.SetBounds(0, titleH + ribbonH, w, Math.Max(10, h - titleH - ribbonH));
+    }
+
+    private void RefreshChrome()
+    {
+        if (IsDisposed) return;
+        _title.AccessibleName = Loc.T("Dimension editor tools");
+        _ribbon.AccessibleName = Loc.T("Dimension editor tools");
+        _title.SetTitle(_docTitle, _dirty);
+        ApplyTheme(ThemeManager.Mode);
+        _title.Invalidate();
+        _ribbon.RefreshState();
+    }
+
+    private List<RibbonBarTab> BuildRibbonTabs()
+    {
+        bool Ready() => _pageReady && !_busy;
+
+        var file = new RibbonBarPanel { Title = "File" };
+        file.Items.Add(new RibbonBarItem
+        {
+            Id = "save", Icon = "save", Label = "Save", Keys = "Ctrl+S",
+            Click = () => SendCommand("save"), Disabled = () => !Ready(),
+        });
+        file.Items.Add(new RibbonBarItem
+        {
+            Id = "save-as", Icon = "save-all", Label = "Save as…", Keys = "Ctrl+Shift+S", Small = true,
+            Click = () => SendCommand("save-as"), Disabled = () => !Ready(),
+        });
+        file.Items.Add(new RibbonBarItem
+        {
+            Id = "close", Icon = "x", Label = "Close", Small = true,
+            Click = CloseWindow, Disabled = () => _busy,
+        });
+
+        var edit = new RibbonBarPanel { Title = "Edit" };
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "add-number", Icon = "plus",
+            LabelOf = () => _addingNumber ? "Cancel adding" : "Add number",
+            Desc = "Click a page to place a new number; click again to cancel",
+            Click = () => SendCommand("add-number"),
+            Checked = () => _addingNumber,
+            Disabled = () => !Ready(),
+        });
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "select-all", Icon = "select-all",
+            LabelOf = () => _allSelected ? "Unselect all" : "Select all",
+            Small = true,
+            Click = () => SendCommand("select-all"),
+            Checked = () => _allSelected,
+            Disabled = () => !Ready() || _totalCount == 0,
+        });
+
+        var view = new RibbonBarPanel { Title = "View" };
+        view.Items.Add(new RibbonBarItem
+        {
+            Id = "zoom-in", Icon = "zoom-in", Label = "Zoom in", Keys = "Ctrl+=",
+            Click = () => SendCommand("zoom-in"), Disabled = () => !Ready() || !_canZoomIn,
+        });
+        view.Items.Add(new RibbonBarItem
+        {
+            Id = "zoom-out", Icon = "zoom-out", Label = "Zoom out", Keys = "Ctrl+-",
+            Click = () => SendCommand("zoom-out"), Disabled = () => !Ready() || !_canZoomOut,
+        });
+        view.Items.Add(new RibbonBarItem
+        {
+            Id = "fit-width", Icon = "maximize", Label = "Fit width", Keys = "Ctrl+0",
+            Click = () => SendCommand("fit-width"), Disabled = () => !Ready() || !_canFitWidth,
+        });
+
+        return new List<RibbonBarTab>
+        {
+            new() { Id = "home", Label = "Home", Panels = { file, edit, view } },
+        };
+    }
+
+    private (string Label, Func<List<MenuItem>> Items)[] DimensionTitleMenus() => new (string, Func<List<MenuItem>>)[]
+    {
+        ("File", () => new List<MenuItem>
+        {
+            CommandMenuItem("save", "Save", "save", "Ctrl+S"),
+            CommandMenuItem("save-as", "Save as…", "save-all", "Ctrl+Shift+S"),
+            Sep(),
+            new() { Label = "Close", Icon = MenuIcon.FromName("x"), Disabled = _busy, Action = CloseWindow },
+        }),
+        ("Edit", () => new List<MenuItem>
+        {
+            new()
+            {
+                Label = _addingNumber ? "Cancel adding" : "Add number",
+                Icon = MenuIcon.FromName("plus"),
+                Checked = _addingNumber,
+                Disabled = !_pageReady || _busy,
+                Action = () => SendCommand("add-number"),
+            },
+            new()
+            {
+                Label = _allSelected ? "Unselect all" : "Select all",
+                Icon = MenuIcon.FromName("select-all"),
+                Checked = _allSelected,
+                Disabled = !_pageReady || _busy || _totalCount == 0,
+                Action = () => SendCommand("select-all"),
+            },
+        }),
+        ("View", () => new List<MenuItem>
+        {
+            new()
+            {
+                Label = "Zoom in", Icon = MenuIcon.FromName("zoom-in"), Shortcut = "Ctrl+=",
+                Disabled = !_pageReady || _busy || !_canZoomIn,
+                Action = () => SendCommand("zoom-in"),
+            },
+            new()
+            {
+                Label = "Zoom out", Icon = MenuIcon.FromName("zoom-out"), Shortcut = "Ctrl+-",
+                Disabled = !_pageReady || _busy || !_canZoomOut,
+                Action = () => SendCommand("zoom-out"),
+            },
+            new()
+            {
+                Label = "Fit width", Icon = MenuIcon.FromName("maximize"), Shortcut = "Ctrl+0",
+                Disabled = !_pageReady || _busy || !_canFitWidth,
+                Action = () => SendCommand("fit-width"),
+            },
+        }),
+        ("Tools", () => new List<MenuItem>
+        {
+            new() { Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions },
+        }),
+        ("Help", () => new List<MenuItem>
+        {
+            new() { Label = "Check for updates...", Icon = MenuIcon.FromName("refresh"), Action = () => ShowUpdates() },
+            new() { Label = "About BkCad", Icon = MenuIcon.FromName("info"), Action = ShowAbout },
+        }),
+    };
+
+    private static MenuItem Sep() => new() { Separator = true };
+
+    private MenuItem CommandMenuItem(string command, string label, string icon, string shortcut) => new()
+    {
+        Label = label,
+        Icon = MenuIcon.FromName(icon),
+        Shortcut = shortcut,
+        Disabled = !_pageReady || _busy,
+        Action = () => SendCommand(command),
+    };
+
+    private void SendCommand(string command)
+    {
+        if (!_pageReady || _busy) return;
+        PostRaw($"{{\"type\":\"command\",\"command\":{JsonSerializer.Serialize(command)}}}");
+    }
+
+    private void CloseWindow()
+    {
+        if (_busy || IsDisposed) return;
+        Close();
+    }
+
+    private void ShowOptions() => StandaloneSettings.Show(this, RefreshChrome);
+
+    private void ShowUpdates() => _ = UpdateService.CheckNowAsync(this);
+
+    private void ShowAbout()
+    {
+        using var dlg = new AboutAppDialog();
+        dlg.ShowDialog(this);
+    }
+
+    private void ShowCommandPalette()
+    {
+        var action = CommandPaletteForm.ShowMenuCommands(this, FlattenDimensionMenus());
+        action?.Invoke();
+    }
+
+    private List<(string Group, MenuItem Item)> FlattenDimensionMenus()
+    {
+        var list = new List<(string Group, MenuItem Item)>();
+        foreach (var (label, items) in DimensionTitleMenus())
+        {
+            void Walk(IEnumerable<MenuItem> source, string group)
+            {
+                foreach (var it in source)
+                {
+                    if (it.Separator || it.Disabled || it.Action == null) continue;
+                    if (it.Submenu != null)
+                    {
+                        Walk(it.Submenu, group);
+                        continue;
+                    }
+                    list.Add((group, it));
+                }
+            }
+            Walk(items(), label);
+        }
+        return list;
+    }
+
+    // ITitleHost -------------------------------------------------------------
+
+    Form ITitleHost.HostForm => this;
+    AppThemeMode ITitleHost.ThemePreference => ThemeManager.Mode;
+    void ITitleHost.SetThemeMode(AppThemeMode mode)
+    {
+        AppStore.SaveTheme(mode);
+        ThemeManager.Set(mode);
+        RefreshChrome();
+    }
+    void ITitleHost.RunAppCommand(string name)
+    {
+        if (name == "CHECK_UPDATES") ShowUpdates();
+        else if (name == "ABOUT") ShowAbout();
+    }
+    void ITitleHost.OpenSearch() => ShowCommandPalette();
+    void ITitleHost.ShowHelp() => ShowCommandPalette();
+    void ITitleHost.ShowOptions() => ShowOptions();
+    void ITitleHost.Toast(string text) => ShowOwnerToast(text);
+    bool ITitleHost.ThreeDMode => false;
+    void ITitleHost.SetThreeDMode(bool threeD) { }
+    ThreeDWorkspace ITitleHost.ThreeD => null!;
+    bool ITitleHost.PdfMode => false;
+    void ITitleHost.SetPdfMode(bool pdf) { }
+    bool ITitleHost.PaintMode => false;
+    void ITitleHost.SetPaintMode(bool paint) { }
+    bool ITitleHost.MailMode => false;
+    void ITitleHost.SetMailMode(bool mail) { }
+    bool ITitleHost.ErpMode => false;
+    void ITitleHost.SetErpMode(bool erp) { }
+    bool ITitleHost.RemoteMode => false;
+    void ITitleHost.SetRemoteMode(bool remote) { }
+    void ITitleHost.OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint) { }
+    (string Label, Func<List<MenuItem>> Items)[] ITitleHost.TitleMenus() => DimensionTitleMenus();
+    List<TitleQuick> ITitleHost.TitleQuick(float width)
+    {
+        var ready = _pageReady && !_busy;
+        return new List<TitleQuick>
+        {
+            new("save", "save", "Save", "Ctrl+S", ready, () => SendCommand("save")),
+            new("save-as", "save-all", "Save as…", "Ctrl+Shift+S", ready, () => SendCommand("save-as")),
+            new("close", "x", "Close", null, !_busy, CloseWindow),
+            TitleQuick.Sep(),
+            new("add-number", "plus", _addingNumber ? "Cancel adding" : "Add number", null, ready,
+                () => SendCommand("add-number"), Pressed: _addingNumber),
+            new("select-all", "select-all", _allSelected ? "Unselect all" : "Select all", null,
+                ready && _totalCount > 0, () => SendCommand("select-all"), Pressed: _allSelected),
+        };
+    }
+    string ITitleHost.DocState => _dirty ? "Edited" : _saved ? "Saved" : "";
+    int ITitleHost.WindowColorIndex => 0;
+    bool ITitleHost.ShowWindowColor => false;
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        var keys = keyData & Keys.KeyCode;
+        var mods = keyData & (Keys.Control | Keys.Shift | Keys.Alt);
+        if (mods == Keys.Control)
+        {
+            if (keys == Keys.S)
+            {
+                SendCommand("save");
+                return true;
+            }
+            if (keys == Keys.K)
+            {
+                ShowCommandPalette();
+                return true;
+            }
+            if (keys is Keys.Oemplus or Keys.Add)
+            {
+                SendCommand("zoom-in");
+                return true;
+            }
+            if (keys is Keys.OemMinus or Keys.Subtract)
+            {
+                SendCommand("zoom-out");
+                return true;
+            }
+            if (keys is Keys.D0 or Keys.NumPad0)
+            {
+                SendCommand("fit-width");
+                return true;
+            }
+        }
+        if (mods == (Keys.Control | Keys.Shift) && keys == Keys.S)
+        {
+            SendCommand("save-as");
+            return true;
+        }
+        if (keyData == Keys.F1)
+        {
+            ShowCommandPalette();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private async Task StartAsync()
@@ -281,6 +628,7 @@ internal sealed class DimensionWindow : Form
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _fallback.Visible = true;
+        _fallback.BringToFront();
     }
 
     private void OnDocumentTitleChanged(object? sender, object e)
@@ -364,12 +712,37 @@ internal sealed class DimensionWindow : Form
         {
             _dirty = PdfWorkspace.ReadBool(message, "dirty");
         }
+        else if (type == "window-state")
+        {
+            ApplyWindowState(message);
+        }
         else if (type == "save-done")
         {
             var wait = _saveWait;
             _saveWait = null;
             wait?.TrySetResult(PdfWorkspace.ReadBool(message, "saved"));
         }
+    }
+
+    private void ApplyWindowState(JsonElement message)
+    {
+        if (IsDisposed) return;
+        _pageReady = true;
+        _dirty = PdfWorkspace.ReadBool(message, "dirty");
+        _saved = PdfWorkspace.ReadBool(message, "saved");
+        _busy = PdfWorkspace.ReadBool(message, "busy");
+        _addingNumber = PdfWorkspace.ReadBool(message, "addingNumber");
+        _allSelected = PdfWorkspace.ReadBool(message, "allSelected");
+        _totalCount = (int)Math.Clamp(PdfWorkspace.ReadLong(message, "total", 0), 0, int.MaxValue);
+        _canZoomIn = PdfWorkspace.ReadBool(message, "canZoomIn");
+        _canZoomOut = PdfWorkspace.ReadBool(message, "canZoomOut");
+        _canFitWidth = PdfWorkspace.ReadBool(message, "canFitWidth");
+        var title = PdfWorkspace.ReadString(message, "title");
+        if (title.Length > 0) _docTitle = title;
+        _title.SetTitle(_docTitle, _dirty);
+        _title.Invalidate();
+        _ribbon.RefreshState();
+        Text = _dirty ? $"* {_docTitle}" : _docTitle;
     }
 
     private void CloseFromPage()
@@ -399,7 +772,7 @@ internal sealed class DimensionWindow : Form
             base.OnFormClosing(e);
             return;
         }
-        if (_closePrompting)
+        if (_busy || _closePrompting)
         {
             e.Cancel = true;
             return;

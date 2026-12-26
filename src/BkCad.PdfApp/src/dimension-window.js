@@ -13,7 +13,9 @@ import {
   hostTransferImport,
   hostTransferImportResult,
   hostWindowDirty,
+  hostWindowState,
   hostWindowToast,
+  onCommandRequested,
   onSaveRequested,
 } from './lib/host.js';
 import { readDimensionSnapshot } from './core/dimension-snapshot.js';
@@ -45,6 +47,20 @@ onSaveRequested(async () => {
     saved = !!(await controller?.save?.());
   } catch {}
   hostSaveDone(saved);
+});
+
+onCommandRequested((command) => {
+  const actions = {
+    save: () => controller?.save?.(),
+    'save-as': () => controller?.saveAs?.(),
+    'add-number': () => controller?.toggleAddNumber?.(),
+    'select-all': () => controller?.toggleSelectAll?.(),
+    'zoom-in': () => controller?.zoomIn?.(),
+    'zoom-out': () => controller?.zoomOut?.(),
+    'fit-width': () => controller?.fitWidth?.(),
+    close: () => controller?.close?.(),
+  };
+  void actions[command]?.();
 });
 
 function requestClose() {
@@ -145,6 +161,7 @@ async function start() {
       truncated: snapshot.truncated,
       elapsedMs: snapshot.elapsedMs,
       defaultTolerance: snapshot.defaultTolerance,
+      user: snapshot.user,
     };
     sourcePath = snapshot.drawingPath;
     name = snapshot.name;
@@ -170,6 +187,7 @@ async function start() {
     truncated: data.truncated,
     elapsedMs: data.elapsedMs,
     defaultTolerance: data.defaultTolerance,
+    user: data.user ?? '',
     log: data.log ?? null,
     savedPath,
     savedName,
@@ -179,6 +197,7 @@ async function start() {
     isAlive: () => true,
     onClosed: requestClose,
     onDirtyChange: (dirty) => hostWindowDirty(dirty),
+    onStateChange: (state) => hostWindowState(state),
   });
 }
 

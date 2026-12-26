@@ -7,6 +7,7 @@ import {
   createDimensionLog,
   dimensionItemEditState,
   dimensionItemKey,
+  logAdd,
   logBadgeMove,
   logDelete,
   logFieldUpdate,
@@ -53,6 +54,7 @@ describe('bk2d modification log', () => {
         appliedCount: 2,
         ranges: [],
       },
+      user: 'alice',
       now,
     });
 
@@ -66,6 +68,7 @@ describe('bk2d modification log', () => {
           seq: 1,
           time: now.toISOString(),
           action: 'create',
+          user: 'alice',
           pages: 2,
           dimensions: 3,
           truncated: true,
@@ -174,6 +177,56 @@ describe('bk2d modification log', () => {
         rawText: '12.5 ±0.1',
       },
     });
+  });
+
+  it('logs a manually added dimension with its initial snapshot', () => {
+    const log = createDimensionLog({
+      pageCount: 1,
+      itemCount: 0,
+      now: new Date('2026-12-26T10:00:00Z'),
+    });
+    const item = sampleItem({
+      id: 3,
+      seqNo: 2,
+      importance: 0,
+      remarks: '',
+      rawText: '',
+      badgeU: 250,
+      badgeV: 600,
+    });
+    const event = logAdd(log, item, new Date('2026-12-26T10:00:01Z'));
+    expect(event).toMatchObject({
+      seq: 2,
+      time: '2026-12-26T10:00:01.000Z',
+      action: 'add',
+      id: 3,
+      itemKey: '1:100,200,300,260',
+      seqNo: 2,
+      page: 1,
+      rawText: '',
+      item: {
+        id: 3,
+        page: 1,
+        left: 100,
+        top: 200,
+        right: 300,
+        bottom: 260,
+        type: 2,
+        isNumeric: true,
+        nominalText: '长度',
+        nominalValue: '12.5',
+        upperTolerance: '0.1',
+        lowerTolerance: '-0.2',
+        inspectTool: 101,
+        importance: 0,
+        remarks: '',
+        rawText: '',
+        included: true,
+        badgeU: 250,
+        badgeV: 600,
+      },
+    });
+    expect(log.updatedAt).toBe('2026-12-26T10:00:01.000Z');
   });
 
   it('logs a badge move from a previous manual position', () => {

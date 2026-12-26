@@ -8,7 +8,8 @@ import {
   parseDimensionFile,
 } from '../src/core/dimension-file.js';
 import { zipPackage } from '../src/core/ooxml-zip.js';
-import { createDimensionLog, logFieldUpdate } from '../src/core/dimension-log.js';
+import { createDimensionLog, logAdd, logFieldUpdate } from '../src/core/dimension-log.js';
+import { createManualDimension, renumberDimensions } from '../src/core/dimension-recognition.js';
 
 const png = (tail = []) =>
   Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...tail]);
@@ -73,6 +74,7 @@ async function sampleFile(overrides = {}) {
       appliedCount: 2,
       ranges: [{ minSize: 0, maxSize: 6, upperTolerance: 0.05, lowerTolerance: 0.05 }],
     },
+    user: 'alice',
     now: new Date(2026, 11, 26, 20, 15, 30),
     ...overrides,
   });
@@ -116,6 +118,7 @@ describe('bk2d dimension file', () => {
     expect(parsed.log.events[0]).toMatchObject({
       seq: 1,
       action: 'create',
+      user: 'alice',
       pages: 2,
       dimensions: 2,
       truncated: true,
@@ -251,6 +254,46 @@ describe('bk2d dimension file', () => {
       field: 'nominalValue',
       from: '12.5',
       to: '12.50',
+    });
+  });
+
+  it('round-trips a manually added dimension and its log entry', async () => {
+    const item = createManualDimension({ id: 1, page: 1, x: 250, y: 400 });
+    renumberDimensions([item]);
+    const log = createDimensionLog({
+      pageCount: 1,
+      itemCount: 0,
+      now: new Date(2026, 11, 26, 20, 0, 0),
+    });
+    logAdd(log, item, new Date(2026, 11, 26, 20, 1, 0));
+    const bytes = await buildDimensionFileBytes({
+      pages: [{ pageNumber: 1, frame: { width: 612, height: 792 }, bytes: png([1]) }],
+      items: [item],
+      log,
+    });
+    const parsed = await parseDimensionFile(bytes);
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0]).toMatchObject({
+      page: 1,
+      left: 245,
+      top: 395,
+      right: 255,
+      bottom: 405,
+      type: 2,
+      nominalText: '长度',
+      nominalValue: '0',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      included: true,
+      seqNo: 1,
+      badgeU: 250,
+      badgeV: 600,
+    });
+    expect(parsed.log.events.map((event) => event.action)).toEqual(['create', 'add']);
+    expect(parsed.log.events[1]).toMatchObject({
+      action: 'add',
+      itemKey: '1:245,395,255,405',
+      item: { seqNo: 1, badgeU: 250, badgeV: 600 },
     });
   });
 

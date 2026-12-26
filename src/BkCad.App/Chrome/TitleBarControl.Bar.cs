@@ -32,7 +32,7 @@ internal sealed partial class TitleBarControl
 
     internal bool SearchFocused => _searchBox != null && _searchBox.Focused;
 
-    private string ModeName() => _host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : _host.ThreeDMode ? "3D" : "2D";
+    private string ModeName() => _modeName ?? (_host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : _host.ThreeDMode ? "3D" : "2D");
 
     /// <summary>Keeps the 3D command search box and menus in step with the workspace.</summary>
     internal void RefreshThreeD()
@@ -91,11 +91,11 @@ internal sealed partial class TitleBarControl
 
     private static bool ShowSettingsButton(float w) => w > 1180;
 
-    private static RectangleF SearchInputRect(float w)
+    private RectangleF SearchInputRect(float w)
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
-        right -= ModeSwitchWidth();   // ERP | MAIL | PDF | PIC | 2D | 3D | REMOTE switch at the far right
+        right -= ModeSwitchWidthForPaint(null);   // workspace switch at the far right
         right -= 6f;                  // gap before the theme/settings buttons
         if (ShowSettingsButton(w)) right -= 30f + 2f; // settings
         right -= 30f;                 // theme
@@ -311,7 +311,7 @@ internal sealed partial class TitleBarControl
         }
 
         // .tb-right: command search, theme, settings and the mode switch at the far right.
-        var switchW = ModeSwitchWidth(g);
+        var switchW = ModeSwitchWidthForPaint(g);
         if (switchW > 0) ModeSwitch(g, uiTheme, w - 8f - switchW);
         var rp = w - 8f - switchW - 6f;
         if (ShowSettingsButton(w))

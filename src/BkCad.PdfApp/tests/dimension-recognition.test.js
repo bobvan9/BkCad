@@ -7,6 +7,7 @@ import {
   buildContentMap,
   buildPartQcDimensions,
   combineRecognizedDimensions,
+  createManualDimension,
   defaultInspectTool,
   dimensionIssues,
   dimensionTypeName,
@@ -92,6 +93,60 @@ describe('dimension types and normalization', () => {
     expect(defaultInspectTool(44, true)).toBe(505);
     expect(defaultInspectTool(9, true)).toBe(101);
     expect(defaultInspectTool(40, false)).toBe(601);
+  });
+
+  it('creates a manual dimension centered on the clicked point', () => {
+    const manual = createManualDimension({ id: 8, page: 2, x: 250, y: 400 });
+    expect(manual).toMatchObject({
+      id: 8,
+      page: 2,
+      left: 245,
+      top: 395,
+      right: 255,
+      bottom: 405,
+      type: 2,
+      isNumeric: true,
+      nominalText: '长度',
+      nominalValue: '0',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      inspectTool: 101,
+      importance: 0,
+      remarks: '',
+      rawText: '',
+      included: true,
+      seqNo: 0,
+      badgeU: 250,
+      badgeV: 600,
+    });
+    expect(dimensionIssues([manual])).toEqual([]);
+  });
+
+  it('keeps manual dimension boxes inside the page near its edges', () => {
+    expect(createManualDimension({ id: 1, page: 1, x: 0, y: 0 })).toMatchObject({
+      left: 0,
+      top: 0,
+      right: 10,
+      bottom: 10,
+      badgeU: 0,
+      badgeV: 1000,
+    });
+    expect(createManualDimension({ id: 2, page: 1, x: 1000, y: 1000 })).toMatchObject({
+      left: 990,
+      top: 990,
+      right: 1000,
+      bottom: 1000,
+      badgeU: 1000,
+      badgeV: 0,
+    });
+    expect(createManualDimension({ id: 3, page: 1, x: -50, y: 1200 })).toMatchObject({
+      left: 0,
+      top: 990,
+      right: 10,
+      bottom: 1000,
+      badgeU: 0,
+      badgeV: 0,
+    });
   });
 
   it('normalizes, clamps, sorts and numbers recognized rows', () => {
