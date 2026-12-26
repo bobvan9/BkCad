@@ -46,11 +46,13 @@ internal sealed class PdfSaveHost : IDisposable
                 sourcePath, AppStore.LoadPdfSaveDirectory(), LastDir);
             var extension = Path.GetExtension(name);
             var isPdf = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+            var isBk2d = extension.Equals(".bk2d", StringComparison.OrdinalIgnoreCase);
             var isXlsx = extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
             using var dlg = new SaveFileDialog
             {
-                Title = Loc.T(isPdf ? "Save PDF" : isXlsx ? "Save Excel" : "Save file"),
-                Filter = Loc.T(isPdf ? PdfWorkspace.SavePdfFilter : isXlsx ? PdfWorkspace.SaveExcelFilter : PdfWorkspace.AllFilesFilter),
+                Title = Loc.T(isPdf ? "Save PDF" : isBk2d ? "Save dimension file" : isXlsx ? "Save Excel" : "Save file"),
+                Filter = Loc.T(isPdf ? PdfWorkspace.SavePdfFilter : isBk2d ? PdfWorkspace.SaveBk2dFilter
+                    : isXlsx ? PdfWorkspace.SaveExcelFilter : PdfWorkspace.AllFilesFilter),
                 FileName = name,
                 DefaultExt = extension.TrimStart('.'),
                 AddExtension = true,
@@ -107,7 +109,7 @@ internal sealed class PdfSaveHost : IDisposable
             throw;
         }
         if (save.Track) _onTrackedSave?.Invoke(save.TargetPath);
-        AppLog.Info($"Saved PDF: {save.TargetPath}");
+        AppLog.Info($"Saved {Path.GetExtension(save.TargetPath).TrimStart('.').ToUpperInvariant()} file: {save.TargetPath}");
         return new Dictionary<string, object>
         {
             ["path"] = save.TargetPath,

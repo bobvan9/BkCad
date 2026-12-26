@@ -7,6 +7,7 @@
 
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
+using BkCad.App.Pdf;
 using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
@@ -164,6 +165,7 @@ internal sealed class AppWindows : IDisposable
         }
         if (startup.Path is { Length: > 0 } path)
         {
+            if (startup.Kind == StartupKind.OpenDimension && DimensionWindow.ActivatePath(path)) return;
             foreach (var form in _forms.ToArray())
             {
                 if (!form.ActivateIfOpen(path)) continue;
@@ -186,7 +188,7 @@ internal sealed class AppWindows : IDisposable
         var preferred = kind switch
         {
             StartupKind.Open3D => _forms.LastOrDefault(f => f.ThreeDMode),
-            StartupKind.OpenPdf => _forms.LastOrDefault(f => f.PdfMode),
+            StartupKind.OpenPdf or StartupKind.OpenDimension => _forms.LastOrDefault(f => f.PdfMode),
             StartupKind.OpenPaint => _forms.LastOrDefault(f => f.PaintMode),
             StartupKind.Open2D => _forms.LastOrDefault(f =>
                 !f.PdfMode && !f.ThreeDMode && !f.PaintMode && !f.MailMode && !f.ErpMode && !f.RemoteMode),

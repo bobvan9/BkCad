@@ -23,6 +23,7 @@ internal sealed class PdfWorkspace : Panel
     internal const string AllFilesFilter = "All files (*.*)|*.*";
     private const string PdfFilter = "PDF documents (*.pdf)|*.pdf|" + PictureFilter;
     internal const string SavePdfFilter = "PDF (*.pdf)|*.pdf|" + AllFilesFilter;
+    internal const string SaveBk2dFilter = "BkCad dimension file (*.bk2d)|*.bk2d|" + AllFilesFilter;
     internal const string SaveExcelFilter = "Excel workbook (*.xlsx)|*.xlsx|" + AllFilesFilter;
 
     private const int MaxRecognitionBytes = 24 * 1024 * 1024;
@@ -724,12 +725,12 @@ internal sealed class PdfWorkspace : Panel
                     if (!p.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
                         throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
                     var lengths = ReadLongArray(p, "lengths");
-                    var expectedBuffers = 2;
+                    var expectedBuffers = 1;
                     if (meta.TryGetProperty("pages", out var pages) && pages.ValueKind != JsonValueKind.Null)
                     {
                         if (pages.ValueKind != JsonValueKind.Array || pages.GetArrayLength() == 0)
                             throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
-                        expectedBuffers = pages.GetArrayLength() + 1;
+                        expectedBuffers = pages.GetArrayLength();
                     }
                     if (lengths.Count != expectedBuffers)
                         throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));

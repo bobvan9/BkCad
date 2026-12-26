@@ -12319,16 +12319,14 @@ export function createEditor({
         pages: frames,
         name,
         path: path || null,
-        protection: serializeProtection(protection),
         initialItems: items,
         truncated,
         elapsedMs,
         defaultTolerance,
       };
-      const documentBytes = session.bytes.slice();
       controller.signal.throwIfAborted();
       progress.textContent = t('Opening dimension window…');
-      await hostOpenDimensionWindow(snapshot, [documentBytes, ...previews], {
+      await hostOpenDimensionWindow(snapshot, previews, {
         signal: controller.signal,
       });
     } catch (error) {

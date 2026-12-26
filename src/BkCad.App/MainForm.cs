@@ -415,6 +415,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetPdfMode(true);
             return true;
         }
+        if (kind == StartupKind.OpenDimension)
+        {
+            if (!DimensionWindow.ActivatePath(path)) return false;
+            SetPdfMode(true);
+            return true;
+        }
         if (kind == StartupKind.Open3D)
         {
             if (_threeD == null || !_threeD.ActivatePath(path)) return false;
@@ -507,6 +513,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                 SetPdfMode(true);
                 _pdfs.OpenPath(path);
                 return true;
+            case StartupKind.OpenDimension:
+                if (!RequireModule(AppModule.Pdf)) return false;
+                SetPdfMode(true);
+                return DimensionWindow.OpenFile(this, path);
             case StartupKind.OpenPaint:
                 if (!RequireModule(AppModule.Pic)) return false;
                 SetPaintMode(true);
@@ -552,6 +562,12 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!RequireModule(AppModule.Pdf)) return;
             SetPdfMode(true);
             _pdfs.OpenPath(pdfPath);
+        }
+        else if (startup.Kind == StartupKind.OpenDimension && startup.Path is { Length: > 0 } dimensionPath)
+        {
+            if (!RequireModule(AppModule.Pdf)) return;
+            SetPdfMode(true);
+            DimensionWindow.OpenFile(this, dimensionPath);
         }
         else if (startup.Kind == StartupKind.NewPaint)
         {
@@ -707,6 +723,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             RestoreFromTray();
         if (!await _pdfs.ConfirmAllForCloseAsync()) return false;
         if (!_paint.ConfirmAllForClose()) return false;
+        if (!await DimensionWindow.ConfirmAllForExitAsync(this)) return false;
         foreach (var doc in _docs.ToArray())
         {
             if (!doc.Drawing.Modified) continue;
@@ -731,7 +748,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         return true;
     }
 
-    internal bool HasUnsavedWork => _pdfs.AnyDirty || _paint.AnyDirty || _docs.Any(d => d.Drawing.Modified);
+    internal bool HasUnsavedWork =>
+        _pdfs.AnyDirty || _paint.AnyDirty || _docs.Any(d => d.Drawing.Modified) || DimensionWindow.AnyDirty;
 
     private bool _closePrompting;
 

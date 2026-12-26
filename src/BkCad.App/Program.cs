@@ -89,6 +89,7 @@ static class Program
         Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".pdf" => StartupKind.OpenPdf,
+            ".bk2d" => StartupKind.OpenDimension,
             ".dwg" or ".dxf" or ".cad" => StartupKind.Open2D,
             ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" or ".json" => StartupKind.Open3D,
             ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" => StartupKind.OpenPaint,
@@ -99,7 +100,7 @@ static class Program
     internal static AppModule? ModuleOf(StartupKind kind) => kind switch
     {
         StartupKind.Open3D => AppModule.ThreeD,
-        StartupKind.NewPdf or StartupKind.OpenPdf => AppModule.Pdf,
+        StartupKind.NewPdf or StartupKind.OpenPdf or StartupKind.OpenDimension => AppModule.Pdf,
         StartupKind.NewPaint or StartupKind.OpenPaint => AppModule.Pic,
         StartupKind.Mail => AppModule.Mail,
         StartupKind.Erp => AppModule.Erp,

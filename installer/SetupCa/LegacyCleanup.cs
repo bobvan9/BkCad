@@ -40,7 +40,7 @@ public static class LegacyCleanup
 
     private static readonly string[] AssociatedExtensions =
     {
-        ".pdf", ".dwg", ".dxf", ".cad", ".step", ".stp", ".igs", ".iges",
+        ".pdf", ".bk2d", ".dwg", ".dxf", ".cad", ".step", ".stp", ".igs", ".iges",
         ".sldprt", ".x_t", ".stl", ".bk3d",
     };
 

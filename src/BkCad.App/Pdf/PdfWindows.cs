@@ -168,12 +168,18 @@ internal sealed class PdfWindows : Panel, IWindowTabSource
         foreach (var item in items)
         {
             var name = item.TryGetValue("name", out var n) && n is string s ? s : "";
+            if (name.EndsWith(".bk2d", StringComparison.OrdinalIgnoreCase))
+            {
+                if (item.TryGetValue("path", out var dimensionPath) && dimensionPath is string path && path.Length > 0)
+                    DimensionWindow.OpenFile(FindForm(), path);
+                continue;
+            }
             if (!name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             {
                 pictures.Add(item);
                 continue;
             }
-            if (item.TryGetValue("path", out var v) && v is string path && path.Length > 0) OpenPath(path);
+            if (item.TryGetValue("path", out var v) && v is string pdfPath && pdfPath.Length > 0) OpenPath(pdfPath);
         }
         if (pictures.Count == 0) return;
         var target = _active.IsBlank ? _active : AddWindow();

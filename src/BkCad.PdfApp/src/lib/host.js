@@ -162,7 +162,10 @@ function bytesToBase64(bytes) {
 }
 
 /** Read a local file the host can see, a chunk at a time. */
-export async function hostReadFile(path, { maxBytes = Infinity, signal } = {}) {
+export async function hostReadFile(
+  path,
+  { maxBytes = Infinity, signal, tooLargeMessage = '' } = {},
+) {
   signal?.throwIfAborted();
   const parts = [];
   let size = 0;
@@ -174,7 +177,12 @@ export async function hostReadFile(path, { maxBytes = Infinity, signal } = {}) {
     if (!bytes.length) break;
     size += bytes.length;
     if (size > maxBytes)
-      throw new Error(t(`Choose a PDF smaller than ${maxBytes / (1024 * 1024)} MB.`));
+      throw new Error(
+        t(
+          tooLargeMessage ||
+            `Choose a PDF smaller than ${maxBytes / (1024 * 1024)} MB.`,
+        ),
+      );
     parts.push(bytes);
   }
   signal?.throwIfAborted();
@@ -378,6 +386,16 @@ export async function hostOpenDimensionWindow(meta, buffers, { signal } = {}) {
 /** Ask the host to close the current window, used by the standalone dimension window. */
 export function hostCloseWindow() {
   notify('window-close');
+}
+
+/** The local `.bk2d` file this standalone dimension window was opened for. */
+export function hostDimensionFileInfo() {
+  return request('dimension-file-info');
+}
+
+/** Tell the host whether the standalone dimension window has unsaved changes. */
+export function hostWindowDirty(dirty) {
+  notify('window-dirty', { dirty: !!dirty });
 }
 
 /** Show a short message in the desktop host's toast, after the dimension window closes. */

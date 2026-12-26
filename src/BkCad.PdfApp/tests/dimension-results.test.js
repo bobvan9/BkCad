@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  defaultToleranceMessage,
-  exportTimestamp,
-  numberedPdfTarget,
-} from '../src/dimension-results.js';
+import { defaultToleranceMessage } from '../src/dimension-results.js';
 
 describe('default tolerance banner', () => {
   it('describes a default tolerance read from the drawing', () => {
@@ -44,44 +40,5 @@ describe('default tolerance banner', () => {
   it('ignores missing or blank tolerance metadata', () => {
     expect(defaultToleranceMessage(null)).toBe('');
     expect(defaultToleranceMessage({ kind: ' ' })).toBe('');
-  });
-});
-
-describe('export file names', () => {
-  const stamp = '20261226-201530';
-
-  it('formats the local export timestamp as yyyyMMdd-HHmmss', () => {
-    expect(exportTimestamp(new Date(2026, 11, 26, 20, 15, 30))).toBe(stamp);
-    expect(exportTimestamp(new Date(2026, 0, 2, 3, 4, 5))).toBe('20260102-030405');
-  });
-
-  it('replaces the English dimension-table suffix and keeps the export timestamp', () => {
-    expect(
-      numberedPdfTarget(
-        `drawing_dimension_table_${stamp}.xlsx`,
-        `C:\\output\\drawing_dimension_table_${stamp}.xlsx`,
-      ),
-    ).toEqual({
-      name: `drawing_numbered_${stamp}.pdf`,
-      path: `C:\\output\\drawing_numbered_${stamp}.pdf`,
-    });
-  });
-
-  it('uses a custom saved base name and falls back to the bare name', () => {
-    expect(numberedPdfTarget('my-part.XLSX', '/tmp/my-part.XLSX', stamp)).toEqual({
-      name: `my-part_numbered_${stamp}.pdf`,
-      path: `/tmp/my-part_numbered_${stamp}.pdf`,
-    });
-    expect(numberedPdfTarget('my-part.xlsx', '', stamp)).toEqual({
-      name: `my-part_numbered_${stamp}.pdf`,
-      path: `my-part_numbered_${stamp}.pdf`,
-    });
-  });
-
-  it('falls back to drawing when the saved Excel name is empty', () => {
-    expect(numberedPdfTarget('', '', stamp)).toEqual({
-      name: `drawing_numbered_${stamp}.pdf`,
-      path: `drawing_numbered_${stamp}.pdf`,
-    });
   });
 });

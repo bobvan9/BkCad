@@ -1763,6 +1763,17 @@ const STRINGS = {
   "Elapsed {x}": "已等待 {x}",
   "Opening dimension window…": "正在打开尺寸确认窗口…",
   "Loading drawing preview…": "正在加载图纸预览…",
+  "Loading dimension file…": "正在加载尺寸文件…",
+  "Save dimension file": "保存尺寸文件",
+  "Save changes to this dimension file before closing?": "关闭前是否保存对此尺寸文件的更改？",
+  "Saved dimension file {x}.": "已保存尺寸文件 {x}。",
+  "The dimension file could not be written.": "无法写入尺寸文件。",
+  "The dimension file could not be read.": "无法读取尺寸文件。",
+  "This is not a valid BkCad dimension file.": "这不是有效的 BkCad 尺寸文件。",
+  "The dimension file was created by a newer version of BkCad.":
+    "该尺寸文件由更新版本的 BkCad 创建。",
+  "This dimension file is too large to open.": "该尺寸文件过大，无法打开。",
+  "This dimension file is too large to save.": "该尺寸文件过大，无法保存。",
   "The dimension window data is invalid.": "尺寸确认窗口的数据无效。",
   "The dimension window could not be opened.": "无法打开尺寸确认窗口。",
   "Dimension recognition is available in the BkCad desktop app.":

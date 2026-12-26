@@ -1,23 +1,29 @@
 /**
- * The recognized-dimensions confirmation UI, shown in its own desktop window so the drawing
- * and the numbered markers can be read at full size. Exports never change the open document.
+ * The recognized-dimensions editor, shown in its own desktop window. Edits are saved into a
+ * `.bk2d` file: the page preview is the bottom image and the markers are redrawn from `items`.
  */
 import { button, el, icon, iconButton, modal, toast as uiToast } from './lib/ui.js';
 import { t } from './lib/i18n.js';
 import {
   DIMENSION_TYPE_NAMES,
-  annotateDimensions,
   applyDimensionType,
   buildContentMap,
-  dimensionIssues,
   dimensionTypeName,
   layoutBadges,
   orderedDimensions,
   renumberDimensions,
 } from './core/dimension-recognition.js';
-import { DIMENSION_XLSX_MIME, buildDimensionWorkbook } from './core/dimension-xlsx.js';
-import { protectPdf } from './core/security.js';
-import { MAX_FILE_SIZE, safeName } from './core/file-limits.js';
+import { BK2D_MIME, buildDimensionFileBytes, dimensionFileName } from './core/dimension-file.js';
+import {
+  amendDimensionLogEvent,
+  createDimensionLog,
+  dimensionItemEditState,
+  emptyDimensionLog,
+  logBadgeMove,
+  logDelete,
+  logFieldUpdate,
+  logTypeChange,
+} from './core/dimension-log.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function svgEl(tag, attrs = {}) {
@@ -26,11 +32,6 @@ function svgEl(tag, attrs = {}) {
     if (value != null) node.setAttribute(key, String(value));
   return node;
 }
-
-const reasonOf = (error) =>
-  String(error?.message || error?.error?.message || (typeof error === 'string' ? error : ''))
-    .trim()
-    .replace(/\.$/, '');
 
 function selectInput(id, options, value) {
   return el(
@@ -64,16 +65,6 @@ export async function previewContentMap(blob, frame) {
   }
 }
 
-/** The bytes that leave the confirmation window, encrypted when the drawing is protected. */
-export async function exportDocumentBytes(bytes, protection) {
-  const output = protection ? await protectPdf(bytes, protection) : bytes;
-  if (output.length > MAX_FILE_SIZE)
-    throw new Error(
-      'This export would exceed the 100 MB PDF limit. Reduce file size before saving or downloading.',
-    );
-  return output;
-}
-
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 const DEFAULT_TOLERANCE_KIND_LABELS = Object.freeze({
@@ -98,32 +89,6 @@ export function defaultToleranceMessage(info) {
   return t(`Default tolerance: ${detail} · ${count} dimensions filled`);
 }
 
-/** Local export timestamp, matching the app's yyyyMMdd-HHmmss convention. */
-export function exportTimestamp(date = new Date()) {
-  const pad = (value) => String(value).padStart(2, '0');
-  return (
-    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
-    `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
-  );
-}
-
-/** Derive the numbered PDF beside the saved Excel table, sharing its timestamp. */
-export function numberedPdfTarget(writtenName, writtenPath = '', timestamp = '') {
-  const fallbackStamp = String(timestamp ?? '').trim() || exportTimestamp();
-  const name =
-    String(writtenName ?? '').trim() || `drawing_dimension_table_${fallbackStamp}.xlsx`;
-  const baseName = name.replace(/\.xlsx$/i, '').trim();
-  const match = baseName.match(/^(.*)_dimension_table_(\d{8}-\d{6})$/i);
-  const stem =
-    (match ? match[1] : baseName.replace(/_dimension_table$/i, '')).trim() || 'drawing';
-  const stamp = match ? match[2] : fallbackStamp;
-  const pdfName = `${stem}_numbered_${stamp}.pdf`;
-  const path = String(writtenPath ?? '').trim();
-  const separator = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
-  const pdfPath = separator >= 0 ? `${path.slice(0, separator + 1)}${pdfName}` : path || pdfName;
-  return { name: pdfName, path: pdfPath };
-}
-
 export function openDimensionResultsDialog({
   name,
   pageNumber,
@@ -135,19 +100,29 @@ export function openDimensionResultsDialog({
   truncated,
   elapsedMs,
   defaultTolerance = null,
-  documentBytes,
-  protection = null,
+  log: inputLog = null,
+  savedPath: initialSavedPath = null,
+  savedName: initialSavedName = null,
+  sourcePath = null,
   writeFile,
   toast = uiToast,
   isAlive = () => true,
   dialogOptions = {},
   onClosed = null,
+  onDirtyChange = null,
 }) {
   let items = initialItems;
   let activeId = null;
   let working = false;
   let picker = null;
   let dialog = null;
+  let closingPrompt = false;
+  let savedPath = initialSavedPath || null;
+  let savedName = initialSavedName || null;
+  let dirty = !savedPath;
+  let statusMessage = '';
+  let statusTimer = null;
+  const pendingText = new Map();
   const pages =
     Array.isArray(inputPages) && inputPages.length
       ? inputPages.map((page, index) => ({
@@ -167,6 +142,18 @@ export function openDimensionResultsDialog({
             contentMap: contentMap ?? null,
           },
         ];
+  const log =
+    inputLog && typeof inputLog === 'object'
+      ? inputLog
+      : savedPath
+        ? emptyDimensionLog()
+        : createDimensionLog({
+            pageCount: pages.length,
+            itemCount: items.length,
+            truncated,
+            elapsedMs,
+            defaultTolerance,
+          });
   const previewUrls = pages.map((page) => URL.createObjectURL(page.previewBlob));
   const pageByNumber = new Map(pages.map((page) => [page.pageNumber, page]));
   const frameForPage = (page) => pageByNumber.get(page)?.frame ?? pages[0].frame;
@@ -292,20 +279,30 @@ export function openDimensionResultsDialog({
   );
 
   const summary = el('span', { class: 'dimension-summary', role: 'status' });
-  const cancelBtn = button('Cancel', null, () => {
-    if (dialog?.open) dialog.close();
+  const cancelBtn = button('Close', null, () => {
+    void requestClose();
   }, 'btn dimension-cancel');
-  const generateBtn = button(
-    'Generate dimension table',
+  const saveAsBtn = button(
+    'Save as…',
     null,
-    safe(generateDimensionTable),
+    () => {
+      void saveDimensionFile({ saveAs: true });
+    },
+    'btn dimension-save-as',
+  );
+  const generateBtn = button(
+    'Save dimension file',
+    null,
+    () => {
+      void saveDimensionFile({ saveAs: false });
+    },
     'btn primary dimension-generate',
   );
   const actions = el(
     'div',
     { class: 'dimension-actions-inner' },
     summary,
-    el('div', { class: 'dimension-action-buttons' }, cancelBtn, generateBtn),
+    el('div', { class: 'dimension-action-buttons' }, cancelBtn, saveAsBtn, generateBtn),
   );
 
   dialog = modal('Confirm recognized dimensions', body, [actions], dialogOptions);
@@ -322,7 +319,10 @@ export function openDimensionResultsDialog({
       if (picker) {
         event.preventDefault();
         closePicker(true);
+        return;
       }
+      event.preventDefault();
+      void requestClose();
     },
   );
   const blockWhileWorking = (event) => {
@@ -333,8 +333,25 @@ export function openDimensionResultsDialog({
   dialog.addEventListener('pointerdown', blockWhileWorking, true);
   dialog.addEventListener('click', blockWhileWorking, true);
   dialog.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const closeControl = target?.closest('.dialog-head .icon-btn');
+      const backdrop = event.target === dialog && isOutsideDialog(event);
+      if (!closeControl && !backdrop) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void requestClose();
+    },
+    true,
+  );
+  dialog.addEventListener(
     'close',
     () => {
+      if (statusTimer) {
+        clearTimeout(statusTimer);
+        statusTimer = null;
+      }
       closePicker(false);
       lifecycle.abort();
       for (const url of previewUrls) URL.revokeObjectURL(url);
@@ -342,6 +359,16 @@ export function openDimensionResultsDialog({
     },
     { once: true },
   );
+
+  function isOutsideDialog(event) {
+    const rect = dialog.getBoundingClientRect();
+    return (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    );
+  }
 
   function setButtonText(btn, label) {
     const text = t(label);
@@ -358,14 +385,71 @@ export function openDimensionResultsDialog({
     feedback.textContent = '';
   }
 
-  function safe(fn) {
-    return async (...args) => {
-      try {
-        return await fn(...args);
-      } catch (error) {
-        if (isAlive()) toast(error?.message || 'This action could not be completed.', { error: true });
-      }
-    };
+  function showFeedback(message) {
+    const feedback = dialog.querySelector('.dialog-error');
+    if (!feedback) return;
+    feedback.textContent = t(message);
+    feedback.hidden = false;
+    feedback.scrollIntoView({ block: 'nearest' });
+  }
+
+  function updateTitle() {
+    if (!dialog) return;
+    const heading = dialog.querySelector('.dialog-head h2');
+    if (heading) heading.textContent = savedName || t('Confirm recognized dimensions');
+    const base = savedName || dimensionFileName(name);
+    document.title = `${dirty ? '* ' : ''}${base}`;
+  }
+
+  function setDirty(value) {
+    const next = !!value;
+    if (dirty === next) return;
+    dirty = next;
+    updateTitle();
+    onDirtyChange?.(dirty);
+  }
+
+  function markDirty() {
+    clearStatus();
+    clearFeedback();
+    setDirty(true);
+  }
+
+  function updateSaveControls() {
+    saveAsBtn.hidden = !savedPath;
+    setButtonText(
+      generateBtn,
+      working ? 'Saving…' : savedPath ? 'Save' : 'Save dimension file',
+    );
+  }
+
+  function clearStatus() {
+    if (statusTimer) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+    }
+    statusMessage = '';
+  }
+
+  function showStatus(message) {
+    if (statusTimer) clearTimeout(statusTimer);
+    statusMessage = message;
+    updateSummary();
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      statusMessage = '';
+      if (dialog?.open) updateSummary();
+    }, 4000);
+  }
+
+  function updateSummary() {
+    if (statusMessage) {
+      summary.textContent = statusMessage;
+      return;
+    }
+    const total = items.length;
+    const selected = items.filter((item) => item.included).length;
+    summary.textContent = t(`${selected} of ${total} selected`);
   }
 
   function updateZoomControls() {
@@ -528,6 +612,11 @@ export function openDimensionResultsDialog({
       item,
       marker,
       pageView,
+      badgeFrom:
+        Number.isFinite(item.badgeU) && Number.isFinite(item.badgeV)
+          ? { u: item.badgeU, v: item.badgeV }
+          : null,
+      logEvent: null,
     };
     setActive(id);
   });
@@ -540,6 +629,7 @@ export function openDimensionResultsDialog({
       if (!drag.moved) {
         if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3) return;
         drag.moved = true;
+        markDirty();
       }
       const rect = drag.pageView.img.getBoundingClientRect();
       if (!(rect.width > 0) || !(rect.height > 0)) return;
@@ -551,8 +641,15 @@ export function openDimensionResultsDialog({
       const rawV = (1 - (event.clientY - rect.top) / rect.height) * frame.height;
       const u = clampValue(rawU, margin, Math.max(margin, frame.width - margin));
       const v = clampValue(rawV, margin, Math.max(margin, frame.height - margin));
-      drag.item.badgeU = (u / frame.width) * 1000;
-      drag.item.badgeV = (v / frame.height) * 1000;
+      const badgeU = (u / frame.width) * 1000;
+      const badgeV = (v / frame.height) * 1000;
+      drag.item.badgeU = badgeU;
+      drag.item.badgeV = badgeV;
+      drag.logEvent = logBadgeMove(log, drag.item, {
+        from: drag.badgeFrom,
+        to: { u: badgeU, v: badgeV },
+        event: drag.logEvent,
+      });
       marker.u = u;
       marker.v = v;
       marker.targetU = clampValue(u, marker.box.u0, marker.box.u1);
@@ -590,7 +687,7 @@ export function openDimensionResultsDialog({
     );
   }
 
-  function textInput(item, field, label, { decimal = false } = {}) {
+  function textInput(item, field, label, { decimal = false, maxlength = null } = {}) {
     const input = el('input', {
       type: 'text',
       class: 'input',
@@ -598,13 +695,23 @@ export function openDimensionResultsDialog({
       spellcheck: 'false',
       'aria-label': label,
       'data-field': field,
+      maxlength,
       value: item[field] ?? '',
     });
     if (decimal) input.setAttribute('inputmode', 'decimal');
+    const key = `${item.id}:${field}`;
     input.addEventListener('input', () => {
-      item[field] = input.value;
+      const previous = String(item[field] ?? '');
+      const next = input.value;
+      if (previous === next) return;
+      item[field] = next;
       input.removeAttribute('aria-invalid');
+      const pending = pendingText.get(key);
+      if (pending) amendDimensionLogEvent(log, pending, { to: next });
+      else pendingText.set(key, logFieldUpdate(log, item, field, previous, next));
+      markDirty();
     });
+    input.addEventListener('blur', () => pendingText.delete(key));
     return input;
   }
 
@@ -620,14 +727,21 @@ export function openDimensionResultsDialog({
     const allSelected = total > 0 && selected === total;
     selectToggle.disabled = working || total === 0;
     setButtonText(selectToggle, allSelected ? 'Unselect all' : 'Select all');
-    summary.textContent = t(`${selected} of ${total} selected`);
+    updateSummary();
   }
 
   function toggleSelectAll() {
-    const allSelected = items.length > 0 && items.every((item) => item.included);
-    for (const item of items) item.included = !allSelected;
+    if (!items.length) return;
+    const allSelected = items.every((item) => item.included);
+    const next = !allSelected;
+    for (const item of items) {
+      if (!!item.included === next) continue;
+      item.included = next;
+      logFieldUpdate(log, item, 'included', allSelected, next);
+    }
     if (!allSelected) activeId = null;
     clearFeedback();
+    markDirty();
     renumberDimensions(items);
     renderList();
   }
@@ -850,7 +964,10 @@ export function openDimensionResultsDialog({
     function choose(type) {
       closePicker(false);
       clearFeedback();
+      const before = dimensionItemEditState(item);
       applyDimensionType(item, type);
+      logTypeChange(log, item, before);
+      markDirty();
       renderList();
       focusRowControl(item.id, '.dimension-type-button');
     }
@@ -914,104 +1031,114 @@ export function openDimensionResultsDialog({
     search.focus({ preventScroll: true });
   }
 
-  function validate() {
-    clearFeedback();
-    dialog
-      .querySelectorAll('[aria-invalid="true"]')
-      .forEach((node) => node.removeAttribute('aria-invalid'));
-    const feedback = dialog.querySelector('.dialog-error');
-    const showError = (message) => {
-      if (feedback) {
-        feedback.textContent = t(message);
-        feedback.hidden = false;
-        feedback.scrollIntoView({ block: 'nearest' });
-      }
-      return false;
-    };
-    const issues = dimensionIssues(items);
-    if (!issues.length) return true;
-    if (issues[0].field === 'selection') {
-      const first = items[0]
-        ? list.querySelector(
-            `.dimension-row[data-id="${items[0].id}"] .dimension-include`,
-          )
-        : null;
-      first?.focus({ preventScroll: true });
-      return showError('Select at least one dimension.');
-    }
-    for (const issue of issues) {
-      const field = list.querySelector(
-        `.dimension-row[data-id="${issue.id}"] [data-field="${issue.field}"]`,
+  function askSaveChanges() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const prompt = modal(
+        'Save changes?',
+        el('p', {}, 'Save changes to this dimension file before closing?'),
+        [
+          button('Cancel', null, () => prompt.close(), 'btn'),
+          button(
+            'Discard',
+            null,
+            () => {
+              finish('discard');
+              prompt.close();
+            },
+            'btn',
+          ),
+          button(
+            'Save',
+            null,
+            () => {
+              finish('save');
+              prompt.close();
+            },
+            'btn primary',
+          ),
+        ],
       );
-      if (field) field.setAttribute('aria-invalid', 'true');
-    }
-    const firstIssue = issues[0];
-    const firstItem = items.find((item) => item.id === firstIssue.id);
-    const firstField = list.querySelector(
-      `.dimension-row[data-id="${firstIssue.id}"] [data-field="${firstIssue.field}"]`,
-    );
-    firstField?.focus({ preventScroll: true });
-    if (firstField instanceof HTMLInputElement) firstField.select();
-    const seq = firstItem?.seqNo ?? 0;
-    const messages = {
-      nominalValue: `Dimension ${seq}: enter a valid nominal value.`,
-      upperTolerance: `Dimension ${seq}: enter a valid upper tolerance.`,
-      lowerTolerance: `Dimension ${seq}: enter a valid lower tolerance.`,
-      nominalText: `Dimension ${seq}: enter the nominal text.`,
-    };
-    return showError(
-      messages[firstIssue.field] || 'Check the highlighted dimension fields.',
-    );
+      prompt.addEventListener('close', () => finish('cancel'), { once: true });
+    });
   }
 
-  async function generateDimensionTable() {
-    if (working) return;
+  async function requestClose() {
+    if (working || closingPrompt) return;
     closePicker(false);
-    if (!validate()) return;
-    if (!isAlive()) return;
-    setWorking(true);
+    if (!dirty) {
+      if (dialog?.open) dialog.close();
+      return;
+    }
+    closingPrompt = true;
     try {
-      const workbook = buildDimensionWorkbook(items);
-      const annotated = await annotateDimensions(documentBytes.slice(), items, {
-        occupancy: occupancyForPage,
-      });
-      if (!isAlive()) return;
-      const pdfOutput = await exportDocumentBytes(annotated, protection);
-      const base = safeName(name).replace(/\.pdf$/i, '').trim() || 'drawing';
-      const timestamp = exportTimestamp();
-      const written = await writeFile(workbook, `${base}_dimension_table_${timestamp}.xlsx`, {
-        saveAs: true,
-        track: false,
-        type: DIMENSION_XLSX_MIME,
-      });
-      if (!written) return;
-      const pdfTarget = numberedPdfTarget(written.name, written.path, timestamp);
-      try {
-        await writeFile(pdfOutput, pdfTarget.name, {
-          path: pdfTarget.path,
-          saveAs: false,
-          track: false,
-          type: 'application/pdf',
-        });
-      } catch (error) {
-        throw new Error(
-          `The dimension table was saved as ${written.name}, but the numbered PDF could not be saved: ${reasonOf(error)}.`,
-        );
-      }
-      if (dialog.open) dialog.close();
-      if (isAlive()) toast('Saved dimension table and numbered PDF.');
-    } catch (error) {
-      if (isAlive() && dialog.open) {
-        setWorking(false);
-        const feedback = dialog.querySelector('.dialog-error');
-        if (feedback) {
-          feedback.textContent = t(error?.message || 'The dimension table could not be written.');
-          feedback.hidden = false;
-          feedback.scrollIntoView({ block: 'nearest' });
-        }
+      const choice = await askSaveChanges();
+      if (choice === 'discard') {
+        setDirty(false);
+        if (dialog?.open) dialog.close();
+      } else if (choice === 'save') {
+        const saved = await saveDimensionFile({ saveAs: false });
+        if (saved && dialog?.open) dialog.close();
       }
     } finally {
-      if (dialog.open && working) setWorking(false);
+      closingPrompt = false;
+    }
+  }
+
+  async function saveDimensionFile({ saveAs = false } = {}) {
+    if (working) return false;
+    closePicker(false);
+    clearFeedback();
+    clearStatus();
+    if (!isAlive()) return false;
+    pendingText.clear();
+    const useDirect = !saveAs && !!savedPath;
+    setWorking(true);
+    try {
+      const filePages = await Promise.all(
+        pages.map(async (page) => ({
+          pageNumber: page.pageNumber,
+          frame: page.frame,
+          bytes: new Uint8Array(await page.previewBlob.arrayBuffer()),
+        })),
+      );
+      const bytes = await buildDimensionFileBytes({
+        pages: filePages,
+        items,
+        truncated,
+        elapsedMs,
+        defaultTolerance,
+        log,
+      });
+      if (!isAlive()) return false;
+      const suggested = savedName || dimensionFileName(name);
+      const targetName = useDirect ? savedName || suggested : dimensionFileName(suggested);
+      const written = await writeFile(bytes, targetName, {
+        path: useDirect ? savedPath : null,
+        source: savedPath || sourcePath || null,
+        saveAs: !useDirect,
+        track: false,
+        type: BK2D_MIME,
+      });
+      if (!written) return false;
+      savedPath = written.path || savedPath;
+      savedName = written.name || targetName;
+      updateSaveControls();
+      setDirty(false);
+      showStatus(t(`Saved dimension file ${savedName}.`));
+      return true;
+    } catch (error) {
+      if (isAlive() && dialog?.open) {
+        showFeedback(error?.message || 'The dimension file could not be written.');
+      }
+      return false;
+    } finally {
+      if (dialog?.open && working) setWorking(false);
     }
   }
 
@@ -1022,12 +1149,13 @@ export function openDimensionResultsDialog({
     body.inert = on;
     if (closeBtn) closeBtn.disabled = on;
     cancelBtn.disabled = on;
+    saveAsBtn.disabled = on;
     generateBtn.disabled = on;
     if (on) {
       if (pan) endPan({});
       selectToggle.disabled = true;
     } else syncControls();
-    setButtonText(generateBtn, on ? 'Generating…' : 'Generate dimension table');
+    updateSaveControls();
     updateZoomControls();
   }
 
@@ -1039,9 +1167,13 @@ export function openDimensionResultsDialog({
     });
     include.checked = !!item.included;
     include.addEventListener('change', () => {
-      item.included = include.checked;
+      const previous = !!item.included;
+      const next = include.checked;
+      item.included = next;
+      if (previous !== next) logFieldUpdate(log, item, 'included', previous, next);
       if (!item.included && activeId === item.id) activeId = null;
       clearFeedback();
+      markDirty();
       renumberDimensions(items);
       renderList();
       focusRowControl(item.id, '.dimension-include');
@@ -1058,9 +1190,11 @@ export function openDimensionResultsDialog({
       'Delete dimension',
       'Trash2',
       () => {
+        logDelete(log, item);
         items = items.filter((entry) => entry.id !== item.id);
         if (activeId === item.id) activeId = null;
         clearFeedback();
+        markDirty();
         renumberDimensions(items);
         renderList();
         const first = list.querySelector('.dimension-row .dimension-include');
@@ -1114,21 +1248,14 @@ export function openDimensionResultsDialog({
     );
     importance.setAttribute('aria-label', t('Importance'));
     importance.addEventListener('change', () => {
-      item.importance = Number(importance.value);
+      const previous = [0, 1, 2].includes(item.importance) ? item.importance : 0;
+      const next = Number(importance.value);
+      item.importance = next;
+      if (previous !== next) logFieldUpdate(log, item, 'importance', previous, next);
+      markDirty();
     });
 
-    const remarks = el('input', {
-      type: 'text',
-      class: 'input',
-      maxlength: 500,
-      autocomplete: 'off',
-      'data-field': 'remarks',
-      'aria-label': 'Remarks',
-      value: item.remarks ?? '',
-    });
-    remarks.addEventListener('input', () => {
-      item.remarks = remarks.value;
-    });
+    const remarks = textInput(item, 'remarks', 'Remarks', { maxlength: 500 });
 
     const fields = el('div', { class: 'dimension-fields' });
     fields.append(
@@ -1177,6 +1304,7 @@ export function openDimensionResultsDialog({
 
   function renderList() {
     closePicker(false);
+    pendingText.clear();
     list.replaceChildren(...items.map((item) => dimensionRow(item)));
     if (!items.length) {
       list.append(
@@ -1191,6 +1319,14 @@ export function openDimensionResultsDialog({
     renderOverlay();
   }
 
+  updateTitle();
+  updateSaveControls();
   updateZoomControls();
   renderList();
+  onDirtyChange?.(dirty);
+  return {
+    save: () => saveDimensionFile({ saveAs: false }),
+    close: () => requestClose(),
+    isDirty: () => dirty,
+  };
 }

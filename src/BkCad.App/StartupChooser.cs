@@ -24,6 +24,7 @@ internal enum StartupKind
     Open3D,
     NewPdf,
     OpenPdf,
+    OpenDimension,
     NewPaint,
     OpenPaint,
     Mail,
@@ -40,14 +41,16 @@ internal sealed class StartupChooserForm : Form
     private const float CssH = 586f;
 
     private const string OpenFilterAll =
-        "Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
+        "Supported files (*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
         "PDF documents (*.pdf)|*.pdf|" +
+        "Dimension files (*.bk2d)|*.bk2d|" +
         "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|" +
         "3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|" +
         "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|" +
         "All files (*.*)|*.*";
 
     private const string FilterPdf = "PDF documents (*.pdf)|*.pdf";
+    private const string FilterDimension = "Dimension files (*.bk2d)|*.bk2d";
     private const string FilterDrawings = "Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad";
     private const string Filter3D = "3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl";
     private const string FilterPictures = "Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp";
@@ -60,12 +63,13 @@ internal sealed class StartupChooserForm : Form
         var pic = AppModules.IsEnabled(AppModule.Pic);
         if (pdf && threeD && pic) return OpenFilterAll;
         var all = new List<string>();
-        if (pdf) all.Add("*.pdf");
+        if (pdf) all.AddRange(new[] { "*.pdf", "*.bk2d" });
         all.AddRange(new[] { "*.dwg", "*.dxf", "*.cad" });
         if (threeD) all.AddRange(new[] { "*.step", "*.stp", "*.igs", "*.iges", "*.sldprt", "*.x_t", "*.stl", "*.bk3d", "*.json" });
         if (pic) all.AddRange(new[] { "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.webp" });
         var parts = new List<string> { Loc.F("Supported files ({0})|{0}", string.Join(";", all)) };
         if (pdf) parts.Add(Loc.T(FilterPdf));
+        if (pdf) parts.Add(Loc.T(FilterDimension));
         parts.Add(Loc.T(FilterDrawings));
         if (threeD) parts.Add(Loc.T(Filter3D));
         if (pic) parts.Add(Loc.T(FilterPictures));

@@ -27,15 +27,16 @@ describe('dimension window snapshot', () => {
         ranges: [],
       },
     };
-    const buffers = [bytes(1, 2, 3), bytes(4, 5), bytes(6)];
+    const buffers = [bytes(4, 5), bytes(6)];
     const snapshot = readDimensionSnapshot(meta, buffers);
 
     expect(snapshot.pages).toEqual([
-      { pageNumber: 1, frame: { width: 612, height: 792 }, previewBytes: buffers[1] },
-      { pageNumber: 2, frame: { width: 792, height: 612 }, previewBytes: buffers[2] },
+      { pageNumber: 1, frame: { width: 612, height: 792 }, previewBytes: buffers[0] },
+      { pageNumber: 2, frame: { width: 792, height: 612 }, previewBytes: buffers[1] },
     ]);
     expect(snapshot.frame).toEqual({ width: 612, height: 792 });
-    expect(snapshot.documentBytes).toBe(buffers[0]);
+    expect(snapshot).not.toHaveProperty('documentBytes');
+    expect(snapshot).not.toHaveProperty('protection');
     expect(snapshot).toMatchObject({
       name: 'part.pdf',
       drawingPath: 'C:\\work\\part.pdf',
@@ -52,7 +53,7 @@ describe('dimension window snapshot', () => {
       frame: { width: 100, height: 200 },
       initialItems: [item],
     };
-    const snapshot = readDimensionSnapshot(meta, [bytes(1), bytes(2)]);
+    const snapshot = readDimensionSnapshot(meta, [bytes(2)]);
     expect(snapshot.pages).toEqual([
       { pageNumber: 3, frame: { width: 100, height: 200 }, previewBytes: expect.any(Uint8Array) },
     ]);
@@ -61,8 +62,11 @@ describe('dimension window snapshot', () => {
   it('rejects missing previews, duplicate pages and invalid frames', () => {
     const frame = { width: 100, height: 200 };
     const base = { pages: [{ pageNumber: 1, frame }], initialItems: [item] };
-    expect(() => readDimensionSnapshot(base, [bytes(1)])).toThrow('dimension window data is invalid');
-    expect(() => readDimensionSnapshot(base, [bytes(1), new Uint8Array()])).toThrow(
+    expect(() => readDimensionSnapshot(base, [])).toThrow('dimension window data is invalid');
+    expect(() => readDimensionSnapshot(base, [bytes(1), bytes(2)])).toThrow(
+      'dimension window data is invalid',
+    );
+    expect(() => readDimensionSnapshot(base, [new Uint8Array()])).toThrow(
       'dimension window data is invalid',
     );
     expect(() =>
@@ -74,16 +78,16 @@ describe('dimension window snapshot', () => {
             { pageNumber: 1, frame },
           ],
         },
-        [bytes(1), bytes(2), bytes(3)],
+        [bytes(1), bytes(2)],
       ),
     ).toThrow('dimension window data is invalid');
     expect(() =>
       readDimensionSnapshot(
         { ...base, pages: [{ pageNumber: 1, frame: { width: 0, height: 200 } }] },
-        [bytes(1), bytes(2)],
+        [bytes(1)],
       ),
     ).toThrow('dimension window data is invalid');
-    expect(() => readDimensionSnapshot({ ...base, initialItems: [] }, [bytes(1), bytes(2)])).toThrow(
+    expect(() => readDimensionSnapshot({ ...base, initialItems: [] }, [bytes(1)])).toThrow(
       'dimension window data is invalid',
     );
   });

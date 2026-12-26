@@ -18,13 +18,21 @@ function fakeHost({ failType = '', onRequest = null } = {}) {
         }
         if (message.type === 'dimension-open-begin') {
           listener({ data: { id: message.id, ok: true, result: { token: 'open-1' } } });
+        } else if (message.type === 'dimension-file-info') {
+          listener({
+            data: {
+              id: message.id,
+              ok: true,
+              result: { path: 'C:\\work\\part.bk2d', name: 'part.bk2d', size: 42 },
+            },
+          });
         } else {
           listener({ data: { id: message.id, ok: true, result: true } });
         }
       },
     },
   };
-  return sent;
+  return { sent, emit: (data) => listener?.({ data }) };
 }
 
 describe('standalone dimension window bridge', () => {
@@ -33,22 +41,21 @@ describe('standalone dimension window bridge', () => {
     vi.resetModules();
   });
 
-  it('uploads the snapshot metadata and both buffers before opening the window', async () => {
+  it('uploads the snapshot metadata and preview buffers before opening the window', async () => {
     vi.resetModules();
     const { hostOpenDimensionWindow } = await import('../src/lib/host.js');
-    const sent = fakeHost();
-    const documentBytes = new Uint8Array(512 * 1024 + 2).fill(1);
-    const previewBytes = Uint8Array.of(9, 8, 7);
+    const { sent } = fakeHost();
+    const previewBytes = new Uint8Array(512 * 1024 + 2).fill(1);
     const meta = { version: 1, pageNumber: 3, frame: { width: 100, height: 200 } };
 
-    await hostOpenDimensionWindow(meta, [documentBytes, previewBytes]);
+    await hostOpenDimensionWindow(meta, [previewBytes]);
 
     const begin = sent.find((message) => message.type === 'dimension-open-begin');
     expect(begin).toMatchObject({
       meta,
-      lengths: [documentBytes.length, previewBytes.length],
+      lengths: [previewBytes.length],
     });
-    expect(sent.filter((message) => message.type === 'dimension-open-chunk')).toHaveLength(3);
+    expect(sent.filter((message) => message.type === 'dimension-open-chunk')).toHaveLength(2);
     const end = sent.find((message) => message.type === 'dimension-open-end');
     expect(end).toMatchObject({ token: 'open-1' });
     expect(sent.some((message) => message.type === 'dimension-open-fail')).toBe(false);
@@ -57,8 +64,7 @@ describe('standalone dimension window bridge', () => {
   it('uploads one preview buffer per page for a multi-page snapshot', async () => {
     vi.resetModules();
     const { hostOpenDimensionWindow } = await import('../src/lib/host.js');
-    const sent = fakeHost();
-    const documentBytes = Uint8Array.of(1, 2, 3);
+    const { sent } = fakeHost();
     const previewOne = Uint8Array.of(4, 5);
     const previewTwo = Uint8Array.of(6);
     const previewThree = Uint8Array.of(7, 8, 9);
@@ -71,14 +77,14 @@ describe('standalone dimension window bridge', () => {
       ],
     };
 
-    await hostOpenDimensionWindow(meta, [documentBytes, previewOne, previewTwo, previewThree]);
+    await hostOpenDimensionWindow(meta, [previewOne, previewTwo, previewThree]);
 
     const begin = sent.find((message) => message.type === 'dimension-open-begin');
     expect(begin).toMatchObject({
       meta,
-      lengths: [documentBytes.length, previewOne.length, previewTwo.length, previewThree.length],
+      lengths: [previewOne.length, previewTwo.length, previewThree.length],
     });
-    expect(sent.filter((message) => message.type === 'dimension-open-chunk')).toHaveLength(4);
+    expect(sent.filter((message) => message.type === 'dimension-open-chunk')).toHaveLength(3);
     expect(sent.some((message) => message.type === 'dimension-open-end')).toBe(true);
     expect(sent.some((message) => message.type === 'dimension-open-fail')).toBe(false);
   });
@@ -87,7 +93,7 @@ describe('standalone dimension window bridge', () => {
     vi.resetModules();
     const { hostOpenDimensionWindow } = await import('../src/lib/host.js');
     const controller = new AbortController();
-    const sentAbort = fakeHost({
+    const { sent: sentAbort } = fakeHost({
       onRequest(message) {
         if (message.type === 'dimension-open-chunk') controller.abort();
       },
@@ -102,19 +108,49 @@ describe('standalone dimension window bridge', () => {
 
     vi.resetModules();
     const { hostOpenDimensionWindow: upload } = await import('../src/lib/host.js');
-    const sentFail = fakeHost({ failType: 'dimension-open-chunk' });
+    const { sent: sentFail } = fakeHost({ failType: 'dimension-open-chunk' });
     await expect(upload({ version: 1 }, [Uint8Array.of(1)])).rejects.toThrow('Chunk rejected.');
     expect(sentFail.some((message) => message.type === 'dimension-open-fail')).toBe(true);
   });
 
-  it('posts close and toast notifications without a request id', async () => {
+  it('asks the host for the opened dimension file info', async () => {
     vi.resetModules();
-    const { hostCloseWindow, hostWindowToast } = await import('../src/lib/host.js');
-    const sent = fakeHost();
-    hostWindowToast('已保存尺寸表格和编号 PDF。');
+    const { hostDimensionFileInfo } = await import('../src/lib/host.js');
+    const { sent } = fakeHost();
+    await expect(hostDimensionFileInfo()).resolves.toEqual({
+      path: 'C:\\work\\part.bk2d',
+      name: 'part.bk2d',
+      size: 42,
+    });
+    expect(sent).toEqual([{ id: 1, type: 'dimension-file-info' }]);
+  });
+
+  it('forwards host save requests and answers save-done', async () => {
+    vi.resetModules();
+    const { onSaveRequested, hostSaveDone } = await import('../src/lib/host.js');
+    const { sent, emit } = fakeHost();
+    let called = 0;
+    onSaveRequested(() => {
+      called += 1;
+      hostSaveDone(true);
+    });
+    emit({ type: 'save' });
+    expect(called).toBe(1);
+    expect(sent).toEqual([{ type: 'save-done', saved: true }]);
+  });
+
+  it('posts close, dirty and toast notifications without a request id', async () => {
+    vi.resetModules();
+    const { hostCloseWindow, hostWindowDirty, hostWindowToast } = await import(
+      '../src/lib/host.js'
+    );
+    const { sent } = fakeHost();
+    hostWindowDirty(true);
+    hostWindowToast('已保存尺寸文件 part.bk2d。');
     hostCloseWindow();
     expect(sent).toEqual([
-      { type: 'window-toast', message: '已保存尺寸表格和编号 PDF。' },
+      { type: 'window-dirty', dirty: true },
+      { type: 'window-toast', message: '已保存尺寸文件 part.bk2d。' },
       { type: 'window-close' },
     ]);
   });

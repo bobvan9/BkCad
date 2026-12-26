@@ -6,23 +6,46 @@ import { button, download, el, toast as uiToast } from './lib/ui.js';
 import {
   hostAvailable,
   hostCloseWindow,
+  hostDimensionFileInfo,
+  hostReadFile,
+  hostSaveDone,
   hostSaveFile,
   hostTransferImport,
   hostTransferImportResult,
+  hostWindowDirty,
   hostWindowToast,
+  onSaveRequested,
 } from './lib/host.js';
 import { readDimensionSnapshot } from './core/dimension-snapshot.js';
+import {
+  BK2D_MIME,
+  MAX_DIMENSION_FILE_BYTES,
+  dimensionFileName,
+  parseDimensionFile,
+} from './core/dimension-file.js';
 import { previewContentMap, openDimensionResultsDialog } from './dimension-results.js';
 import { t } from './lib/i18n.js';
 
 const root = document.querySelector('#dimension-root');
 document.body.classList.add('dimension-window');
 let token = '';
+let fileMode = false;
 try {
-  token = new URLSearchParams(location.search).get('token') || '';
+  const params = new URLSearchParams(location.search);
+  token = params.get('token') || '';
+  fileMode = params.get('mode') === 'file';
 } catch {}
 let importReported = false;
 let closingRequested = false;
+let controller = null;
+
+onSaveRequested(async () => {
+  let saved = false;
+  try {
+    saved = !!(await controller?.save?.());
+  } catch {}
+  hostSaveDone(saved);
+});
 
 function requestClose() {
   if (closingRequested) return;
@@ -34,7 +57,11 @@ function showLoading() {
   const card = el(
     'div',
     { class: 'dimension-window-state-card', role: 'status' },
-    el('p', { class: 'dimension-window-state-title' }, 'Loading drawing preview…'),
+    el(
+      'p',
+      { class: 'dimension-window-state-title' },
+      fileMode ? 'Loading dimension file…' : 'Loading drawing preview…',
+    ),
     button('Cancel', null, requestClose, 'btn'),
   );
   root.replaceChildren(el('div', { class: 'dimension-window-state' }, card));
@@ -60,11 +87,11 @@ async function reportImport(ok, error = '') {
   } catch {}
 }
 
-function writeFile(drawingPath) {
+function writeFile(sourcePath) {
   return async (
     bytes,
     fileName,
-    { path: targetPath = null, source = null, saveAs = false, track = true, type = 'application/pdf' } = {},
+    { path: targetPath = null, source = null, saveAs = false, track = false, type = BK2D_MIME } = {},
   ) => {
     if (!hostAvailable()) {
       download(bytes, fileName, type);
@@ -72,7 +99,7 @@ function writeFile(drawingPath) {
     }
     return hostSaveFile(fileName, bytes, {
       path: targetPath,
-      source: source === null ? drawingPath : source,
+      source: source === null ? sourcePath : source,
       saveAs,
       track,
     });
@@ -88,40 +115,70 @@ function popupToast(message, options = {}) {
 }
 
 async function start() {
-  if (!hostAvailable()) throw new Error('Dimension recognition is available in the BkCad desktop app.');
-  if (!token) throw new Error('The dimension window data is invalid.');
-  const { meta, buffers } = await hostTransferImport(token);
-  const snapshot = readDimensionSnapshot(meta, buffers);
-  await reportImport(true);
-  const previewBlobs = snapshot.pages.map(
+  if (!hostAvailable())
+    throw new Error('Dimension recognition is available in the BkCad desktop app.');
+  if (!fileMode && !token) throw new Error('The dimension window data is invalid.');
+  let name = '';
+  let savedPath = null;
+  let savedName = null;
+  let sourcePath = null;
+  let data;
+  if (fileMode) {
+    const info = await hostDimensionFileInfo();
+    if (!info?.path) throw new Error('The dimension file could not be read.');
+    const bytes = await hostReadFile(info.path, {
+      maxBytes: MAX_DIMENSION_FILE_BYTES,
+      tooLargeMessage: 'This dimension file is too large to open.',
+    });
+    data = await parseDimensionFile(bytes);
+    savedPath = info.path;
+    savedName = info.name || String(info.path).split(/[\\/]/).pop() || dimensionFileName('drawing');
+    sourcePath = info.path;
+    name = savedName;
+  } else {
+    const { meta, buffers } = await hostTransferImport(token);
+    const snapshot = readDimensionSnapshot(meta, buffers);
+    await reportImport(true);
+    data = {
+      pages: snapshot.pages,
+      items: snapshot.initialItems,
+      truncated: snapshot.truncated,
+      elapsedMs: snapshot.elapsedMs,
+      defaultTolerance: snapshot.defaultTolerance,
+    };
+    sourcePath = snapshot.drawingPath;
+    name = snapshot.name;
+  }
+  const previewBlobs = data.pages.map(
     (page) => new Blob([page.previewBytes], { type: 'image/png' }),
   );
   const contentMaps = await Promise.all(
-    snapshot.pages.map((page, index) =>
+    data.pages.map((page, index) =>
       previewContentMap(previewBlobs[index], page.frame).catch(() => null),
     ),
   );
-  const pages = snapshot.pages.map((page, index) => ({
+  const pages = data.pages.map((page, index) => ({
     pageNumber: page.pageNumber,
     frame: page.frame,
     previewBlob: previewBlobs[index],
     contentMap: contentMaps[index],
   }));
-  const titleName = snapshot.name.replace(/\.pdf$/i, '');
-  document.title = `${t('Confirm recognized dimensions')} — ${titleName}`;
-  openDimensionResultsDialog({
-    name: snapshot.name,
+  controller = openDimensionResultsDialog({
+    name,
     pages,
-    initialItems: snapshot.initialItems,
-    truncated: snapshot.truncated,
-    elapsedMs: snapshot.elapsedMs,
-    defaultTolerance: snapshot.defaultTolerance,
-    documentBytes: snapshot.documentBytes,
-    protection: snapshot.protection,
-    writeFile: writeFile(snapshot.drawingPath),
+    initialItems: data.items,
+    truncated: data.truncated,
+    elapsedMs: data.elapsedMs,
+    defaultTolerance: data.defaultTolerance,
+    log: data.log ?? null,
+    savedPath,
+    savedName,
+    sourcePath,
+    writeFile: writeFile(sourcePath),
     toast: popupToast,
     isAlive: () => true,
     onClosed: requestClose,
+    onDirtyChange: (dirty) => hostWindowDirty(dirty),
   });
 }
 

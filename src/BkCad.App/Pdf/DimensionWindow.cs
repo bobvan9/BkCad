@@ -14,21 +14,32 @@ namespace BkCad.App.Pdf;
 
 internal sealed class DimensionWindow : Form
 {
+    private static readonly object Gate = new();
+    private static readonly List<DimensionWindow> Windows = new();
+
     private readonly Form? _owner;
-    private readonly string _token;
+    private readonly string? _token;
     private readonly string _url;
     private readonly PdfWebView _webView;
     private readonly Label _fallback;
     private readonly PdfSaveHost _saveHost;
     private AppThemeMode _theme = ThemeManager.Mode;
+    private string? _filePath;
     private bool _started;
+    private bool _dirty;
+    private bool _allowClose;
+    private bool _closePrompting;
+    private TaskCompletionSource<bool>? _saveWait;
 
-    private DimensionWindow(Form? owner, string token)
+    private DimensionWindow(Form? owner, string? token, string? filePath)
     {
         _owner = owner;
         _token = token;
-        _url = $"https://{PdfWorkspace.VirtualHost}/dimension.html?token={Uri.EscapeDataString(token)}";
-        Text = Loc.T("Confirm recognized dimensions");
+        _filePath = filePath;
+        _url = filePath != null
+            ? $"https://{PdfWorkspace.VirtualHost}/dimension.html?mode=file"
+            : $"https://{PdfWorkspace.VirtualHost}/dimension.html?token={Uri.EscapeDataString(token ?? "")}";
+        Text = filePath != null ? Path.GetFileName(filePath) : Loc.T("Confirm recognized dimensions");
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
@@ -58,12 +69,32 @@ internal sealed class DimensionWindow : Form
         _saveHost = new PdfSaveHost(() => this);
         ThemeManager.Changed += OnThemeChanged;
         ApplyTheme(ThemeManager.Mode);
+        lock (Gate) Windows.Add(this);
         Shown += async (_, _) => await StartAsync();
     }
 
-    public static void Open(Form? owner, string token)
+    public static void Open(Form? owner, string token) =>
+        ShowWindow(new DimensionWindow(owner, token, null), owner);
+
+    internal static bool OpenFile(Form? owner, string path)
     {
-        var window = new DimensionWindow(owner, token);
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            or System.Security.SecurityException)
+        {
+            return false;
+        }
+        if (ActivatePath(fullPath)) return true;
+        ShowWindow(new DimensionWindow(owner, null, fullPath), owner);
+        return true;
+    }
+
+    private static void ShowWindow(DimensionWindow window, Form? owner)
+    {
         try
         {
             if (owner != null) window.Show(owner);
@@ -74,6 +105,72 @@ internal sealed class DimensionWindow : Form
             window.Dispose();
             throw;
         }
+    }
+
+    private static DimensionWindow[] Snapshot()
+    {
+        lock (Gate) return Windows.ToArray();
+    }
+
+    /// <summary>Whether any dimension window has unsaved changes.</summary>
+    internal static bool AnyDirty => Snapshot().Any(window => !window.IsDisposed && window._dirty);
+
+    /// <summary>Brings the dimension window showing <paramref name="path"/> forward; false when none has it.</summary>
+    internal static bool ActivatePath(string path)
+    {
+        string fullPath;
+        if (!PdfWorkspace.TryGetLocalFilePath(path, out fullPath))
+        {
+            try { fullPath = Path.GetFullPath(path); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+                or System.Security.SecurityException)
+            {
+                return false;
+            }
+        }
+        foreach (var window in Snapshot())
+        {
+            if (window.IsDisposed || !PdfWorkspace.SamePath(window._filePath, fullPath)) continue;
+            void Bring()
+            {
+                if (window.IsDisposed) return;
+                if (window._owner is MainForm main && !main.IsDisposed) main.RestoreFromTray();
+                if (!window.Visible) window.Show();
+                if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+                window.Activate();
+            }
+            if (window.InvokeRequired)
+            {
+                try { window.BeginInvoke(Bring); }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+                {
+                    // The window is already closing.
+                }
+            }
+            else
+            {
+                Bring();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Asks about each dirty dimension window before the app window closes.</summary>
+    internal static async Task<bool> ConfirmAllForExitAsync(Form? owner = null)
+    {
+        foreach (var window in Snapshot())
+        {
+            if (window.IsDisposed || !window._dirty) continue;
+            if (owner != null && window._owner != null && !ReferenceEquals(window._owner, owner)) continue;
+            var r = MessageBox.Show(owner ?? (IWin32Window)window,
+                Loc.T("Save changes to the dimension file before closing?"), Loc.T("Close dimension file"),
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+            if (r == DialogResult.Cancel) return false;
+            if (r == DialogResult.No) window._dirty = false;
+            if (r == DialogResult.Yes && !await window.SaveAsync()) return false;
+        }
+        return true;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -263,21 +360,101 @@ internal sealed class DimensionWindow : Form
             var text = PdfWorkspace.ReadString(message, "message");
             if (text.Length > 0) ShowOwnerToast(text);
         }
+        else if (type == "window-dirty")
+        {
+            _dirty = PdfWorkspace.ReadBool(message, "dirty");
+        }
+        else if (type == "save-done")
+        {
+            var wait = _saveWait;
+            _saveWait = null;
+            wait?.TrySetResult(PdfWorkspace.ReadBool(message, "saved"));
+        }
     }
 
     private void CloseFromPage()
     {
         if (IsDisposed) return;
+        void CloseNow()
+        {
+            _allowClose = true;
+            if (!IsDisposed) Close();
+        }
         if (InvokeRequired)
         {
-            try { BeginInvoke(Close); }
+            try { BeginInvoke(CloseNow); }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or OperationCanceledException)
             {
                 // The window is already closing.
             }
             return;
         }
-        Close();
+        CloseNow();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_allowClose || e.CloseReason == CloseReason.FormOwnerClosing || !_dirty)
+        {
+            base.OnFormClosing(e);
+            return;
+        }
+        if (_closePrompting)
+        {
+            e.Cancel = true;
+            return;
+        }
+        var r = MessageBox.Show(this, Loc.T("Save changes to the dimension file before closing?"),
+            Loc.T("Close dimension file"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button1);
+        if (r == DialogResult.Cancel)
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (r == DialogResult.No)
+        {
+            _dirty = false;
+            base.OnFormClosing(e);
+            return;
+        }
+        e.Cancel = true;
+        _closePrompting = true;
+        _ = ConfirmSaveThenCloseAsync();
+    }
+
+    private async Task ConfirmSaveThenCloseAsync()
+    {
+        bool saved;
+        try
+        {
+            saved = await SaveAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Dimension window save before close failed.", ex);
+            saved = false;
+        }
+        finally
+        {
+            _closePrompting = false;
+        }
+        if (!saved || IsDisposed) return;
+        _allowClose = true;
+        if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) Close(); }));
+    }
+
+    private async Task<bool> SaveAsync()
+    {
+        if (!_dirty) return true;
+        if (IsDisposed || _webView.CoreWebView2 == null) return false;
+        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _saveWait?.TrySetResult(false);
+        _saveWait = wait;
+        PostRaw("{\"type\":\"save\"}");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var cancel = timeout.Token.Register(() => wait.TrySetResult(false));
+        return await wait.Task;
     }
 
     private void ShowOwnerToast(string text)
@@ -299,7 +476,8 @@ internal sealed class DimensionWindow : Form
         Show();
     }
 
-    private bool IsToken(string token) => string.Equals(token, _token, StringComparison.Ordinal);
+    private bool IsToken(string token) =>
+        !string.IsNullOrEmpty(_token) && string.Equals(token, _token, StringComparison.Ordinal);
 
     private async Task HandleRequestAsync(string idRaw, string type, JsonElement p)
     {
@@ -307,6 +485,35 @@ internal sealed class DimensionWindow : Form
         {
             switch (type)
             {
+                case "dimension-file-info":
+                {
+                    if (_filePath is not { Length: > 0 })
+                        throw new InvalidOperationException(Loc.T("The dimension file could not be read."));
+                    var info = new FileInfo(_filePath);
+                    if (!info.Exists)
+                        throw new FileNotFoundException(Loc.T("The dimension file could not be read."), _filePath);
+                    ReplyOk(idRaw, new Dictionary<string, object>
+                    {
+                        ["path"] = _filePath,
+                        ["name"] = Path.GetFileName(_filePath),
+                        ["size"] = info.Length,
+                    });
+                    break;
+                }
+                case "read-chunk":
+                {
+                    var requested = PdfWorkspace.ReadString(p, "path");
+                    if (_filePath is not { Length: > 0 } ||
+                        !PdfWorkspace.TryGetLocalFilePath(requested, out var local) ||
+                        !PdfWorkspace.SamePath(local, _filePath))
+                        throw new UnauthorizedAccessException(Loc.T("Access to the file was denied."));
+                    var offset = PdfWorkspace.ReadLong(p, "offset");
+                    if (offset < 0)
+                        throw new InvalidOperationException(Loc.T("The dimension file could not be read."));
+                    var length = (int)Math.Clamp(PdfWorkspace.ReadLong(p, "length", 512 * 1024), 1, 4 * 1024 * 1024);
+                    ReplyOk(idRaw, await ReadFileChunkAsync(local, offset, length));
+                    break;
+                }
                 case "transfer-import-info":
                 {
                     var token = PdfWorkspace.ReadString(p, "token");
@@ -355,8 +562,14 @@ internal sealed class DimensionWindow : Form
                     ReplyOk(idRaw, true);
                     break;
                 case "save-end":
-                    ReplyOk(idRaw, _saveHost.End(PdfWorkspace.ReadString(p, "token")));
+                {
+                    var result = _saveHost.End(PdfWorkspace.ReadString(p, "token")) as Dictionary<string, object>;
+                    if (result != null && result.TryGetValue("path", out var savedPath) && savedPath is string path &&
+                        PdfWorkspace.TryGetLocalFilePath(path, out var fullPath))
+                        _filePath = fullPath;
+                    ReplyOk(idRaw, result);
                     break;
+                }
                 case "save-abort":
                     _saveHost.Abort(PdfWorkspace.ReadString(p, "token"));
                     ReplyOk(idRaw, null);
@@ -373,12 +586,33 @@ internal sealed class DimensionWindow : Form
         }
     }
 
+    private static async Task<string> ReadFileChunkAsync(string path, long offset, int length)
+    {
+        if (!File.Exists(path))
+            throw new FileNotFoundException(Loc.T("The dimension file could not be read."), path);
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (offset > 0) fs.Seek(offset, SeekOrigin.Begin);
+        var buffer = new byte[length];
+        var total = 0;
+        while (total < length)
+        {
+            var n = await fs.ReadAsync(buffer.AsMemory(total, length - total));
+            if (n == 0) break;
+            total += n;
+        }
+        return total == 0 ? "" : Convert.ToBase64String(buffer, 0, total);
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            lock (Gate) Windows.Remove(this);
+            _saveWait?.TrySetResult(false);
+            _saveWait = null;
             ThemeManager.Changed -= OnThemeChanged;
-            PdfTransfers.Release(_token);
+            if (_token != null) PdfTransfers.Release(_token);
             _saveHost.Dispose();
             _webView.Dispose();
         }

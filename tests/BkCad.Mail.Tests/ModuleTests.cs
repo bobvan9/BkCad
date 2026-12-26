@@ -752,6 +752,7 @@ public sealed class ModuleTests
         Assert.Equal((AppModule?)AppModule.ThreeD, Program.ModuleOf(StartupKind.Open3D));
         Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.NewPdf));
         Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.OpenPdf));
+        Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.OpenDimension));
         Assert.Equal((AppModule?)AppModule.Pic, Program.ModuleOf(StartupKind.NewPaint));
         Assert.Equal((AppModule?)AppModule.Pic, Program.ModuleOf(StartupKind.OpenPaint));
         Assert.Equal((AppModule?)AppModule.Mail, Program.ModuleOf(StartupKind.Mail));
@@ -897,6 +898,7 @@ public sealed class ModuleTests
         {
             var all = ChooserOpenFilter();
             Assert.Contains("PDF documents (*.pdf)|*.pdf", all);
+            Assert.Contains("Dimension files (*.bk2d)|*.bk2d", all);
             Assert.Contains("3D parts and models", all);
             Assert.Contains("Pictures (*.png;*.jpg", all);
             Assert.Contains("Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad", all);
@@ -906,6 +908,8 @@ public sealed class ModuleTests
             var noPdfPic = ChooserOpenFilter();
             Assert.DoesNotContain("*.pdf", noPdfPic);
             Assert.DoesNotContain("PDF documents", noPdfPic);
+            Assert.DoesNotContain("*.bk2d", noPdfPic);
+            Assert.DoesNotContain("Dimension files", noPdfPic);
             Assert.DoesNotContain("*.png", noPdfPic);
             Assert.DoesNotContain("Pictures", noPdfPic);
             Assert.Contains("3D parts and models", noPdfPic);
@@ -917,6 +921,7 @@ public sealed class ModuleTests
             Assert.DoesNotContain("3D parts", no3D);
             Assert.DoesNotContain("*.step", no3D);
             Assert.Contains("PDF documents", no3D);
+            Assert.Contains("Dimension files (*.bk2d)|*.bk2d", no3D);
             Assert.Contains("Pictures", no3D);
             Assert.Contains("All files (*.*)|*.*", no3D);
 
@@ -925,10 +930,11 @@ public sealed class ModuleTests
             AppModules.Save(new[] { AppModule.ThreeD });
             var zh = ChooserOpenFilter();
             Assert.Contains("PDF 文档 (*.pdf)|*.pdf", zh);
+            Assert.Contains("尺寸文件 (*.bk2d)|*.bk2d", zh);
             Assert.Contains("图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp", zh);
             Assert.Contains("所有文件 (*.*)|*.*", zh);
             AppModules.Save(Array.Empty<AppModule>());
-            Assert.Contains("支持的文件 (*.pdf;*.dwg", Loc.T(ChooserOpenFilter()));
+            Assert.Contains("支持的文件 (*.pdf;*.bk2d;*.dwg", Loc.T(ChooserOpenFilter()));
         }
         finally
         {

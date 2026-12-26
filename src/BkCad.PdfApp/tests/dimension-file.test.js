@@ -1,0 +1,346 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BK2D_VERSION,
+  buildDimensionFileBytes,
+  dimensionFileName,
+  parseDimensionFile,
+} from '../src/core/dimension-file.js';
+import { zipPackage } from '../src/core/ooxml-zip.js';
+import { createDimensionLog, logFieldUpdate } from '../src/core/dimension-log.js';
+
+const png = (tail = []) =>
+  Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...tail]);
+
+const baseItem = {
+  id: 7,
+  page: 1,
+  left: 100,
+  top: 200,
+  right: 300,
+  bottom: 260,
+  type: 2,
+  isNumeric: true,
+  nominalText: '线性尺寸',
+  nominalValue: '12.5',
+  upperTolerance: '0.1',
+  lowerTolerance: '-0.2',
+  inspectTool: 101,
+  importance: 1,
+  remarks: '重要面',
+  rawText: '12.5 ±0.1',
+  included: true,
+  seqNo: 1,
+  badgeU: 123.5,
+  badgeV: 456.25,
+};
+
+async function sampleFile(overrides = {}) {
+  return buildDimensionFileBytes({
+    pages: [
+      { pageNumber: 1, frame: { width: 612, height: 792 }, bytes: png([1, 2, 3]) },
+      { pageNumber: 2, frame: { width: 792, height: 612 }, bytes: png([4, 5]) },
+    ],
+    items: [
+      baseItem,
+      {
+        ...baseItem,
+        id: 8,
+        page: 2,
+        left: 50,
+        top: 60,
+        right: 150,
+        bottom: 90,
+        nominalText: '倒角',
+        nominalValue: 'C1',
+        upperTolerance: '',
+        lowerTolerance: '',
+        remarks: '',
+        rawText: 'C1',
+        included: false,
+        seqNo: 0,
+        badgeU: undefined,
+        badgeV: undefined,
+      },
+    ],
+    truncated: true,
+    elapsedMs: 1234,
+    defaultTolerance: {
+      kind: 'ISO2768F',
+      source: 'iso2768F',
+      rawText: 'ISO 2768-F',
+      appliedCount: 2,
+      ranges: [{ minSize: 0, maxSize: 6, upperTolerance: 0.05, lowerTolerance: 0.05 }],
+    },
+    now: new Date(2026, 11, 26, 20, 15, 30),
+    ...overrides,
+  });
+}
+
+describe('bk2d dimension file', () => {
+  it('round-trips pages, editable records and metadata', async () => {
+    const bytes = await sampleFile();
+    expect(bytes[0]).toBe(0x50);
+    expect(bytes[1]).toBe(0x4b);
+    const parsed = await parseDimensionFile(bytes);
+
+    expect(parsed.pages).toHaveLength(2);
+    expect(parsed.pages[0]).toMatchObject({
+      pageNumber: 1,
+      frame: { width: 612, height: 792 },
+    });
+    expect(Array.from(parsed.pages[0].previewBytes)).toEqual(
+      Array.from(png([1, 2, 3])),
+    );
+    expect(parsed.pages[1]).toMatchObject({
+      pageNumber: 2,
+      frame: { width: 792, height: 612 },
+    });
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.elapsedMs).toBe(1234);
+    expect(parsed.defaultTolerance).toMatchObject({
+      kind: 'ISO2768F',
+      source: 'iso2768F',
+      appliedCount: 2,
+    });
+    expect(parsed.log).toMatchObject({
+      format: 'bk2d-log',
+      version: 1,
+      createdAt: new Date(2026, 11, 26, 20, 15, 30).toISOString(),
+    });
+    expect(parsed.log.events).toHaveLength(1);
+    expect(parsed.log.events[0]).toMatchObject({
+      seq: 1,
+      action: 'create',
+      pages: 2,
+      dimensions: 2,
+      truncated: true,
+      elapsedMs: 1234,
+      defaultTolerance: { kind: 'ISO2768F' },
+    });
+
+    expect(parsed.items).toHaveLength(2);
+    expect(parsed.items[0]).toMatchObject({
+      id: 1,
+      page: 1,
+      left: 100,
+      top: 200,
+      right: 300,
+      bottom: 260,
+      type: 2,
+      isNumeric: true,
+      nominalValue: '12.5',
+      upperTolerance: '0.1',
+      lowerTolerance: '-0.2',
+      inspectTool: 101,
+      importance: 1,
+      remarks: '重要面',
+      rawText: '12.5 ±0.1',
+      included: true,
+      badgeU: 123.5,
+      badgeV: 456.25,
+      seqNo: 1,
+    });
+    expect(parsed.items[1]).toMatchObject({
+      id: 2,
+      page: 2,
+      type: 2,
+      nominalText: '倒角',
+      nominalValue: 'C1',
+      upperTolerance: '',
+      lowerTolerance: '',
+      included: false,
+      seqNo: 0,
+    });
+    expect(parsed.items[1]).not.toHaveProperty('badgeU');
+  });
+
+  it('keeps empty items and replaces stale numbering on reopen', async () => {
+    const empty = await parseDimensionFile(await sampleFile({ items: [] }));
+    expect(empty.items).toEqual([]);
+
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        items: [
+          { ...baseItem, id: 99, seqNo: 42 },
+          { ...baseItem, id: 99, top: 10, included: false, seqNo: 9 },
+        ],
+      }),
+    );
+    expect(parsed.items.map((item) => item.id)).toEqual([1, 2]);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([1, 0]);
+  });
+
+  it('records the numeric text and type along with the overlay badge position', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        items: [
+          {
+            ...baseItem,
+            type: 1,
+            isNumeric: false,
+            nominalText: '90°',
+            nominalValue: '',
+            upperTolerance: '',
+            lowerTolerance: '',
+          },
+        ],
+      }),
+    );
+    expect(parsed.items[0].isNumeric).toBe(false);
+    expect(parsed.items[0].nominalText).toBe('90°');
+    expect(parsed.items[0].nominalValue).toBe('');
+  });
+
+  it('rejects files that are not valid bk2d archives', async () => {
+    await expect(parseDimensionFile(Uint8Array.of(1, 2, 3))).rejects.toThrow(
+      'This is not a valid BkCad dimension file.',
+    );
+    const corrupt = await sampleFile();
+    let at = -1;
+    for (let i = 0; i <= corrupt.length - 8; i++) {
+      if (corrupt[i] === 0x89 && corrupt[i + 1] === 0x50 && corrupt[i + 2] === 0x4e) {
+        at = i;
+        break;
+      }
+    }
+    expect(at).toBeGreaterThan(0);
+    corrupt[at + 9] ^= 0xff;
+    await expect(parseDimensionFile(corrupt)).rejects.toThrow(
+      'This is not a valid BkCad dimension file.',
+    );
+  });
+
+  it('writes and round-trips the dedicated modification log segment', async () => {
+    const created = new Date(2026, 11, 26, 20, 0, 0);
+    const edited = new Date(2026, 11, 26, 20, 5, 0);
+    const log = createDimensionLog({
+      pageCount: 2,
+      itemCount: 2,
+      truncated: true,
+      elapsedMs: 1234,
+      defaultTolerance: { kind: 'ISO2768F', source: 'iso2768F', rawText: 'ISO 2768-F' },
+      now: created,
+    });
+    logFieldUpdate(log, baseItem, 'nominalValue', '12.5', '12.50', edited);
+    const bytes = await sampleFile({
+      log,
+      now: new Date(2026, 11, 26, 20, 15, 30),
+    });
+    expect(new TextDecoder('windows-1252').decode(bytes)).toContain('log.json');
+
+    const parsed = await parseDimensionFile(bytes);
+    expect(parsed.log.format).toBe('bk2d-log');
+    expect(parsed.log.createdAt).toBe(created.toISOString());
+    expect(parsed.log.updatedAt).toBe(edited.toISOString());
+    expect(parsed.log.events.map((event) => event.action)).toEqual(['create', 'update']);
+    expect(parsed.log.events[1]).toMatchObject({
+      seq: 2,
+      time: edited.toISOString(),
+      field: 'nominalValue',
+      from: '12.5',
+      to: '12.50',
+    });
+  });
+
+  it('continues an existing log across reopen and save', async () => {
+    const first = await parseDimensionFile(
+      await sampleFile({ now: new Date(2026, 11, 26, 20, 0, 0) }),
+    );
+    expect(first.log.events).toHaveLength(1);
+    const item = first.items[0];
+    logFieldUpdate(first.log, item, 'remarks', item.remarks, '已复核', new Date(2026, 11, 26, 21, 0, 0));
+    const bytes = await buildDimensionFileBytes({
+      pages: first.pages.map((page) => ({
+        pageNumber: page.pageNumber,
+        frame: page.frame,
+        bytes: page.previewBytes,
+      })),
+      items: first.items,
+      truncated: first.truncated,
+      elapsedMs: first.elapsedMs,
+      defaultTolerance: first.defaultTolerance,
+      log: first.log,
+      now: new Date(2026, 11, 26, 21, 0, 0),
+    });
+    const second = await parseDimensionFile(bytes);
+    expect(second.log.createdAt).toBe(first.log.createdAt);
+    expect(second.log.events.map((event) => event.action)).toEqual(['create', 'update']);
+    expect(second.log.events[1]).toMatchObject({
+      seq: 2,
+      field: 'remarks',
+      from: '重要面',
+      to: '已复核',
+    });
+  });
+
+  it('opens legacy bk2d archives without a log entry', async () => {
+    const manifest = {
+      format: 'bk2d',
+      version: BK2D_VERSION,
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+      items: [],
+    };
+    const bytes = await zipPackage([
+      { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+      { name: 'pages/1.png', data: png([1]), store: true },
+    ]);
+    const parsed = await parseDimensionFile(bytes);
+    expect(parsed.log).toEqual({
+      format: 'bk2d-log',
+      version: 1,
+      createdAt: null,
+      updatedAt: null,
+      events: [],
+    });
+  });
+
+  it('rejects invalid or newer log segments', async () => {
+    const manifest = {
+      format: 'bk2d',
+      version: BK2D_VERSION,
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+      items: [],
+    };
+    const withLog = (log) =>
+      zipPackage([
+        { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+        { name: 'log.json', data: log, store: false },
+        { name: 'pages/1.png', data: png([1]), store: true },
+      ]);
+    await expect(
+      parseDimensionFile(
+        await withLog(JSON.stringify({ format: 'bk2d-log', version: 2, events: [] })),
+      ),
+    ).rejects.toThrow('The dimension file was created by a newer version of BkCad.');
+    await expect(
+      parseDimensionFile(await withLog(JSON.stringify({ format: 'bk2d-log', version: 1 }))),
+    ).rejects.toThrow('This is not a valid BkCad dimension file.');
+    await expect(parseDimensionFile(await withLog('{not json'))).rejects.toThrow(
+      'This is not a valid BkCad dimension file.',
+    );
+  });
+
+  it('reports a newer file version', async () => {
+    const manifest = {
+      format: 'bk2d',
+      version: BK2D_VERSION + 1,
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+      items: [],
+    };
+    const bytes = await zipPackage([
+      { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+      { name: 'pages/1.png', data: png([1]), store: true },
+    ]);
+    await expect(parseDimensionFile(bytes)).rejects.toThrow(
+      'The dimension file was created by a newer version of BkCad.',
+    );
+  });
+
+  it('suggests a safe .bk2d file name from the drawing name', () => {
+    expect(dimensionFileName('part.pdf')).toBe('part.bk2d');
+    expect(dimensionFileName('my.part.BK2D')).toBe('my.part.bk2d');
+    expect(dimensionFileName('a/b:c*?.pdf')).toBe('a b c.bk2d');
+    expect(dimensionFileName('')).toBe('drawing.bk2d');
+    expect(dimensionFileName('   ')).toBe('drawing.bk2d');
+  });
+});

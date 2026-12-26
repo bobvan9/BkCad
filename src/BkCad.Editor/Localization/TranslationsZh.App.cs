@@ -127,7 +127,10 @@ public static partial class TranslationsZh
         m["Compare files"] = "比较文件";
         m["Save file"] = "保存文件";
         m["Save Excel"] = "保存 Excel";
+        m["Save dimension file"] = "保存尺寸文件";
         m["Excel workbook (*.xlsx)|*.xlsx|All files (*.*)|*.*"] = "Excel 工作簿 (*.xlsx)|*.xlsx|所有文件 (*.*)|*.*";
+        m["BkCad dimension file (*.bk2d)|*.bk2d|All files (*.*)|*.*"] =
+            "BkCad 尺寸文件 (*.bk2d)|*.bk2d|所有文件 (*.*)|*.*";
         m["Open, annotate, fill and organize PDF files on this device."] = "在本机打开、批注、填写并整理 PDF 文件。";
         m["PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*"] =
             "PDF 文档 (*.pdf)|*.pdf|图片 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|所有文件 (*.*)|*.*";
@@ -146,6 +149,9 @@ public static partial class TranslationsZh
         m["The dimension window could not start. {0}"] = "尺寸确认窗口无法启动。{0}";
         m["The dimension window could not be loaded."] = "尺寸确认窗口无法加载。";
         m["Too many dimension windows are being opened."] = "正在打开的尺寸确认窗口过多，请稍后再试。";
+        m["Close dimension file"] = "关闭尺寸文件";
+        m["Save changes to the dimension file before closing?"] = "尺寸文件有未保存的更改。关闭前是否保存？";
+        m["The dimension file could not be read."] = "无法读取尺寸文件。";
         m["The PDF has unsaved changes. Save before closing?"] = "PDF 有未保存的更改。是否保存？";
         m["The PDF workspace is not available."] = "PDF 工作区不可用。";
         m["The PDF transfer is no longer active."] = "PDF 传输已失效。";

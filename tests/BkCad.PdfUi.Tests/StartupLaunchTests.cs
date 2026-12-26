@@ -6,6 +6,7 @@ public sealed class StartupLaunchTests
 {
     [Theory]
     [InlineData("document.pdf", "OpenPdf")]
+    [InlineData("dimension.bk2d", "OpenDimension")]
     [InlineData("drawing.dwg", "Open2D")]
     [InlineData("drawing.dxf", "Open2D")]
     [InlineData("drawing.cad", "Open2D")]
