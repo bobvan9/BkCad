@@ -1,8 +1,9 @@
 /**
- * The editable BkCad dimension file (`.bk2d`): a small ZIP container with `manifest.json`
+ * The editable BkCad dimension file (`.bk2d`): a ZIP container with `manifest.json`
  * (page geometry plus the editable dimension `items` array), a dedicated `log.json`
- * modification log, and one PNG preview per page. The preview is the bottom image; the
- * numbering overlay is redrawn from `items` on reopen.
+ * modification log, and one PNG preview per page, wrapped in a lightweight AES-256-GCM
+ * envelope. The built-in key only deters casual archive editing and detects tampering;
+ * it is not password-grade protection.
  */
 import { crc32 } from '../lib/crc32.js';
 import { zipPackage } from './ooxml-zip.js';
@@ -10,7 +11,6 @@ import {
   BK2D_LOG_ENTRY,
   MAX_DIMENSION_LOG_BYTES,
   createDimensionLog,
-  emptyDimensionLog,
   normalizeDimensionLog,
   parseDimensionLog,
 } from './dimension-log.js';
@@ -25,6 +25,7 @@ export const BK2D_EXTENSION = '.bk2d';
 export const BK2D_FORMAT = 'bk2d';
 export const BK2D_VERSION = 1;
 export const BK2D_MIME = 'application/vnd.bkcad.bk2d';
+export const BK2D_ENVELOPE_MAGIC = 'BK2DENC1';
 export const MAX_DIMENSION_FILE_BYTES = 512 * 1024 * 1024;
 
 const MAX_ZIP_ENTRIES = 4096;
@@ -36,9 +37,79 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
+const ENVELOPE_MAGIC_BYTES = encoder.encode(BK2D_ENVELOPE_MAGIC);
+const ENVELOPE_IV_BYTES = 12;
+const ENVELOPE_TAG_BYTES = 16;
+const ENVELOPE_OVERHEAD =
+  ENVELOPE_MAGIC_BYTES.length + ENVELOPE_IV_BYTES + ENVELOPE_TAG_BYTES;
+const ENVELOPE_KEY_BYTES = new Uint8Array([
+  0x7b, 0x2b, 0x9d, 0x5e, 0x41, 0xc3, 0x86, 0x1f, 0xa4, 0x62, 0x0d, 0xf8, 0x39, 0xe5,
+  0x73, 0xbc, 0x18, 0x4a, 0xd6, 0x92, 0x6c, 0x07, 0xaf, 0x55, 0xe1, 0x3c, 0x80, 0x2f,
+  0xb9, 0x64, 0x0e, 0xc7,
+]);
+let envelopeKeyPromise = null;
 
 const invalidFile = () => new Error('This is not a valid BkCad dimension file.');
 const writeFailed = () => new Error('The dimension file could not be written.');
+
+function getEnvelopeKey() {
+  if (!globalThis.crypto?.subtle) throw new Error('Secure crypto is unavailable.');
+  if (!envelopeKeyPromise) {
+    envelopeKeyPromise = crypto.subtle
+      .importKey('raw', ENVELOPE_KEY_BYTES, 'AES-GCM', false, ['encrypt', 'decrypt'])
+      .catch((error) => {
+        envelopeKeyPromise = null;
+        throw error;
+      });
+  }
+  return envelopeKeyPromise;
+}
+
+function hasDimensionEnvelope(bytes) {
+  return (
+    bytes.length >= ENVELOPE_OVERHEAD &&
+    ENVELOPE_MAGIC_BYTES.every((byte, index) => bytes[index] === byte)
+  );
+}
+
+export async function encryptDimensionArchive(zipBytes) {
+  const plain = toBytes(zipBytes);
+  const iv = crypto.getRandomValues(new Uint8Array(ENVELOPE_IV_BYTES));
+  const cipherBytes = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: ENVELOPE_MAGIC_BYTES },
+      await getEnvelopeKey(),
+      plain,
+    ),
+  );
+  const output = new Uint8Array(
+    ENVELOPE_MAGIC_BYTES.length + iv.length + cipherBytes.length,
+  );
+  output.set(ENVELOPE_MAGIC_BYTES, 0);
+  output.set(iv, ENVELOPE_MAGIC_BYTES.length);
+  output.set(cipherBytes, ENVELOPE_MAGIC_BYTES.length + iv.length);
+  return output;
+}
+
+async function decryptDimensionBytes(bytes) {
+  if (!hasDimensionEnvelope(bytes)) throw invalidFile();
+  const iv = bytes.subarray(
+    ENVELOPE_MAGIC_BYTES.length,
+    ENVELOPE_MAGIC_BYTES.length + ENVELOPE_IV_BYTES,
+  );
+  const cipherBytes = bytes.subarray(ENVELOPE_MAGIC_BYTES.length + ENVELOPE_IV_BYTES);
+  try {
+    return new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv, additionalData: ENVELOPE_MAGIC_BYTES },
+        await getEnvelopeKey(),
+        cipherBytes,
+      ),
+    );
+  } catch {
+    throw invalidFile();
+  }
+}
 
 function isPng(bytes) {
   return (
@@ -283,9 +354,9 @@ export async function buildDimensionFileBytes({
   }
   if (logBytes.length > MAX_DIMENSION_LOG_BYTES)
     throw new Error('This dimension file is too large to save.');
-  let output;
+  let zipBytes;
   try {
-    output = await zipPackage(
+    zipBytes = await zipPackage(
       [
         { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
         { name: BK2D_LOG_ENTRY, data: logBytes, store: false },
@@ -293,6 +364,14 @@ export async function buildDimensionFileBytes({
       ],
       { date: now },
     );
+  } catch {
+    throw writeFailed();
+  }
+  if (zipBytes.length > MAX_DIMENSION_FILE_BYTES - ENVELOPE_OVERHEAD)
+    throw new Error('This dimension file is too large to save.');
+  let output;
+  try {
+    output = await encryptDimensionArchive(zipBytes);
   } catch {
     throw writeFailed();
   }
@@ -486,7 +565,11 @@ function parseManifest(raw) {
 
 /** Read and validate `.bk2d` bytes. Resolves previews plus the editable page/item records. */
 export async function parseDimensionFile(input) {
-  const bytes = toBytes(input);
+  let bytes = toBytes(input);
+  if (bytes.length > MAX_DIMENSION_FILE_BYTES)
+    throw new Error('This dimension file is too large to open.');
+  if (!hasDimensionEnvelope(bytes)) throw invalidFile();
+  bytes = await decryptDimensionBytes(bytes);
   if (bytes.length > MAX_DIMENSION_FILE_BYTES)
     throw new Error('This dimension file is too large to open.');
   const entries = readZipDirectory(bytes);
@@ -501,18 +584,15 @@ export async function parseDimensionFile(input) {
   }
   const manifest = parseManifest(rawManifest);
   const logEntry = entries.get(BK2D_LOG_ENTRY);
-  if (logEntry && logEntry.uncompressedSize > MAX_DIMENSION_LOG_BYTES) throw invalidFile();
-  let log = emptyDimensionLog();
-  if (logEntry) {
-    const logBytes = await extractEntry(bytes, logEntry);
-    let rawLog;
-    try {
-      rawLog = JSON.parse(decoder.decode(logBytes));
-    } catch {
-      throw invalidFile();
-    }
-    log = parseDimensionLog(rawLog);
+  if (!logEntry || logEntry.uncompressedSize > MAX_DIMENSION_LOG_BYTES) throw invalidFile();
+  const logBytes = await extractEntry(bytes, logEntry);
+  let rawLog;
+  try {
+    rawLog = JSON.parse(decoder.decode(logBytes));
+  } catch {
+    throw invalidFile();
   }
+  const log = parseDimensionLog(rawLog);
   const previews = [];
   for (const page of manifest.pages) {
     const entry = entries.get(page.image);

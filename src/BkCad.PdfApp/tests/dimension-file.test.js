@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BK2D_ENVELOPE_MAGIC,
   BK2D_VERSION,
   buildDimensionFileBytes,
   dimensionFileName,
+  encryptDimensionArchive,
   parseDimensionFile,
 } from '../src/core/dimension-file.js';
 import { zipPackage } from '../src/core/ooxml-zip.js';
@@ -79,8 +81,11 @@ async function sampleFile(overrides = {}) {
 describe('bk2d dimension file', () => {
   it('round-trips pages, editable records and metadata', async () => {
     const bytes = await sampleFile();
-    expect(bytes[0]).toBe(0x50);
-    expect(bytes[1]).toBe(0x4b);
+    expect(
+      new TextDecoder('windows-1252').decode(
+        bytes.subarray(0, BK2D_ENVELOPE_MAGIC.length),
+      ),
+    ).toBe(BK2D_ENVELOPE_MAGIC);
     const parsed = await parseDimensionFile(bytes);
 
     expect(parsed.pages).toHaveLength(2);
@@ -196,18 +201,23 @@ describe('bk2d dimension file', () => {
       'This is not a valid BkCad dimension file.',
     );
     const corrupt = await sampleFile();
-    let at = -1;
-    for (let i = 0; i <= corrupt.length - 8; i++) {
-      if (corrupt[i] === 0x89 && corrupt[i + 1] === 0x50 && corrupt[i + 2] === 0x4e) {
-        at = i;
-        break;
-      }
-    }
-    expect(at).toBeGreaterThan(0);
-    corrupt[at + 9] ^= 0xff;
+    corrupt[corrupt.length - 1] ^= 0xff;
     await expect(parseDimensionFile(corrupt)).rejects.toThrow(
       'This is not a valid BkCad dimension file.',
     );
+  });
+
+  it('uses a random IV for every save', async () => {
+    const first = await sampleFile();
+    const second = await sampleFile();
+    const ivAt = BK2D_ENVELOPE_MAGIC.length;
+    expect(Array.from(first.subarray(ivAt, ivAt + 12))).not.toEqual(
+      Array.from(second.subarray(ivAt, ivAt + 12)),
+    );
+    expect(Array.from(first)).not.toEqual(Array.from(second));
+    const firstParsed = await parseDimensionFile(first);
+    const secondParsed = await parseDimensionFile(second);
+    expect(secondParsed.items).toEqual(firstParsed.items);
   });
 
   it('writes and round-trips the dedicated modification log segment', async () => {
@@ -226,7 +236,9 @@ describe('bk2d dimension file', () => {
       log,
       now: new Date(2026, 11, 26, 20, 15, 30),
     });
-    expect(new TextDecoder('windows-1252').decode(bytes)).toContain('log.json');
+    const cipherText = new TextDecoder('windows-1252').decode(bytes);
+    expect(cipherText).not.toContain('manifest.json');
+    expect(cipherText).not.toContain('log.json');
 
     const parsed = await parseDimensionFile(bytes);
     expect(parsed.log.format).toBe('bk2d-log');
@@ -273,7 +285,7 @@ describe('bk2d dimension file', () => {
     });
   });
 
-  it('opens legacy bk2d archives without a log entry', async () => {
+  it('rejects unencrypted ZIP archives', async () => {
     const manifest = {
       format: 'bk2d',
       version: BK2D_VERSION,
@@ -284,14 +296,9 @@ describe('bk2d dimension file', () => {
       { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
       { name: 'pages/1.png', data: png([1]), store: true },
     ]);
-    const parsed = await parseDimensionFile(bytes);
-    expect(parsed.log).toEqual({
-      format: 'bk2d-log',
-      version: 1,
-      createdAt: null,
-      updatedAt: null,
-      events: [],
-    });
+    await expect(parseDimensionFile(bytes)).rejects.toThrow(
+      'This is not a valid BkCad dimension file.',
+    );
   });
 
   it('rejects invalid or newer log segments', async () => {
@@ -301,12 +308,14 @@ describe('bk2d dimension file', () => {
       pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
       items: [],
     };
-    const withLog = (log) =>
-      zipPackage([
-        { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
-        { name: 'log.json', data: log, store: false },
-        { name: 'pages/1.png', data: png([1]), store: true },
-      ]);
+    const withLog = async (log) =>
+      encryptDimensionArchive(
+        await zipPackage([
+          { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+          { name: 'log.json', data: log, store: false },
+          { name: 'pages/1.png', data: png([1]), store: true },
+        ]),
+      );
     await expect(
       parseDimensionFile(
         await withLog(JSON.stringify({ format: 'bk2d-log', version: 2, events: [] })),
@@ -318,6 +327,16 @@ describe('bk2d dimension file', () => {
     await expect(parseDimensionFile(await withLog('{not json'))).rejects.toThrow(
       'This is not a valid BkCad dimension file.',
     );
+    await expect(
+      parseDimensionFile(
+        await encryptDimensionArchive(
+          await zipPackage([
+            { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+            { name: 'pages/1.png', data: png([1]), store: true },
+          ]),
+        ),
+      ),
+    ).rejects.toThrow('This is not a valid BkCad dimension file.');
   });
 
   it('reports a newer file version', async () => {
@@ -327,10 +346,12 @@ describe('bk2d dimension file', () => {
       pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
       items: [],
     };
-    const bytes = await zipPackage([
-      { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
-      { name: 'pages/1.png', data: png([1]), store: true },
-    ]);
+    const bytes = await encryptDimensionArchive(
+      await zipPackage([
+        { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+        { name: 'pages/1.png', data: png([1]), store: true },
+      ]),
+    );
     await expect(parseDimensionFile(bytes)).rejects.toThrow(
       'The dimension file was created by a newer version of BkCad.',
     );

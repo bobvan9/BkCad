@@ -227,7 +227,7 @@ function normalizeEvents(events, fail) {
   });
 }
 
-/** Validate and clean a log read from `.bk2d`; older files without a log stay valid. */
+/** Validate and clean a log read from `.bk2d`. */
 export function parseDimensionLog(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalidFile();
   if (raw.format !== BK2D_LOG_FORMAT) throw invalidFile();
