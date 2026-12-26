@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.28":
+                return Loc.IsZh ? Zh_1_0_6_28 : En_1_0_6_28;
             case "1.0.6.27":
                 return Loc.IsZh ? Zh_1_0_6_27 : En_1_0_6_27;
             case "1.0.6.26":
@@ -141,6 +143,22 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_28 =
+        "• 全新绿色四叶草品牌图标：应用窗口、主程序、托盘、安装包与内置矢量标志统一换新。\n" +
+        "• PDF 尺寸识别升级：确认结果改为独立可缩放 / 最大化窗口；自动读取图纸默认公差并回填无公差尺寸，图纸未定义默认公差时按 ISO 2768-F 回填；多页 PDF 一次识别全部页面并连续编号。\n" +
+        "• 尺寸预览支持 Ctrl+滚轮、按钮与快捷键缩放和拖动平移；可手动拖动编号调整位置（同步到编号 PDF），点击编号可定位到右侧对应尺寸行。\n" +
+        "• “生成尺寸表格”一步同时生成与 BKERP QC 尺寸模型对齐的 Excel 和带编号 PDF；移除 JSON 导出与零件编号输入。\n" +
+        "• 邮件：点击“回复”或“全部回复”后自动将光标聚焦到回复编辑区。\n" +
+        "• 隧道服务改为延迟启动并在失败时自动重启；远程协助受控端空闲时隐藏连接管理器，有待审批的无密码请求时仍显示审批窗口。";
+
+    private const string En_1_0_6_28 =
+        "• New green four-leaf clover brand icon across the app window, executable, tray, installer, and built-in vector logo.\n" +
+        "• PDF dimension recognition upgrades: confirmation opens in a standalone resizable and maximizable window; drawing default tolerances are read and applied to dimensions without tolerances, falling back to ISO 2768-F when none are defined; multi-page PDFs are recognized in one pass with continuous numbering.\n" +
+        "• The dimension preview supports Ctrl+wheel, button, and keyboard zoom plus drag panning; drag number badges to fine-tune their positions (kept in the numbered PDF), and click a badge to jump to its dimension row on the right.\n" +
+        "• Generate dimension table now creates the BKERP QC-dimension-aligned Excel workbook and the numbered PDF in one step; JSON export and the part-number field were removed.\n" +
+        "• Mail now focuses the reply editor after clicking Reply or Reply All.\n" +
+        "• Tunnel services start delayed and automatically restart on failure; the controlled-side remote connection manager stays hidden when idle and appears when a password-less request awaits approval.";
 
     private const string Zh_1_0_6_27 =
         "• 设置 → 通用 → 启动 的“启动窗口”新增生效时机单选：修改后可直接“马上启用”调整现有窗口，也可选择“下次软件启动时启用”，现有窗口保持不变。\n" +
