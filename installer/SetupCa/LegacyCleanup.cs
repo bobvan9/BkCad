@@ -28,14 +28,12 @@ public static class LegacyCleanup
         "Microsoft.Web.WebView2.Wpf.xml",
     };
 
-    private static readonly string[] LegacyProgIds = { "BkCad.STP", "BkCad.IGS" };
-
     private static readonly string[] LegacyProgIdValues =
     {
-        @".stp\OpenWithProgids|BkCad.STP",
         @".step\OpenWithProgids|BkCad.STP",
-        @".igs\OpenWithProgids|BkCad.IGS",
         @".iges\OpenWithProgids|BkCad.IGS",
+        @".stp\OpenWithProgids|BkCad.STEP",
+        @".igs\OpenWithProgids|BkCad.IGES",
     };
 
     private static readonly string[] AssociatedExtensions =
@@ -88,17 +86,6 @@ public static class LegacyCleanup
 
     internal static void CleanRegistry(RegistryKey classes, Action<string> log)
     {
-        foreach (string progId in LegacyProgIds)
-        {
-            bool exists;
-            using (RegistryKey? existing = classes.OpenSubKey(progId))
-                exists = existing != null;
-            if (!exists)
-                continue;
-            classes.DeleteSubKeyTree(progId, false);
-            log("legacy cleanup: removed HKLM\\Software\\Classes\\" + progId);
-        }
-
         foreach (string entry in LegacyProgIdValues)
         {
             string[] parts = entry.Split('|');
