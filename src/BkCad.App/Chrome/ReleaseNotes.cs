@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.33":
+                return Loc.IsZh ? Zh_1_0_6_33 : En_1_0_6_33;
             case "1.0.6.32":
                 return Loc.IsZh ? Zh_1_0_6_32 : En_1_0_6_32;
             case "1.0.6.31":
@@ -151,6 +153,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_33 =
+        "• 尺寸识别结果改为保存为内置 AES-GCM 加密的可编辑尺寸文件（.bk2d）：包含多页图纸预览、尺寸项、图纸默认公差和完整修改日志，可随时重新打开继续编辑，不再分别生成 PDF 和 Excel 文件。\n" +
+        "• .bk2d 独立编辑器升级为标准窗口菜单与工具栏，左侧栏显示默认公差和修改日志，右侧仅保留尺寸列表；支持手动添加编号并填写属性、拖动调整编号位置，点击编号或日志可定位对应尺寸。\n" +
+        "• 全面更换文件类型图标：.bk2d 为红色四叶草、.bk3d 为棕色四叶草；PDF、CAD/DWG/DXF、STEP/STP、IGES/IGS、SLDPRT、X_T、STL 及 PNG/JPG/JPEG/BMP/GIF/WEBP 图片使用按工作区配色的字母文档图标，并新增 .stp、.igs 和图片格式的“打开方式”关联。";
+
+    private const string En_1_0_6_33 =
+        "• Dimension recognition results are now saved as editable .bk2d files encrypted with the built-in AES-GCM envelope, containing multi-page previews, dimension items, drawing default tolerance, and a complete change log that can be reopened and edited at any time instead of exporting separate PDF and Excel files.\n" +
+        "• The standalone .bk2d editor now has standard window menus and toolbar, a left sidebar for the default tolerance and change log, and a dimensions-only right panel; manually add numbered dimensions and properties, drag to adjust number positions, and click a number or log entry to locate the matching dimension.\n" +
+        "• Replaced all file type icons: .bk2d uses a red clover and .bk3d a brown clover; PDF, CAD/DWG/DXF, STEP/STP, IGES/IGS, SLDPRT, X_T, STL, and PNG/JPG/JPEG/BMP/GIF/WEBP images use workspace-colored letter document icons, with new Open With associations for .stp, .igs, and image formats.";
 
     private const string Zh_1_0_6_32 =
         "• 尺寸识别进度弹窗新增动态等待条和“已等待 mm:ss”计时器：渲染页面、调用大模型以及打开确认窗口期间持续显示等待时长，取消或完成后自动停止计时。";
