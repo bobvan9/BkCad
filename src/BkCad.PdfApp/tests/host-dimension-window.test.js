@@ -82,10 +82,10 @@ describe('standalone dimension window bridge', () => {
     vi.resetModules();
     const { hostCloseWindow, hostWindowToast } = await import('../src/lib/host.js');
     const sent = fakeHost();
-    hostWindowToast('已保存编号 PDF 和 BKERP C 尺寸 JSON。');
+    hostWindowToast('已保存尺寸表格和编号 PDF。');
     hostCloseWindow();
     expect(sent).toEqual([
-      { type: 'window-toast', message: '已保存编号 PDF 和 BKERP C 尺寸 JSON。' },
+      { type: 'window-toast', message: '已保存尺寸表格和编号 PDF。' },
       { type: 'window-close' },
     ]);
   });

@@ -66,9 +66,41 @@ export const DIMENSION_IMPORTANCE = Object.freeze([
   { value: 2, label: '关键' },
 ]);
 
+export const INSPECT_TOOL_NAMES = Object.freeze({
+  101: '卡尺',
+  102: '千分尺',
+  103: '高度规',
+  104: '卷尺',
+  105: '激光测距仪',
+  201: '影像测量仪',
+  301: '三坐标测量',
+  401: '针规',
+  402: '螺纹环规',
+  403: '螺纹塞规',
+  404: '通止规',
+  501: '洛氏硬度计',
+  502: '粗糙度仪',
+  503: '色差仪',
+  504: '3D扫描仪',
+  505: '膜厚测试仪',
+  601: '目视检查',
+  602: '磁铁',
+  603: '盐雾',
+  604: '内六角扳手',
+  605: '角度规',
+  606: '塞尺',
+  607: '万用表',
+  608: '扭矩扳手',
+  609: '电子天平',
+  701: '螺丝',
+  901: '其他',
+});
+
 const DECIMAL_RX = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
 export const dimensionTypeName = (type) => DIMENSION_TYPE_NAMES[type] ?? '';
+
+export const inspectToolName = (tool) => INSPECT_TOOL_NAMES[tool] ?? INSPECT_TOOL_NAMES[901];
 
 export const isNumericDimensionType = (type) => !NON_NUMERIC_DIMENSION_TYPES.has(type);
 
@@ -218,11 +250,9 @@ export function dimensionIssues(items) {
 
 /**
  * BKERP C PartQcDimension rows: camelCase fields with numeric enums, sequential SeqNo over the
- * included rows, tolerances as non-negative magnitudes, and no computed or timestamp fields.
+ * included rows, tolerances as non-negative magnitudes, and no part number or computed fields.
  */
-export function buildPartQcDimensions(items, partNumber) {
-  const trimmedPart = String(partNumber ?? '').trim();
-  if (!trimmedPart) throw new Error('Enter a part number.');
+export function buildPartQcDimensions(items) {
   if (dimensionIssues(items).length) throw new Error('Check the highlighted dimension fields.');
   return orderedDimensions(items).map((item, index) => {
     const isNumeric = item.isNumeric && isNumericDimensionType(item.type);
@@ -231,7 +261,6 @@ export function buildPartQcDimensions(items, partNumber) {
     const lowerTolerance = isNumeric ? Math.abs(parseDecimalInput(item.lowerTolerance)) : 0;
     return {
       id: 0,
-      partNumber: trimmedPart,
       seqNo: index + 1,
       type: item.type,
       isNumeric,
@@ -246,10 +275,6 @@ export function buildPartQcDimensions(items, partNumber) {
       changeLog: '',
     };
   });
-}
-
-export function serializePartQcDimensions(items, partNumber) {
-  return `${JSON.stringify(buildPartQcDimensions(items, partNumber), null, 2)}\n`;
 }
 
 const boxOf = (item, frame) => {

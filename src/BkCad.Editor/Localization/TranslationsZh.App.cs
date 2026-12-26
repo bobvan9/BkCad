@@ -126,6 +126,8 @@ public static partial class TranslationsZh
         m["Document details"] = "文档详情";
         m["Compare files"] = "比较文件";
         m["Save file"] = "保存文件";
+        m["Save Excel"] = "保存 Excel";
+        m["Excel workbook (*.xlsx)|*.xlsx|All files (*.*)|*.*"] = "Excel 工作簿 (*.xlsx)|*.xlsx|所有文件 (*.*)|*.*";
         m["Open, annotate, fill and organize PDF files on this device."] = "在本机打开、批注、填写并整理 PDF 文件。";
         m["PDF documents (*.pdf)|*.pdf|Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*"] =
             "PDF 文档 (*.pdf)|*.pdf|图片 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|所有文件 (*.*)|*.*";

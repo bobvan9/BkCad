@@ -314,7 +314,12 @@ public sealed class ScreenTranslateTests
                    "inspectTool":101,"importance":2,"isActive":true,"remarks":"重点","changeLog":"","rawText":"Ø25.4"},
                   {"left":5,"top":6,"right":7,"bottom":8,"type":1,"isNumeric":false,"nominalText":"Ra3.2","rawText":"Ra3.2"},
                   "junk"
-                ],"truncated":true,"elapsedMs":1234}
+                ],"truncated":true,"elapsedMs":1234,
+                 "defaultTolerance":{"kind":"ISO2768F","source":"drawing","rawText":"未注公差按 ISO 2768-f",
+                   "appliedCount":3,"ranges":[
+                     {"minSize":0,"maxSize":6,"upperTolerance":0.05,"lowerTolerance":0.05},
+                     {"minSize":6,"maxSize":null,"upperTolerance":0.1,"lowerTolerance":0.1}
+                   ]}}
                 """),
         };
         var png = new byte[] { 1, 2, 3, 4 };
@@ -355,6 +360,33 @@ public sealed class ScreenTranslateTests
         Assert.Equal("Ra3.2", second.NominalText);
         Assert.Equal(0m, second.NominalValue);
         Assert.True(second.IsActive);
+        var tolerance = result.DefaultTolerance;
+        Assert.NotNull(tolerance);
+        Assert.Equal("ISO2768F", tolerance!.Kind);
+        Assert.Equal("drawing", tolerance.Source);
+        Assert.Equal("未注公差按 ISO 2768-f", tolerance.RawText);
+        Assert.Equal(3, tolerance.AppliedCount);
+        Assert.Equal(2, tolerance.Ranges.Count);
+        Assert.Equal(0m, tolerance.Ranges[0].MinSize);
+        Assert.Equal(6m, tolerance.Ranges[0].MaxSize);
+        Assert.Equal(0.05m, tolerance.Ranges[0].UpperTolerance);
+        Assert.Equal(0.05m, tolerance.Ranges[0].LowerTolerance);
+        Assert.Equal(6m, tolerance.Ranges[1].MinSize);
+        Assert.Null(tolerance.Ranges[1].MaxSize);
+        Assert.Equal(0.1m, tolerance.Ranges[1].UpperTolerance);
+        Assert.Equal(0.1m, tolerance.Ranges[1].LowerTolerance);
+    }
+
+    [Fact]
+    public void ParseDimensions_MissingOrBlankDefaultToleranceIsNull()
+    {
+        var missing = ErpTranslateClient.ParseDimensions("""{"dimensions":[]}""");
+        Assert.Null(missing.DefaultTolerance);
+
+        var blank = ErpTranslateClient.ParseDimensions("""
+            {"dimensions":[],"defaultTolerance":{"kind":"  ","source":"drawing","ranges":[]}}
+            """);
+        Assert.Null(blank.DefaultTolerance);
     }
 
     [Fact]

@@ -61,6 +61,30 @@ async function reportImport(ok, error = '') {
   } catch {}
 }
 
+function readDefaultTolerance(value) {
+  if (!value || typeof value !== 'object') return null;
+  const kind = typeof value.kind === 'string' ? value.kind.trim() : '';
+  if (!kind) return null;
+  const source = typeof value.source === 'string' ? value.source.trim() : '';
+  const rawText = typeof value.rawText === 'string' ? value.rawText.trim() : '';
+  const appliedCount = Number.isFinite(Number(value.appliedCount))
+    ? Math.max(0, Math.trunc(Number(value.appliedCount)))
+    : 0;
+  const ranges = Array.isArray(value.ranges)
+    ? value.ranges
+        .filter((range) => range && typeof range === 'object')
+        .map((range) => ({
+          minSize: Number(range.minSize) || 0,
+          maxSize: Number.isFinite(Number(range.maxSize)) && range.maxSize !== null && range.maxSize !== ''
+            ? Number(range.maxSize)
+            : null,
+          upperTolerance: Math.abs(Number(range.upperTolerance) || 0),
+          lowerTolerance: Math.abs(Number(range.lowerTolerance) || 0),
+        }))
+    : [];
+  return { kind, source, rawText, appliedCount, ranges };
+}
+
 function readSnapshot(meta, buffers) {
   const invalid = () => new Error('The dimension window data is invalid.');
   if (!meta || typeof meta !== 'object') throw invalid();
@@ -97,6 +121,7 @@ function readSnapshot(meta, buffers) {
     initialItems: meta.initialItems,
     truncated: !!meta.truncated,
     elapsedMs: Number(meta.elapsedMs) || 0,
+    defaultTolerance: readDefaultTolerance(meta.defaultTolerance),
     documentBytes: buffers[0],
     previewBytes: buffers[1],
   };
@@ -148,6 +173,7 @@ async function start() {
     initialItems: snapshot.initialItems,
     truncated: snapshot.truncated,
     elapsedMs: snapshot.elapsedMs,
+    defaultTolerance: snapshot.defaultTolerance,
     documentBytes: snapshot.documentBytes,
     protection: snapshot.protection,
     writeFile: writeFile(snapshot.drawingPath),

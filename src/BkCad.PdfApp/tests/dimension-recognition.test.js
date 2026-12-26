@@ -9,6 +9,7 @@ import {
   defaultInspectTool,
   dimensionIssues,
   dimensionTypeName,
+  inspectToolName,
   isNumericDimensionType,
   layoutBadges,
   normalizeRecognizedDimensions,
@@ -16,7 +17,6 @@ import {
   parseDecimalInput,
   placeBadge,
   renumberDimensions,
-  serializePartQcDimensions,
 } from '../src/core/dimension-recognition.js';
 import { buildPdf, extractText, openPdf, pageTexts } from './helpers/pdf.js';
 
@@ -230,12 +230,11 @@ describe('BKERP C payload', () => {
       }),
       item({ id: 3, top: 20, included: false, type: 9 }),
     ];
-    const rows = buildPartQcDimensions(items, ' PART-01 ');
+    const rows = buildPartQcDimensions(items);
 
     expect(rows).toEqual([
       {
         id: 0,
-        partNumber: 'PART-01',
         seqNo: 1,
         type: 1,
         isNumeric: false,
@@ -251,7 +250,6 @@ describe('BKERP C payload', () => {
       },
       {
         id: 0,
-        partNumber: 'PART-01',
         seqNo: 2,
         type: 2,
         isNumeric: true,
@@ -266,12 +264,8 @@ describe('BKERP C payload', () => {
         changeLog: '',
       },
     ]);
-
-    const parsed = JSON.parse(serializePartQcDimensions(items, 'PART-01'));
-    expect(parsed).toEqual(rows);
-    expect(Object.keys(parsed[0])).toEqual([
+    expect(Object.keys(rows[0])).toEqual([
       'id',
-      'partNumber',
       'seqNo',
       'type',
       'isNumeric',
@@ -287,11 +281,19 @@ describe('BKERP C payload', () => {
     ]);
   });
 
-  it('requires a part number and valid dimensions', () => {
-    expect(() => buildPartQcDimensions([item()], '  ')).toThrow('part number');
-    expect(() => buildPartQcDimensions([item({ nominalValue: '?' })], 'P1')).toThrow(
+  it('validates dimensions without requiring a part number', () => {
+    expect(() => buildPartQcDimensions([item()])).not.toThrow();
+    expect(() => buildPartQcDimensions([item({ nominalValue: '?' })])).toThrow(
       'Check the highlighted dimension fields',
     );
+  });
+
+  it('names inspection tools and falls back to other for unknown codes', () => {
+    expect(inspectToolName(101)).toBe('卡尺');
+    expect(inspectToolName(502)).toBe('粗糙度仪');
+    expect(inspectToolName(505)).toBe('膜厚测试仪');
+    expect(inspectToolName(901)).toBe('其他');
+    expect(inspectToolName(9999)).toBe('其他');
   });
 });
 

@@ -58,8 +58,16 @@ internal sealed record RecognizedDimension(
     int InspectTool, int Importance, bool IsActive,
     string Remarks, string ChangeLog, string RawText);
 
+internal sealed record DefaultToleranceRange(
+    decimal MinSize, decimal? MaxSize, decimal UpperTolerance, decimal LowerTolerance);
+
+internal sealed record DimensionDefaultToleranceInfo(
+    string Kind, string Source, string RawText, int AppliedCount,
+    IReadOnlyList<DefaultToleranceRange> Ranges);
+
 internal sealed record DimensionRecognitionResult(
-    IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs);
+    IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs,
+    DimensionDefaultToleranceInfo? DefaultTolerance = null);
 
 /// <summary>The text translation engines the server offers; the names match the service settings page.</summary>
 internal static class TranslateEngines
@@ -407,7 +415,31 @@ internal sealed class ErpTranslateClient
 
         var truncated = Bool(root, "truncated");
         var elapsedMs = (long)Number(root, "elapsedMs");
-        return new DimensionRecognitionResult(dimensions, truncated, elapsedMs);
+        var defaultTolerance = ParseDefaultTolerance(root["defaultTolerance"] as JsonObject);
+        return new DimensionRecognitionResult(dimensions, truncated, elapsedMs, defaultTolerance);
+    }
+
+    private static DimensionDefaultToleranceInfo? ParseDefaultTolerance(JsonObject? obj)
+    {
+        if (obj is null) return null;
+        var kind = Text(obj, "kind").Trim();
+        if (kind.Length == 0) return null;
+        var ranges = new List<DefaultToleranceRange>();
+        if (obj["ranges"] is JsonArray array)
+        {
+            foreach (var node in array)
+            {
+                if (node is not JsonObject range) continue;
+                ranges.Add(new DefaultToleranceRange(
+                    Decimal(range, "minSize"),
+                    NullableDecimal(range, "maxSize"),
+                    Decimal(range, "upperTolerance"),
+                    Decimal(range, "lowerTolerance")));
+            }
+        }
+        return new DimensionDefaultToleranceInfo(
+            kind, Text(obj, "source"), Text(obj, "rawText"),
+            (int)Number(obj, "appliedCount"), ranges);
     }
 
     private static JsonObject ParseObject(string body)
@@ -433,6 +465,9 @@ internal sealed class ErpTranslateClient
 
     private static decimal Decimal(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<decimal>(out var d) ? d : 0m;
+
+    private static decimal? NullableDecimal(JsonObject obj, string name) =>
+        obj[name] is JsonValue v && v.TryGetValue<decimal>(out var d) ? d : null;
 
     private static bool Bool(JsonObject obj, string name, bool fallback = false) =>
         obj[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;

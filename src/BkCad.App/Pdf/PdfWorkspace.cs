@@ -23,6 +23,7 @@ internal sealed class PdfWorkspace : Panel
     internal const string AllFilesFilter = "All files (*.*)|*.*";
     private const string PdfFilter = "PDF documents (*.pdf)|*.pdf|" + PictureFilter;
     internal const string SavePdfFilter = "PDF (*.pdf)|*.pdf|" + AllFilesFilter;
+    internal const string SaveExcelFilter = "Excel workbook (*.xlsx)|*.xlsx|" + AllFilesFilter;
 
     private const int MaxRecognitionBytes = 24 * 1024 * 1024;
     private const int MaxRecognitionCount = 4;
@@ -686,8 +687,10 @@ internal sealed class PdfWorkspace : Panel
                             var result = await ErpTranslateClient.Shared
                                 .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName, cancel.Token);
                             var elapsed = Environment.TickCount64 - started;
+                            var toleranceNote = result.DefaultTolerance is { } tolerance
+                                ? $", default tolerance {tolerance.Kind}/{tolerance.Source} filled {tolerance.AppliedCount}" : "";
                             AppLog.Info($"PDF dimension recognition: {fileName} page {page}, " +
-                                $"{result.Dimensions.Count} dimension(s){(result.Truncated ? " (truncated)" : "")}, " +
+                                $"{result.Dimensions.Count} dimension(s){(result.Truncated ? " (truncated)" : "")}{toleranceNote}, " +
                                 $"server {result.ElapsedMs} ms, total {elapsed} ms.");
                             ReplyOk(idRaw, JsonSerializer.SerializeToNode(result, BridgeJson));
                         }

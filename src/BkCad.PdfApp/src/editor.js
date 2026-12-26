@@ -12281,6 +12281,7 @@ export function createEditor({
         initialItems: items,
         truncated: !!result.truncated,
         elapsedMs: Number(result.elapsedMs) || 0,
+        defaultTolerance: result?.defaultTolerance ?? null,
       };
       const documentBytes = session.bytes.slice();
       const previewBytes = new Uint8Array(await blob.arrayBuffer());

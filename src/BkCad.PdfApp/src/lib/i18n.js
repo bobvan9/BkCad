@@ -1780,7 +1780,9 @@ const STRINGS = {
   "Model time {x} s": "模型耗时 {x} 秒",
   "The model reached its output limit, so some dimensions may be missing from this list.":
     "模型达到输出上限，列表可能缺少部分尺寸。",
-  "Part number": "零件编号",
+  "Default tolerance: {x} · {x} dimensions filled": "默认公差：{x} · 已补填 {x} 项尺寸",
+  "Default tolerance: not specified on drawing · ISO 2768-F · {x} dimensions filled":
+    "默认公差：图纸未注明 · ISO 2768-F · 已补填 {x} 项尺寸",
   "Drawing preview": "图纸预览",
   "Recognized dimensions": "识别到的尺寸",
   "Select all": "全选",
@@ -1803,14 +1805,12 @@ const STRINGS = {
   "Delete dimension": "删除该尺寸",
   "No dimensions left. Close this dialog and recognize again.":
     "已删除全部尺寸，请关闭窗口后重新识别。",
-  "Copy JSON": "复制 JSON",
-  "Generate numbered PDF": "生成编号 PDF",
+  "Generate dimension table": "生成尺寸表格",
   "Generating…": "正在生成…",
-  "BKERP C dimension JSON copied.": "已复制 BKERP C 尺寸数据。",
-  "Saved numbered PDF and BKERP C JSON.": "已保存编号 PDF 和 BKERP C 尺寸 JSON。",
-  "The numbered PDF was saved as {x}, but the BKERP C JSON could not be saved: {x}.":
-    "编号 PDF 已保存为 {x}，但 BKERP C 的 JSON 文件未能保存：{x}。",
-  "The PDF could not be written.": "无法写入 PDF。",
+  "Saved dimension table and numbered PDF.": "已保存尺寸表格和编号 PDF。",
+  "The dimension table was saved as {x}, but the numbered PDF could not be saved: {x}.":
+    "尺寸表格已保存为 {x}，但编号 PDF 未能保存：{x}。",
+  "The dimension table could not be written.": "无法写入尺寸表格。",
 };
 
 const ESCAPE_RX = /[.*+?^${}()|[\]\\]/g;

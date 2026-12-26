@@ -44,13 +44,15 @@ internal sealed class PdfSaveHost : IDisposable
             var sourcePath = source.Length > 0 ? source : path;
             var initialDirectory = PdfWorkspace.ResolveInitialSaveDirectory(
                 sourcePath, AppStore.LoadPdfSaveDirectory(), LastDir);
-            var isPdf = name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+            var extension = Path.GetExtension(name);
+            var isPdf = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+            var isXlsx = extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
             using var dlg = new SaveFileDialog
             {
-                Title = Loc.T(isPdf ? "Save PDF" : "Save file"),
-                Filter = Loc.T(isPdf ? PdfWorkspace.SavePdfFilter : PdfWorkspace.AllFilesFilter),
+                Title = Loc.T(isPdf ? "Save PDF" : isXlsx ? "Save Excel" : "Save file"),
+                Filter = Loc.T(isPdf ? PdfWorkspace.SavePdfFilter : isXlsx ? PdfWorkspace.SaveExcelFilter : PdfWorkspace.AllFilesFilter),
                 FileName = name,
-                DefaultExt = Path.GetExtension(name).TrimStart('.'),
+                DefaultExt = extension.TrimStart('.'),
                 AddExtension = true,
                 OverwritePrompt = true,
                 InitialDirectory = initialDirectory,

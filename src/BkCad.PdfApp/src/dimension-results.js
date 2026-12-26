@@ -2,7 +2,7 @@
  * The recognized-dimensions confirmation UI, shown in its own desktop window so the drawing
  * and the numbered markers can be read at full size. Exports never change the open document.
  */
-import { button, copyText, el, icon, iconButton, modal, toast as uiToast } from './lib/ui.js';
+import { button, el, icon, iconButton, modal, toast as uiToast } from './lib/ui.js';
 import { t } from './lib/i18n.js';
 import {
   DIMENSION_TYPE_NAMES,
@@ -14,8 +14,8 @@ import {
   layoutBadges,
   orderedDimensions,
   renumberDimensions,
-  serializePartQcDimensions,
 } from './core/dimension-recognition.js';
+import { DIMENSION_XLSX_MIME, buildDimensionWorkbook } from './core/dimension-xlsx.js';
 import { protectPdf } from './core/security.js';
 import { MAX_FILE_SIZE, safeName } from './core/file-limits.js';
 
@@ -76,6 +76,43 @@ export async function exportDocumentBytes(bytes, protection) {
 
 const ZOOM_LEVELS = [1, 1.5, 2, 3, 4];
 
+const DEFAULT_TOLERANCE_KIND_LABELS = Object.freeze({
+  ISO2768F: 'ISO 2768-F',
+  ISO2768M: 'ISO 2768-M',
+  IT10: 'IT10',
+  IT11: 'IT11',
+  IT12: 'IT12',
+});
+
+/** Banner text explaining which default tolerance filled the rows and how many were filled. */
+export function defaultToleranceMessage(info) {
+  if (!info || typeof info !== 'object') return '';
+  const kind = String(info.kind ?? '').trim();
+  if (!kind) return '';
+  const count = Math.max(0, Math.trunc(Number(info.appliedCount) || 0));
+  const source = String(info.source ?? '').trim();
+  if (source === 'iso2768F' || source.toLowerCase() === 'iso2768f') {
+    return t(`Default tolerance: not specified on drawing · ISO 2768-F · ${count} dimensions filled`);
+  }
+  const detail = String(info.rawText ?? '').trim() || DEFAULT_TOLERANCE_KIND_LABELS[kind] || kind;
+  return t(`Default tolerance: ${detail} · ${count} dimensions filled`);
+}
+
+/** Derive the numbered PDF beside the saved Excel table. */
+export function numberedPdfTarget(writtenName, writtenPath = '') {
+  const name = String(writtenName ?? '').trim() || 'drawing_尺寸表格.xlsx';
+  const stem =
+    name
+      .replace(/\.xlsx$/i, '')
+      .replace(/_尺寸表格$/i, '')
+      .trim() || 'drawing';
+  const pdfName = `${stem}_尺寸编号.pdf`;
+  const path = String(writtenPath ?? '').trim();
+  const separator = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+  const pdfPath = separator >= 0 ? `${path.slice(0, separator + 1)}${pdfName}` : path || pdfName;
+  return { name: pdfName, path: pdfPath };
+}
+
 export function openDimensionResultsDialog({
   name,
   pageNumber,
@@ -85,6 +122,7 @@ export function openDimensionResultsDialog({
   initialItems,
   truncated,
   elapsedMs,
+  defaultTolerance = null,
   documentBytes,
   protection = null,
   writeFile,
@@ -100,15 +138,6 @@ export function openDimensionResultsDialog({
   let dialog = null;
   const previewUrl = URL.createObjectURL(previewBlob);
 
-  const partInput = el('input', {
-    id: 'dimension-part-number',
-    class: 'input',
-    type: 'text',
-    maxlength: 100,
-    autocomplete: 'off',
-    spellcheck: 'false',
-    placeholder: 'Part number',
-  });
   const previewImg = el('img', { src: previewUrl, draggable: 'false' });
   previewImg.alt = t('Drawing preview');
   const overlay = svgEl('svg', {
@@ -159,7 +188,7 @@ export function openDimensionResultsDialog({
 
   const meta = el(
     'div',
-    { class: 'dimension-meta' },
+    { class: 'dimension-meta dimension-meta-row' },
     el(
       'span',
       { class: 'dimension-title' },
@@ -169,22 +198,19 @@ export function openDimensionResultsDialog({
       ? el('span', { class: 'muted' }, `Model time ${(elapsedMs / 1000).toFixed(1)} s`)
       : null,
   );
-  const metaRow = el(
-    'div',
-    { class: 'dimension-meta-row' },
-    meta,
-    el(
-      'div',
-      { class: 'dimension-part' },
-      el('label', { for: 'dimension-part-number' }, 'Part number'),
-      partInput,
-    ),
-  );
   const warning = truncated
     ? el(
         'p',
         { class: 'dimension-warning', role: 'status' },
         'The model reached its output limit, so some dimensions may be missing from this list.',
+      )
+    : null;
+  const defaultToleranceNote = defaultToleranceMessage(defaultTolerance);
+  const defaultToleranceBanner = defaultToleranceNote
+    ? el(
+        'p',
+        { class: 'dimension-default-tolerance', role: 'status' },
+        defaultToleranceNote,
       )
     : null;
   const columns = el(
@@ -193,31 +219,35 @@ export function openDimensionResultsDialog({
     previewPane,
     listPane,
   );
-  const body = el('div', { class: 'dimension-dialog-body' }, metaRow, warning, columns);
+  const body = el(
+    'div',
+    { class: 'dimension-dialog-body' },
+    meta,
+    warning,
+    defaultToleranceBanner,
+    columns,
+  );
 
   const summary = el('span', { class: 'dimension-summary', role: 'status' });
-  const copyBtn = button('Copy JSON', 'Copy', safe(copyJson), 'btn dimension-copy');
   const cancelBtn = button('Cancel', null, () => {
     if (dialog?.open) dialog.close();
   }, 'btn dimension-cancel');
   const generateBtn = button(
-    'Generate numbered PDF',
+    'Generate dimension table',
     null,
-    safe(generateNumberedPdf),
+    safe(generateDimensionTable),
     'btn primary dimension-generate',
   );
   const actions = el(
     'div',
     { class: 'dimension-actions-inner' },
     summary,
-    el('div', { class: 'dimension-action-buttons' }, copyBtn, cancelBtn, generateBtn),
+    el('div', { class: 'dimension-action-buttons' }, cancelBtn, generateBtn),
   );
 
   dialog = modal('Confirm recognized dimensions', body, [actions], dialogOptions);
   dialog.classList.add('dimension-dialog');
   const closeBtn = dialog.querySelector('.dialog-head .icon-btn');
-
-  partInput.addEventListener('input', () => partInput.removeAttribute('aria-invalid'));
 
   dialog.addEventListener(
     'cancel',
@@ -645,22 +675,10 @@ export function openDimensionResultsDialog({
         feedback.hidden = false;
         feedback.scrollIntoView({ block: 'nearest' });
       }
-      return null;
+      return false;
     };
-    if (!partInput.value.trim()) {
-      partInput.setAttribute('aria-invalid', 'true');
-      partInput.focus({ preventScroll: true });
-      partInput.select();
-      return showError('Enter a part number.');
-    }
     const issues = dimensionIssues(items);
-    if (!issues.length) {
-      try {
-        return { jsonText: serializePartQcDimensions(items, partInput.value) };
-      } catch (error) {
-        return showError(error?.message || 'Check the highlighted dimension fields.');
-      }
-    }
+    if (!issues.length) return true;
     if (issues[0].field === 'selection') {
       const first = items[0]
         ? list.querySelector(
@@ -695,56 +713,47 @@ export function openDimensionResultsDialog({
     );
   }
 
-  async function copyJson() {
+  async function generateDimensionTable() {
     if (working) return;
     closePicker(false);
-    const built = validate();
-    if (!built) return;
-    await copyText(built.jsonText);
-    toast('BKERP C dimension JSON copied.');
-  }
-
-  async function generateNumberedPdf() {
-    if (working) return;
-    closePicker(false);
-    const built = validate();
-    if (!built) return;
+    if (!validate()) return;
     if (!isAlive()) return;
     setWorking(true);
     try {
+      const workbook = buildDimensionWorkbook(items);
       const annotated = await annotateDimensions(documentBytes.slice(), items, {
         occupancy: contentMap,
       });
       if (!isAlive()) return;
-      const output = await exportDocumentBytes(annotated, protection);
+      const pdfOutput = await exportDocumentBytes(annotated, protection);
       const base = safeName(name).replace(/\.pdf$/i, '').trim() || 'drawing';
-      const written = await writeFile(output, `${base}_尺寸编号.pdf`, {
+      const written = await writeFile(workbook, `${base}_尺寸表格.xlsx`, {
         saveAs: true,
         track: false,
+        type: DIMENSION_XLSX_MIME,
       });
       if (!written) return;
-      const jsonName = written.name.replace(/\.pdf$/i, '') + '.json';
-      const jsonPath = written.path.replace(/\.pdf$/i, '') + '.json';
+      const pdfTarget = numberedPdfTarget(written.name, written.path);
       try {
-        await writeFile(new TextEncoder().encode(built.jsonText), jsonName, {
-          path: jsonPath,
+        await writeFile(pdfOutput, pdfTarget.name, {
+          path: pdfTarget.path,
           saveAs: false,
           track: false,
-          type: 'application/json',
+          type: 'application/pdf',
         });
       } catch (error) {
         throw new Error(
-          `The numbered PDF was saved as ${written.name}, but the BKERP C JSON could not be saved: ${reasonOf(error)}.`,
+          `The dimension table was saved as ${written.name}, but the numbered PDF could not be saved: ${reasonOf(error)}.`,
         );
       }
       if (dialog.open) dialog.close();
-      if (isAlive()) toast('Saved numbered PDF and BKERP C JSON.');
+      if (isAlive()) toast('Saved dimension table and numbered PDF.');
     } catch (error) {
       if (isAlive() && dialog.open) {
         setWorking(false);
         const feedback = dialog.querySelector('.dialog-error');
         if (feedback) {
-          feedback.textContent = t(error?.message || 'The PDF could not be written.');
+          feedback.textContent = t(error?.message || 'The dimension table could not be written.');
           feedback.hidden = false;
           feedback.scrollIntoView({ block: 'nearest' });
         }
@@ -760,14 +769,13 @@ export function openDimensionResultsDialog({
     dialog.setAttribute('aria-busy', String(on));
     body.inert = on;
     if (closeBtn) closeBtn.disabled = on;
-    copyBtn.disabled = on;
     cancelBtn.disabled = on;
     generateBtn.disabled = on;
     if (on) {
       if (pan) endPan({});
       selectToggle.disabled = true;
     } else syncControls();
-    setButtonText(generateBtn, on ? 'Generating…' : 'Generate numbered PDF');
+    setButtonText(generateBtn, on ? 'Generating…' : 'Generate dimension table');
     updateZoomControls();
   }
 
