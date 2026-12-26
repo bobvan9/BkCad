@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.31":
+                return Loc.IsZh ? Zh_1_0_6_31 : En_1_0_6_31;
             case "1.0.6.30":
                 return Loc.IsZh ? Zh_1_0_6_30 : En_1_0_6_30;
             case "1.0.6.29":
@@ -147,6 +149,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_31 =
+        "• 尺寸识别导出的文件名改为英文并附加时间戳：尺寸表格为“原文件名_dimension_table_yyyyMMdd-HHmmss.xlsx”，编号 PDF 为“原文件名_numbered_yyyyMMdd-HHmmss.pdf”，两者共用同一导出时间戳。\n" +
+        "• 应用窗口、托盘与安装包的绿色四叶草图标颜色调整为更鲜明的绿色。";
+
+    private const string En_1_0_6_31 =
+        "• Dimension recognition exports now use English file suffixes with timestamps: the dimension table is named “<original>_dimension_table_yyyyMMdd-HHmmss.xlsx” and the numbered PDF “<original>_numbered_yyyyMMdd-HHmmss.pdf”, both sharing the same export timestamp.\n" +
+        "• Brightened the green four-leaf clover icon across the app window, tray, and installer.";
 
     private const string Zh_1_0_6_30 =
         "• 图片（PIC）查看模式支持向左 / 向右旋转 90°：仅旋转显示视图，不修改图片也不标记未保存；切回编辑时再将旋转应用到图片，可作为一步撤销。\n" +

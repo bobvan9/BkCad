@@ -98,15 +98,26 @@ export function defaultToleranceMessage(info) {
   return t(`Default tolerance: ${detail} · ${count} dimensions filled`);
 }
 
-/** Derive the numbered PDF beside the saved Excel table. */
-export function numberedPdfTarget(writtenName, writtenPath = '') {
-  const name = String(writtenName ?? '').trim() || 'drawing_尺寸表格.xlsx';
+/** Local export timestamp, matching the app's yyyyMMdd-HHmmss convention. */
+export function exportTimestamp(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return (
+    `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
+    `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+  );
+}
+
+/** Derive the numbered PDF beside the saved Excel table, sharing its timestamp. */
+export function numberedPdfTarget(writtenName, writtenPath = '', timestamp = '') {
+  const fallbackStamp = String(timestamp ?? '').trim() || exportTimestamp();
+  const name =
+    String(writtenName ?? '').trim() || `drawing_dimension_table_${fallbackStamp}.xlsx`;
+  const baseName = name.replace(/\.xlsx$/i, '').trim();
+  const match = baseName.match(/^(.*)_dimension_table_(\d{8}-\d{6})$/i);
   const stem =
-    name
-      .replace(/\.xlsx$/i, '')
-      .replace(/_尺寸表格$/i, '')
-      .trim() || 'drawing';
-  const pdfName = `${stem}_尺寸编号.pdf`;
+    (match ? match[1] : baseName.replace(/_dimension_table$/i, '')).trim() || 'drawing';
+  const stamp = match ? match[2] : fallbackStamp;
+  const pdfName = `${stem}_numbered_${stamp}.pdf`;
   const path = String(writtenPath ?? '').trim();
   const separator = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
   const pdfPath = separator >= 0 ? `${path.slice(0, separator + 1)}${pdfName}` : path || pdfName;
@@ -967,13 +978,14 @@ export function openDimensionResultsDialog({
       if (!isAlive()) return;
       const pdfOutput = await exportDocumentBytes(annotated, protection);
       const base = safeName(name).replace(/\.pdf$/i, '').trim() || 'drawing';
-      const written = await writeFile(workbook, `${base}_尺寸表格.xlsx`, {
+      const timestamp = exportTimestamp();
+      const written = await writeFile(workbook, `${base}_dimension_table_${timestamp}.xlsx`, {
         saveAs: true,
         track: false,
         type: DIMENSION_XLSX_MIME,
       });
       if (!written) return;
-      const pdfTarget = numberedPdfTarget(written.name, written.path);
+      const pdfTarget = numberedPdfTarget(written.name, written.path, timestamp);
       try {
         await writeFile(pdfOutput, pdfTarget.name, {
           path: pdfTarget.path,
