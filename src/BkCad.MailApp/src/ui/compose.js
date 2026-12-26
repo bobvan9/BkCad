@@ -2140,8 +2140,9 @@ export function openCompose({
   } else if (prefill.kind === 'forward') {
     // A forward has no recipient yet, and that is the first thing to fill in.
     to.input.focus();
-  } else if (prefill.to) {
-    // Reply-above: the caret goes to the top, over the quoted message.
+  } else if (prefill.kind === 'reply' || prefill.kind === 'replyAll' || prefill.to) {
+    // Replies start writing above the quoted message, even when the original
+    // was sent by this account and leaves the recipient fields empty.
     focusMessage();
   } else {
     to.input.focus();

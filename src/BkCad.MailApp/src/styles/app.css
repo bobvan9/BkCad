@@ -1777,6 +1777,7 @@ puter-user-menu::part(apps-panel) {
   line-height: 1.6;
   color: var(--ink);
   overflow-wrap: break-word;
+  cursor: text;
 }
 
 .rte-body:focus-visible { outline: none; }

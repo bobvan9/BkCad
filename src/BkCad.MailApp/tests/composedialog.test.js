@@ -152,6 +152,29 @@ describe('openCompose', () => {
     modal.close(true);
   });
 
+  it('puts the caret in the message body for reply and reply all', () => {
+    for (const kind of ['reply', 'replyAll']) {
+      const modal = openCompose({
+        username: 'me',
+        mailPath: '/me/.mail',
+        prefill: {
+          kind, to: '', cc: '', subject: 'Re: hello',
+          body: '\n\nOn Monday, Bob wrote:\n> hi',
+        },
+        drafts: draftStore(),
+      });
+      const editor = editorOf(modal);
+      const selection = document.getSelection();
+
+      expect(document.activeElement).toBe(editor);
+      expect(selection.rangeCount).toBe(1);
+      expect(selection.isCollapsed).toBe(true);
+      expect(editor.contains(selection.anchorNode)).toBe(true);
+      expect(selection.anchorOffset).toBe(0);
+      modal.close(true);
+    }
+  });
+
   it('keeps the display size of quoted inline images in a reply', () => {
     const modal = openCompose({
       username: 'me',
