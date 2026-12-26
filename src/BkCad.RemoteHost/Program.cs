@@ -26,6 +26,8 @@ internal static class RemoteHostProgram
             case "--version":
                 Console.WriteLine(RemoteEngineVersion.Current);
                 return 0;
+            case "--cm-guard":
+                return CmGuard.Run(args);
             default:
                 return UsageError($"unknown option '{args[0]}'");
         }

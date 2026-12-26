@@ -193,6 +193,163 @@ public class RemoteEngineTests
         Assert.Equal("123456789", parsed.Status?.RustDeskId);
     }
 
+    [Fact]
+    public void CmApprovalStateTracksPendingUntilAccepted()
+    {
+        var state = new CmApprovalLogState();
+        DateTime now = new(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:862", "Got new connection"),
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"),
+            CmLog("src\\ui_cm_interface.rs:536", "Clipboard is enabled"));
+        Assert.False(state.HasPending);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 42"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"));
+        Assert.True(state.HasPending);
+        Assert.Equal(1, state.PendingCount);
+        Assert.Equal(0, state.AuthorizedCount);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:509", "Clipboard is enabled from client peer: type 1"),
+            CmLog("src\\ui_cm_interface.rs:536", "Clipboard is enabled"));
+        Assert.False(state.HasPending);
+        Assert.Equal(1, state.AuthorizedCount);
+
+        ProcessCmLog(state, now, CmLog("src\\ui_cm_interface.rs:841", "ipc task end"));
+        Assert.Equal(0, state.AuthorizedCount);
+    }
+
+    [Fact]
+    public void CmApprovalStateClearsPendingWhenRequestEndsAndIgnoresIdleTasks()
+    {
+        var state = new CmApprovalLogState();
+        DateTime now = new(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"),
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 44"),
+            CmLog("src\\ui_cm_interface.rs:509", "Clipboard is enabled from client peer: type 1"));
+        Assert.False(state.HasPending);
+        Assert.Equal(1, state.AuthorizedCount);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"),
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 45"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"));
+        Assert.True(state.HasPending);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:569", "cm ipc connection closed from connection request"),
+            CmLog("src\\ui_cm_interface.rs:841", "ipc task end"));
+        Assert.True(state.HasPending);
+        Assert.Equal(1, state.AuthorizedCount);
+        Assert.Equal(1, state.AmbiguousTaskEnds);
+        state.ResolveAmbiguousTaskEnd(pendingEnded: true);
+        Assert.False(state.HasPending);
+        Assert.Equal(1, state.AuthorizedCount);
+        Assert.Equal(0, state.AmbiguousTaskEnds);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"),
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 46"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"));
+        Assert.True(state.HasPending);
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:569", "cm ipc connection closed from connection request"),
+            CmLog("src\\ui_cm_interface.rs:841", "ipc task end"));
+        Assert.Equal(1, state.AmbiguousTaskEnds);
+        state.ResolveAmbiguousTaskEnd(pendingEnded: false);
+        Assert.True(state.HasPending);
+        Assert.Equal(0, state.AuthorizedCount);
+        ProcessCmLog(state, now, CmLog("src\\ui_cm_interface.rs:841", "ipc task end"));
+        Assert.False(state.HasPending);
+    }
+
+    [Fact]
+    public void CmApprovalStateResetsOnCmRestartAndExpiresStaleRequests()
+    {
+        var state = new CmApprovalLogState();
+        DateTime now = new(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 46"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"));
+        Assert.True(state.HasPending);
+
+        state.RemoveExpired(now + TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(200));
+        Assert.True(state.HasPending);
+        state.RemoveExpired(now + TimeSpan.FromSeconds(201), TimeSpan.FromSeconds(200));
+        Assert.False(state.HasPending);
+
+        ProcessCmLog(state, now,
+            CmLog("src\\ui_cm_interface.rs:816", "ipc task begin"),
+            CmLog("src\\ui_cm_interface.rs:558", "conn_id: 47"),
+            CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2"));
+        Assert.True(state.HasPending);
+        ProcessCmLog(state, now,
+            CmLog("src\\ipc.rs:776", "quit cm"));
+        Assert.False(state.HasPending);
+        Assert.Equal(0, state.AuthorizedCount);
+    }
+
+    [Fact]
+    public void CmLogTailerSkipsHistoryHandlesPartialLinesAndTruncation()
+    {
+        string dir = TempDir();
+        try
+        {
+            string logDir = Path.Combine(dir, "cm");
+            Directory.CreateDirectory(logDir);
+            string logPath = Path.Combine(logDir, CmLogTailer.CurrentLogName);
+            DateTime now = new(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+            File.WriteAllText(logPath,
+                CmLog("src\\ui_cm_interface.rs:816", "ipc task begin") + "\n" +
+                CmLog("src\\ui_cm_interface.rs:558", "conn_id: 90") + "\n" +
+                CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2") + "\n");
+
+            var state = new CmApprovalLogState();
+            var tailer = new CmLogTailer(logDir, state);
+            tailer.Poll(now);
+            Assert.False(state.HasPending);
+
+            File.AppendAllText(logPath,
+                CmLog("src\\ui_cm_interface.rs:558", "conn_id: 91") + "\n" +
+                CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2") + "\n");
+            tailer.Poll(now);
+            Assert.True(state.HasPending);
+
+            string accepted = CmLog("src\\ui_cm_interface.rs:509", "Clipboard is enabled from client peer: type 1") + "\n";
+            int split = accepted.Length / 2;
+            File.AppendAllText(logPath, accepted[..split]);
+            tailer.Poll(now);
+            Assert.True(state.HasPending);
+            File.AppendAllText(logPath, accepted[split..]);
+            tailer.Poll(now);
+            Assert.False(state.HasPending);
+
+            File.WriteAllText(logPath,
+                CmLog("src\\ipc.rs:776", "Started ipc_cm server at path: \\\\.\\pipe\\BkRemote\\query_cm") + "\n" +
+                CmLog("src\\ui_cm_interface.rs:558", "conn_id: 92") + "\n" +
+                CmLog("src\\ui_cm_interface.rs:522", "Clipboard is enabled from client peer, actually useless: type 2") + "\n");
+            tailer.Poll(now);
+            Assert.True(state.HasPending);
+        }
+        finally { Cleanup(dir); }
+    }
+
+    private static string CmLog(string source, string message) =>
+        $"[2026-12-26 12:00:00.000000 +08:00] DEBUG [{source}] {message}";
+
+    private static void ProcessCmLog(CmApprovalLogState state, DateTime now, params string[] lines)
+    {
+        foreach (string line in lines) state.ProcessLine(line, now);
+    }
+
     private static string BuildRuntimeZip(string dir, string exeContent = "stub")
     {
         string src = Path.Combine(dir, "src");
@@ -288,6 +445,9 @@ public class RemoteEngineTests
         public string? NextId { get; set; } = "123456789";
         public FakeProcess? LastProcess { get; private set; }
         public List<FakeProcess> Processes { get; } = new();
+        public int GuardLaunches { get; private set; }
+        public FakeProcess? LastGuard { get; private set; }
+        public List<FakeProcess> Guards { get; } = new();
         public int GetActiveSessionId() => Session;
         public IRemoteProcess? LaunchServer(string exePath, string workingDir, int sessionId)
         {
@@ -296,6 +456,13 @@ public class RemoteEngineTests
             LastProcess = new FakeProcess();
             Processes.Add(LastProcess);
             return LastProcess;
+        }
+        public IRemoteProcess? LaunchCmGuard(string hostExePath, string viewerExePath, int watchPid, int sessionId)
+        {
+            GuardLaunches++;
+            LastGuard = new FakeProcess();
+            Guards.Add(LastGuard);
+            return LastGuard;
         }
         public string? ReadId(string exePath, string workingDir) => NextId;
     }
@@ -337,6 +504,7 @@ public class RemoteEngineTests
             Assert.False(idle.Ready);
             Assert.Equal("", idle.Server);
             Assert.Equal(0, fake.Launches);
+            Assert.Equal(0, fake.GuardLaunches);
             Assert.False(File.Exists(paths.SystemConfigFile));
 
             RemoteStatusDto configured = supervisor.Configure(new RemoteRequest
@@ -349,6 +517,9 @@ public class RemoteEngineTests
             Assert.True(configured.Configured);
             Assert.True(configured.ServerRunning);
             Assert.Equal(1, fake.Launches);
+            Assert.Equal(1, fake.GuardLaunches);
+            Assert.NotNull(fake.LastGuard);
+            Assert.False(fake.LastGuard!.Killed);
             Assert.True(File.Exists(paths.StateFile));
             Assert.True(File.Exists(paths.SystemConfigFile));
             Assert.Contains("password = 'NewPassw0rd1'", File.ReadAllText(paths.SystemConfigFile));
@@ -368,8 +539,11 @@ public class RemoteEngineTests
             });
             Assert.True(configured.ServerRunning);
             Assert.Equal(2, fake.Launches);
+            Assert.Equal(2, fake.GuardLaunches);
             Assert.True(fake.Processes[0].Killed);
             Assert.False(fake.Processes[1].Killed);
+            Assert.True(fake.Guards[0].Killed);
+            Assert.False(fake.Guards[1].Killed);
             Assert.Contains("password = 'ChangedPassw0rd2'", File.ReadAllText(paths.SystemConfigFile));
 
             refreshed = supervisor.RefreshId();
@@ -377,6 +551,7 @@ public class RemoteEngineTests
 
             await supervisor.StopAsync();
             Assert.True(fake.LastProcess!.Killed);
+            Assert.True(fake.LastGuard!.Killed);
         }
         finally { Cleanup(dir); }
     }

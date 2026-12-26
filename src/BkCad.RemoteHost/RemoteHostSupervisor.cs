@@ -6,6 +6,7 @@ internal sealed class RemoteHostSupervisor
 {
     private readonly RemotePaths _paths;
     private readonly string _zipPath;
+    private readonly string _hostExePath;
     private readonly Action<string> _log;
     private readonly IRemoteProcessLauncher _launcher;
     private readonly Func<RemoteHostHeartbeatSnapshot, CancellationToken, Task<RemoteHostHeartbeatResult>> _heartbeatSender;
@@ -19,6 +20,9 @@ internal sealed class RemoteHostSupervisor
     private string _viewerExe = "";
     private RemoteHostState _state = new();
     private IRemoteProcess? _process;
+    private IRemoteProcess? _cmGuard;
+    private bool _guardFailureLogged;
+    private bool _guardExitLogged;
     private int _sessionId;
     private DateTime _launchedAt = DateTime.MinValue;
     private string _id = "";
@@ -42,6 +46,7 @@ internal sealed class RemoteHostSupervisor
     {
         _paths = paths;
         _zipPath = zipPath;
+        _hostExePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.RemoteHost.exe");
         _log = log;
         _launcher = launcher ?? new WindowsRemoteProcessLauncher();
         _heartbeatSender = heartbeatSender ?? RemoteHostHeartbeatHttp.SendAsync;
@@ -295,6 +300,7 @@ internal sealed class RemoteHostSupervisor
                 }
                 _process.Dispose();
                 _process = null;
+                StopGuardLocked("server exited");
                 _id = "";
             }
             else if (_sessionId != session)
@@ -322,6 +328,8 @@ internal sealed class RemoteHostSupervisor
             _stateText = "starting";
             _log($"started BkRemote server process {launched.Id} in session {session}");
         }
+
+        EnsureGuardLocked(session);
 
         if (_id.Length == 0 && DateTime.UtcNow - _launchedAt > TimeSpan.FromMilliseconds(800))
             TryReadIdLocked(retries: false);
@@ -437,8 +445,59 @@ internal sealed class RemoteHostSupervisor
         }
     }
 
+    private void EnsureGuardLocked(int session)
+    {
+        if (_process == null || _process.HasExited) return;
+        if (_cmGuard != null)
+        {
+            if (!_cmGuard.HasExited) return;
+            if (!_guardExitLogged)
+            {
+                _log($"CM guard process {_cmGuard.Id} exited; restarting");
+                _guardExitLogged = true;
+            }
+            _cmGuard.Dispose();
+            _cmGuard = null;
+        }
+        IRemoteProcess? guard = _launcher.LaunchCmGuard(_hostExePath, _viewerExe, _process.Id, session);
+        if (guard == null)
+        {
+            if (!_guardFailureLogged)
+            {
+                _guardFailureLogged = true;
+                _log("could not start CM guard process");
+            }
+            return;
+        }
+        _cmGuard = guard;
+        _guardFailureLogged = false;
+        _guardExitLogged = false;
+        _log($"started CM guard process {guard.Id} in session {session}");
+    }
+
+    private void StopGuardLocked(string reason)
+    {
+        IRemoteProcess? guard = _cmGuard;
+        _cmGuard = null;
+        if (guard == null) return;
+        try
+        {
+            if (!guard.HasExited)
+            {
+                guard.Kill();
+                guard.WaitForExit(2000);
+            }
+            _log($"stopped CM guard process {guard.Id} ({reason})");
+        }
+        finally
+        {
+            guard.Dispose();
+        }
+    }
+
     private void StopProcessLocked(string reason)
     {
+        StopGuardLocked(reason);
         IRemoteProcess? process = _process;
         _process = null;
         if (process == null) return;

@@ -93,9 +93,12 @@ visible (accepted for the standard trim): the text chat toolbar button, the
 
 The controlled computer gets no tray icon and no general client UI: when a
 connection arrives, the server process spawns `BkRemote.exe --tray`, which now
-exits immediately because `hide-tray` is set. Passwordless connections still
-show RustDesk's small connection-manager approval window (`--cm`, top-right)
-with Accept/Cancel, as described below.
+exits immediately because `hide-tray` is set. The host service also runs
+`BkCad.RemoteHost.exe --cm-guard` in the active user session: it hides
+RustDesk's connection-manager window (`--cm`) and removes its taskbar entry
+when no approval is pending, and shows it top-right only while a passwordless
+connection is waiting for Accept/Cancel. The approval buttons remain available
+for requests without the permanent password, as described below.
 
 ## Rebuilding the archive
 
@@ -130,7 +133,13 @@ with Accept/Cancel, as described below.
   `allow-hide-cm = 'N'`, `disable-change-id = 'Y'`,
   `disable-change-permanent-password = 'Y'`. Connections with the permanent
   password are accepted directly; connections without a password always show
-  RustDesk's own accept/decline dialog on the target computer.
+  RustDesk's own accept/decline dialog on the target computer. The host
+  service's CM guard (`BkCad.RemoteHost.exe --cm-guard`) tails the current CM
+  log under the user profile to detect pending login requests and uses Win32
+  calls to hide the `--cm` window and remove its taskbar item when no approval
+  is pending, showing it only for pending requests; the host options stay
+  `allow-hide-cm = 'N'` because RustDesk's `hide_cm` mode would also hide the
+  Accept/Cancel prompt.
 - The host tray is disabled by the signed `custom.txt` override
   (`hide-tray = 'Y'`, `hide-stop-service = 'Y'`), so an incoming connection
   does not leave a BkRemote/RustDesk icon or client window on the controlled

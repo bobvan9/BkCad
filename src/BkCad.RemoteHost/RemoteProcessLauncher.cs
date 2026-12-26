@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -19,6 +20,7 @@ internal interface IRemoteProcessLauncher
 {
     int GetActiveSessionId();
     IRemoteProcess? LaunchServer(string exePath, string workingDir, int sessionId);
+    IRemoteProcess? LaunchCmGuard(string hostExePath, string viewerExePath, int watchPid, int sessionId);
     string? ReadId(string exePath, string workingDir);
 }
 
@@ -114,6 +116,111 @@ internal sealed class WindowsRemoteProcessLauncher : IRemoteProcessLauncher
         return null;
     }
 
+    public IRemoteProcess? LaunchCmGuard(string hostExePath, string viewerExePath, int watchPid, int sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(hostExePath) || !File.Exists(hostExePath)
+            || string.IsNullOrWhiteSpace(viewerExePath)) return null;
+        string workingDir = Path.GetDirectoryName(hostExePath) ?? AppContext.BaseDirectory;
+        EnablePrivilege("SeTcbPrivilege");
+        IntPtr token = IntPtr.Zero;
+        bool userToken = WTSQueryUserToken((uint)sessionId, out token) && token != IntPtr.Zero;
+        if (!userToken) token = OpenSessionToken(sessionId);
+        try
+        {
+            string? logDir = ResolveCmLogDir(token, sessionId, userToken);
+            string command = CommandLine.Quote(hostExePath) + " --cm-guard --watch-pid " + watchPid
+                + " --cm-exe " + CommandLine.Quote(viewerExePath);
+            if (!string.IsNullOrEmpty(logDir))
+                command += " --log-dir " + CommandLine.Quote(logDir);
+            if (token != IntPtr.Zero && !string.IsNullOrEmpty(logDir)
+                && CreateProcessInSession(token, command, workingDir, "winsta0\\default", out NativeProcess process))
+                return process;
+            if (!WindowsIdentity.GetCurrent().IsSystem)
+            {
+                var info = new ProcessStartInfo(hostExePath)
+                {
+                    WorkingDirectory = workingDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                info.ArgumentList.Add("--cm-guard");
+                info.ArgumentList.Add("--watch-pid");
+                info.ArgumentList.Add(watchPid.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--cm-exe");
+                info.ArgumentList.Add(viewerExePath);
+                if (!string.IsNullOrEmpty(logDir))
+                {
+                    info.ArgumentList.Add("--log-dir");
+                    info.ArgumentList.Add(logDir);
+                }
+                try
+                {
+                    Process? child = Process.Start(info);
+                    if (child != null) return new ManagedProcess(child);
+                }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+                {
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero) CloseHandle(token);
+        }
+    }
+
+    private static string? ResolveCmLogDir(IntPtr token, int sessionId, bool fromUserToken)
+    {
+        string? profile = fromUserToken && token != IntPtr.Zero ? GetProfileDirectory(token) : null;
+        if (string.IsNullOrEmpty(profile)) profile = GetSessionUserNameProfile(sessionId);
+        if (string.IsNullOrEmpty(profile)) return null;
+        return Path.Combine(profile, "AppData", "Roaming", "BkRemote", "log", "cm");
+    }
+
+    private static string? GetProfileDirectory(IntPtr token)
+    {
+        uint size = 0;
+        try { GetUserProfileDirectoryW(token, null, ref size); }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return null; }
+        if (size == 0 || size > 32768) return null;
+        var buffer = new StringBuilder((int)size);
+        try
+        {
+            if (!GetUserProfileDirectoryW(token, buffer, ref size)) return null;
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return null; }
+        string profile = buffer.ToString();
+        return string.IsNullOrWhiteSpace(profile) ? null : profile;
+    }
+
+    private static string? GetSessionUserNameProfile(int sessionId)
+    {
+        if (sessionId <= 0) return null;
+        try
+        {
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, (uint)sessionId, 5, out IntPtr buffer, out _)
+                || buffer == IntPtr.Zero)
+                return null;
+            try
+            {
+                string user = Marshal.PtrToStringUni(buffer) ?? "";
+                if (string.IsNullOrWhiteSpace(user)) return null;
+                string root = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+                return Path.Combine(root, "Users", user);
+            }
+            finally
+            {
+                WTSFreeMemory(buffer);
+            }
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return null;
+        }
+    }
+
     public string? ReadId(string exePath, string workingDir)
     {
         try
@@ -200,21 +307,36 @@ internal sealed class WindowsRemoteProcessLauncher : IRemoteProcessLauncher
     }
 
     private static bool CreateProcessInSession(IntPtr token, string command, string workingDir, out NativeProcess process)
+        => CreateProcessInSession(token, command, workingDir, null, out process);
+
+    private static bool CreateProcessInSession(IntPtr token, string command, string workingDir,
+        string? desktop, out NativeProcess process)
     {
         process = null!;
-        var startup = new STARTUPINFOW
+        IntPtr desktopPointer = IntPtr.Zero;
+        try
         {
-            cb = Marshal.SizeOf<STARTUPINFOW>(),
-            dwFlags = STARTF_USESHOWWINDOW,
-            wShowWindow = SW_HIDE,
-        };
-        var cmd = new StringBuilder(command, command.Length + 1);
-        if (!CreateProcessAsUserW(token, null, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS,
-                IntPtr.Zero, workingDir, ref startup, out PROCESS_INFORMATION info))
-            return false;
-        CloseHandle(info.hThread);
-        process = new NativeProcess(info.hProcess, info.dwProcessId);
-        return true;
+            if (!string.IsNullOrEmpty(desktop))
+                desktopPointer = Marshal.StringToHGlobalUni(desktop);
+            var startup = new STARTUPINFOW
+            {
+                cb = Marshal.SizeOf<STARTUPINFOW>(),
+                lpDesktop = desktopPointer,
+                dwFlags = STARTF_USESHOWWINDOW,
+                wShowWindow = SW_HIDE,
+            };
+            var cmd = new StringBuilder(command, command.Length + 1);
+            if (!CreateProcessAsUserW(token, null, cmd, IntPtr.Zero, IntPtr.Zero, false, DETACHED_PROCESS,
+                    IntPtr.Zero, workingDir, ref startup, out PROCESS_INFORMATION info))
+                return false;
+            CloseHandle(info.hThread);
+            process = new NativeProcess(info.hProcess, info.dwProcessId);
+            return true;
+        }
+        finally
+        {
+            if (desktopPointer != IntPtr.Zero) Marshal.FreeHGlobal(desktopPointer);
+        }
     }
 
     private static void EnablePrivilege(string name)
@@ -405,6 +527,19 @@ internal sealed class WindowsRemoteProcessLauncher : IRemoteProcessLauncher
     [DllImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
+
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WTSQuerySessionInformationW(IntPtr server, uint sessionId, int infoClass,
+        out IntPtr buffer, out int bytesReturned);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserProfileDirectoryW(IntPtr token, StringBuilder? profileDir, ref uint size);
 
     [DllImport("wtsapi32.dll")]
     private static extern void WTSFreeMemory(IntPtr memory);
