@@ -255,6 +255,9 @@ internal sealed class WindowsScm : IScm
         }
     }
 
+    private static uint ClampToUInt(long value) =>
+        value <= 0 ? 0 : value >= uint.MaxValue ? uint.MaxValue : (uint)value;
+
     private static void ApplyHardening(IntPtr svc, string name, bool delayedAutoStart, ServiceFailurePolicy? failureActions)
     {
         if (delayedAutoStart)
@@ -273,13 +276,13 @@ internal sealed class WindowsScm : IScm
             for (int i = 0; i < count; i++)
             {
                 ServiceFailureAction action = failureActions.Actions[i];
-                uint delayMs = (uint)Math.Clamp((long)action.Delay.TotalMilliseconds, 0, uint.MaxValue);
+                uint delayMs = ClampToUInt((long)action.Delay.TotalMilliseconds);
                 var native = new SC_ACTION { Type = action.Type, Delay = delayMs };
                 Marshal.StructureToPtr(native, IntPtr.Add(buffer, i * actionSize), false);
             }
             var info = new SERVICE_FAILURE_ACTIONS
             {
-                dwResetPeriod = (uint)Math.Clamp((long)failureActions.ResetPeriod.TotalSeconds, 0, uint.MaxValue),
+                dwResetPeriod = ClampToUInt((long)failureActions.ResetPeriod.TotalSeconds),
                 lpRebootMsg = IntPtr.Zero,
                 lpCommand = IntPtr.Zero,
                 cActions = (uint)count,
