@@ -138,6 +138,12 @@ public static partial class TranslationsZh
         m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use PDF files."] =
             "未安装 Microsoft Edge WebView2 运行时。请从 https://aka.ms/webview2 安装后使用 PDF 功能。";
         m["The PDF workspace could not start. {0}"] = "PDF 工作区无法启动。{0}";
+        m["Confirm recognized dimensions"] = "确认识别到的尺寸";
+        m["The dimension window component is missing. Reinstall BkCad to restore it."] =
+            "尺寸确认窗口组件缺失，请重新安装 BkCad 以恢复。";
+        m["The dimension window could not start. {0}"] = "尺寸确认窗口无法启动。{0}";
+        m["The dimension window could not be loaded."] = "尺寸确认窗口无法加载。";
+        m["Too many dimension windows are being opened."] = "正在打开的尺寸确认窗口过多，请稍后再试。";
         m["The PDF has unsaved changes. Save before closing?"] = "PDF 有未保存的更改。是否保存？";
         m["The PDF workspace is not available."] = "PDF 工作区不可用。";
         m["The PDF transfer is no longer active."] = "PDF 传输已失效。";

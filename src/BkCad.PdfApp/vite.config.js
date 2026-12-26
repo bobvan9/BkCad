@@ -5,6 +5,14 @@ import { patchCjkFallbackSource } from './scripts/cjk-fallback.mjs';
 let workerDevelopmentUrl;
 export default defineConfig({
   base: './',
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        dimension: fileURLToPath(new URL('./dimension.html', import.meta.url)),
+      },
+    },
+  },
   // The worker entry is loaded as a source module in dev; keep it out of the pre-bundler so
   // the pdf-cjk-fallback transform below rewrites it there too.
   optimizeDeps: { exclude: ['pdfjs-dist/build/pdf.worker.mjs'] },

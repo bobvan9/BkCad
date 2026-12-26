@@ -346,3 +346,41 @@ export async function hostTransferImport(token) {
 export function hostTransferImportResult(token, ok, error = '') {
   return request('transfer-import-result', { token, ok: !!ok, error: String(error || '') });
 }
+
+/**
+ * Hand the recognized page, its preview and a snapshot of the drawing to the host, which opens
+ * the standalone dimension-confirmation window. The window reads the payload back through the
+ * PDF transfer bridge. Cancelling removes the temporary transfer.
+ */
+export async function hostOpenDimensionWindow(meta, buffers, { signal } = {}) {
+  signal?.throwIfAborted();
+  const started = await request('dimension-open-begin', {
+    meta,
+    lengths: buffers.map((bytes) => bytes.length),
+  });
+  const { token } = started;
+  try {
+    for (const bytes of buffers) {
+      for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+        signal?.throwIfAborted();
+        const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + CHUNK));
+        await request('dimension-open-chunk', { token, data: bytesToBase64(chunk) });
+      }
+    }
+    signal?.throwIfAborted();
+    await request('dimension-open-end', { token });
+  } catch (error) {
+    request('dimension-open-fail', { token }).catch(() => {});
+    throw error;
+  }
+}
+
+/** Ask the host to close the current window, used by the standalone dimension window. */
+export function hostCloseWindow() {
+  notify('window-close');
+}
+
+/** Show a short message in the desktop host's toast, after the dimension window closes. */
+export function hostWindowToast(message) {
+  notify('window-toast', { message: String(message || '') });
+}

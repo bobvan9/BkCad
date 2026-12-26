@@ -16,24 +16,17 @@ namespace BkCad.App.Pdf;
 
 internal sealed class PdfWorkspace : Panel
 {
-    private const string VirtualHost = "pdf.bkcad.local";
+    internal const string VirtualHost = "pdf.bkcad.local";
     private const string StartUrl = "https://pdf.bkcad.local/index.html";
 
     private const string PictureFilter = "Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg|All files (*.*)|*.*";
-    private const string AllFilesFilter = "All files (*.*)|*.*";
+    internal const string AllFilesFilter = "All files (*.*)|*.*";
     private const string PdfFilter = "PDF documents (*.pdf)|*.pdf|" + PictureFilter;
-    private const string SavePdfFilter = "PDF (*.pdf)|*.pdf|" + AllFilesFilter;
+    internal const string SavePdfFilter = "PDF (*.pdf)|*.pdf|" + AllFilesFilter;
 
     private const int MaxRecognitionBytes = 24 * 1024 * 1024;
     private const int MaxRecognitionCount = 4;
-
-    private sealed class PendingSave
-    {
-        public required string TempPath;
-        public required string TargetPath;
-        public required FileStream Stream;
-        public bool Track;
-    }
+    private const int MaxDimensionOpens = 4;
 
     private sealed class PendingRecognition
     {
@@ -44,11 +37,11 @@ internal sealed class PdfWorkspace : Panel
 
     private readonly PdfWebView _webView;
     private readonly Label _fallback;
-    private readonly Dictionary<string, PendingSave> _saves = new();
+    private readonly PdfSaveHost _saveHost;
     private readonly Dictionary<string, PendingRecognition> _recognitions = new();
+    private readonly HashSet<string> _dimensionOpens = new();
     private readonly Queue<object> _pendingPosts = new();
     private static readonly JsonSerializerOptions BridgeJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    private string _lastDir = "";
     private ThemeMode _theme = ThemeMode.System;
     private bool _ready;
     private bool _started;
@@ -129,6 +122,7 @@ internal sealed class PdfWorkspace : Panel
         Title = Loc.T("Untitled.pdf");
         _shortcuts = ModuleShortcuts.ToPayload(AppStore.LoadModuleShortcuts()[ModuleKind.Pdf]);
         BackColor = ModuleTheme.Ui(ModuleKind.Pdf).BgApp;
+        _saveHost = new PdfSaveHost(() => FindForm(), path => CurrentPath = path);
         _webView = new PdfWebView
         {
             Dock = DockStyle.Fill,
@@ -332,7 +326,7 @@ internal sealed class PdfWorkspace : Panel
 
     // WebView2 refuses a second environment with different options for one data
     // folder, so every window of the process shares a single one.
-    private static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
+    internal static Task<CoreWebView2Environment> SharedEnvironmentAsync(string dataDir)
     {
         lock (EnvGate)
         {
@@ -645,19 +639,19 @@ internal sealed class PdfWorkspace : Panel
                 case "save-begin":
                 {
                     await Task.Yield();
-                    ReplyOk(idRaw, BeginSave(ReadString(p, "name"), ReadString(p, "path"),
+                    ReplyOk(idRaw, _saveHost.Begin(ReadString(p, "name"), ReadString(p, "path"),
                         ReadString(p, "source"), ReadBool(p, "ask", true), ReadBool(p, "track", true)));
                     break;
                 }
                 case "save-chunk":
-                    await WriteChunkAsync(ReadString(p, "token"), ReadString(p, "data"));
+                    await _saveHost.WriteChunkAsync(ReadString(p, "token"), ReadString(p, "data"));
                     ReplyOk(idRaw, true);
                     break;
                 case "save-end":
-                    ReplyOk(idRaw, EndSave(ReadString(p, "token")));
+                    ReplyOk(idRaw, _saveHost.End(ReadString(p, "token")));
                     break;
                 case "save-abort":
-                    AbortSave(ReadString(p, "token"));
+                    _saveHost.Abort(ReadString(p, "token"));
                     ReplyOk(idRaw, null);
                     break;
                 case "recognize-access":
@@ -720,6 +714,66 @@ internal sealed class PdfWorkspace : Panel
                     AbortRecognition(ReadString(p, "token"));
                     ReplyOk(idRaw, null);
                     break;
+                case "dimension-open-begin":
+                {
+                    if (_dimensionOpens.Count >= MaxDimensionOpens)
+                        throw new InvalidOperationException(Loc.T("Too many dimension windows are being opened."));
+                    if (!p.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                    var lengths = ReadLongArray(p, "lengths");
+                    if (lengths.Count != 2)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
+                    var token = Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        PdfTransfers.Create(token, meta.GetRawText(), lengths);
+                    }
+                    catch
+                    {
+                        PdfTransfers.Release(token);
+                        throw;
+                    }
+                    _dimensionOpens.Add(token);
+                    ReplyOk(idRaw, new Dictionary<string, object> { ["token"] = token });
+                    break;
+                }
+                case "dimension-open-chunk":
+                {
+                    var token = ReadString(p, "token");
+                    if (!_dimensionOpens.Contains(token) ||
+                        !PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    transfer.Append(Convert.FromBase64String(ReadString(p, "data")));
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "dimension-open-end":
+                {
+                    var token = ReadString(p, "token");
+                    if (!_dimensionOpens.Remove(token))
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    if (!PdfTransfers.TryGet(token, out var transfer) || transfer == null)
+                        throw new InvalidOperationException(Loc.T("The PDF transfer is no longer active."));
+                    try
+                    {
+                        transfer.CompleteWrite();
+                        DimensionWindow.Open(FindForm(), token);
+                    }
+                    catch
+                    {
+                        PdfTransfers.Release(token);
+                        throw;
+                    }
+                    ReplyOk(idRaw, null);
+                    break;
+                }
+                case "dimension-open-fail":
+                {
+                    var token = ReadString(p, "token");
+                    if (_dimensionOpens.Remove(token)) PdfTransfers.Release(token);
+                    ReplyOk(idRaw, null);
+                    break;
+                }
                 case "rename-file":
                     ReplyOk(idRaw, RenameFile(ReadString(p, "path"), ReadString(p, "name")));
                     break;
@@ -826,7 +880,7 @@ internal sealed class PdfWorkspace : Panel
         }
     }
 
-    private static string DescribeError(Exception ex)
+    internal static string DescribeError(Exception ex)
     {
         if (ex is FileNotFoundException missing && !string.IsNullOrEmpty(missing.FileName))
             return Loc.F("Could not find the file {0}.", missing.FileName);
@@ -837,20 +891,20 @@ internal sealed class PdfWorkspace : Panel
         return ex.Message;
     }
 
-    private static string ReadString(JsonElement p, string name) =>
+    internal static string ReadString(JsonElement p, string name) =>
         p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
-    private static bool ReadBool(JsonElement p, string name, bool fallback = false) =>
+    internal static bool ReadBool(JsonElement p, string name, bool fallback = false) =>
         p.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? v.GetBoolean()
             : fallback;
 
-    private static long ReadLong(JsonElement p, string name, long fallback = 0) =>
+    internal static long ReadLong(JsonElement p, string name, long fallback = 0) =>
         p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)
             ? n
             : fallback;
 
-    private static List<long> ReadLongArray(JsonElement p, string name)
+    internal static List<long> ReadLongArray(JsonElement p, string name)
     {
         if (!p.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
             throw new InvalidOperationException(Loc.T("The PDF transfer is invalid."));
@@ -866,8 +920,13 @@ internal sealed class PdfWorkspace : Panel
 
     // File requests ----------------------------------------------------------
 
-    private List<Dictionary<string, object>> ShowOpenDialog(bool multi) =>
-        PickOpenFiles(FindForm(), multi, ref _lastDir);
+    private List<Dictionary<string, object>> ShowOpenDialog(bool multi)
+    {
+        var lastDir = _saveHost.LastDir;
+        var result = PickOpenFiles(FindForm(), multi, ref lastDir);
+        _saveHost.LastDir = lastDir;
+        return result;
+    }
 
     /// <summary>The module's Open dialog: PDF documents and pictures, as the page's Open command takes.</summary>
     internal static List<Dictionary<string, object>> PickOpenFiles(object? owner, bool multi, ref string lastDir)
@@ -922,102 +981,6 @@ internal sealed class PdfWorkspace : Panel
         return total == 0 ? "" : Convert.ToBase64String(buffer, 0, total);
     }
 
-    private object? BeginSave(string name, string path, string source, bool ask, bool track)
-    {
-        string target;
-        var hasDirectTarget = TryGetLocalFilePath(path, out var directTarget);
-        if (!ask && hasDirectTarget)
-        {
-            target = directTarget;
-        }
-        else
-        {
-            var sourcePath = source.Length > 0 ? source : path;
-            var initialDirectory = ResolveInitialSaveDirectory(sourcePath, AppStore.LoadPdfSaveDirectory(), _lastDir);
-            var isPdf = name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
-            using var dlg = new SaveFileDialog
-            {
-                Title = Loc.T(isPdf ? "Save PDF" : "Save file"),
-                Filter = Loc.T(isPdf ? SavePdfFilter : AllFilesFilter),
-                FileName = name,
-                DefaultExt = Path.GetExtension(name).TrimStart('.'),
-                AddExtension = true,
-                OverwritePrompt = true,
-                InitialDirectory = initialDirectory,
-            };
-            if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return null;
-            target = dlg.FileName;
-        }
-        var dir = Path.GetDirectoryName(target);
-        if (string.IsNullOrEmpty(dir)) throw new InvalidOperationException(Loc.T("The file has no folder."));
-        var temp = Path.Combine(dir, "." + Path.GetFileName(target) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536,
-            FileOptions.Asynchronous);
-        var token = Guid.NewGuid().ToString("N");
-        _saves[token] = new PendingSave { TempPath = temp, TargetPath = target, Stream = stream, Track = track };
-        _lastDir = dir;
-        return new Dictionary<string, object>
-        {
-            ["token"] = token,
-            ["path"] = target,
-            ["name"] = Path.GetFileName(target),
-        };
-    }
-
-    private async Task WriteChunkAsync(string token, string data)
-    {
-        if (!_saves.TryGetValue(token, out var save))
-            throw new InvalidOperationException(Loc.T("The save is no longer active."));
-        var bytes = Convert.FromBase64String(data);
-        await save.Stream.WriteAsync(bytes);
-    }
-
-    private object EndSave(string token)
-    {
-        if (!_saves.Remove(token, out var save))
-            throw new InvalidOperationException(Loc.T("The save is no longer active."));
-        try
-        {
-            save.Stream.Dispose();
-            if (File.Exists(save.TargetPath))
-                File.Replace(save.TempPath, save.TargetPath, null, ignoreMetadataErrors: true);
-            else
-                File.Move(save.TempPath, save.TargetPath);
-        }
-        catch (Exception ex)
-        {
-            try { File.Delete(save.TempPath); }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
-            {
-                AppLog.Warn($"PDF: temporary save file could not be removed: {save.TempPath}", cleanup);
-            }
-            AppLog.Warn($"PDF save failed; error rethrown to the caller for {save.TargetPath}.", ex);
-            throw;
-        }
-        if (save.Track) CurrentPath = save.TargetPath;
-        AppLog.Info($"Saved PDF: {save.TargetPath}");
-        return new Dictionary<string, object>
-        {
-            ["path"] = save.TargetPath,
-            ["name"] = Path.GetFileName(save.TargetPath),
-        };
-    }
-
-    private void AbortSave(string token)
-    {
-        if (!_saves.Remove(token, out var save)) return;
-        try { save.Stream.Dispose(); }
-        catch (Exception ex)
-        {
-            AppLog.Warn($"PDF: aborted save stream could not be disposed: {save.TargetPath}", ex);
-        }
-        try { File.Delete(save.TempPath); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AppLog.Warn($"PDF: aborted save file could not be removed: {save.TempPath}", ex);
-        }
-    }
-
     private object RenameFile(string path, string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || name is "." or ".." ||
@@ -1058,7 +1021,9 @@ internal sealed class PdfWorkspace : Panel
             _importWait?.TrySetCanceled();
             _importWait = null;
             _importToken = null;
-            foreach (var token in _saves.Keys.ToArray()) AbortSave(token);
+            _saveHost.Dispose();
+            foreach (var token in _dimensionOpens.ToArray()) PdfTransfers.Release(token);
+            _dimensionOpens.Clear();
             foreach (var token in _recognitions.Keys.ToArray()) AbortRecognition(token);
             _webView.Dispose();
         }

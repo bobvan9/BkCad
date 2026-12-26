@@ -1759,6 +1759,10 @@ const STRINGS = {
   "Rendering page {x}…": "正在渲染第 {x} 页…",
   "This may take a while for a dense drawing.": "图纸复杂时可能需要一些时间。",
   "Sending the page to the vision model…": "正在上传页面并调用大模型识别…",
+  "Opening dimension window…": "正在打开尺寸确认窗口…",
+  "Loading drawing preview…": "正在加载图纸预览…",
+  "The dimension window data is invalid.": "尺寸确认窗口的数据无效。",
+  "The dimension window could not be opened.": "无法打开尺寸确认窗口。",
   "Dimension recognition is available in the BkCad desktop app.":
     "请在 BkCad 桌面端使用尺寸识别。",
   "No dimensions were recognized on this page.": "当前页未识别到尺寸。",
