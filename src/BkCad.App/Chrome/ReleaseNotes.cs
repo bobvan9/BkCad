@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.30":
+                return Loc.IsZh ? Zh_1_0_6_30 : En_1_0_6_30;
             case "1.0.6.29":
                 return Loc.IsZh ? Zh_1_0_6_29 : En_1_0_6_29;
             case "1.0.6.28":
@@ -145,6 +147,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_30 =
+        "• 图片（PIC）查看模式支持向左 / 向右旋转 90°：仅旋转显示视图，不修改图片也不标记未保存；切回编辑时再将旋转应用到图片，可作为一步撤销。\n" +
+        "• 修复被控端仍显示远程连接管理窗口和任务栏条目的问题：远程协助引擎版本未随隐藏逻辑递增，升级时旧引擎没有被替换；现已提升远程引擎版本并随本次更新重新安装。\n" +
+        "• 被控端在无待确认连接时自动隐藏远程连接管理窗口和任务栏条目，仅在有待审批的无密码连接时显示确认窗口。";
+
+    private const string En_1_0_6_30 =
+        "• Picture (PIC) viewing mode now supports rotating 90° left or right without modifying the picture or marking it dirty; switching back to Edit applies the rotation to the picture as a single undoable step.\n" +
+        "• Fixed the controlled computer still showing the remote connection manager window and taskbar entry: the remote engine version was not bumped with the hide logic, so upgrades kept the old engine; the remote engine version is now raised and reinstalled with this update.\n" +
+        "• The controlled computer now hides the remote connection manager window and taskbar entry when no approval is pending, showing it only for passwordless connections waiting for confirmation.";
 
     private const string Zh_1_0_6_29 =
         "• 修复安装程序自动升级失败后旧版本被提前卸载、三个后台服务残留且无法替换的问题：升级时旧版本卸载改为可回滚，引擎服务改为按安装路径调用，不再触发 MSI 2753 错误。\n" +
