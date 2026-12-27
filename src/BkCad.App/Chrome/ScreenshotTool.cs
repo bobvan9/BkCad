@@ -3,12 +3,11 @@
 // and shows a short passive notice near the selection.
 
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using BkCad.App.Paint;
 using BkCad.App.Translate;
+using BkCad.App.Ui;
 using BkCad.Editor;
-using SkiaSharp;
 
 namespace BkCad.App.Chrome;
 
@@ -21,6 +20,7 @@ internal static class ScreenshotTool
     {
         if (_capturing) return;
         _capturing = true;
+        AppLog.Info("Screenshot: requested.");
         _ = RunAsync();
     }
 
@@ -42,6 +42,7 @@ internal static class ScreenshotTool
                 return;
             }
             if (capture == null) return;
+            AppLog.Info($"Screenshot: copying {capture.Region.Width}x{capture.Region.Height} to clipboard.");
             try
             {
                 CopyToClipboard(capture.Region);
@@ -57,8 +58,10 @@ internal static class ScreenshotTool
             {
                 capture.Region.Dispose();
             }
+            AppLog.Info("Screenshot: copied to clipboard.");
             ShowNotice(Loc.T("Screenshot copied to clipboard."), error: false, anchor: capture.ScreenRect,
                 autoClose: TimeSpan.FromSeconds(1.8), activate: false);
+            AppLog.Info("Screenshot: completed.");
         }
         catch (Exception ex)
         {
@@ -72,60 +75,18 @@ internal static class ScreenshotTool
 
     internal static void CopyToClipboard(Bitmap image)
     {
-        using var bitmap = ToSkBitmap(image);
+        var source = BitmapConversion.ToFrozenBitmapSource(image);
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                PaintClipboard.SetImage(bitmap);
+                PaintClipboard.SetImage(source);
                 return;
             }
             catch (ExternalException) when (attempt < 4)
             {
                 Thread.Sleep(20);
             }
-        }
-    }
-
-    private static SKBitmap ToSkBitmap(Bitmap source)
-    {
-        var width = source.Width;
-        var height = source.Height;
-        var result = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque));
-        try
-        {
-            var data = source.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-            try
-            {
-                var row = new byte[width * 4];
-                var pixels = new byte[result.RowBytes * height];
-                for (var y = 0; y < height; y++)
-                {
-                    var offset = data.Stride >= 0 ? y * data.Stride : (height - 1 - y) * -data.Stride;
-                    Marshal.Copy(IntPtr.Add(data.Scan0, offset), row, 0, row.Length);
-                    var rowStart = y * result.RowBytes;
-                    for (var x = 0; x < width; x++)
-                    {
-                        var si = x * 4;
-                        var di = rowStart + si;
-                        pixels[di] = row[si + 2];
-                        pixels[di + 1] = row[si + 1];
-                        pixels[di + 2] = row[si];
-                        pixels[di + 3] = 255;
-                    }
-                }
-                Marshal.Copy(pixels, 0, result.GetPixels(), pixels.Length);
-            }
-            finally
-            {
-                source.UnlockBits(data);
-            }
-            return result;
-        }
-        catch
-        {
-            result.Dispose();
-            throw;
         }
     }
 
@@ -141,7 +102,9 @@ internal static class ScreenshotTool
             {
                 if (ReferenceEquals(_notice, notice)) _notice = null;
             };
+            AppLog.Info("Screenshot: showing notice.");
             notice.Show();
+            AppLog.Info("Screenshot: notice shown.");
         }
         catch (Exception ex)
         {

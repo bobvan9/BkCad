@@ -105,7 +105,7 @@ internal sealed class TranslateNoticeWindow : WpfWindow
             _autoClose.Tick += (_, _) =>
             {
                 _autoClose.Stop();
-                Close();
+                if (!_closed) Close();
             };
         }
         Loaded += (_, _) =>
@@ -175,6 +175,7 @@ internal sealed class TranslateNoticeWindow : WpfWindow
         if (msg == WM_DPICHANGED)
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_closed) return;
                 PlaceOnScreen();
                 _layer.InvalidateVisual();
             }));
@@ -183,7 +184,7 @@ internal sealed class TranslateNoticeWindow : WpfWindow
 
     private void PlaceOnScreen()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_closed || _hwnd == IntPtr.Zero) return;
         var dpi = WpfVisualTreeHelper.GetDpi(this);
         var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
         var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;

@@ -20,9 +20,10 @@ internal static class PaintClipboard
     private static uint SwapRedBlue(uint p) =>
         ((p & 0x000000FFu) << 16) | (p & 0x0000FF00u) | ((p >> 16) & 0x000000FFu) | (p & 0xFF000000u);
 
-    public static void SetImage(SKBitmap bitmap)
+    public static void SetImage(SKBitmap bitmap) => SetImage(ToBitmapSource(bitmap));
+
+    public static void SetImage(BitmapSource source)
     {
-        var source = ToBitmapSource(bitmap);
         var data = new System.Windows.DataObject();
         data.SetData(System.Windows.DataFormats.Bitmap, source, true);
         var png = new MemoryStream();

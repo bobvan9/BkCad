@@ -8,6 +8,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using BkCad.App.Chrome;
+using BkCad.App.Ui;
 using BkCad.Editor;
 using WpfWindow = System.Windows.Window;
 using WpfPoint = System.Windows.Point;
@@ -22,9 +23,6 @@ using WpfFrameworkElement = System.Windows.FrameworkElement;
 using WpfDrawingContext = System.Windows.Media.DrawingContext;
 using WpfVisualTreeHelper = System.Windows.Media.VisualTreeHelper;
 using WpfBitmapSource = System.Windows.Media.Imaging.BitmapSource;
-using WpfBitmapFrame = System.Windows.Media.Imaging.BitmapFrame;
-using WpfBitmapCreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions;
-using WpfBitmapCacheOption = System.Windows.Media.Imaging.BitmapCacheOption;
 
 namespace BkCad.App.Translate;
 
@@ -48,10 +46,13 @@ internal static class ScreenCaptureOverlay
     public static async Task<ScreenCapture?> PickAsync(string hint)
     {
         if (_active != null) return null;
+        AppLog.Info("Screen capture: grabbing virtual screen.");
         var (snapshot, bounds) = GrabVirtualScreen();
+        AppLog.Info($"Screen capture: grabbed {bounds.Width}x{bounds.Height} at ({bounds.X},{bounds.Y}).");
         CaptureWindow window;
         try
         {
+            AppLog.Info("Screen capture: creating overlay.");
             window = new CaptureWindow(snapshot, bounds, hint);
         }
         catch
@@ -62,8 +63,15 @@ internal static class ScreenCaptureOverlay
         _active = window;
         try
         {
+            AppLog.Info("Screen capture: showing overlay.");
             window.Show();
-            return await window.Result;
+            AppLog.Info("Screen capture: overlay shown.");
+            var capture = await window.Result;
+            if (capture == null)
+                AppLog.Info("Screen capture: cancelled.");
+            else
+                AppLog.Info($"Screen capture: selected {capture.ScreenRect.Width}x{capture.ScreenRect.Height} at ({capture.ScreenRect.X},{capture.ScreenRect.Y}).");
+            return capture;
         }
         finally
         {
@@ -165,15 +173,7 @@ internal static class ScreenCaptureOverlay
 
         public Task<ScreenCapture?> Result => _result.Task;
 
-        private static WpfBitmapSource ToSource(Bitmap bitmap)
-        {
-            using var ms = new MemoryStream();
-            bitmap.Save(ms, ImageFormat.Bmp);
-            ms.Position = 0;
-            var frame = WpfBitmapFrame.Create(ms, WpfBitmapCreateOptions.PreservePixelFormat, WpfBitmapCacheOption.OnLoad);
-            frame.Freeze();
-            return frame;
-        }
+        private static WpfBitmapSource ToSource(Bitmap bitmap) => BitmapConversion.ToFrozenBitmapSource(bitmap);
 
         protected override void OnSourceInitialized(EventArgs e)
         {
@@ -326,6 +326,7 @@ internal static class ScreenCaptureOverlay
             if (_finished) return;
             _finished = true;
             var sel = _selection;
+            AppLog.Info($"Screen capture: finishing selection {sel.Width}x{sel.Height} at ({sel.X},{sel.Y}).");
             var crop = _bitmap.Clone(
                 new Rectangle(sel.X - _bounds.X, sel.Y - _bounds.Y, sel.Width, sel.Height),
                 PixelFormat.Format32bppRgb);
