@@ -485,7 +485,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (IsDisposed) return;
         if (_pdfMode && !AppModules.IsEnabled(AppModule.Pdf)) SetPdfMode(false);
         if (_paintMode && !AppModules.IsEnabled(AppModule.Pic)) SetPaintMode(false);
-        if (_threeDMode && !AppModules.IsEnabled(AppModule.ThreeD)) SetThreeDMode(false);
+        if (!AppModules.IsEnabled(AppModule.ThreeD)) ReleaseThreeD();
         if (_mailMode && !AppModules.IsEnabled(AppModule.Mail)) SetMailMode(false);
         if (_erpMode && !AppModules.IsEnabled(AppModule.Erp)) SetErpMode(false);
         if (_remoteMode && (!AppModules.IsEnabled(AppModule.Remote) || !RemoteComponent.IsInstalled)) SetRemoteMode(false);
@@ -1268,6 +1268,26 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Controls.Add(_threeD);
         }
         return _threeD;
+    }
+
+    /// <summary>Drops the 3D workspace and its renderer, GPU buffers and open documents when the module is turned off.</summary>
+    private void ReleaseThreeD()
+    {
+        if (_threeDMode) SetThreeDMode(false);
+        if (_threeD is not { } workspace) return;
+        _threeD = null;
+        Controls.Remove(workspace);
+        try
+        {
+            workspace.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("3D workspace could not be released.", ex);
+        }
+        if (IsDisposed) return;
+        UpdateTitle();
+        _title.Invalidate();
     }
 
     internal ThreeDWorkspace ThreeDWorkspace => EnsureThreeD();

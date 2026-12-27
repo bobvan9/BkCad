@@ -743,9 +743,14 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             Loc.Changed -= OnLanguageChanged;
             _activated = false;
             _idleTabs.Dispose();
+            _toastTimer.Stop();
+            _toastTimer.Dispose();
             _coarseWait.Stop();
+            _coarseWait.Dispose();
             _rebuildClock.Stop();
+            _rebuildClock.Dispose();
             _statusTimer.Stop();
+            _statusTimer.Dispose();
             foreach (var w in _windows.ToList())
             {
                 DisposePanel(w);

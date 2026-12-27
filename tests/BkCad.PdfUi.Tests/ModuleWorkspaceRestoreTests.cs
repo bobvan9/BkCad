@@ -70,6 +70,56 @@ public sealed class ModuleWorkspaceRestoreTests
         }
     }
 
+    [Fact]
+    public void TurningOffThreeDReleasesItsWorkspace()
+    {
+        var disabledField = typeof(AppModules).GetField("_disabled", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousDisabled = ((IEnumerable<AppModule>)disabledField.GetValue(null)!).Select(AppModules.Key).ToArray();
+        AppModules.SetKeys(Array.Empty<string>());
+        try
+        {
+            RunMainForm(form =>
+            {
+                form.SetThreeDMode(true);
+                Pump();
+                var first = ThreeDWorkspaceOf(form);
+                Assert.NotNull(first);
+                Assert.True(form.ThreeDMode);
+
+                AppModules.Save(new[] { AppModule.ThreeD });
+                Pump();
+                Assert.False(form.ThreeDMode);
+                Assert.Null(ThreeDWorkspaceOf(form));
+                Assert.True(first!.IsDisposed);
+                Assert.False(form.Controls.Contains(first));
+                var viewport = (Control)typeof(BkCad.App.ThreeD.ThreeDWorkspace)
+                    .GetField("_viewport", AnyInstance)!.GetValue(first)!;
+                Assert.True(viewport.IsDisposed);
+
+                AppModules.Save(Array.Empty<AppModule>());
+                form.SetThreeDMode(true);
+                Pump();
+                var second = ThreeDWorkspaceOf(form);
+                Assert.NotNull(second);
+                Assert.NotSame(first, second);
+                Assert.True(second!.Ready);
+
+                form.SetThreeDMode(false);
+                Pump();
+                Assert.Same(second, ThreeDWorkspaceOf(form));
+                AppModules.Save(new[] { AppModule.ThreeD });
+                Pump();
+                Assert.Null(ThreeDWorkspaceOf(form));
+                Assert.True(second.IsDisposed);
+                Assert.False(form.Controls.Contains(second));
+            });
+        }
+        finally
+        {
+            AppModules.SetKeys(previousDisabled);
+        }
+    }
+
     private static void RunMainForm(Action<MainForm> scenario)
     {
         var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
@@ -116,6 +166,9 @@ public sealed class ModuleWorkspaceRestoreTests
 
     private static Control Part(MainForm form, string field) =>
         (Control)typeof(MainForm).GetField(field, AnyInstance)!.GetValue(form)!;
+
+    private static BkCad.App.ThreeD.ThreeDWorkspace? ThreeDWorkspaceOf(MainForm form) =>
+        (BkCad.App.ThreeD.ThreeDWorkspace?)typeof(MainForm).GetField("_threeD", AnyInstance)!.GetValue(form);
 
     private static void Pump()
     {
