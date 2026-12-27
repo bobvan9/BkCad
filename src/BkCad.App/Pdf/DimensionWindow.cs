@@ -5,6 +5,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
+using BkCad.App.Roam;
 using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -42,9 +43,12 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private bool _canZoomIn;
     private bool _canZoomOut;
     private bool _canFitWidth;
+    private bool _canUndo;
+    private bool _canRedo;
     private bool _allowClose;
     private bool _closePrompting;
     private TaskCompletionSource<bool>? _saveWait;
+    private Dictionary<ModuleShortcutAction, HotkeyGesture> _shortcuts = LoadPdfShortcuts();
 
     private DimensionWindow(Form? owner, string? token, string? filePath)
     {
@@ -61,14 +65,26 @@ internal sealed class DimensionWindow : Form, ITitleHost
         MaximizeBox = true;
         MinimizeBox = true;
         StartPosition = FormStartPosition.Manual;
-        var area = (owner != null ? Screen.FromControl(owner) : Screen.PrimaryScreen).WorkingArea;
+        var targetScreen = owner != null ? Screen.FromControl(owner) : Screen.PrimaryScreen;
+        var area = targetScreen.WorkingArea;
         var minWidth = Math.Min(area.Width, Math.Max(860, area.Width / 2));
         var minHeight = Math.Min(area.Height, Math.Max(560, area.Height / 2));
         MinimumSize = new Size(minWidth, minHeight);
-        var width = Math.Min(area.Width, Math.Max(minWidth, (int)(area.Width * 0.92)));
-        var height = Math.Min(area.Height, Math.Max(minHeight, (int)(area.Height * 0.92)));
-        Size = new Size(width, height);
-        Location = new Point(area.Left + (area.Width - width) / 2, area.Top + (area.Height - height) / 2);
+        var (size, maximized) = MainForm.InitialWindowFor(
+            targetScreen.Bounds, MinimumSize, AppStore.LoadStartupWindow());
+        if (maximized)
+        {
+            Bounds = area;
+            WindowState = FormWindowState.Maximized;
+        }
+        else
+        {
+            var x = Math.Clamp(area.Left + (area.Width - size.Width) / 2,
+                area.Left, Math.Max(area.Left, area.Right - size.Width));
+            var y = Math.Clamp(area.Top + (area.Height - size.Height) / 2,
+                area.Top, Math.Max(area.Top, area.Bottom - size.Height));
+            Bounds = new Rectangle(x, y, size.Width, size.Height);
+        }
         var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         BackColor = theme.BgApp;
         if (owner?.Icon is { } icon) Icon = icon;
@@ -145,6 +161,38 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private static DimensionWindow[] Snapshot()
     {
         lock (Gate) return Windows.ToArray();
+    }
+
+    private static Dictionary<ModuleShortcutAction, HotkeyGesture> LoadPdfShortcuts() =>
+        ModuleShortcuts.Normalize(ModuleKind.Pdf, AppStore.LoadModuleShortcuts()[ModuleKind.Pdf]);
+
+    internal static void ApplyShortcutsAll(IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture> shortcuts)
+    {
+        var normalized = ModuleShortcuts.Normalize(ModuleKind.Pdf, shortcuts);
+        foreach (var window in Snapshot())
+        {
+            if (window.IsDisposed) continue;
+            void Apply()
+            {
+                if (window.IsDisposed) return;
+                window._shortcuts = normalized;
+                window.PostShortcuts();
+                window._title.Invalidate();
+                window._ribbon.RefreshState();
+            }
+            if (window.InvokeRequired)
+            {
+                try { window.BeginInvoke(Apply); }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+                {
+                    // The window is already closing.
+                }
+            }
+            else
+            {
+                Apply();
+            }
+        }
     }
 
     /// <summary>Whether any dimension window has unsaved changes.</summary>
@@ -268,13 +316,32 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private void RefreshChrome()
     {
         if (IsDisposed) return;
+        _shortcuts = LoadPdfShortcuts();
         _title.AccessibleName = Loc.T("Dimension editor tools");
         _ribbon.AccessibleName = Loc.T("Dimension editor tools");
         _title.SetTitle(_docTitle, _dirty);
         ApplyTheme(ThemeManager.Mode);
         _title.Invalidate();
         _ribbon.RefreshState();
+        PostShortcuts();
     }
+
+    private void PostShortcuts()
+    {
+        if (!_pageReady || IsDisposed) return;
+        var payload = ModuleShortcuts.ToPayload(_shortcuts);
+        PostRaw($"{{\"type\":\"shortcuts\",\"shortcuts\":{JsonSerializer.Serialize(payload)}}}");
+    }
+
+    private string ShortcutText(ModuleShortcutAction action) =>
+        _shortcuts.TryGetValue(action, out var gesture) && gesture.IsValid ? gesture.Format() : "";
+
+    private static string CloseLabel() => Loc.IsZh ? "关闭" : "Close";
+    private static string OpenLabel() => Loc.IsZh ? "打开…" : "Open…";
+    private static string SaveLabel() => Loc.IsZh ? "保存" : "Save";
+    private static string SaveAsLabel() => Loc.IsZh ? "另存为…" : "Save as…";
+    private static string UndoLabel() => Loc.IsZh ? "撤销" : "Undo";
+    private static string RedoLabel() => Loc.IsZh ? "重做" : "Redo";
 
     private List<RibbonBarTab> BuildRibbonTabs()
     {
@@ -283,21 +350,40 @@ internal sealed class DimensionWindow : Form, ITitleHost
         var file = new RibbonBarPanel { Title = "File" };
         file.Items.Add(new RibbonBarItem
         {
-            Id = "save", Icon = "save", Label = "Save", Keys = "Ctrl+S",
+            Id = "open", Icon = "folder-open", LabelOf = OpenLabel, Keys = "Ctrl+O",
+            Click = () => OpenFromDialog(), Disabled = () => _busy || _closePrompting,
+        });
+        file.Items.Add(new RibbonBarItem
+        {
+            Id = "save", Icon = "save", LabelOf = SaveLabel,
+            KeysOf = () => ShortcutText(ModuleShortcutAction.Save),
             Click = () => SendCommand("save"), Disabled = () => !Ready(),
         });
         file.Items.Add(new RibbonBarItem
         {
-            Id = "save-as", Icon = "save-all", Label = "Save as…", Keys = "Ctrl+Shift+S", Small = true,
+            Id = "save-as", Icon = "save-all", LabelOf = SaveAsLabel,
+            KeysOf = () => ShortcutText(ModuleShortcutAction.SaveAs), Small = true,
             Click = () => SendCommand("save-as"), Disabled = () => !Ready(),
         });
         file.Items.Add(new RibbonBarItem
         {
-            Id = "close", Icon = "x", Label = "Close", Small = true,
+            Id = "close", Icon = "x", LabelOf = CloseLabel, Small = true,
             Click = CloseWindow, Disabled = () => _busy,
         });
 
         var edit = new RibbonBarPanel { Title = "Edit" };
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "undo", Icon = "undo", LabelOf = UndoLabel,
+            KeysOf = () => ShortcutText(ModuleShortcutAction.Undo),
+            Click = () => SendCommand("undo"), Disabled = () => !Ready() || !_canUndo,
+        });
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "redo", Icon = "redo", LabelOf = RedoLabel,
+            KeysOf = () => ShortcutText(ModuleShortcutAction.Redo),
+            Click = () => SendCommand("redo"), Disabled = () => !Ready() || !_canRedo,
+        });
         edit.Items.Add(new RibbonBarItem
         {
             Id = "add-number", Icon = "plus",
@@ -311,6 +397,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
         {
             Id = "select-all", Icon = "select-all",
             LabelOf = () => _allSelected ? "Unselect all" : "Select all",
+            Keys = "Ctrl+A",
             Small = true,
             Click = () => SendCommand("select-all"),
             Checked = () => _allSelected,
@@ -344,29 +431,16 @@ internal sealed class DimensionWindow : Form, ITitleHost
     {
         ("File", () => new List<MenuItem>
         {
-            CommandMenuItem("save", "Save", "save", "Ctrl+S"),
-            CommandMenuItem("save-as", "Save as…", "save-all", "Ctrl+Shift+S"),
+            new()
+            {
+                Label = "Open…", Icon = MenuIcon.FromName("folder-open"), Shortcut = "Ctrl+O",
+                Disabled = _busy || _closePrompting,
+                Action = () => OpenFromDialog(),
+            },
+            CommandMenuItem("save", "Save", "save", ShortcutText(ModuleShortcutAction.Save)),
+            CommandMenuItem("save-as", "Save as…", "save-all", ShortcutText(ModuleShortcutAction.SaveAs)),
             Sep(),
-            new() { Label = "Close", Icon = MenuIcon.FromName("x"), Disabled = _busy, Action = CloseWindow },
-        }),
-        ("Edit", () => new List<MenuItem>
-        {
-            new()
-            {
-                Label = _addingNumber ? "Cancel adding" : "Add number",
-                Icon = MenuIcon.FromName("plus"),
-                Checked = _addingNumber,
-                Disabled = !_pageReady || _busy,
-                Action = () => SendCommand("add-number"),
-            },
-            new()
-            {
-                Label = _allSelected ? "Unselect all" : "Select all",
-                Icon = MenuIcon.FromName("select-all"),
-                Checked = _allSelected,
-                Disabled = !_pageReady || _busy || _totalCount == 0,
-                Action = () => SendCommand("select-all"),
-            },
+            new() { Label = CloseLabel(), Icon = MenuIcon.FromName("x"), Disabled = _busy, Action = CloseWindow },
         }),
         ("View", () => new List<MenuItem>
         {
@@ -415,6 +489,25 @@ internal sealed class DimensionWindow : Form, ITitleHost
     {
         if (!_pageReady || _busy) return;
         PostRaw($"{{\"type\":\"command\",\"command\":{JsonSerializer.Serialize(command)}}}");
+    }
+
+    private bool OpenFromDialog()
+    {
+        if (IsDisposed || _busy || _closePrompting) return false;
+        var lastDir = _saveHost.LastDir;
+        if (string.IsNullOrEmpty(lastDir) && !string.IsNullOrEmpty(_filePath))
+            lastDir = Path.GetDirectoryName(_filePath) ?? "";
+        using var dlg = new OpenFileDialog
+        {
+            Title = Loc.T("Open dimension file"),
+            Filter = Loc.T(PdfWorkspace.SaveBk2dFilter),
+            CheckFileExists = true,
+            Multiselect = false,
+            InitialDirectory = lastDir,
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return false;
+        _saveHost.LastDir = Path.GetDirectoryName(dlg.FileName) ?? lastDir;
+        return OpenFile(_owner is { IsDisposed: false } ? _owner : null, dlg.FileName);
     }
 
     private void CloseWindow()
@@ -501,14 +594,18 @@ internal sealed class DimensionWindow : Form, ITitleHost
         var ready = _pageReady && !_busy;
         return new List<TitleQuick>
         {
-            new("save", "save", "Save", "Ctrl+S", ready, () => SendCommand("save")),
-            new("save-as", "save-all", "Save as…", "Ctrl+Shift+S", ready, () => SendCommand("save-as")),
-            new("close", "x", "Close", null, !_busy, CloseWindow),
+            new("open", "folder-open", OpenLabel(), "Ctrl+O", !_busy && !_closePrompting,
+                () => OpenFromDialog()),
+            new("save", "save", SaveLabel(), ShortcutText(ModuleShortcutAction.Save), ready,
+                () => SendCommand("save")),
+            new("save-as", "save-all", SaveAsLabel(), ShortcutText(ModuleShortcutAction.SaveAs), ready,
+                () => SendCommand("save-as")),
+            new("close", "x", CloseLabel(), null, !_busy, CloseWindow),
             TitleQuick.Sep(),
-            new("add-number", "plus", _addingNumber ? "Cancel adding" : "Add number", null, ready,
-                () => SendCommand("add-number"), Pressed: _addingNumber),
-            new("select-all", "select-all", _allSelected ? "Unselect all" : "Select all", null,
-                ready && _totalCount > 0, () => SendCommand("select-all"), Pressed: _allSelected),
+            new("undo", "undo", UndoLabel(), ShortcutText(ModuleShortcutAction.Undo),
+                ready && _canUndo, () => SendCommand("undo")),
+            new("redo", "redo", RedoLabel(), ShortcutText(ModuleShortcutAction.Redo),
+                ready && _canRedo, () => SendCommand("redo")),
         };
     }
     string ITitleHost.DocState => _dirty ? "Edited" : _saved ? "Saved" : "";
@@ -517,13 +614,40 @@ internal sealed class DimensionWindow : Form, ITitleHost
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Undo, keyData))
+        {
+            SendCommand("undo");
+            return true;
+        }
+        if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Redo, keyData))
+        {
+            SendCommand("redo");
+            return true;
+        }
+        if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Save, keyData))
+        {
+            SendCommand("save");
+            return true;
+        }
+        if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.SaveAs, keyData))
+        {
+            SendCommand("save-as");
+            return true;
+        }
         var keys = keyData & Keys.KeyCode;
         var mods = keyData & (Keys.Control | Keys.Shift | Keys.Alt);
+        if (_shortcuts.TryGetValue(ModuleShortcutAction.Redo, out var redoGesture) &&
+            redoGesture == ModuleShortcuts.Default(ModuleKind.Pdf, ModuleShortcutAction.Redo) &&
+            mods == (Keys.Control | Keys.Shift) && keys == Keys.Z)
+        {
+            SendCommand("redo");
+            return true;
+        }
         if (mods == Keys.Control)
         {
-            if (keys == Keys.S)
+            if (keys == Keys.O)
             {
-                SendCommand("save");
+                OpenFromDialog();
                 return true;
             }
             if (keys == Keys.K)
@@ -546,11 +670,6 @@ internal sealed class DimensionWindow : Form, ITitleHost
                 SendCommand("fit-width");
                 return true;
             }
-        }
-        if (mods == (Keys.Control | Keys.Shift) && keys == Keys.S)
-        {
-            SendCommand("save-as");
-            return true;
         }
         if (keyData == Keys.F1)
         {
@@ -727,6 +846,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private void ApplyWindowState(JsonElement message)
     {
         if (IsDisposed) return;
+        var wasReady = _pageReady;
         _pageReady = true;
         _dirty = PdfWorkspace.ReadBool(message, "dirty");
         _saved = PdfWorkspace.ReadBool(message, "saved");
@@ -737,12 +857,15 @@ internal sealed class DimensionWindow : Form, ITitleHost
         _canZoomIn = PdfWorkspace.ReadBool(message, "canZoomIn");
         _canZoomOut = PdfWorkspace.ReadBool(message, "canZoomOut");
         _canFitWidth = PdfWorkspace.ReadBool(message, "canFitWidth");
+        _canUndo = PdfWorkspace.ReadBool(message, "canUndo");
+        _canRedo = PdfWorkspace.ReadBool(message, "canRedo");
         var title = PdfWorkspace.ReadString(message, "title");
         if (title.Length > 0) _docTitle = title;
         _title.SetTitle(_docTitle, _dirty);
         _title.Invalidate();
         _ribbon.RefreshState();
         Text = _dirty ? $"* {_docTitle}" : _docTitle;
+        if (!wasReady) PostShortcuts();
     }
 
     private void CloseFromPage()
@@ -858,6 +981,12 @@ internal sealed class DimensionWindow : Form, ITitleHost
         {
             switch (type)
             {
+                case "open-dimension-file":
+                {
+                    await Task.Yield();
+                    ReplyOk(idRaw, OpenFromDialog());
+                    break;
+                }
                 case "dimension-file-info":
                 {
                     if (_filePath is not { Length: > 0 })
@@ -870,6 +999,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
                         ["path"] = _filePath,
                         ["name"] = Path.GetFileName(_filePath),
                         ["size"] = info.Length,
+                        ["user"] = PdfWorkspace.ResolveDimensionLogUser(RoamService.Shared.Username, Environment.UserName),
                     });
                     break;
                 }

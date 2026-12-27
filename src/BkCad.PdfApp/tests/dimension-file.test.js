@@ -8,7 +8,7 @@ import {
   parseDimensionFile,
 } from '../src/core/dimension-file.js';
 import { zipPackage } from '../src/core/ooxml-zip.js';
-import { createDimensionLog, logAdd, logFieldUpdate } from '../src/core/dimension-log.js';
+import { createDimensionLog, logAdd, logDelete } from '../src/core/dimension-log.js';
 import { createManualDimension, renumberDimensions } from '../src/core/dimension-recognition.js';
 
 const png = (tail = []) =>
@@ -141,7 +141,9 @@ describe('bk2d dimension file', () => {
       lowerTolerance: '-0.2',
       inspectTool: 101,
       importance: 1,
+      isActive: true,
       remarks: '重要面',
+      changeLog: '',
       rawText: '12.5 ±0.1',
       included: true,
       badgeU: 123.5,
@@ -199,6 +201,33 @@ describe('bk2d dimension file', () => {
     expect(parsed.items[0].nominalValue).toBe('');
   });
 
+  it('persists explicit numeric flag, active state and per-dimension change log', async () => {
+    const changeLog =
+      '2026-12-27 08:00:00 alice 新增尺寸1\n2026-12-27 08:05:00 alice 编辑尺寸1';
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        items: [
+          {
+            ...baseItem,
+            type: 1,
+            isNumeric: true,
+            nominalValue: '12.5',
+            upperTolerance: '0.1',
+            lowerTolerance: '0.2',
+            isActive: false,
+            changeLog,
+          },
+        ],
+      }),
+    );
+    expect(parsed.items[0]).toMatchObject({
+      type: 1,
+      isNumeric: true,
+      isActive: false,
+      changeLog,
+    });
+  });
+
   it('rejects files that are not valid bk2d archives', async () => {
     await expect(parseDimensionFile(Uint8Array.of(1, 2, 3))).rejects.toThrow(
       'This is not a valid BkCad dimension file.',
@@ -234,7 +263,7 @@ describe('bk2d dimension file', () => {
       defaultTolerance: { kind: 'ISO2768F', source: 'iso2768F', rawText: 'ISO 2768-F' },
       now: created,
     });
-    logFieldUpdate(log, baseItem, 'nominalValue', '12.5', '12.50', edited);
+    logDelete(log, baseItem, edited);
     const bytes = await sampleFile({
       log,
       now: new Date(2026, 11, 26, 20, 15, 30),
@@ -247,13 +276,14 @@ describe('bk2d dimension file', () => {
     expect(parsed.log.format).toBe('bk2d-log');
     expect(parsed.log.createdAt).toBe(created.toISOString());
     expect(parsed.log.updatedAt).toBe(edited.toISOString());
-    expect(parsed.log.events.map((event) => event.action)).toEqual(['create', 'update']);
+    expect(parsed.log.events.map((event) => event.action)).toEqual(['create', 'delete']);
     expect(parsed.log.events[1]).toMatchObject({
       seq: 2,
       time: edited.toISOString(),
-      field: 'nominalValue',
-      from: '12.5',
-      to: '12.50',
+      action: 'delete',
+      itemKey: '1:100,200,300,260',
+      seqNo: 1,
+      item: { nominalValue: '12.5' },
     });
   });
 
@@ -303,7 +333,7 @@ describe('bk2d dimension file', () => {
     );
     expect(first.log.events).toHaveLength(1);
     const item = first.items[0];
-    logFieldUpdate(first.log, item, 'remarks', item.remarks, '已复核', new Date(2026, 11, 26, 21, 0, 0));
+    logDelete(first.log, item, new Date(2026, 11, 26, 21, 0, 0));
     const bytes = await buildDimensionFileBytes({
       pages: first.pages.map((page) => ({
         pageNumber: page.pageNumber,
@@ -319,12 +349,12 @@ describe('bk2d dimension file', () => {
     });
     const second = await parseDimensionFile(bytes);
     expect(second.log.createdAt).toBe(first.log.createdAt);
-    expect(second.log.events.map((event) => event.action)).toEqual(['create', 'update']);
+    expect(second.log.events.map((event) => event.action)).toEqual(['create', 'delete']);
     expect(second.log.events[1]).toMatchObject({
       seq: 2,
-      field: 'remarks',
-      from: '重要面',
-      to: '已复核',
+      action: 'delete',
+      seqNo: 1,
+      itemKey: '1:100,200,300,260',
     });
   });
 

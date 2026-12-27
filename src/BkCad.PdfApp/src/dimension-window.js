@@ -7,6 +7,7 @@ import {
   hostAvailable,
   hostCloseWindow,
   hostDimensionFileInfo,
+  hostOpenDimensionFile,
   hostReadFile,
   hostSaveDone,
   hostSaveFile,
@@ -17,7 +18,9 @@ import {
   hostWindowToast,
   onCommandRequested,
   onSaveRequested,
+  onShortcutsChanged,
 } from './lib/host.js';
+import { normalizeShortcuts } from './lib/shortcuts.js';
 import { readDimensionSnapshot } from './core/dimension-snapshot.js';
 import {
   BK2D_MIME,
@@ -40,6 +43,12 @@ try {
 let importReported = false;
 let closingRequested = false;
 let controller = null;
+let shortcuts = normalizeShortcuts();
+
+onShortcutsChanged((next) => {
+  shortcuts = normalizeShortcuts(next);
+  controller?.setShortcuts?.(shortcuts);
+});
 
 onSaveRequested(async () => {
   let saved = false;
@@ -53,6 +62,8 @@ onCommandRequested((command) => {
   const actions = {
     save: () => controller?.save?.(),
     'save-as': () => controller?.saveAs?.(),
+    undo: () => controller?.undo?.(),
+    redo: () => controller?.redo?.(),
     'add-number': () => controller?.toggleAddNumber?.(),
     'select-all': () => controller?.toggleSelectAll?.(),
     'zoom-in': () => controller?.zoomIn?.(),
@@ -147,6 +158,7 @@ async function start() {
       tooLargeMessage: 'This dimension file is too large to open.',
     });
     data = await parseDimensionFile(bytes);
+    data.user = typeof info.user === 'string' ? info.user : '';
     savedPath = info.path;
     savedName = info.name || String(info.path).split(/[\\/]/).pop() || dimensionFileName('drawing');
     sourcePath = info.path;
@@ -192,6 +204,8 @@ async function start() {
     savedPath,
     savedName,
     sourcePath,
+    shortcuts,
+    openFile: () => hostOpenDimensionFile(),
     writeFile: writeFile(sourcePath),
     toast: popupToast,
     isAlive: () => true,

@@ -1,7 +1,7 @@
 /**
- * The dedicated modification log segment (`log.json`) stored inside each `.bk2d` file.
- * It is append-only from file creation onward; each event records enough before/after state
- * to trace edits even after the item ids are renumbered on reopen.
+ * The dedicated file-level modification log segment (`log.json`) stored inside each `.bk2d`.
+ * It records file-level events (creation, adding and deleting numbers); per-dimension edits
+ * are kept in each item's `changeLog`. It is append-only from file creation onward.
  */
 import { dimensionTypeName } from './dimension-recognition.js';
 
@@ -102,28 +102,6 @@ export function appendDimensionLogEvent(log, event, now = new Date()) {
   return entry;
 }
 
-export function amendDimensionLogEvent(log, event, patch, now = new Date()) {
-  if (!event || typeof event !== 'object') return event;
-  Object.assign(event, patch);
-  const time = isoTime(now);
-  event.time = time;
-  if (log) log.updatedAt = time;
-  return event;
-}
-
-export function dimensionItemEditState(item) {
-  return {
-    type: item.type,
-    typeName: dimensionTypeName(item.type),
-    isNumeric: !!item.isNumeric,
-    inspectTool: item.inspectTool,
-    nominalText: String(item.nominalText ?? ''),
-    nominalValue: String(item.nominalValue ?? ''),
-    upperTolerance: String(item.upperTolerance ?? ''),
-    lowerTolerance: String(item.lowerTolerance ?? ''),
-  };
-}
-
 export function dimensionItemSnapshot(item) {
   const snapshot = {
     id: item.id,
@@ -143,7 +121,9 @@ export function dimensionItemSnapshot(item) {
     lowerTolerance: String(item.lowerTolerance ?? ''),
     inspectTool: Number.isInteger(item.inspectTool) ? item.inspectTool : 0,
     importance: [0, 1, 2].includes(item.importance) ? item.importance : 0,
+    isActive: item.isActive !== false,
     remarks: String(item.remarks ?? ''),
+    changeLog: String(item.changeLog ?? ''),
     rawText: String(item.rawText ?? ''),
     included: !!item.included,
   };
@@ -152,59 +132,6 @@ export function dimensionItemSnapshot(item) {
     snapshot.badgeV = item.badgeV;
   }
   return snapshot;
-}
-
-export function logFieldUpdate(log, item, field, from, to, now = new Date()) {
-  return appendDimensionLogEvent(
-    log,
-    {
-      action: 'update',
-      ...itemRef(item),
-      field,
-      from,
-      to,
-    },
-    now,
-  );
-}
-
-export function logTypeChange(log, item, before, now = new Date()) {
-  if (!before || typeof before !== 'object') return null;
-  const after = dimensionItemEditState(item);
-  if (JSON.stringify(before) === JSON.stringify(after)) return null;
-  return appendDimensionLogEvent(
-    log,
-    {
-      action: 'set-type',
-      ...itemRef(item),
-      from: before,
-      to: after,
-    },
-    now,
-  );
-}
-
-export function logBadgeMove(log, item, { from = null, to, event = null, now = new Date() } = {}) {
-  if (!to || !Number.isFinite(to.u) || !Number.isFinite(to.v)) return event;
-  const position = { u: to.u, v: to.v };
-  if (event) {
-    if (event.to?.u === position.u && event.to?.v === position.v) return event;
-    return amendDimensionLogEvent(log, event, { to: position }, now);
-  }
-  const previous =
-    from && Number.isFinite(from.u) && Number.isFinite(from.v)
-      ? { u: from.u, v: from.v }
-      : null;
-  return appendDimensionLogEvent(
-    log,
-    {
-      action: 'move-badge',
-      ...itemRef(item),
-      from: previous,
-      to: position,
-    },
-    now,
-  );
 }
 
 export function logAdd(log, item, now = new Date()) {

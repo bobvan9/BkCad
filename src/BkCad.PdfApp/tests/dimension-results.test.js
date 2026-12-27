@@ -84,49 +84,8 @@ describe('dimension modification log descriptions', () => {
     expect(dimensionLogDescription({ action: 'delete', seqNo: 3 })).toBe('删除编号 #3');
   });
 
-  it('describes field edits, type changes and badge moves', () => {
-    expect(
-      dimensionLogDescription({
-        action: 'update',
-        seqNo: 2,
-        field: 'remarks',
-        from: '',
-        to: '手工补充',
-      }),
-    ).toBe('修改 #2 备注：（空） → 手工补充');
-    expect(
-      dimensionLogDescription({
-        action: 'update',
-        seqNo: 1,
-        field: 'importance',
-        from: 0,
-        to: 2,
-      }),
-    ).toBe('修改 #1 重要度：一般 → 关键');
-    expect(
-      dimensionLogDescription({
-        action: 'update',
-        seqNo: 1,
-        field: 'included',
-        from: true,
-        to: false,
-      }),
-    ).toBe('修改 #1 勾选状态：是 → 否');
-    expect(
-      dimensionLogDescription({
-        action: 'set-type',
-        seqNo: 2,
-        from: { type: 2, typeName: '长度' },
-        to: { type: 9, typeName: '直径' },
-      }),
-    ).toBe('修改 #2 类型：长度 → 直径');
-    expect(
-      dimensionLogDescription({
-        action: 'move-badge',
-        seqNo: 2,
-        from: null,
-        to: { u: 320.5, v: 600 },
-      }),
-    ).toBe('移动编号 #2：— → (320.5, 600)');
+  it('only describes file-level events', () => {
+    expect(dimensionLogDescription({ action: 'add', seqNo: 3 })).toBe('添加编号 #3');
+    expect(dimensionLogDescription({ action: 'delete', seqNo: 3 })).toBe('删除编号 #3');
   });
 });

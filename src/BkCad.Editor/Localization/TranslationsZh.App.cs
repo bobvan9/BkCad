@@ -128,6 +128,7 @@ public static partial class TranslationsZh
         m["Save file"] = "保存文件";
         m["Save Excel"] = "保存 Excel";
         m["Save dimension file"] = "保存尺寸文件";
+        m["Open dimension file"] = "打开尺寸文件";
         m["Excel workbook (*.xlsx)|*.xlsx|All files (*.*)|*.*"] = "Excel 工作簿 (*.xlsx)|*.xlsx|所有文件 (*.*)|*.*";
         m["BkCad dimension file (*.bk2d)|*.bk2d|All files (*.*)|*.*"] =
             "BkCad 尺寸文件 (*.bk2d)|*.bk2d|所有文件 (*.*)|*.*";

@@ -23,7 +23,12 @@ function fakeHost({ failType = '', onRequest = null } = {}) {
             data: {
               id: message.id,
               ok: true,
-              result: { path: 'C:\\work\\part.bk2d', name: 'part.bk2d', size: 42 },
+              result: {
+                path: 'C:\\work\\part.bk2d',
+                name: 'part.bk2d',
+                size: 42,
+                user: 'alice',
+              },
             },
           });
         } else {
@@ -121,8 +126,17 @@ describe('standalone dimension window bridge', () => {
       path: 'C:\\work\\part.bk2d',
       name: 'part.bk2d',
       size: 42,
+      user: 'alice',
     });
     expect(sent).toEqual([{ id: 1, type: 'dimension-file-info' }]);
+  });
+
+  it('asks the host to pick and open another dimension file', async () => {
+    vi.resetModules();
+    const { hostOpenDimensionFile } = await import('../src/lib/host.js');
+    const { sent } = fakeHost();
+    await expect(hostOpenDimensionFile()).resolves.toBe(true);
+    expect(sent).toEqual([{ id: 1, type: 'open-dimension-file' }]);
   });
 
   it('forwards host save requests and answers save-done', async () => {

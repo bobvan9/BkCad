@@ -83,6 +83,7 @@ export const INSPECT_TOOL_NAMES = Object.freeze({
   503: '色差仪',
   504: '3D扫描仪',
   505: '膜厚测试仪',
+  506: '金属成分分析仪',
   601: '目视检查',
   602: '磁铁',
   603: '盐雾',
@@ -103,6 +104,33 @@ export const dimensionTypeName = (type) => DIMENSION_TYPE_NAMES[type] ?? '';
 export const inspectToolName = (tool) => INSPECT_TOOL_NAMES[tool] ?? INSPECT_TOOL_NAMES[901];
 
 export const isNumericDimensionType = (type) => !NON_NUMERIC_DIMENSION_TYPES.has(type);
+
+/** Format a local timestamp the same way BKERP C dimension change logs do. */
+export function formatChangeLogTime(now = new Date()) {
+  const date = now instanceof Date ? now : new Date(now);
+  const valid = Number.isNaN(date.getTime()) ? new Date() : date;
+  const pad = (part) => String(part).padStart(2, '0');
+  return `${valid.getFullYear()}-${pad(valid.getMonth() + 1)}-${pad(valid.getDate())} ${pad(valid.getHours())}:${pad(valid.getMinutes())}:${pad(valid.getSeconds())}`;
+}
+
+const cleanLogUser = (user) => String(user ?? '').trim().slice(0, 128);
+
+/** The first line of a per-dimension change log, matching BKERP C dimension change logs. */
+export function newDimensionChangeLog(seqNo, user = '', now = new Date()) {
+  const operator = cleanLogUser(user);
+  return `${formatChangeLogTime(now)}${operator ? ` ${operator}` : ''} 新增尺寸${seqNo}`;
+}
+
+/** Append one edit line to a dimension's own change log; returns the updated text. */
+export function appendDimensionChangeLog(item, user = '', now = new Date()) {
+  if (!item || typeof item !== 'object') return '';
+  const operator = cleanLogUser(user);
+  const seqNo = Number.isInteger(item.seqNo) ? item.seqNo : 0;
+  const entry = `${formatChangeLogTime(now)}${operator ? ` ${operator}` : ''} 编辑尺寸${seqNo}`;
+  const existing = String(item.changeLog ?? '').trimEnd();
+  item.changeLog = existing ? `${existing}\n${entry}` : entry;
+  return item.changeLog;
+}
 
 /** Inspection tool implied by the type, as the server resolves it when recognizing. */
 export function defaultInspectTool(type, isNumeric) {
@@ -181,7 +209,9 @@ export function createManualDimension({ id, page, x, y }) {
     lowerTolerance: '',
     inspectTool: 0,
     importance: 0,
+    isActive: true,
     remarks: '',
+    changeLog: '',
     rawText: '',
     included: true,
     seqNo: 0,
@@ -233,7 +263,9 @@ export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
         : '0',
       inspectTool,
       importance,
+      isActive: true,
       remarks: String(raw.remarks ?? '').trim(),
+      changeLog: '',
       rawText,
       included: true,
       seqNo: 0,
@@ -338,7 +370,7 @@ export function dimensionIssues(items) {
 export function buildPartQcDimensions(items) {
   if (dimensionIssues(items).length) throw new Error('Check the highlighted dimension fields.');
   return orderedDimensions(items).map((item, index) => {
-    const isNumeric = item.isNumeric && isNumericDimensionType(item.type);
+    const isNumeric = !!item.isNumeric;
     const nominalValue = isNumeric ? parseDecimalInput(item.nominalValue) : 0;
     const upperTolerance = isNumeric ? Math.abs(parseDecimalInput(item.upperTolerance)) : 0;
     const lowerTolerance = isNumeric ? Math.abs(parseDecimalInput(item.lowerTolerance)) : 0;
@@ -353,9 +385,9 @@ export function buildPartQcDimensions(items) {
       lowerTolerance,
       inspectTool: item.inspectTool || defaultInspectTool(item.type, isNumeric),
       importance: item.importance,
-      isActive: true,
+      isActive: item.isActive !== false,
       remarks: String(item.remarks ?? '').trim(),
-      changeLog: '',
+      changeLog: String(item.changeLog ?? '').trim(),
     };
   });
 }

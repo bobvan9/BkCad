@@ -16,6 +16,7 @@ import {
 } from './dimension-log.js';
 import {
   DIMENSION_TYPE_NAMES,
+  INSPECT_TOOL_NAMES,
   defaultInspectTool,
   isNumericDimensionType,
   renumberDimensions,
@@ -215,7 +216,8 @@ function serializeItem(item, index, pageNumbers) {
   const right = readBox(item.right);
   const bottom = readBox(item.bottom);
   if (right <= left || bottom <= top) throw writeFailed();
-  const isNumeric = isNumericDimensionType(item.type);
+  const isNumeric =
+    typeof item.isNumeric === 'boolean' ? item.isNumeric : isNumericDimensionType(item.type);
   const record = {
     id: index + 1,
     page: item.page,
@@ -230,11 +232,13 @@ function serializeItem(item, index, pageNumbers) {
     upperTolerance: serializeText(item.upperTolerance ?? '0'),
     lowerTolerance: serializeText(item.lowerTolerance ?? '0'),
     inspectTool:
-      Number.isInteger(item.inspectTool) && item.inspectTool > 0
+      Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
         ? item.inspectTool
         : defaultInspectTool(item.type, isNumeric),
     importance: [0, 1, 2].includes(item.importance) ? item.importance : 0,
+    isActive: item.isActive !== false,
     remarks: serializeText(item.remarks),
+    changeLog: serializeText(item.changeLog),
     rawText: serializeText(item.rawText),
     included: !!item.included,
     seqNo: Number.isInteger(item.seqNo) ? item.seqNo : 0,
@@ -260,8 +264,11 @@ function parseItem(raw, index, pageNumbers) {
   const right = readBox(raw.right);
   const bottom = readBox(raw.bottom);
   if (right <= left || bottom <= top) throw invalidFile();
-  const isNumeric = isNumericDimensionType(raw.type);
+  if (raw.isNumeric != null && typeof raw.isNumeric !== 'boolean') throw invalidFile();
+  const isNumeric =
+    typeof raw.isNumeric === 'boolean' ? raw.isNumeric : isNumericDimensionType(raw.type);
   if (raw.included != null && typeof raw.included !== 'boolean') throw invalidFile();
+  if (raw.isActive != null && typeof raw.isActive !== 'boolean') throw invalidFile();
   const importance = [0, 1, 2].includes(raw.importance) ? raw.importance : 0;
   const item = {
     id: index + 1,
@@ -277,11 +284,13 @@ function parseItem(raw, index, pageNumbers) {
     upperTolerance: parseText(raw.upperTolerance, '0'),
     lowerTolerance: parseText(raw.lowerTolerance, '0'),
     inspectTool:
-      Number.isInteger(raw.inspectTool) && raw.inspectTool > 0
+      Number.isInteger(raw.inspectTool) && INSPECT_TOOL_NAMES[raw.inspectTool]
         ? raw.inspectTool
         : defaultInspectTool(raw.type, isNumeric),
     importance,
+    isActive: raw.isActive !== false,
     remarks: parseText(raw.remarks),
+    changeLog: parseText(raw.changeLog),
     rawText: parseText(raw.rawText),
     included: raw.included !== false,
     seqNo: 0,

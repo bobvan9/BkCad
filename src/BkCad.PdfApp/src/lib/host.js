@@ -393,6 +393,11 @@ export function hostDimensionFileInfo() {
   return request('dimension-file-info');
 }
 
+/** Ask the host to pick and open another `.bk2d` file in its own dimension window. */
+export function hostOpenDimensionFile() {
+  return request('open-dimension-file');
+}
+
 /** Tell the host whether the standalone dimension window has unsaved changes. */
 export function hostWindowDirty(dirty) {
   notify('window-dirty', { dirty: !!dirty });

@@ -4,6 +4,7 @@ import {
   DIMENSION_TYPE_NAMES,
   applyDimensionType,
   annotateDimensions,
+  appendDimensionChangeLog,
   buildContentMap,
   buildPartQcDimensions,
   combineRecognizedDimensions,
@@ -11,11 +12,13 @@ import {
   defaultInspectTool,
   dimensionIssues,
   dimensionTypeName,
+  formatChangeLogTime,
   formatElapsedTime,
   inspectToolName,
   isNumericDimensionType,
   layoutBadges,
   manualBadgeSpot,
+  newDimensionChangeLog,
   normalizeRecognizedDimensions,
   orderedDimensions,
   parseDecimalInput,
@@ -362,8 +365,75 @@ describe('BKERP C payload', () => {
     expect(inspectToolName(101)).toBe('卡尺');
     expect(inspectToolName(502)).toBe('粗糙度仪');
     expect(inspectToolName(505)).toBe('膜厚测试仪');
+    expect(inspectToolName(506)).toBe('金属成分分析仪');
     expect(inspectToolName(901)).toBe('其他');
     expect(inspectToolName(9999)).toBe('其他');
+  });
+
+  it('formats per-dimension change logs like BKERP C', () => {
+    const now = new Date(2026, 11, 27, 8, 5, 9);
+    expect(formatChangeLogTime(now)).toBe('2026-12-27 08:05:09');
+    expect(newDimensionChangeLog(3, ' alice ', now)).toBe(
+      '2026-12-27 08:05:09 alice 新增尺寸3',
+    );
+    expect(newDimensionChangeLog(3, '', now)).toBe('2026-12-27 08:05:09 新增尺寸3');
+
+    const item = { seqNo: 3, changeLog: '2026-12-27 08:05:09 alice 新增尺寸3  ' };
+    expect(appendDimensionChangeLog(item, 'bob', new Date(2026, 11, 27, 9, 6, 7))).toBe(
+      '2026-12-27 08:05:09 alice 新增尺寸3\n2026-12-27 09:06:07 bob 编辑尺寸3',
+    );
+    expect(item.changeLog).toBe(
+      '2026-12-27 08:05:09 alice 新增尺寸3\n2026-12-27 09:06:07 bob 编辑尺寸3',
+    );
+  });
+
+  it('carries explicit numeric, active and change log fields into PartQc rows', () => {
+    const manual = createManualDimension({ id: 1, page: 1, x: 500, y: 500 });
+    expect(manual).toMatchObject({ isActive: true, changeLog: '' });
+    const normalized = normalizeRecognizedDimensions([rawDimension()]);
+    expect(normalized[0]).toMatchObject({ isActive: true, changeLog: '' });
+
+    const rows = buildPartQcDimensions([
+      item({
+        type: 1,
+        isNumeric: true,
+        nominalValue: '12.5',
+        upperTolerance: '0.1',
+        lowerTolerance: '0.2',
+        isActive: false,
+        changeLog: '2026-12-27 08:05:09 alice 新增尺寸1\n第二行',
+      }),
+      item({
+        id: 2,
+        top: 300,
+        type: 2,
+        isNumeric: false,
+        nominalText: ' 30±0.1 ',
+        nominalValue: '0',
+        upperTolerance: '0',
+        lowerTolerance: '0',
+        isActive: true,
+        seqNo: 2,
+      }),
+    ]);
+    expect(rows[0]).toMatchObject({
+      seqNo: 1,
+      type: 1,
+      isNumeric: true,
+      nominalText: '表面粗糙度',
+      nominalValue: 12.5,
+      isActive: false,
+      changeLog: '2026-12-27 08:05:09 alice 新增尺寸1\n第二行',
+    });
+    expect(rows[1]).toMatchObject({
+      seqNo: 2,
+      type: 2,
+      isNumeric: false,
+      nominalText: '30±0.1',
+      nominalValue: 0,
+      isActive: true,
+      changeLog: '',
+    });
   });
 });
 

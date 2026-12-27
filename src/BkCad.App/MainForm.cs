@@ -2084,6 +2084,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _shortcuts = shortcuts;
         _paint.ApplyShortcuts(shortcuts[ModuleKind.Pic]);
         _pdfs.ApplyShortcuts(shortcuts[ModuleKind.Pdf]);
+        DimensionWindow.ApplyShortcutsAll(shortcuts[ModuleKind.Pdf]);
         _mail.ApplyShortcutsFromDialog(shortcuts[ModuleKind.Mail]);
         _erp.ApplyShortcuts(shortcuts[ModuleKind.Erp]);
         _threeD?.ApplyShortcuts(shortcuts[ModuleKind.ThreeD]);

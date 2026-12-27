@@ -3646,6 +3646,12 @@ dialog.dimension-dialog.picker-open {
 .dimension-row.excluded .dimension-fields {
   opacity: 0.6;
 }
+.dimension-row.inactive .dimension-seq {
+  background: var(--muted);
+}
+.dimension-row.inactive .dimension-raw {
+  opacity: 0.72;
+}
 .dimension-row-head {
   display: flex;
   align-items: flex-start;
@@ -3737,6 +3743,57 @@ dialog.dimension-dialog.picker-open {
   padding: 4px 8px;
   font-size: 13px;
   border-radius: 6px;
+}
+.dimension-static {
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: default;
+}
+.dimension-check-wrap {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.dimension-checkbox {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.dimension-radio-group {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.dimension-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dimension-radio {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.dimension-changelog {
+  min-height: 58px;
+  max-height: 160px;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: default;
 }
 .dimension-type-button {
   display: flex;

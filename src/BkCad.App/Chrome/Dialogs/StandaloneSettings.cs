@@ -5,6 +5,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using BkCad.App.Mail;
+using BkCad.App.Pdf;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.App.ThreeD;
@@ -161,7 +162,13 @@ internal static class StandaloneSettings
             book, storage, prefs, ApplyMailAccounts, ApplyMailPreferences,
             AutoStart.IsEnabled, AutoStart.SetEnabled,
             GetTranslateService: TranslateBackgroundService.IsSettingEnabled,
-            SetTranslateService: TranslateBackgroundService.SetEnabled);
+            SetTranslateService: TranslateBackgroundService.SetEnabled,
+            SaveModuleShortcuts: map =>
+            {
+                if (!AppStore.SaveModuleShortcuts(map)) return false;
+                DimensionWindow.ApplyShortcutsAll(map[ModuleKind.Pdf]);
+                return true;
+            });
         var outcome = SettingsDialog.Show(owner, settings, theme, actions);
         if (outcome is SettingsDialogOutcome.DownloadCloud or SettingsDialogOutcome.UploadCloud)
             _ = RunRoamFromOptionsAsync(outcome == SettingsDialogOutcome.UploadCloud, owner, refresh);
