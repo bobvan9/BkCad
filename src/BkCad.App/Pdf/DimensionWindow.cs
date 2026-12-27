@@ -103,6 +103,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
         Controls.Add(_content);
         Controls.Add(_ribbon);
         Controls.Add(_title);
+        Load += (_, _) => ArrangeChrome();
         Resize += (_, _) => ArrangeChrome();
         DpiChanged += (_, _) => ArrangeChrome();
         _saveHost = new PdfSaveHost(() => this);
