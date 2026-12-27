@@ -7,18 +7,7 @@ namespace BkCad.App.Chrome;
 
 internal static class QuickTools
 {
-    public static void Screenshot()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("ms-screenclip could not be started; trying SnippingTool.exe.", ex);
-            Run("SnippingTool.exe");
-        }
-    }
+    public static void Screenshot() => ScreenshotTool.Start();
 
     public static void ScreenTranslate() => ScreenTranslator.Start();
 

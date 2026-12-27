@@ -164,7 +164,8 @@ internal static class ScreenTranslator
         ScreenCapture? capture;
         try
         {
-            capture = await ScreenCaptureOverlay.PickAsync();
+            capture = await ScreenCaptureOverlay.PickAsync(
+                Loc.T("Drag to select an area to translate. Esc or right-click to cancel."));
         }
         catch (Exception ex)
         {

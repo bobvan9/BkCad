@@ -7,6 +7,7 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using BkCad.App.Chrome;
 using BkCad.Editor;
 using WpfWindow = System.Windows.Window;
@@ -69,10 +70,12 @@ internal sealed class TranslateNoticeWindow : WpfWindow
     private readonly float _widthDip;
     private readonly float _heightDip;
     private readonly Layer _layer;
+    private readonly DispatcherTimer? _autoClose;
     private IntPtr _hwnd;
     private bool _closed;
 
-    public TranslateNoticeWindow(string text, bool error, Rectangle? anchor)
+    public TranslateNoticeWindow(string text, bool error, Rectangle? anchor,
+        TimeSpan? autoClose = null, bool activate = true, string? title = null)
     {
         _text = text ?? "";
         _error = error;
@@ -88,18 +91,33 @@ internal sealed class TranslateNoticeWindow : WpfWindow
         AllowsTransparency = true;
         Background = System.Windows.Media.Brushes.Transparent;
         WindowStartupLocation = System.Windows.WindowStartupLocation.Manual;
-        Title = Loc.T("Screenshot translate");
+        Title = title ?? Loc.T("Screenshot translate");
+        ShowActivated = activate;
+        if (!activate) Focusable = false;
         Width = _widthDip;
         Height = _heightDip;
         Cursor = WpfCursors.Arrow;
         _layer = new Layer(this);
         Content = _layer;
+        if (autoClose is { } delay)
+        {
+            _autoClose = new DispatcherTimer { Interval = delay };
+            _autoClose.Tick += (_, _) =>
+            {
+                _autoClose.Stop();
+                Close();
+            };
+        }
         Loaded += (_, _) =>
         {
             PlaceOnScreen();
-            WindowFocus.Force(_hwnd);
-            Activate();
-            Focus();
+            if (activate)
+            {
+                WindowFocus.Force(_hwnd);
+                Activate();
+                Focus();
+            }
+            _autoClose?.Start();
         };
     }
 
@@ -212,6 +230,7 @@ internal sealed class TranslateNoticeWindow : WpfWindow
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _autoClose?.Stop();
         _font.Dispose();
         base.OnClosed(e);
     }

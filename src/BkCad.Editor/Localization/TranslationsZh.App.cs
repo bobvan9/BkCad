@@ -262,6 +262,9 @@ public static partial class TranslationsZh
         // Screenshot translate.
         m["Screenshot translate"] = "截屏翻译";
         m["Drag to select an area to translate. Esc or right-click to cancel."] = "拖动鼠标框选要翻译的区域　Esc / 右键取消";
+        m["Drag to select an area to capture. Esc or right-click to cancel."] = "拖动鼠标框选截图区域　Esc / 右键取消";
+        m["Screenshot copied to clipboard."] = "截图已复制到剪贴板";
+        m["Could not copy the screenshot to the clipboard: {0}"] = "无法将截图复制到剪贴板：{0}";
         m["Screen capture failed: {0}"] = "截屏失败：{0}";
         m["Type Chinese or English..."] = "输入中文或英文…";
         m["Press Ctrl+Enter to translate."] = "按 Ctrl+Enter 翻译。";

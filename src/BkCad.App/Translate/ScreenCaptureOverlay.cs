@@ -45,13 +45,14 @@ internal static class ScreenCaptureOverlay
     private static CaptureWindow? _active;
 
     /// <summary>Lets the user drag a rectangle over a frozen screenshot; null when cancelled.</summary>
-    public static async Task<ScreenCapture?> PickAsync()
+    public static async Task<ScreenCapture?> PickAsync(string hint)
     {
+        if (_active != null) return null;
         var (snapshot, bounds) = GrabVirtualScreen();
         CaptureWindow window;
         try
         {
-            window = new CaptureWindow(snapshot, bounds);
+            window = new CaptureWindow(snapshot, bounds, hint);
         }
         catch
         {
@@ -114,6 +115,7 @@ internal static class ScreenCaptureOverlay
         private readonly Bitmap _bitmap;
         private readonly Rectangle _bounds;
         private readonly WpfBitmapSource _snapshot;
+        private readonly string _hint;
         private readonly Layer _layer;
         // Asynchronous continuations: Finish()/Cancel() complete the result while the window
         // is still tearing down, and the awaiting flow (which shows the translate panel) must
@@ -128,10 +130,11 @@ internal static class ScreenCaptureOverlay
         private Point _start, _current;
         private Rectangle _selection;
 
-        public CaptureWindow(Bitmap bitmap, Rectangle bounds)
+        public CaptureWindow(Bitmap bitmap, Rectangle bounds, string hint)
         {
             _bitmap = bitmap;
             _bounds = bounds;
+            _hint = hint ?? "";
             _snapshot = ToSource(bitmap);
             WindowStyle = System.Windows.WindowStyle.None;
             ResizeMode = System.Windows.ResizeMode.NoResize;
@@ -362,7 +365,8 @@ internal static class ScreenCaptureOverlay
 
         private void DrawHint(UiGraphics g, double w, double h)
         {
-            const string text = "Drag to select an area to translate. Esc or right-click to cancel.";
+            var text = _hint;
+            if (text.Length == 0) return;
             var font = ChromeStyle.Ui(12.5f);
             var size = ChromeStyle.Measure(g, text, font);
             const float padX = 14f, padY = 8f;
