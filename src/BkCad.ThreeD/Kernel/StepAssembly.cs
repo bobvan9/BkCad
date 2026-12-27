@@ -87,10 +87,13 @@ public sealed class AssemblyModel
     public IReadOnlyList<AssemblyNode> Leaves { get; }
     public string RootName => Root.Name;
     public bool IsAssembly => Root.Children.Count > 0;
+    /// <summary>Graphical PMI read with the assembly, when requested and present.</summary>
+    public PmiModel? Pmi { get; }
 
-    public AssemblyModel(AssemblyNode root)
+    public AssemblyModel(AssemblyNode root, PmiModel? pmi = null)
     {
         Root = root;
+        Pmi = pmi is { IsEmpty: false } ? pmi : null;
         var leaves = new List<AssemblyNode>();
         foreach (var leaf in root.LeafNodes())
             if (leaf.HasGeometry)
@@ -155,7 +158,7 @@ public sealed class AssemblyModel
     public static AssemblyModel? Read(string? stepText, string? sourcePath = null, Action<double>? progress = null,
         CancellationToken cancel = default, Action<ReadStage, double>? stagedProgress = null,
         string? meshCacheDirectory = null, double previewQuality = 1,
-        Action<DisplayPreview>? onPreview = null)
+        Action<DisplayPreview>? onPreview = null, bool withPmi = false)
     {
         if (stepText != null && string.IsNullOrWhiteSpace(stepText)) return null;
         if (string.IsNullOrWhiteSpace(sourcePath) && string.IsNullOrWhiteSpace(stepText)) return null;
@@ -176,12 +179,33 @@ public sealed class AssemblyModel
             var reader = new STEPCAFControl_Reader();
             reader.SetNameMode(true);
             reader.SetColorMode(true);
+            if (withPmi)
+            {
+                reader.SetGDTMode(true);
+                reader.SetViewMode(true);
+            }
             stagedProgress?.Invoke(ReadStage.Parsing, 0);
             IFSelect_ReturnStatus status;
             string? prefix = null;
             string? key = null;
             StepMeshCache.Entry[]? cached = null;
-            AssemblyModel Result(AssemblyNode node) => new(node) { MeshCachePrefix = prefix, previewKey = key, previewEntries = cached };
+            PmiModel? pmi = null;
+            var pmiRead = false;
+            AssemblyModel Result(AssemblyNode node)
+            {
+                if (withPmi && !pmiRead)
+                {
+                    pmiRead = true;
+                    try { pmi = StepPmi.FromDocument(doc, reader.Reader(), cancel); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception err) when (err is not OutOfMemoryException)
+                    {
+                        Diagnostics.Report("3D: assembly PMI could not be read", err);
+                        pmi = null;
+                    }
+                }
+                return new AssemblyModel(node, pmi) { MeshCachePrefix = prefix, previewKey = key, previewEntries = cached };
+            }
             if (cancel.CanBeCanceled || stagedProgress != null || meshCacheDirectory != null)
             {
                 using var file = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.Read);

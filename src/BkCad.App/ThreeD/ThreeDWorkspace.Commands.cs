@@ -396,6 +396,8 @@ internal sealed partial class ThreeDWorkspace
         }, "perspective", enabled: In3d, isChecked: () => !_viewport.Camera.Ortho);
         ToggleCmd("showPlanes", "Planes", () => _viewport.ShowPlanes, v => ChangeSettings(s => s with { ShowPlanes = v }));
         ToggleCmd("showOrigin", "Origins", () => _viewport.ShowOrigin, v => ChangeSettings(s => s with { ShowOrigin = v }));
+        ToggleCmd("showPmi", "PMI", () => _viewport.ShowPmi, v => ChangeSettings(s => s with { ShowPmi = v }),
+            "Show or hide graphical PMI annotations (dimensions, tolerances and text).");
         Cmd("theme:system", "System Theme", () => SetThemeChoice("system"), "system", isChecked: () => Theme.GetThemeChoice() == "system");
         Cmd("theme:light", "Light Theme", () => SetThemeChoice("light"), "light", isChecked: () => Theme.GetThemeChoice() == "light");
         Cmd("theme:dark", "Dark Theme", () => SetThemeChoice("dark"), "dark", isChecked: () => Theme.GetThemeChoice() == "dark");

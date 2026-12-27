@@ -77,7 +77,18 @@ internal sealed class ThreeDViewport : Control
 
     public bool ShowPlanes;
     public bool ShowOrigin = true;
+    public bool ShowPmi = true;
     public bool InvertZoom;
+    private PmiModel? pmiSource;
+    private PmiModel? pmiWorldModel;
+    private Quat pmiRotation = Quat.Identity;
+    private Vec3 pmiOffset;
+    private double pmiScale = 1;
+    private int pmiColorKey;
+    private bool pmiValid;
+    private bool pmiBatchesApplied;
+    private LineBatch? pmiLineBatch;
+    private TriBatch? pmiTriBatch;
     /// <summary>The point last picked in the view.</summary>
     public Vec3? LastPoint { get; private set; }
 
@@ -401,7 +412,121 @@ internal sealed class ThreeDViewport : Control
         DrawPlanes();
         originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
+        DrawPmi();
         renderer.RequestRender();
+    }
+
+    private void DrawPmi()
+    {
+        var source = ShowPmi ? session.Pmi : null;
+        if (source == null || source.IsEmpty)
+        {
+            pmiSource = null;
+            pmiWorldModel = null;
+            pmiValid = false;
+            pmiLineBatch = null;
+            pmiTriBatch = null;
+            if (pmiBatchesApplied)
+            {
+                renderer.SetLines("pmi", null);
+                renderer.SetTris("pmi", null);
+                pmiBatchesApplied = false;
+            }
+            return;
+        }
+        var import = session.PmiImport();
+        var rotation = import?.Rotation is { } q ? Vec.QNormalize(q) : Quat.Identity;
+        var offset = import?.Offset ?? Vec3.Zero;
+        var scale = PartTransform.ScaleOf(import);
+        var warning = ThreeDTheme.Color("--warning");
+        var colorKey = (warning.ToArgb() & 0x00FFFFFF) | unchecked((int)0xFF000000);
+        var same = pmiValid && ReferenceEquals(pmiSource, source)
+            && pmiRotation == rotation && pmiOffset == offset && pmiScale == scale && pmiColorKey == colorKey;
+        if (!same)
+        {
+            pmiSource = source;
+            pmiRotation = rotation;
+            pmiOffset = offset;
+            pmiScale = scale;
+            pmiColorKey = colorKey;
+            pmiValid = true;
+            pmiWorldModel = source.Transformed(rotation, offset, scale);
+            var lineColors = new byte[pmiWorldModel.Lines.Length / 6 * 4];
+            var triColors = new byte[pmiWorldModel.Tris.Length / 3 * 4];
+            var lr = warning.R;
+            var lg = warning.G;
+            var lb = warning.B;
+            for (var i = 0; i < lineColors.Length; i += 4)
+            {
+                lineColors[i] = lr;
+                lineColors[i + 1] = lg;
+                lineColors[i + 2] = lb;
+                lineColors[i + 3] = 255;
+            }
+            for (var i = 0; i < triColors.Length; i += 4)
+            {
+                triColors[i] = lr;
+                triColors[i + 1] = lg;
+                triColors[i + 2] = lb;
+                triColors[i + 3] = 190;
+            }
+            pmiLineBatch = pmiWorldModel.Lines.Length > 0
+                ? new LineBatch
+                {
+                    Positions = pmiWorldModel.Lines, Colors = lineColors, Width = 1.6, Depth = "test",
+                    Order = 1, Clip = false, Bias = 1e-4,
+                }
+                : null;
+            pmiTriBatch = pmiWorldModel.Tris.Length > 0
+                ? new TriBatch { Positions = pmiWorldModel.Tris, Colors = triColors, Depth = "test", Order = 1 }
+                : null;
+            pmiBatchesApplied = false;
+        }
+        if (!pmiBatchesApplied)
+        {
+            renderer.SetLines("pmi", pmiLineBatch);
+            renderer.SetTris("pmi", pmiTriBatch);
+            pmiBatchesApplied = true;
+        }
+    }
+
+    private void PaintPmiLabels(UiGraphics g, float width, float height)
+    {
+        var model = ShowPmi ? pmiWorldModel : null;
+        if (model == null || model.Texts.Count == 0) return;
+        var vp = renderer.Camera.ViewProj();
+        var font = ChromeStyle.Ui(12f, true);
+        var fg = ThreeDTheme.Color("--warning");
+        var bg = ThreeDTheme.Color("--panel", 225);
+        var border = ThreeDTheme.Color("--border-strong", 210);
+        const float padX = 4f;
+        const float padY = 2f;
+        foreach (var text in model.Texts)
+        {
+            if (string.IsNullOrWhiteSpace(text.Text)) continue;
+            var p = text.Position;
+            var clipW = vp[3] * p.X + vp[7] * p.Y + vp[11] * p.Z + vp[15];
+            if (clipW <= 1e-6) continue;
+            var (sx, sy, depth) = renderer.Camera.Project(p, vp);
+            if (!double.IsFinite(sx) || !double.IsFinite(sy) || depth < -1 || depth > 1) continue;
+            if (sx < -200 || sx > width + 200 || sy < -80 || sy > height + 80) continue;
+            var label = text.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (label.Length == 0) continue;
+            var ft = WpfText.Make(label, font, fg, g.PixelsPerDip, false, false, 0);
+            var boxW = (float)ft.WidthIncludingTrailingWhitespace + padX * 2;
+            var boxH = (float)ft.Height + padY * 2;
+            var x = text.Align switch
+            {
+                "center" => (float)sx - boxW / 2,
+                "right" => (float)sx - boxW,
+                _ => (float)sx,
+            };
+            var y = (float)sy - boxH / 2;
+            if (x > width || y > height || x + boxW < 0 || y + boxH < 0) continue;
+            var rect = new RectangleF(x, y, boxW, boxH);
+            ChromeStyle.Box(g, rect, 3f, bg, border, 1f);
+            g.DrawText(ft, x + padX, y + padY);
+        }
     }
 
     private void DrawVertices()
@@ -526,14 +651,61 @@ internal sealed class ThreeDViewport : Control
         } : null);
     }
 
-    /// <summary>What zoom to fit and the standard views frame: the solid, or what the view shows without one.</summary>
+    /// <summary>What zoom to fit and the standard views frame: the solid and visible PMI, or what the view shows without them.</summary>
     private SceneBoundingSphere? FitSphere()
     {
         var b = session.Bbox;
+        if (PmiWorldBox() is { } pmi)
+        {
+            b = b == null
+                ? new BBox { Min = pmi.Min, Max = pmi.Max }
+                : new BBox
+                {
+                    Min = new Vec3(Math.Min(b.Min.X, pmi.Min.X), Math.Min(b.Min.Y, pmi.Min.Y), Math.Min(b.Min.Z, pmi.Min.Z)),
+                    Max = new Vec3(Math.Max(b.Max.X, pmi.Max.X), Math.Max(b.Max.Y, pmi.Max.Y), Math.Max(b.Max.Z, pmi.Max.Z)),
+                };
+        }
         if (b == null) return renderer.Camera.SceneBounds;
         var center = new Vec3((b.Min.X + b.Max.X) / 2, (b.Min.Y + b.Max.Y) / 2, (b.Min.Z + b.Max.Z) / 2);
         var radius = Math.Sqrt((b.Max.X - b.Min.X) * (b.Max.X - b.Min.X) + (b.Max.Y - b.Min.Y) * (b.Max.Y - b.Min.Y) + (b.Max.Z - b.Min.Z) * (b.Max.Z - b.Min.Z)) / 2;
         return new SceneBoundingSphere(center, radius);
+    }
+
+    private BBox? PmiWorldBox()
+    {
+        var source = ShowPmi ? session.Pmi : null;
+        if (source == null || source.IsEmpty) return null;
+        double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
+        var any = false;
+        void Add(double x, double y, double z)
+        {
+            any = true;
+            minX = Math.Min(minX, x); minY = Math.Min(minY, y); minZ = Math.Min(minZ, z);
+            maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); maxZ = Math.Max(maxZ, z);
+        }
+        var lines = source.Lines;
+        for (var i = 0; i + 2 < lines.Length; i += 3) Add(lines[i], lines[i + 1], lines[i + 2]);
+        var tris = source.Tris;
+        for (var i = 0; i + 2 < tris.Length; i += 3) Add(tris[i], tris[i + 1], tris[i + 2]);
+        foreach (var t in source.Texts) Add(t.Position.X, t.Position.Y, t.Position.Z);
+        if (!any) return null;
+        var import = session.PmiImport();
+        var rotation = import?.Rotation is { } q ? Vec.QNormalize(q) : Quat.Identity;
+        var offset = import?.Offset ?? Vec3.Zero;
+        var scale = PartTransform.ScaleOf(import);
+        if (PartTransform.IsIdentity(rotation) && offset == Vec3.Zero && PartTransform.IsUnitScale(scale))
+            return new BBox { Min = new Vec3(minX, minY, minZ), Max = new Vec3(maxX, maxY, maxZ) };
+        double wxMin = double.MaxValue, wyMin = double.MaxValue, wzMin = double.MaxValue;
+        double wxMax = double.MinValue, wyMax = double.MinValue, wzMax = double.MinValue;
+        for (var k = 0; k < 8; k++)
+        {
+            var p = new Vec3((k & 1) == 0 ? minX : maxX, (k & 2) == 0 ? minY : maxY, (k & 4) == 0 ? minZ : maxZ);
+            var moved = Vec.Add(Vec.QRotate(rotation, p * scale), offset);
+            wxMin = Math.Min(wxMin, moved.X); wyMin = Math.Min(wyMin, moved.Y); wzMin = Math.Min(wzMin, moved.Z);
+            wxMax = Math.Max(wxMax, moved.X); wyMax = Math.Max(wyMax, moved.Y); wzMax = Math.Max(wzMax, moved.Z);
+        }
+        return new BBox { Min = new Vec3(wxMin, wyMin, wzMin), Max = new Vec3(wxMax, wyMax, wzMax) };
     }
 
     public Vec3 ModelCenter() => FitSphere()?.Center ?? renderer.Camera.Target;
@@ -1093,7 +1265,8 @@ internal sealed class ThreeDViewport : Control
         var cssW = ClientSize.Width;
         var cssH = ClientSize.Height;
         e.Graphics.DrawImage(bmp, new RectangleF(0, 0, cssW, cssH));
-        if (PaintOverlay != null)
+        var hasPmi = ShowPmi && pmiWorldModel is { Texts.Count: > 0 };
+        if (PaintOverlay != null || hasPmi)
         {
             var s = ChromeStyle.Scale(this);
             var state = e.Graphics.Save();
@@ -1101,7 +1274,10 @@ internal sealed class ThreeDViewport : Control
             e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             e.Graphics.ScaleTransform(s, s);
-            PaintOverlay(e.Graphics, (float)(ClientSize.Width / s), (float)(ClientSize.Height / s));
+            var overlayW = (float)(cssW / s);
+            var overlayH = (float)(cssH / s);
+            if (hasPmi) PaintPmiLabels(e.Graphics, overlayW, overlayH);
+            PaintOverlay?.Invoke(e.Graphics, overlayW, overlayH);
             e.Graphics.Restore(state);
         }
     }

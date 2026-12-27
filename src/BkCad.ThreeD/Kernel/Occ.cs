@@ -982,6 +982,22 @@ public static partial class Occ
                 var ad = new BRepAdaptor_Curve(edge);
                 var f = ad.FirstParameter();
                 var l = ad.LastParameter();
+                if (ad.GetType() == GeomAbs_CurveType.GeomAbs_Line)
+                {
+                    var a = Xyz(ad.Value(f));
+                    var b = Xyz(ad.Value(l));
+                    var lineStart = lines.Count / 3;
+                    lines.Add((float)a.X);
+                    lines.Add((float)a.Y);
+                    lines.Add((float)a.Z);
+                    lines.Add((float)b.X);
+                    lines.Add((float)b.Y);
+                    lines.Add((float)b.Z);
+                    groups.Add(lineStart);
+                    groups.Add(2);
+                    groups.Add(HashOf(esh));
+                    continue;
+                }
                 var td = new GCPnts_TangentialDeflection(ad, f, l, angular, tolerance, 2, 1e-9, 1e-7);
                 var n = td.NbPoints();
                 if (n < 2) continue;

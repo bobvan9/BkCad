@@ -71,7 +71,7 @@ internal sealed partial class ThreeDWorkspace
                 new()
                 {
                     Label = "Hide/Show", Icon = MenuIcon.FromName(ThreeDIcon("eye")),
-                    Submenu = new[] { "showPlanes", "showOrigin" }
+                    Submenu = new[] { "showPlanes", "showOrigin", "showPmi" }
                         .Select(id => M(id)).ToList(),
                 },
                 new()

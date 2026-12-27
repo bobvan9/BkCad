@@ -393,6 +393,7 @@ internal static class RoamPayload
         {
             ["showPlanes"] = s.ShowPlanes,
             ["showOrigin"] = s.ShowOrigin,
+            ["showPmi"] = s.ShowPmi,
             ["invertZoom"] = s.InvertZoom,
             ["quality"] = s.Quality,
             ["defaultUnits"] = s.DefaultUnits,

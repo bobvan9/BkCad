@@ -201,6 +201,7 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         _viewport.ShowPlanes = _settings.ShowPlanes;
         _viewport.ShowOrigin = _settings.ShowOrigin;
+        _viewport.ShowPmi = _settings.ShowPmi;
         _viewport.InvertZoom = _settings.InvertZoom;
         _session.Settings = _settings;
     }
@@ -380,7 +381,8 @@ internal sealed partial class ThreeDWorkspace : Control
         LoadPartDocument(_active, doc, loc, assembly, component);
 
     private void LoadPartDocument(PartWindow win, PartDocument doc, PartLocation? loc, AssemblyModel? assembly = null,
-        ComponentSource? component = null, string? sourcePath = null, string? preparedBlob = null, Sh? preparedShape = null, bool keepView = false)
+        ComponentSource? component = null, string? sourcePath = null, string? preparedBlob = null, Sh? preparedShape = null, bool keepView = false,
+        PmiModel? pmi = null, string? pmiFeatureId = null)
     {
         var active = ReferenceEquals(win, _active);
         if (active)
@@ -410,6 +412,8 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         win.Session.Assembly = assembly;
         win.Session.AssemblyVisible = assembly == null ? null : leaf => !win.HiddenLeaves.Contains(leaf.Id);
+        win.Session.Pmi = pmi;
+        win.Session.PmiFeatureId = pmi == null ? null : pmiFeatureId;
         win.Session.Component = component;
         if (preparedBlob != null && preparedShape != null) win.Session.PrepareImport(preparedBlob, preparedShape);
         win.Session.Selection.Clear();
@@ -1221,7 +1225,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private List<MenuItem> VisibilityMenuItems()
     {
-        string[] ids = { "showPlanes", "showOrigin" };
+        string[] ids = { "showPlanes", "showOrigin", "showPmi" };
         return ids.Select(id => new MenuItem
         {
             Label = _commands.Get(id)?.Label ?? id,
@@ -1624,34 +1628,60 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         var doc = ParsePart(data);
         if (doc == null || signal.IsCancellationRequested) return false;
-        var assembly = await Task.Run(() => SavedAssembly(doc, signal), signal);
+        var saved = await Task.Run(() => SavedStep(doc, signal), signal);
         if (signal.IsCancellationRequested) return false;
         if (loc is { IsFile: true } && FindFileWindow(loc.Path) is { } already)
         {
             SwitchTo(already);
             return true;
         }
-        OpenDoc(CommitOpenTarget(), doc, loc, name, assembly, sourcePath);
+        OpenDoc(CommitOpenTarget(), doc, loc, name, saved.Assembly, sourcePath, saved.Pmi, saved.PmiFeatureId);
         return true;
     }
 
     private void OpenDoc(PartWindow win, PartDocument doc, PartLocation? loc, string? name, AssemblyModel? assembly,
-        string? sourcePath = null)
+        string? sourcePath = null, PmiModel? pmi = null, string? pmiFeatureId = null)
     {
         if (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(doc.Name)) doc.Name = name;
         win.Parent = null;
         win.ParentLeafId = null;
-        LoadPartDocument(win, doc, loc, assembly, sourcePath: sourcePath);
+        LoadPartDocument(win, doc, loc, assembly, sourcePath: sourcePath, pmi: pmi, pmiFeatureId: pmiFeatureId);
         if (loc != null) Files.RememberRecent(loc, doc.Name);
     }
 
-    private static AssemblyModel? SavedAssembly(PartDocument doc, CancellationToken cancel = default)
+    private sealed record SavedStepModel(AssemblyModel? Assembly, PmiModel? Pmi, string? PmiFeatureId);
+
+    private static SavedStepModel SavedStep(PartDocument doc, CancellationToken cancel = default)
     {
         var imp = doc.Features.OfType<ImportFeature>().FirstOrDefault(f => f.Format == "step");
-        if (imp?.Blob == null || !doc.Blobs.TryGetValue(imp.Blob, out var step) || !AssemblyModel.MayContainAssembly(step)) return null;
+        if (imp?.Blob == null || !doc.Blobs.TryGetValue(imp.Blob, out var step)) return new SavedStepModel(null, null, null);
+        var mayAssembly = AssemblyModel.MayContainAssembly(step);
+        var mayPmi = StepPmi.MayContainPmi(step);
+        if (mayAssembly)
+        {
+            try
+            {
+                var assembly = AssemblyModel.Read(step, null, null, cancel, withPmi: mayPmi);
+                if (assembly != null) return new SavedStepModel(assembly, assembly.Pmi, assembly.Pmi == null ? null : imp.Id);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (OutOfMemoryException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Saved 3D assembly could not be read back; opening as a single part.", ex);
+            }
+        }
+        if (!mayPmi) return new SavedStepModel(null, null, null);
         try
         {
-            return AssemblyModel.Read(step, null, null, cancel);
+            var pmi = StepPmi.Read(step, null, cancel);
+            return pmi.IsEmpty ? new SavedStepModel(null, null, null) : new SavedStepModel(null, pmi, imp.Id);
         }
         catch (OperationCanceledException)
         {
@@ -1663,8 +1693,8 @@ internal sealed partial class ThreeDWorkspace : Control
         }
         catch (Exception ex)
         {
-            AppLog.Warn("Saved 3D assembly could not be read back; opening as a single part.", ex);
-            return null;
+            AppLog.Warn("Saved 3D PMI could not be read back.", ex);
+            return new SavedStepModel(null, null, null);
         }
     }
 
@@ -1712,6 +1742,7 @@ internal sealed partial class ThreeDWorkspace : Control
         string? err = null;
         Exception? error = null;
         AssemblyModel? assembly = null;
+        PmiModel? pmi = null;
         Sh? checkedShape = null;
         var canceled = false;
         var outOfMemory = false;
@@ -1745,6 +1776,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!isBrep && !isMesh)
                 {
                     var mayAssembly = sourceBacked ? AssemblyModel.MayContainAssemblyFile(sourcePath!, token) : AssemblyModel.MayContainAssembly(data);
+                    var mayPmi = sourceBacked ? StepPmi.MayContainPmiFile(sourcePath!, token) : StepPmi.MayContainPmi(data);
                     if (mayAssembly)
                     {
                         try
@@ -1759,14 +1791,34 @@ internal sealed partial class ThreeDWorkspace : Control
                                 if (stage == ReadStage.Transferring && fraction == 0 && (sourceBacked || data!.Length >= 5_000_000))
                                     Post(() => { if (!IsDisposed && !token.IsCancellationRequested) _viewport.Renderer.RequestGpuWarmup(); });
                             }
-                            assembly = AssemblyModel.Read(sourceBacked ? null : data, sourcePath, null, token, Report, cacheDir, quality, Preview);
+                            assembly = AssemblyModel.Read(sourceBacked ? null : data, sourcePath, null, token, Report, cacheDir, quality, Preview, mayPmi);
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
                         {
                             AppLog.Warn($"3D: assembly probe failed for {fileName}; reading as a single part.", ex);
                             assembly = null;
                         }
-                        if (assembly != null) return null;
+                        if (assembly != null)
+                        {
+                            pmi = assembly.Pmi;
+                            return null;
+                        }
+                    }
+                    if (mayPmi)
+                    {
+                        // The PMI-only XCAF read parses the file a second time; only files
+                        // carrying graphical annotation entities pay for it.
+                        try
+                        {
+                            var read = StepPmi.Read(sourceBacked ? null : data, sourcePath, token);
+                            if (!read.IsEmpty) pmi = read;
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (OutOfMemoryException) { throw; }
+                        catch (Exception ex)
+                        {
+                            AppLog.Warn($"3D: PMI could not be read for {fileName}.", ex);
+                        }
                     }
                 }
                 token.ThrowIfCancellationRequested();
@@ -1850,7 +1902,7 @@ internal sealed partial class ThreeDWorkspace : Control
         doc.Material = Materials.DefaultImportMaterial();
         var blobId = NewBlobId(doc);
         if (!sourceBacked) doc.Blobs[blobId] = data!;
-        doc.Features.Add(new ImportFeature
+        var feature = new ImportFeature
         {
             Id = Document.AllocateId(doc),
             Name = Features.DefaultName(doc, FeatureType.import),
@@ -1858,13 +1910,15 @@ internal sealed partial class ThreeDWorkspace : Control
             Blob = blobId,
             FileName = fileName,
             SourcePath = sourceBacked ? sourcePath : null,
-        });
+        };
+        doc.Features.Add(feature);
         win.Parent = null;
         win.ParentLeafId = null;
         var prepared = assembly == null && format == "step";
         LoadPartDocument(win, doc, null, assembly, sourcePath: originPath,
             preparedBlob: prepared ? blobId : null, preparedShape: prepared ? checkedShape : null,
-            keepView: previewWindow != null && assembly != null && _viewport.ShowingCache);
+            keepView: previewWindow != null && assembly != null && _viewport.ShowingCache,
+            pmi: pmi, pmiFeatureId: pmi == null ? null : feature.Id);
         _session.Store.Dirty = true;
         SyncChrome();
         AppLog.Info($"Opened 3D file: {fileName} ({(assembly != null ? "assembly" : "part")})");
@@ -2602,6 +2656,7 @@ internal sealed partial class ThreeDWorkspace : Control
         string? err = null;
         Exception? error = null;
         Sh? checkedShape = null;
+        PmiModel? pmi = null;
         var canceled = false;
         var outOfMemory = false;
         using var readCts = CancellationTokenSource.CreateLinkedTokenSource(signal);
@@ -2621,6 +2676,21 @@ internal sealed partial class ThreeDWorkspace : Control
                     checkedShape = ModelBuilder.CheckStepShape(sourceBacked ? null : text, sourcePath, null, token, reportRead);
                     watch.Stop();
                     AppLog.Info($"3D CheckStepShape: {fileName} in {watch.ElapsedMilliseconds} ms");
+                    var mayPmi = sourceBacked ? StepPmi.MayContainPmiFile(sourcePath!, token) : StepPmi.MayContainPmi(text);
+                    if (mayPmi)
+                    {
+                        try
+                        {
+                            var read = StepPmi.Read(sourceBacked ? null : text, sourcePath, token);
+                            if (!read.IsEmpty) pmi = read;
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (OutOfMemoryException) { throw; }
+                        catch (Exception ex)
+                        {
+                            AppLog.Warn($"3D: PMI could not be read for {fileName}.", ex);
+                        }
+                    }
                     return null;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
@@ -2680,6 +2750,11 @@ internal sealed partial class ThreeDWorkspace : Control
         };
         if (format == "step" && checkedShape != null) win.Session.PrepareImport(blobId, checkedShape);
         InsertFeature(win, f);
+        if (pmi != null)
+        {
+            win.Session.Pmi = pmi;
+            win.Session.PmiFeatureId = f.Id;
+        }
         if (ReferenceEquals(win, _active) && docVersion == win.DocumentVersion) _viewport.ZoomToFit();
         AddToast("success", null, Loc.F("Imported {0}", fileName));
     }

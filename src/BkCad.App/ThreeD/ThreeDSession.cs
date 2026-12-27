@@ -56,6 +56,20 @@ internal sealed class ThreeDSession
     public AssemblyModel? Assembly { get; set; }
     public Func<AssemblyNode, bool>? AssemblyVisible { get; set; }
 
+    /// <summary>Graphical PMI read from the imported STEP file.</summary>
+    public PmiModel? Pmi { get; set; }
+    /// <summary>The import feature the PMI belongs to (its rotation/offset/scale move the PMI).</summary>
+    public string? PmiFeatureId { get; set; }
+
+    public ImportFeature? PmiImport()
+    {
+        var imports = Store.Doc.Features.OfType<ImportFeature>();
+        if (!string.IsNullOrEmpty(PmiFeatureId))
+            foreach (var feature in imports)
+                if (feature.Id == PmiFeatureId) return feature;
+        return imports.FirstOrDefault(f => f.Format == "step") ?? imports.FirstOrDefault();
+    }
+
     /// <summary>Set on the first build of a part opened from an assembly component; read once.</summary>
     public ComponentSource? Component { get; set; }
 
@@ -83,6 +97,8 @@ internal sealed class ThreeDSession
         FitPending = true;
         Assembly = null;
         AssemblyVisible = null;
+        Pmi = null;
+        PmiFeatureId = null;
         Component = null;
         preparedImports.Clear();
         builder.Reset();
@@ -105,6 +121,8 @@ internal sealed class ThreeDSession
         FitPending = true;
         Assembly = null;
         AssemblyVisible = null;
+        Pmi = null;
+        PmiFeatureId = null;
         Component = null;
         preparedImports.Clear();
         Built = null;

@@ -83,4 +83,15 @@ public class SettingsTests
         Assert.Equal(before, local);
         Assert.Equal("MMGS", AppSettings.Default.DefaultUnits);
     }
+
+    [Fact]
+    public void RetainsShowPmiPreferenceAndDefaultsItOn()
+    {
+        Assert.True(AppSettings.Default.ShowPmi);
+        Assert.False(AppSettings.NormalizeSettings(new JsonObject { ["showPmi"] = false }).ShowPmi);
+        Assert.True(AppSettings.NormalizeSettings(new JsonObject { ["showPmi"] = "false" }).ShowPmi);
+        var local = AppSettings.Default with { ShowPmi = false };
+        Assert.False(AppSettings.NormalizeSettings(new JsonObject { ["showPmi"] = null }, local).ShowPmi);
+        Assert.True(AppSettings.NormalizeSettings(new JsonObject { ["showPmi"] = true }, local).ShowPmi);
+    }
 }
