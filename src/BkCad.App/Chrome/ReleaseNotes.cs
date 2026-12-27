@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.36":
+                return Loc.IsZh ? Zh_1_0_6_36 : En_1_0_6_36;
             case "1.0.6.35":
                 return Loc.IsZh ? Zh_1_0_6_35 : En_1_0_6_35;
             case "1.0.6.34":
@@ -157,6 +159,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_36 =
+        "• BK2D 编辑器的红色虚线尺寸框支持通过 8 个控制点调整大小；拖动或调整尺寸框不再写入尺寸项的更改记录，数值和字段修改仍会记录。\n" +
+        "• 工具栏的“全选 / 取消全选”改为标准大小按钮，工具栏布局更统一。\n" +
+        "• 修复双击打开 .bk2d 或启动主窗口时未按“启动窗口”百分比显示的问题：窗口按设置百分比打开，换算结果小于最小尺寸时按最小尺寸打开，不再直接最大化；设置页提示同步更新。";
+
+    private const string En_1_0_6_36 =
+        "• Red dashed dimension boxes in the BK2D editor can now be resized with eight handles; dragging or resizing a box no longer writes per-dimension change-log entries, while value and field edits are still recorded.\n" +
+        "• The Select all / Unselect all toolbar button now uses the standard full-size button layout.\n" +
+        "• Fixed the startup window percentage not being honored when double-clicking a .bk2d file or opening the main window: windows now open at the configured percentage and clamp to their minimum size instead of maximizing when the result is smaller; the settings hint was updated accordingly.";
 
     private const string Zh_1_0_6_35 =
         "• 2D 尺寸编辑器的工具栏和“工具”菜单新增“重算公差”：按图纸默认公差和 API 尺寸类型默认公差规则统一重算所有数值尺寸的公差，并写入各项更改记录。\n" +
