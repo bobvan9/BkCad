@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.34":
+                return Loc.IsZh ? Zh_1_0_6_34 : En_1_0_6_34;
             case "1.0.6.33":
                 return Loc.IsZh ? Zh_1_0_6_33 : En_1_0_6_33;
             case "1.0.6.32":
@@ -153,6 +155,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_34 =
+        "• 尺寸编辑器支持通过“打开”（Ctrl+O、工具栏或菜单）直接切换其他 .bk2d 文件，并新增撤销/重做（最多 100 步）；自动沿用 PDF 工作区的自定义快捷键设置，窗口启动大小与最大化行为与主窗口启动设置保持一致。\n" +
+        "• 尺寸项编辑补全：显示尺寸编号，可切换数值型与启用状态，新增检验工具下拉（含金属成分分析仪）、重要性单选、备注和每项独立更改记录；.bk2d 保存数值型、启用状态和更改记录，文件修改日志仅保留创建/新增/删除事件，识别结果提交到 BkErpC 时保留启用状态和更改记录。\n" +
+        "• 统一尺寸编辑器中文标签（检验工具、重要性、尺寸编号等）并更新检验工具映射。";
+
+    private const string En_1_0_6_34 =
+        "• The dimension editor can now open another .bk2d file directly via Open (Ctrl+O, toolbar, or menu) and supports Undo/Redo with up to 100 steps; it follows the PDF workspace's custom shortcut settings and uses the same startup window size and maximized behavior as the main window.\n" +
+        "• Dimension editing now includes the dimension number, numeric and active toggles, an inspection tool dropdown (including the metal composition analyzer), importance radio options, remarks, and a per-dimension change log. .bk2d files persist the numeric flag, active state, and change log; the file-level log keeps create/add/delete events, and recognition results sent to BkErpC preserve active state and change logs.\n" +
+        "• Unified Chinese labels in the dimension editor and updated inspection tool mappings.";
 
     private const string Zh_1_0_6_33 =
         "• 尺寸识别结果改为保存为内置 AES-GCM 加密的可编辑尺寸文件（.bk2d）：包含多页图纸预览、尺寸项、图纸默认公差和完整修改日志，可随时重新打开继续编辑，不再分别生成 PDF 和 Excel 文件。\n" +
