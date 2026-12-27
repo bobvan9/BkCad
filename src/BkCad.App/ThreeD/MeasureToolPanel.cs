@@ -294,7 +294,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
         }
         _ = additive;
         box.SetItems(next.Select(Convert).Where(x => x != null).Select(x => x!).ToList());
-        MeasureNow();
+        MeasureNow(commit: true);
         return true;
     }
 
@@ -383,7 +383,86 @@ internal sealed class MeasureToolPanel : PropertyPanel
         : it.Kind == SelKinds.Edge ? MeasureTarget.Edge(it.Index)
         : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P) : null;
 
-    private void MeasureNow()
+    private static bool Finite(Vec3 p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
+
+    private (Vec3 Center, Vec3 Rim)? CircleAnchor(SelItem it, double radius)
+    {
+        if (!double.IsFinite(radius) || radius <= 0) return null;
+        if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count)
+        {
+            var edge = app.Edges[it.Index];
+            if (edge.Center is not Vec3 center) return null;
+            var axis = edge.Axis is Vec3 ax && Vec.Len(ax) > 1e-9 ? Vec.Normalize(ax) : new Vec3(0, 0, 1);
+            var radial = Vec.Sub(edge.Mid, center);
+            var dir = Vec.Len(radial) > 1e-9 ? Vec.Normalize(radial) : Vec.Perpendicular(axis);
+            if (!Finite(center) || !Finite(dir)) return null;
+            return (center, center + dir * radius);
+        }
+        if (it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count)
+        {
+            var face = app.Faces[it.Index];
+            if (face.Axis is not AxisInfo ax) return null;
+            var axisDir = Vec.Normalize(ax.D);
+            if (Vec.Len(axisDir) < 0.5) axisDir = new Vec3(0, 0, 1);
+            Vec3 center;
+            Vec3 radial;
+            if (face.Type == "sphere")
+            {
+                center = ax.P;
+                radial = Vec.Sub(face.Center, center);
+            }
+            else
+            {
+                center = ax.P + axisDir * Vec.Dot(Vec.Sub(face.Center, ax.P), axisDir);
+                radial = Vec.Sub(face.Center, center);
+                radial = Vec.Sub(radial, axisDir * Vec.Dot(radial, axisDir));
+            }
+            var dir = Vec.Len(radial) > 1e-9 ? Vec.Normalize(radial) : Vec.Perpendicular(axisDir);
+            if (!Finite(center) || !Finite(dir)) return null;
+            return (center, center + dir * radius);
+        }
+        return null;
+    }
+
+    private MeasureAnnotation? RadiusAnnotation(SelItem it, double radius)
+    {
+        if (CircleAnchor(it, radius) is not { } circle) return null;
+        var center = circle.Center;
+        var rim = circle.Rim;
+        if (tool == MeasureTool.Diameter)
+            return new MeasureAnnotation { Kind = MeasureAnnotationKind.Diameter, Value = radius * 2, A = rim, B = center * 2 - rim };
+        return new MeasureAnnotation { Kind = MeasureAnnotationKind.Radius, Value = radius, A = center, B = rim };
+    }
+
+    private Vec3? AngleAnchor(SelItem a, SelItem b)
+    {
+        if (TargetOf(a) is MeasureTarget ta && TargetOf(b) is MeasureTarget tb)
+        {
+            try
+            {
+                var r = app.Measure(ta, tb);
+                if (Finite(r.P1) && Finite(r.P2)) return Vec.Lerp(r.P1, r.P2, 0.5);
+            }
+            catch (Exception)
+            {
+            }
+        }
+        Vec3? Rep(SelItem it) =>
+            it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count ? app.Faces[it.Index].Center
+            : it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count ? app.Edges[it.Index].Mid
+            : null;
+        if (Rep(a) is Vec3 pa && Rep(b) is Vec3 pb && Finite(pa) && Finite(pb)) return (pa + pb) * 0.5;
+        return null;
+    }
+
+    private MeasureAnnotation? AngleAnnotation(double angle, SelItem a, SelItem b)
+    {
+        if (!double.IsFinite(angle) || angle < 0 || angle > 180) return null;
+        if (AngleAnchor(a, b) is not Vec3 anchor || !Finite(anchor)) return null;
+        return new MeasureAnnotation { Kind = MeasureAnnotationKind.Angle, Value = angle, A = anchor, B = anchor };
+    }
+
+    private void MeasureNow(bool commit = false)
     {
         var doc = app.Store.Doc;
         var u = Units.UNIT_SYSTEMS[doc.Units];
@@ -392,6 +471,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
         string L(double v) => ThreeDWorkspace.FormatGroup(new[] { v / u.Scale }, dec)[0] + " " + u.Length;
         var items = _box?.Items.Select(i => i.Data as SelItem).Where(x => x != null).Select(x => x!).ToList() ?? new List<SelItem>();
         var rows = new List<(string Key, string Value)>();
+        MeasureAnnotation? candidate = null;
         if (MeasureToolInfo.Single(tool))
         {
             ShowLeader(null, null);
@@ -415,6 +495,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     }
                     if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count && app.Edges[it.Index].Center is Vec3 c)
                         rows.Add(("Center", Xyz(c)));
+                    candidate = RadiusAnnotation(it, rad);
                 }
                 else
                 {
@@ -429,9 +510,15 @@ internal sealed class MeasureToolPanel : PropertyPanel
             if (tool == MeasureTool.Angle)
             {
                 ShowLeader(null, null);
-                rows.Add(("Angle", AngleOf(a, b) is double ang
-                    ? Units.FormatNumber(ang, 2) + "°"
-                    : Loc.T("Not applicable")));
+                if (AngleOf(a, b) is double ang)
+                {
+                    rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
+                    candidate = AngleAnnotation(ang, a, b);
+                }
+                else
+                {
+                    rows.Add(("Angle", Loc.T("Not applicable")));
+                }
             }
             else if (tool is MeasureTool.PointToFace or MeasureTool.LineToFace)
             {
@@ -458,6 +545,9 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         if (tool == MeasureTool.LineToFace && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(p, foot);
+                        var distance = Math.Abs(signed);
+                        if (distance > 1e-9)
+                            candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = distance, A = p, B = foot };
                     }
                 }
                 if (onEntity == null)
@@ -482,6 +572,8 @@ internal sealed class MeasureToolPanel : PropertyPanel
                             && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(r.P1, r.P2);
+                        if (r.Distance > 1e-9)
+                            candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = r.Distance, A = r.P1, B = r.P2 };
                     }
                     catch (Exception ex)
                     {
@@ -501,6 +593,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
         }
         _out?.SetRows(rows);
         SetMessage("", PromptFor(items));
+        if (commit && candidate is { IsValid: true }) _ = app.AddMeasureAnnotation(candidate);
     }
 
     private void ShowLeader(Vec3? a, Vec3? b) => MeasureUi.ShowLeader(app, a, b);

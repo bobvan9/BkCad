@@ -466,11 +466,7 @@ internal sealed partial class ThreeDWorkspace
             SetStatus(Loc.T("The part is already centered on the origin."), true);
             return;
         }
-        _session.Store.Change(Loc.T("Center at Origin"), doc =>
-        {
-            foreach (var f in doc.Features.OfType<ImportFeature>())
-                f.Offset = (f.Offset ?? Vec3.Zero) + delta;
-        });
+        _session.Store.Change(Loc.T("Center at Origin"), doc => PartTransform.TranslatePart(doc, delta));
         _viewport.ZoomToFit();
         SetStatus(Loc.T("Moved the part center to the origin."), true);
     }

@@ -33,7 +33,7 @@ internal sealed class MeasurePanel : PropertyPanel
             Convert, items =>
             {
                 if (items.Count > 2) _box!.SetItems(items.Skip(items.Count - 2).ToList());
-                MeasureNow();
+                MeasureNow(commit: true);
             }, placeholder: "Select one or two faces, edges, vertices or planes", icon: "measure");
         var pre = app.Sel.Items.Select(Convert).Where(x => x != null).Select(x => x!).Take(2).ToList();
         if (pre.Count > 0) _box.SetItems(pre);
@@ -110,7 +110,7 @@ internal sealed class MeasurePanel : PropertyPanel
         MeasureNow();
     }
 
-    private void MeasureNow()
+    private void MeasureNow(bool commit = false)
     {
         var doc = app.Store.Doc;
         var u = Units.UNIT_SYSTEMS[doc.Units];
@@ -120,6 +120,7 @@ internal sealed class MeasurePanel : PropertyPanel
         string A(double v) => ThreeDWorkspace.FormatGroup(new[] { v / (u.Scale * u.Scale) }, dec)[0] + " " + u.Length + "²";
         var items = _box?.Items.Select(i => i.Data as SelItem).Where(x => x != null).Select(x => x!).ToList() ?? new List<SelItem>();
         var lines = new List<(string Key, string Value)>();
+        MeasureAnnotation? candidate = null;
         Vec3? NormalOf(SelItem it)
         {
             if (it.Kind == SelKinds.Face) return it.Index >= 0 && it.Index < app.Faces.Count ? app.Faces[it.Index].Normal : null;
@@ -200,7 +201,17 @@ internal sealed class MeasurePanel : PropertyPanel
                     : e != null ? (((e.Dir is Vec3 ed && Cos(ed) < 1e-6) || AlongNormal(e.Axis)) ? e.Mid : (Vec3?)null)
                     : (op is Frame opf && AlongNormal(opf.N)) ? opf.O : null;
                 if (fr is Frame first && p is Vec3 pp)
-                    lines.Add(("Normal distance", L(Math.Abs(Vec.Dot(pp - first.O, first.N)))));
+                {
+                    var normal = Vec.Normalize(first.N);
+                    if (Vec.Len(normal) > 0.5)
+                    {
+                        var signed = Vec.Dot(pp - first.O, normal);
+                        var distance = Math.Abs(signed);
+                        lines.Add(("Normal distance", L(distance)));
+                        if (distance > 1e-9)
+                            candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = distance, A = pp, B = pp - normal * signed };
+                    }
+                }
             }
             else if (ta != null && tb != null)
             {
@@ -211,6 +222,8 @@ internal sealed class MeasurePanel : PropertyPanel
                     var d = r.P2 - r.P1;
                     lines.Add(("dX, dY, dZ", Xyz(new Vec3(Math.Abs(d.X), Math.Abs(d.Y), Math.Abs(d.Z)))));
                     ShowLeader(r.P1, r.P2);
+                    if (r.Distance > 1e-9)
+                        candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = r.Distance, A = r.P1, B = r.P2 };
                 }
                 catch (Exception ex)
                 {
@@ -224,6 +237,7 @@ internal sealed class MeasurePanel : PropertyPanel
             ShowLeader(null, null);
         }
         _out?.SetRows(lines);
+        if (commit && candidate is { IsValid: true }) _ = app.AddMeasureAnnotation(candidate);
     }
 
     private void ShowLeader(Vec3? a, Vec3? b) => MeasureUi.ShowLeader(app, a, b);

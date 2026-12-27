@@ -4,6 +4,7 @@
 // Lengths are stored in millimetres and angles in degrees regardless of the
 // display unit system.
 
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace BkCad.ThreeD.Model;
@@ -102,6 +103,57 @@ public sealed class MaterialRef
     public MaterialRef Clone() => new() { Name = Name, Density = Density, E = E, Nu = Nu, Yield = Yield, Uts = Uts };
 }
 
+public static class MeasureAnnotationKind
+{
+    public const string Distance = "distance";
+    public const string Radius = "radius";
+    public const string Diameter = "diameter";
+    public const string Angle = "angle";
+
+    public static bool IsKnown(string? kind) => kind is Distance or Radius or Diameter or Angle;
+}
+
+/// <summary>A measurement anchored in world-space geometry of the part, in millimetres and degrees.</summary>
+public sealed class MeasureAnnotation
+{
+    public string Kind { get; set; } = MeasureAnnotationKind.Distance;
+    /// <summary>Millimetres for lengths, degrees for an angle.</summary>
+    public double Value { get; set; }
+    /// <summary>First anchor in world millimetres: line start, radius centre, diameter rim or angle anchor.</summary>
+    public Vec3 A { get; set; }
+    /// <summary>Second anchor in world millimetres: line end, radius rim, opposite diameter rim or the angle anchor again.</summary>
+    public Vec3 B { get; set; }
+
+    [JsonIgnore]
+    public bool IsValid => MeasureAnnotationKind.IsKnown(Kind) && double.IsFinite(Value)
+        && (Kind == MeasureAnnotationKind.Angle ? Value >= 0 && Value <= 180 : Value > 0)
+        && Finite(A) && Finite(B);
+
+    private static bool Finite(Vec3 v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    public MeasureAnnotation Clone() => new() { Kind = Kind, Value = Value, A = A, B = B };
+
+    public static string FormatLabel(MeasureAnnotation annotation, PartDocument doc) => annotation.Kind switch
+    {
+        MeasureAnnotationKind.Radius => "R" + FormatLength(annotation.Value, doc),
+        MeasureAnnotationKind.Diameter => "Ø" + FormatLength(annotation.Value, doc),
+        MeasureAnnotationKind.Angle => Units.FormatAngle(annotation.Value, 2),
+        _ => FormatLength(annotation.Value, doc),
+    };
+
+    private static string FormatLength(double mm, PartDocument doc)
+    {
+        var u = Units.UNIT_SYSTEMS[doc.Units];
+        var value = mm / u.Scale;
+        double places = Math.Max(2, doc.Decimals);
+        if (value > 0 && value < 1) places = Math.Max(places, 2 - Math.Floor(Math.Log10(value)));
+        var text = places > 8
+            ? (value == 0 ? "0" : value.ToString("0.###e+0", CultureInfo.InvariantCulture))
+            : Units.FormatNumber(value, places);
+        return text + " " + u.Length;
+    }
+}
+
 public class PartDocument
 {
     [JsonPropertyOrder(-1)] public string Format { get; set; } = "parametric-part";
@@ -119,6 +171,9 @@ public class PartDocument
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? NodeColors { get; set; }
     public List<Feature> Features { get; set; } = new();
+    /// <summary>Measurements pinned to the model geometry and shown in the graphics area.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MeasureAnnotation>? MeasureAnnotations { get; set; }
     /// <summary>Large payloads (imported geometry) kept out of undo snapshots.</summary>
     public Dictionary<string, string> Blobs { get; set; } = new();
     public double NextId { get; set; } = 1;

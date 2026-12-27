@@ -58,6 +58,28 @@ public static class PartTransform
         var r = Vec.QNormalize(rotation);
         if (IsIdentity(r)) return;
         foreach (var f in doc.Features.OfType<ImportFeature>()) RotateAround(f, r, pivot);
+        if (doc.MeasureAnnotations is { } annotations)
+        {
+            foreach (var a in annotations)
+            {
+                a.A = pivot + Vec.QRotate(r, a.A - pivot);
+                a.B = pivot + Vec.QRotate(r, a.B - pivot);
+            }
+        }
+    }
+
+    public static void TranslatePart(PartDocument doc, Vec3 delta)
+    {
+        foreach (var f in doc.Features.OfType<ImportFeature>())
+            f.Offset = (f.Offset ?? Vec3.Zero) + delta;
+        if (doc.MeasureAnnotations is { } annotations)
+        {
+            foreach (var a in annotations)
+            {
+                a.A += delta;
+                a.B += delta;
+            }
+        }
     }
 
     /// <summary>True when the whole part can be scaled by the positive, finite factor without overflowing.</summary>
@@ -88,6 +110,15 @@ public static class PartTransform
     {
         if (!CanScale(doc, factor)) return false;
         foreach (var f in doc.Features.OfType<ImportFeature>()) ScaleImport(f, factor);
+        if (doc.MeasureAnnotations is { } annotations)
+        {
+            foreach (var a in annotations)
+            {
+                a.A *= factor;
+                a.B *= factor;
+                if (a.Kind != MeasureAnnotationKind.Angle) a.Value *= factor;
+            }
+        }
         return true;
     }
 }

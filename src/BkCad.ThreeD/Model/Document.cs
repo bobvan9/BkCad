@@ -171,6 +171,37 @@ public static class Document
         obj.Remove("drawing");
         obj.Remove("cam");
         obj.Remove("study");
+        if (obj["measureAnnotations"] is JsonArray rawAnnotations)
+        {
+            static Vec3? PointOf(JsonNode? node)
+            {
+                var xyz = JsonUtil.NumArray(node, 3);
+                if (xyz is null || xyz.Any(v => !double.IsFinite(v))) return null;
+                return new Vec3(xyz[0], xyz[1], xyz[2]);
+            }
+            var annotations = new JsonArray();
+            foreach (var item in rawAnnotations)
+            {
+                if (item is not JsonObject ao) continue;
+                if (JsonUtil.Str(ao["kind"]) is not { } kind || !MeasureAnnotationKind.IsKnown(kind)) continue;
+                if (JsonUtil.Number(ao["value"]) is not { } value || !double.IsFinite(value)) continue;
+                if (kind == MeasureAnnotationKind.Angle ? value < 0 || value > 180 : value <= 0) continue;
+                if (PointOf(ao["a"]) is not { } a || PointOf(ao["b"]) is not { } b) continue;
+                annotations.Add(new JsonObject
+                {
+                    ["kind"] = kind,
+                    ["value"] = value,
+                    ["a"] = new JsonArray(a.X, a.Y, a.Z),
+                    ["b"] = new JsonArray(b.X, b.Y, b.Z),
+                });
+            }
+            if (annotations.Count > 0) obj["measureAnnotations"] = annotations;
+            else obj.Remove("measureAnnotations");
+        }
+        else
+        {
+            obj.Remove("measureAnnotations");
+        }
 
         var doc = ThreeDJson.Deserialize<PartDocument>(obj);
 
@@ -370,6 +401,7 @@ public static class Document
         copy.ColorOverride = doc.ColorOverride;
         copy.NodeColors = doc.NodeColors is null ? null : new Dictionary<string, string>(doc.NodeColors);
         copy.Features = doc.Features;
+        copy.MeasureAnnotations = doc.MeasureAnnotations?.Select(a => a.Clone()).ToList();
         copy.Blobs = blobs;
         copy.NextId = doc.NextId;
         copy.Created = doc.Created;

@@ -413,7 +413,69 @@ internal sealed class ThreeDViewport : Control
         originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
         DrawPmi();
+        DrawMeasureAnnotations();
         renderer.RequestRender();
+    }
+
+    private void DrawMeasureAnnotations()
+    {
+        var annotations = session.Store.Doc.MeasureAnnotations;
+        if (annotations is not { Count: > 0 })
+        {
+            renderer.SetLines("measureAnnotations", null);
+            renderer.SetPoints("measureAnnotations", null);
+            return;
+        }
+        var linePos = new List<float>();
+        var lineCol = new List<byte>();
+        var pointPos = new List<float>();
+        var pointCol = new List<byte>();
+        static void AddPoint(List<float> pos, List<byte> col, Vec3 p)
+        {
+            pos.Add((float)p.X); pos.Add((float)p.Y); pos.Add((float)p.Z);
+            col.Add(240); col.Add(130); col.Add(30); col.Add(255);
+        }
+        static void AddColor(List<byte> col)
+        {
+            col.Add(240); col.Add(130); col.Add(30); col.Add(255);
+        }
+        foreach (var annotation in annotations)
+        {
+            if (annotation is null || !annotation.IsValid) continue;
+            AddPoint(pointPos, pointCol, annotation.A);
+            if (Vec.Dist(annotation.A, annotation.B) <= 1e-9) continue;
+            AddPoint(pointPos, pointCol, annotation.B);
+            linePos.Add((float)annotation.A.X); linePos.Add((float)annotation.A.Y); linePos.Add((float)annotation.A.Z);
+            linePos.Add((float)annotation.B.X); linePos.Add((float)annotation.B.Y); linePos.Add((float)annotation.B.Z);
+            AddColor(lineCol);
+        }
+        renderer.SetLines("measureAnnotations", linePos.Count > 0
+            ? new LineBatch
+            {
+                Positions = linePos.ToArray(),
+                Colors = lineCol.ToArray(),
+                Width = 2,
+                Depth = "always",
+                Order = 19,
+            }
+            : null);
+        var pointCount = pointPos.Count / 3;
+        var style = new float[pointCount * 2];
+        for (var i = 0; i < pointCount; i++)
+        {
+            style[i * 2] = 6;
+            style[i * 2 + 1] = 1;
+        }
+        renderer.SetPoints("measureAnnotations", pointCount > 0
+            ? new PointBatch
+            {
+                Positions = pointPos.ToArray(),
+                Colors = pointCol.ToArray(),
+                SizeStyle = style,
+                Depth = "always",
+                Order = 19,
+            }
+            : null);
     }
 
     private void DrawPmi()
@@ -522,6 +584,85 @@ internal sealed class ThreeDViewport : Control
                 _ => (float)sx,
             };
             var y = (float)sy - boxH / 2;
+            if (x > width || y > height || x + boxW < 0 || y + boxH < 0) continue;
+            var rect = new RectangleF(x, y, boxW, boxH);
+            ChromeStyle.Box(g, rect, 3f, bg, border, 1f);
+            g.DrawText(ft, x + padX, y + padY);
+        }
+    }
+
+    private void PaintMeasureAnnotations(UiGraphics g, float width, float height)
+    {
+        var doc = session.Store.Doc;
+        var annotations = doc.MeasureAnnotations;
+        if (annotations is not { Count: > 0 }) return;
+        var vp = renderer.Camera.ViewProj();
+        var camera = renderer.Camera;
+        bool Project(Vec3 p, out float sx, out float sy)
+        {
+            sx = sy = 0;
+            var clipW = vp[3] * p.X + vp[7] * p.Y + vp[11] * p.Z + vp[15];
+            if (clipW <= 1e-6) return false;
+            var (px, py, depth) = camera.Project(p, vp);
+            if (!double.IsFinite(px) || !double.IsFinite(py) || depth < -1 || depth > 1) return false;
+            sx = (float)px;
+            sy = (float)py;
+            return true;
+        }
+        var font = ChromeStyle.Ui(12f, true);
+        var fg = ThreeDTheme.Color("--warning");
+        var bg = ThreeDTheme.Color("--panel", 225);
+        var border = ThreeDTheme.Color("--border-strong", 210);
+        const float padX = 4f;
+        const float padY = 2f;
+        foreach (var annotation in annotations)
+        {
+            if (annotation is null || !annotation.IsValid) continue;
+            var label = MeasureAnnotation.FormatLabel(annotation, doc);
+            if (string.IsNullOrWhiteSpace(label)) continue;
+            if (!Project(annotation.A, out var ax, out var ay) || !Project(annotation.B, out var bx, out var by)) continue;
+            var ft = WpfText.Make(label, font, fg, g.PixelsPerDip, false, false, 0);
+            var boxW = (float)ft.WidthIncludingTrailingWhitespace + padX * 2;
+            var boxH = (float)ft.Height + padY * 2;
+            var dx = bx - ax;
+            var dy = by - ay;
+            var length = MathF.Sqrt(dx * dx + dy * dy);
+            float x, y;
+            if (length >= 8f)
+            {
+                var nx = -dy / length;
+                var ny = dx / length;
+                // Keep the label on the upper (or right) side of its dimension line.
+                if (ny > 0.001f || (MathF.Abs(ny) <= 0.001f && nx < 0))
+                {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                var offset = boxH / 2 + 5;
+                x = (ax + bx) / 2 + nx * offset - boxW / 2;
+                y = (ay + by) / 2 + ny * offset - boxH / 2;
+            }
+            else
+            {
+                var anchorX = (ax + bx) / 2;
+                var anchorY = (ay + by) / 2;
+                if (anchorX < -20 || anchorX > width + 20 || anchorY < -20 || anchorY > height + 20) continue;
+                x = anchorX + 12;
+                y = anchorY - boxH - 12;
+                if (x + boxW > width - 2) x = anchorX - boxW - 12;
+                if (y < 2) y = anchorY + 12;
+                if (x < 2) x = 2;
+                if (y < 2) y = 2;
+                if (x + boxW > width - 2) x = Math.Max(2, width - boxW - 2);
+                if (y + boxH > height - 2) y = Math.Max(2, height - boxH - 2);
+                var endX = Math.Clamp(anchorX, x, x + boxW);
+                var endY = Math.Clamp(anchorY, y, y + boxH);
+                if (MathF.Abs(endX - anchorX) + MathF.Abs(endY - anchorY) > 0.5f)
+                {
+                    using var pen = new Pen(ThreeDTheme.Color("--warning", 190), 1.25f);
+                    g.DrawLine(pen, anchorX, anchorY, endX, endY);
+                }
+            }
             if (x > width || y > height || x + boxW < 0 || y + boxH < 0) continue;
             var rect = new RectangleF(x, y, boxW, boxH);
             ChromeStyle.Box(g, rect, 3f, bg, border, 1f);
@@ -1266,7 +1407,8 @@ internal sealed class ThreeDViewport : Control
         var cssH = ClientSize.Height;
         e.Graphics.DrawImage(bmp, new RectangleF(0, 0, cssW, cssH));
         var hasPmi = ShowPmi && pmiWorldModel is { Texts.Count: > 0 };
-        if (PaintOverlay != null || hasPmi)
+        var hasAnnotations = session.Store.Doc.MeasureAnnotations is { Count: > 0 };
+        if (PaintOverlay != null || hasPmi || hasAnnotations)
         {
             var s = ChromeStyle.Scale(this);
             var state = e.Graphics.Save();
@@ -1277,6 +1419,7 @@ internal sealed class ThreeDViewport : Control
             var overlayW = (float)(cssW / s);
             var overlayH = (float)(cssH / s);
             if (hasPmi) PaintPmiLabels(e.Graphics, overlayW, overlayH);
+            if (hasAnnotations) PaintMeasureAnnotations(e.Graphics, overlayW, overlayH);
             PaintOverlay?.Invoke(e.Graphics, overlayW, overlayH);
             e.Graphics.Restore(state);
         }

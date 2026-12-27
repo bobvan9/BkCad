@@ -452,9 +452,37 @@ internal sealed partial class ThreeDWorkspace : Control
         if (reason != "saved") _revision++;
         if (reason != "load" && _start.Visible) HideStartCard();
         if (ColorKeyOf(_session.Store.Doc) != _shownColor) ApplyModelColor();
-        if (!_loading && !_closingPanel) RebuildNow();
+        if (!_loading && !_closingPanel)
+        {
+            if (reason == "annotation") _viewport.RefreshOverlays();
+            else RebuildNow();
+        }
         SyncChrome();
         _commands.NotifyChanged();
+    }
+
+    internal bool AddMeasureAnnotation(MeasureAnnotation? annotation)
+    {
+        if (annotation is not { IsValid: true }) return false;
+        var existing = _session.Store.Doc.MeasureAnnotations;
+        if (existing is not null && existing.Any(x => x is not null && SameMeasureAnnotation(x, annotation))) return false;
+        var copy = annotation.Clone();
+        _session.Store.Change(Loc.T("Measure"), doc =>
+        {
+            doc.MeasureAnnotations ??= new();
+            doc.MeasureAnnotations.Add(copy);
+        }, reason: "annotation");
+        return true;
+    }
+
+    private static bool SameMeasureAnnotation(MeasureAnnotation a, MeasureAnnotation b)
+    {
+        if (a.Kind != b.Kind) return false;
+        var valueScale = 1 + Math.Max(Math.Abs(a.Value), Math.Abs(b.Value));
+        if (Math.Abs(a.Value - b.Value) > 1e-6 * valueScale) return false;
+        static double MaxAbs(Vec3 p) => Math.Max(Math.Abs(p.X), Math.Max(Math.Abs(p.Y), Math.Abs(p.Z)));
+        static bool Near(Vec3 p, Vec3 q) => Vec.Dist(p, q) <= 1e-6 * (1 + Math.Max(MaxAbs(p), MaxAbs(q)));
+        return (Near(a.A, b.A) && Near(a.B, b.B)) || (Near(a.A, b.B) && Near(a.B, b.A));
     }
 
     private void RefreshAll()
