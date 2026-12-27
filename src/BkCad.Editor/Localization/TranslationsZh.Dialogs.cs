@@ -108,8 +108,8 @@ public static partial class TranslationsZh
             "选区译文会放大到铺满选区，缩至此字号后仍放不下才出现滚动条。";
         m["Global shortcuts"] = "全局快捷键";
         m["Screenshot shortcut"] = "截图快捷键";
-        m["Capture an area and copy it to the clipboard. Click the box and press a new key combination."] =
-            "框选屏幕区域并复制到剪贴板。点击输入框后按下新的快捷键组合。";
+        m["Capture an area, copy it to the clipboard and open it for editing in PIC. Click the box and press a new key combination."] =
+            "框选屏幕区域，复制到剪贴板并在 PIC 中打开编辑。点击输入框后按下新的快捷键组合。";
         m["Screenshot translate shortcut"] = "截图翻译快捷键";
         m["Translation window shortcut"] = "翻译窗口快捷键";
         m["Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on."] =

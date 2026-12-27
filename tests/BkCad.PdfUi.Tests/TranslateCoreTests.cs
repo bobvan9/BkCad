@@ -725,8 +725,8 @@ public sealed class TranslateCoreTests
     {
         Assert.Equal("截图快捷键", TranslationsZh.Map["Screenshot shortcut"]);
         Assert.Equal("截图翻译快捷键", TranslationsZh.Map["Screenshot translate shortcut"]);
-        Assert.Equal("框选屏幕区域并复制到剪贴板。点击输入框后按下新的快捷键组合。",
-            TranslationsZh.Map["Capture an area and copy it to the clipboard. Click the box and press a new key combination."]);
+        Assert.Equal("框选屏幕区域，复制到剪贴板并在 PIC 中打开编辑。点击输入框后按下新的快捷键组合。",
+            TranslationsZh.Map["Capture an area, copy it to the clipboard and open it for editing in PIC. Click the box and press a new key combination."]);
         Assert.Equal("快捷键不能重复。", TranslationsZh.Map["The shortcuts must be different."]);
     }
 

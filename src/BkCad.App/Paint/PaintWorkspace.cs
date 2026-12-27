@@ -268,6 +268,14 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void NewBlankDefault() => NewBlank(1024, 768, SKColors.White);
 
+    /// <summary>Adds a captured screenshot as an unsaved picture window ready for editing.</summary>
+    public void OpenCapturedImage(SKBitmap bitmap)
+    {
+        if (_history != null) AddWindow();
+        LoadDocument(new PaintState(bitmap), Loc.T("Screenshot") + ".png", null, null, dirty: true);
+        AppLog.Info($"Opened captured picture: {bitmap.Width}x{bitmap.Height}");
+    }
+
     public void NewPicture()
     {
         if (_viewing) return;

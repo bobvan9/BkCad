@@ -1,6 +1,6 @@
 // Built-in lightweight region screenshot: it reuses the frozen-screen selection
 // overlay from screenshot translate, copies the selected pixels to the clipboard
-// and shows a short passive notice near the selection.
+// and opens them as an editable picture in the PIC workspace.
 
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -8,6 +8,7 @@ using BkCad.App.Paint;
 using BkCad.App.Translate;
 using BkCad.App.Ui;
 using BkCad.Editor;
+using SkiaSharp;
 
 namespace BkCad.App.Chrome;
 
@@ -43,24 +44,51 @@ internal static class ScreenshotTool
             }
             if (capture == null) return;
             AppLog.Info($"Screenshot: copying {capture.Region.Width}x{capture.Region.Height} to clipboard.");
+            string? clipboardError = null;
+            SKBitmap? picture;
             try
             {
-                CopyToClipboard(capture.Region);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Screenshot: copying the capture to the clipboard failed.", ex);
-                ShowNotice(Loc.F("Could not copy the screenshot to the clipboard: {0}", ex.Message),
-                    error: true, anchor: capture.ScreenRect);
-                return;
+                try
+                {
+                    CopyToClipboard(capture.Region);
+                    AppLog.Info("Screenshot: copied to clipboard.");
+                }
+                catch (Exception ex)
+                {
+                    clipboardError = ex.Message;
+                    AppLog.Warn("Screenshot: copying the capture to the clipboard failed.", ex);
+                }
+                picture = BitmapConversion.ToSKBitmap(capture.Region);
             }
             finally
             {
                 capture.Region.Dispose();
             }
-            AppLog.Info("Screenshot: copied to clipboard.");
-            ShowNotice(Loc.T("Screenshot copied to clipboard."), error: false, anchor: capture.ScreenRect,
-                autoClose: TimeSpan.FromSeconds(1.8), activate: false);
+
+            var opened = false;
+            if (AppWindows.Current is { } windows)
+            {
+                opened = windows.OpenScreenshot(picture);
+            }
+            else
+            {
+                picture.Dispose();
+            }
+            if (opened)
+            {
+                AppLog.Info("Screenshot: opened in PIC editor.");
+                return;
+            }
+            if (clipboardError != null)
+            {
+                ShowNotice(Loc.F("Could not copy the screenshot to the clipboard: {0}", clipboardError),
+                    error: true, anchor: capture.ScreenRect);
+            }
+            else
+            {
+                ShowNotice(Loc.T("Screenshot copied to clipboard."), error: false, anchor: capture.ScreenRect,
+                    autoClose: TimeSpan.FromSeconds(1.8), activate: false);
+            }
             AppLog.Info("Screenshot: completed.");
         }
         catch (Exception ex)

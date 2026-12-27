@@ -531,6 +531,16 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
     }
 
+    /// <summary>Opens a captured screenshot as an unsaved picture ready for editing in the PIC workspace.</summary>
+    internal bool OpenScreenshotImage(SKBitmap image)
+    {
+        if (!RequireModule(AppModule.Pic)) return false;
+        SetPaintMode(true);
+        _paint.OpenCapturedImage(image);
+        _paint.Activate();
+        return true;
+    }
+
     private bool RequireModule(AppModule module)
     {
         if (AppModules.IsEnabled(module)) return true;

@@ -12,6 +12,7 @@ using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
+using SkiaSharp;
 
 namespace BkCad.App;
 
@@ -32,6 +33,7 @@ internal sealed class AppWindows : IDisposable
     private bool _hintShown;
     private bool _trayOnly;
     private ModuleKind? _pendingWorkspace;
+    private SKBitmap? _pendingScreenshot;
     private bool _closingTabs;
     private bool _exiting;
     private bool _updateExit;
@@ -154,6 +156,46 @@ internal sealed class AppWindows : IDisposable
         if (Program.ClassifyPath(path) is not { } kind) return false;
         OpenFromShell(new StartupChoice(kind, path));
         return true;
+    }
+
+    /// <summary>
+    /// Opens a captured screenshot as an editable, unsaved picture in the PIC workspace
+    /// and brings that window forward. Takes ownership of <paramref name="image"/>.
+    /// </summary>
+    public bool OpenScreenshot(SKBitmap image)
+    {
+        if (!AppModules.IsEnabled(AppModule.Pic))
+        {
+            AppLog.Warn("Screenshot: the PIC module is turned off; the capture stays on the clipboard.");
+            image.Dispose();
+            return false;
+        }
+        if (_chooser is { IsDisposed: false } chooser)
+        {
+            _pendingScreenshot = image;
+            chooser.Dismiss();
+            return true;
+        }
+        return OpenScreenshotInWorkspace(image);
+    }
+
+    private bool OpenScreenshotInWorkspace(SKBitmap image)
+    {
+        try
+        {
+            var target = _forms.FirstOrDefault(f => !f.IsDisposed && f.ActiveModule == ModuleKind.Pic)
+                         ?? (_lastActive is { IsDisposed: false } active ? active : null)
+                         ?? _forms.LastOrDefault(f => !f.IsDisposed)
+                         ?? OpenWindow(new StartupChoice(StartupKind.NewPaint));
+            target.RestoreFromTray();
+            if (target.OpenScreenshotImage(image)) return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Screenshot: opening the capture in PIC failed.", ex);
+        }
+        image.Dispose();
+        return false;
     }
 
     private void OpenFromShell(StartupChoice startup)
@@ -314,6 +356,12 @@ internal sealed class AppWindows : IDisposable
         finally
         {
             _chooser = null;
+        }
+        if (_pendingScreenshot is { } screenshot)
+        {
+            _pendingScreenshot = null;
+            OpenScreenshotInWorkspace(screenshot);
+            return null;
         }
         if (_pendingWorkspace is { } pending)
         {
@@ -856,6 +904,9 @@ internal sealed class AppWindows : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        var pendingScreenshot = _pendingScreenshot;
+        _pendingScreenshot = null;
+        pendingScreenshot?.Dispose();
         UpdateService.StopAutoUpdater();
         LogUploadService.StopAutoUploader();
         StopWireGuardMonitor();

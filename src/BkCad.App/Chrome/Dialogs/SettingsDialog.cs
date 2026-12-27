@@ -355,7 +355,7 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
             SettingsUi.Card("Screenshot",
                 SettingsUi.Field("Screenshot shortcut", HotkeyRow(_screenshotHotkey, _resetScreenshotHotkey),
-                    "Capture an area and copy it to the clipboard. Click the box and press a new key combination.",
+                    "Capture an area, copy it to the clipboard and open it for editing in PIC. Click the box and press a new key combination.",
                     out _screenshotHotkeyHint)),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
             SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),

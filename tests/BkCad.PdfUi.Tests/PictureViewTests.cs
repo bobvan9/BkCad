@@ -47,6 +47,61 @@ public sealed class PictureViewTests
     }
 
     [Fact]
+    public void CapturedScreenshotOpensEditableInPicWorkspace()
+    {
+        RunOnSta(
+            () => new MainForm(new Drawing(), "Drawing1")
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(20, 20),
+                Size = new Size(1280, 800),
+            },
+            form =>
+            {
+                form.SetLanguage(Lang.Zh);
+                using var capture = new Bitmap(3, 2, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                capture.SetPixel(0, 0, Color.FromArgb(0xE5, 0x39, 0x35));
+                capture.SetPixel(2, 1, Color.FromArgb(0x1E, 0x88, 0xE5));
+                var image = BkCad.App.Ui.BitmapConversion.ToSKBitmap(capture);
+
+                Assert.True(form.OpenScreenshotImage(image));
+                Pump();
+
+                var paint = (PaintWorkspace)typeof(MainForm).GetField("_paint", AnyInstance)!.GetValue(form)!;
+                var paintType = paint.GetType();
+                var ribbon = (Control)paintType.GetField("_ribbon", AnyInstance)!.GetValue(paint)!;
+                var stateProp = paintType.GetProperty("State")!;
+                var viewingProp = paintType.GetProperty("Viewing")!;
+                var dirtyProp = paintType.GetProperty("Dirty")!;
+                var titleProp = paintType.GetProperty("Title")!;
+
+                Assert.True(form.PaintMode);
+                Assert.False((bool)viewingProp.GetValue(paint)!);
+                Assert.True((bool)dirtyProp.GetValue(paint)!);
+                Assert.Equal("截图.png", titleProp.GetValue(paint));
+                Assert.True(ribbon.Visible);
+                var state = Assert.IsType<PaintState>(stateProp.GetValue(paint));
+                Assert.Equal(3, state.Width);
+                Assert.Equal(2, state.Height);
+                Assert.Equal(new SKColor(0xE5, 0x39, 0x35), state.Base.GetPixel(0, 0));
+                Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), state.Base.GetPixel(2, 1));
+                Assert.Equal(1, WindowCount(paint));
+
+                var second = new SKBitmap(new SKImageInfo(2, 2, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using (var canvas = new SKCanvas(second)) canvas.Clear(new SKColor(0x43, 0xA0, 0x47));
+                Assert.True(form.OpenScreenshotImage(second));
+                Pump();
+
+                Assert.Equal(2, WindowCount(paint));
+                Assert.False((bool)viewingProp.GetValue(paint)!);
+                Assert.True((bool)dirtyProp.GetValue(paint)!);
+                state = Assert.IsType<PaintState>(stateProp.GetValue(paint));
+                Assert.Equal(2, state.Width);
+                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), state.Base.GetPixel(1, 1));
+            });
+    }
+
+    [Fact]
     public void ViewingRotation_ChangesOnlyTheView_ThenAppliesWhenEditing()
     {
         var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
@@ -341,6 +396,9 @@ public sealed class PictureViewTests
 
     private static object? Field(object target, string field) =>
         target.GetType().GetField(field, AnyInstance)!.GetValue(target);
+
+    private static int WindowCount(PaintWorkspace paint) =>
+        ((ICollection)typeof(PaintWorkspace).GetField("_windows", AnyInstance)!.GetValue(paint)!).Count;
 
     private static void MarkPaintClean(MainForm form)
     {

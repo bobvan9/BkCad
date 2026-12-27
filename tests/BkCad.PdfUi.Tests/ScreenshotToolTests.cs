@@ -3,6 +3,7 @@ using System.Drawing.Imaging;
 using BkCad.App.Chrome;
 using BkCad.App.Paint;
 using BkCad.App.Translate;
+using BkCad.App.Ui;
 using SkiaSharp;
 
 namespace BkCad.PdfUi.Tests;
@@ -31,6 +32,22 @@ public sealed class ScreenshotToolTests
             Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), read.GetPixel(0, 1));
             Assert.Equal(new SKColor(0xFB, 0x8C, 0x00), read.GetPixel(1, 1));
         }, TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
+    public void ToSKBitmap_CopiesCaptureAsOpaqueRgba()
+    {
+        using var capture = MakeCapture();
+        using var bitmap = BitmapConversion.ToSKBitmap(capture);
+
+        Assert.Equal(2, bitmap.Width);
+        Assert.Equal(2, bitmap.Height);
+        Assert.Equal(SKColorType.Rgba8888, bitmap.ColorType);
+        Assert.Equal(SKAlphaType.Premul, bitmap.AlphaType);
+        Assert.Equal(new SKColor(0xE5, 0x39, 0x35), bitmap.GetPixel(0, 0));
+        Assert.Equal(new SKColor(0x43, 0xA0, 0x47), bitmap.GetPixel(1, 0));
+        Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), bitmap.GetPixel(0, 1));
+        Assert.Equal(new SKColor(0xFB, 0x8C, 0x00), bitmap.GetPixel(1, 1));
     }
 
     [Fact]
