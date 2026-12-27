@@ -393,6 +393,11 @@ export function hostDimensionFileInfo() {
   return request('dimension-file-info');
 }
 
+/** Ask the host to recalculate every dimension tolerance through the BkErp API. */
+export function hostRecalcDimensionTolerances(payload) {
+  return request('dimension-recalc-tolerances', payload || {});
+}
+
 /** Ask the host to pick and open another `.bk2d` file in its own dimension window. */
 export function hostOpenDimensionFile() {
   return request('open-dimension-file');

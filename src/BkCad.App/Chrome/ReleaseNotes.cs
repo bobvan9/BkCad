@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.35":
+                return Loc.IsZh ? Zh_1_0_6_35 : En_1_0_6_35;
             case "1.0.6.34":
                 return Loc.IsZh ? Zh_1_0_6_34 : En_1_0_6_34;
             case "1.0.6.33":
@@ -155,6 +157,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_35 =
+        "• 2D 尺寸编辑器的工具栏和“工具”菜单新增“重算公差”：按图纸默认公差和 API 尺寸类型默认公差规则统一重算所有数值尺寸的公差，并写入各项更改记录。\n" +
+        "• 新增“自动编号”复选框（默认选中）：尺寸新增、删除或调整后按图纸顺序自动重排编号；取消选中后保留现有编号，可在列表中手工修改编号（校验正整数和重复）。\n" +
+        "• 尺寸列表按图纸顺序排列；预览中的红色虚线尺寸框支持直接拖动调整位置，修改位置随 .bk2d 保存。";
+
+    private const string En_1_0_6_35 =
+        "• Added Recalculate tolerances to the 2D dimension editor toolbar and Tools menu: recalculates tolerances for all numeric dimensions from the drawing default tolerance and the API dimension-type rules, and records the changes in each item's change log.\n" +
+        "• Added the Auto numbering checkbox (enabled by default): dimensions are renumbered in drawing order after additions, deletions, or adjustments; uncheck it to preserve current numbers and edit individual numbers in the list with positive-integer and duplicate validation.\n" +
+        "• The dimension list stays in drawing order, and the red dashed dimension boxes in the preview can now be dragged to reposition them; custom positions are saved in .bk2d files.";
 
     private const string Zh_1_0_6_34 =
         "• 尺寸编辑器支持通过“打开”（Ctrl+O、工具栏或菜单）直接切换其他 .bk2d 文件，并新增撤销/重做（最多 100 步）；自动沿用 PDF 工作区的自定义快捷键设置，窗口启动大小与最大化行为与主窗口启动设置保持一致。\n" +

@@ -19,6 +19,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
 {
     private static readonly object Gate = new();
     private static readonly List<DimensionWindow> Windows = new();
+    private static readonly JsonSerializerOptions BridgeJson = new(JsonSerializerDefaults.Web);
 
     private readonly Form? _owner;
     private readonly string? _token;
@@ -38,6 +39,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private bool _pageReady;
     private bool _busy;
     private bool _addingNumber;
+    private bool _autoNumber = true;
     private bool _allSelected;
     private int _totalCount;
     private bool _canZoomIn;
@@ -386,6 +388,24 @@ internal sealed class DimensionWindow : Form, ITitleHost
         });
         edit.Items.Add(new RibbonBarItem
         {
+            Id = "recalc-tolerance", Icon = "refresh",
+            Label = "Recalculate tolerances",
+            Desc = "Recalculate tolerances for all dimensions using drawing defaults and the API settings",
+            Click = () => SendCommand("recalc-tolerance"),
+            Disabled = () => !Ready() || _totalCount == 0,
+        });
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "auto-number",
+            IconOf = () => _autoNumber ? "check" : "list",
+            Label = "Auto numbering",
+            Desc = "Automatically renumber dimensions in drawing order when dimensions change; uncheck to keep numbers for manual editing",
+            Click = () => SendCommand("toggle-auto-number"),
+            Checked = () => _autoNumber,
+            Disabled = () => !Ready(),
+        });
+        edit.Items.Add(new RibbonBarItem
+        {
             Id = "add-number", Icon = "plus",
             LabelOf = () => _addingNumber ? "Cancel adding" : "Add number",
             Desc = "Click a page to place a new number; click again to cancel",
@@ -465,6 +485,21 @@ internal sealed class DimensionWindow : Form, ITitleHost
         }),
         ("Tools", () => new List<MenuItem>
         {
+            new()
+            {
+                Label = "Recalculate tolerances", Icon = MenuIcon.FromName("refresh"),
+                Disabled = !_pageReady || _busy || _totalCount == 0,
+                Action = () => SendCommand("recalc-tolerance"),
+            },
+            new()
+            {
+                Label = "Auto numbering",
+                Icon = MenuIcon.FromName(_autoNumber ? "check" : "list"),
+                Checked = _autoNumber,
+                Disabled = !_pageReady || _busy,
+                Action = () => SendCommand("toggle-auto-number"),
+            },
+            Sep(),
             new() { Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions },
         }),
         ("Help", () => new List<MenuItem>
@@ -852,6 +887,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
         _saved = PdfWorkspace.ReadBool(message, "saved");
         _busy = PdfWorkspace.ReadBool(message, "busy");
         _addingNumber = PdfWorkspace.ReadBool(message, "addingNumber");
+        _autoNumber = PdfWorkspace.ReadBool(message, "autoNumber", true);
         _allSelected = PdfWorkspace.ReadBool(message, "allSelected");
         _totalCount = (int)Math.Clamp(PdfWorkspace.ReadLong(message, "total", 0), 0, int.MaxValue);
         _canZoomIn = PdfWorkspace.ReadBool(message, "canZoomIn");
@@ -1050,6 +1086,25 @@ internal sealed class DimensionWindow : Form, ITitleHost
                         if (!ok) AppLog.Warn($"Dimension window import failed: {error}");
                     }
                     ReplyOk(idRaw, null);
+                    break;
+                }
+                case "dimension-recalc-tolerances":
+                {
+                    DimensionToleranceRecalcRequest? request;
+                    try
+                    {
+                        request = p.Deserialize<DimensionToleranceRecalcRequest>(BridgeJson);
+                    }
+                    catch (JsonException)
+                    {
+                        throw new InvalidOperationException(Loc.T("The tolerance recalculation request is invalid."));
+                    }
+                    if (request?.Dimensions is not { Count: > 0 } dimensions)
+                        throw new InvalidOperationException(Loc.T("The tolerance recalculation request is invalid."));
+                    var result = await ErpTranslateClient.Shared.RecalculateDimensionTolerancesAsync(
+                        dimensions, request.DrawingDefaultTolerance, CancellationToken.None);
+                    AppLog.Info($"Dimension tolerance recalculation: {dimensions.Count} dimensions -> {result.Tolerances.Count} results, default {result.DefaultTolerance?.Kind ?? "none"} ({result.DefaultTolerance?.Source ?? "none"}).");
+                    ReplyOk(idRaw, JsonSerializer.SerializeToNode(result, BridgeJson));
                     break;
                 }
                 case "save-begin":

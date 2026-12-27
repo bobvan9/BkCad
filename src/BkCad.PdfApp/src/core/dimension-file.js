@@ -19,6 +19,7 @@ import {
   INSPECT_TOOL_NAMES,
   defaultInspectTool,
   isNumericDimensionType,
+  normalizeManualDimensionNumbers,
   renumberDimensions,
 } from './dimension-recognition.js';
 
@@ -293,7 +294,7 @@ function parseItem(raw, index, pageNumbers) {
     changeLog: parseText(raw.changeLog),
     rawText: parseText(raw.rawText),
     included: raw.included !== false,
-    seqNo: 0,
+    seqNo: Number.isInteger(raw.seqNo) && raw.seqNo > 0 ? raw.seqNo : 0,
   };
   if (typeof raw.badgeU === 'number' && Number.isFinite(raw.badgeU) &&
       typeof raw.badgeV === 'number' && Number.isFinite(raw.badgeV)) {
@@ -313,6 +314,7 @@ export async function buildDimensionFileBytes({
   truncated = false,
   elapsedMs = 0,
   defaultTolerance = null,
+  autoNumber = true,
   user = '',
   log = null,
   now = new Date(),
@@ -344,6 +346,7 @@ export async function buildDimensionFileBytes({
     truncated: !!truncated,
     elapsedMs: Math.max(0, Math.trunc(Number(elapsedMs) || 0)),
     defaultTolerance: tolerance,
+    autoNumber: autoNumber !== false,
   };
   let logBytes;
   try {
@@ -563,14 +566,18 @@ function parseManifest(raw) {
     return { pageNumber, frame, image };
   });
   if (!Array.isArray(raw.items)) throw invalidFile();
+  if (raw.autoNumber != null && typeof raw.autoNumber !== 'boolean') throw invalidFile();
+  const autoNumber = raw.autoNumber !== false;
   const items = raw.items.map((item, index) => parseItem(item, index, pageNumbers));
-  renumberDimensions(items);
+  if (autoNumber) renumberDimensions(items);
+  else normalizeManualDimensionNumbers(items);
   return {
     pages,
     items,
     truncated: raw.truncated === true,
     elapsedMs: Math.max(0, Math.trunc(Number(raw.elapsedMs) || 0)),
     defaultTolerance: readDefaultTolerance(raw.defaultTolerance),
+    autoNumber,
   };
 }
 
@@ -622,6 +629,7 @@ export async function parseDimensionFile(input) {
     truncated: manifest.truncated,
     elapsedMs: manifest.elapsedMs,
     defaultTolerance: manifest.defaultTolerance,
+    autoNumber: manifest.autoNumber,
     log,
   };
 }

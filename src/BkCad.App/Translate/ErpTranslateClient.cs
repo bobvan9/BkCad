@@ -69,6 +69,23 @@ internal sealed record DimensionRecognitionResult(
     IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs,
     DimensionDefaultToleranceInfo? DefaultTolerance = null);
 
+internal sealed record DimensionToleranceRecalcItem(
+    int Index, int Type, bool IsNumeric, decimal NominalValue,
+    decimal UpperTolerance, decimal LowerTolerance);
+
+internal sealed record DimensionDefaultToleranceDeclaration(
+    string Kind, string RawText, IReadOnlyList<DefaultToleranceRange>? Ranges = null);
+
+internal sealed record DimensionToleranceRecalcRequest(
+    IReadOnlyList<DimensionToleranceRecalcItem>? Dimensions,
+    DimensionDefaultToleranceDeclaration? DrawingDefaultTolerance = null);
+
+internal sealed record DimensionToleranceValue(int Index, decimal UpperTolerance, decimal LowerTolerance);
+
+internal sealed record DimensionToleranceRecalcResult(
+    IReadOnlyList<DimensionToleranceValue> Tolerances,
+    DimensionDefaultToleranceInfo? DefaultTolerance = null);
+
 /// <summary>The text translation engines the server offers; the names match the service settings page.</summary>
 internal static class TranslateEngines
 {
@@ -201,6 +218,53 @@ internal sealed class ErpTranslateClient
         };
         var body = await PostAsync("/BkCad/Post/DimensionRecognize", payload, ct, "dimension").ConfigureAwait(false);
         return ParseDimensions(body);
+    }
+
+    /// <summary>Recalculates dimension tolerances from a drawing default tolerance and the server-side type configuration.</summary>
+    public async Task<DimensionToleranceRecalcResult> RecalculateDimensionTolerancesAsync(
+        IReadOnlyList<DimensionToleranceRecalcItem> dimensions,
+        DimensionDefaultToleranceDeclaration? drawingDefaultTolerance = null,
+        CancellationToken ct = default)
+    {
+        var list = new JsonArray();
+        foreach (var item in dimensions)
+        {
+            list.Add(new JsonObject
+            {
+                ["index"] = item.Index,
+                ["type"] = item.Type,
+                ["isNumeric"] = item.IsNumeric,
+                ["nominalValue"] = item.NominalValue,
+                ["upperTolerance"] = item.UpperTolerance,
+                ["lowerTolerance"] = item.LowerTolerance,
+            });
+        }
+
+        var payload = new JsonObject { ["dimensions"] = list };
+        if (drawingDefaultTolerance is not null)
+        {
+            var ranges = new JsonArray();
+            foreach (var range in drawingDefaultTolerance.Ranges ?? [])
+            {
+                var node = new JsonObject
+                {
+                    ["minSize"] = range.MinSize,
+                    ["upperTolerance"] = range.UpperTolerance,
+                    ["lowerTolerance"] = range.LowerTolerance,
+                };
+                if (range.MaxSize is decimal max) node["maxSize"] = max;
+                ranges.Add(node);
+            }
+            payload["drawingDefaultTolerance"] = new JsonObject
+            {
+                ["kind"] = drawingDefaultTolerance.Kind,
+                ["rawText"] = drawingDefaultTolerance.RawText,
+                ["ranges"] = ranges,
+            };
+        }
+
+        var body = await PostAsync("/BkCad/Post/DimensionRecalcTolerance", payload, ct, "dimension").ConfigureAwait(false);
+        return ParseToleranceRecalc(body);
     }
 
     /// <summary>Checks the independent dimension recognition entitlement for the signed-in account.</summary>
@@ -419,6 +483,37 @@ internal sealed class ErpTranslateClient
         return new DimensionRecognitionResult(dimensions, truncated, elapsedMs, defaultTolerance);
     }
 
+    internal static DimensionToleranceRecalcResult ParseToleranceRecalc(string body)
+    {
+        JsonObject root;
+        try
+        {
+            root = JsonNode.Parse(body) as JsonObject ?? throw new JsonException("Expected a JSON object.");
+        }
+        catch (JsonException)
+        {
+            throw BadDimensionResponse();
+        }
+
+        if (root["tolerances"] is not JsonArray items)
+        {
+            throw BadDimensionResponse();
+        }
+
+        var tolerances = new List<DimensionToleranceValue>();
+        foreach (var node in items)
+        {
+            if (node is not JsonObject item) continue;
+            tolerances.Add(new DimensionToleranceValue(
+                (int)Number(item, "index"),
+                Decimal(item, "upperTolerance"),
+                Decimal(item, "lowerTolerance")));
+        }
+
+        var defaultTolerance = ParseDefaultTolerance(root["defaultTolerance"] as JsonObject);
+        return new DimensionToleranceRecalcResult(tolerances, defaultTolerance);
+    }
+
     private static DimensionDefaultToleranceInfo? ParseDefaultTolerance(JsonObject? obj)
     {
         if (obj is null) return null;
@@ -456,6 +551,9 @@ internal sealed class ErpTranslateClient
 
     private static TranslateApiException BadResponse() =>
         new("bad_response", Loc.T("The translation service returned an unexpected response."));
+
+    private static TranslateApiException BadDimensionResponse() =>
+        new("bad_response", Loc.T("The dimension recognition service returned an unexpected response."));
 
     private static string Text(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";

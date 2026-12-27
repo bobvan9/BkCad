@@ -19,13 +19,24 @@ import {
   createManualDimension,
   defaultInspectTool,
   dimensionTypeName,
+  formatDecimal,
   isNumericDimensionType,
   layoutBadges,
+  moveDimensionBox,
   newDimensionChangeLog,
+  nextDimensionNumber,
+  normalizeManualDimensionNumbers,
   orderedDimensions,
+  parseDecimalInput,
   renumberDimensions,
+  sortDimensions,
 } from './core/dimension-recognition.js';
-import { BK2D_MIME, buildDimensionFileBytes, dimensionFileName } from './core/dimension-file.js';
+import {
+  BK2D_MIME,
+  buildDimensionFileBytes,
+  dimensionFileName,
+  readDefaultTolerance,
+} from './core/dimension-file.js';
 import {
   createDimensionLog,
   emptyDimensionLog,
@@ -116,6 +127,94 @@ export function defaultToleranceMessage(info) {
   return detail ? t(`Default tolerance: ${detail}`) : '';
 }
 
+function drawingToleranceDeclaration(value) {
+  if (!value || typeof value !== 'object') return null;
+  const kind = typeof value.kind === 'string' ? value.kind.trim() : '';
+  const source = typeof value.source === 'string' ? value.source.trim().toLowerCase() : '';
+  if (!kind || kind.toUpperCase() === 'NONE' || source !== 'drawing') return null;
+  return {
+    kind,
+    source: 'drawing',
+    rawText: typeof value.rawText === 'string' ? value.rawText.trim() : '',
+    ranges: Array.isArray(value.ranges)
+      ? value.ranges.filter((range) => range && typeof range === 'object')
+      : [],
+  };
+}
+
+/** Build the request payload for recalculating all dimension tolerances through the API. */
+export function buildToleranceRecalcRequest(items, defaultTolerance = null) {
+  const dimensions = (Array.isArray(items) ? items : []).map((item, index) => {
+    const type = Number.isInteger(item?.type) ? item.type : Number(item?.type) || 0;
+    const isNumeric =
+      typeof item?.isNumeric === 'boolean' ? item.isNumeric : isNumericDimensionType(type);
+    return {
+      index,
+      type,
+      isNumeric,
+      nominalValue: parseDecimalInput(item?.nominalValue) ?? 0,
+      upperTolerance: Math.abs(parseDecimalInput(item?.upperTolerance) ?? 0),
+      lowerTolerance: Math.abs(parseDecimalInput(item?.lowerTolerance) ?? 0),
+    };
+  });
+  const request = { dimensions };
+  const declaration = drawingToleranceDeclaration(defaultTolerance);
+  if (declaration) {
+    request.drawingDefaultTolerance = {
+      kind: declaration.kind,
+      rawText: declaration.rawText,
+      ranges: declaration.ranges.map((range) => {
+        const max = range.maxSize;
+        const maxSize =
+          max == null || max === '' || !Number.isFinite(Number(max)) ? null : Number(max);
+        return {
+          minSize: Math.max(0, Number(range.minSize) || 0),
+          maxSize,
+          upperTolerance: Math.abs(Number(range.upperTolerance) || 0),
+          lowerTolerance: Math.abs(Number(range.lowerTolerance) || 0),
+        };
+      }),
+    };
+  }
+  return request;
+}
+
+/** Apply recalculated tolerances to matching numeric rows; returns how many rows changed. */
+export function applyRecalculatedTolerances(items, result, user = '', now = new Date()) {
+  if (!Array.isArray(items)) return 0;
+  const rows = Array.isArray(result?.tolerances) ? result.tolerances : [];
+  let changedCount = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const index = Number(row.index);
+    if (!Number.isInteger(index) || index < 0 || index >= items.length) continue;
+    const item = items[index];
+    if (!item || typeof item !== 'object') continue;
+    const isNumeric =
+      typeof item.isNumeric === 'boolean'
+        ? item.isNumeric
+        : isNumericDimensionType(Number(item.type));
+    if (!isNumeric) continue;
+    const upperValue = Number(row.upperTolerance);
+    const lowerValue = Number(row.lowerTolerance);
+    if (!Number.isFinite(upperValue) || !Number.isFinite(lowerValue)) continue;
+    if (upperValue === 0 && lowerValue === 0) continue;
+    const currentUpper = Math.abs(parseDecimalInput(item.upperTolerance) ?? 0);
+    const currentLower = Math.abs(parseDecimalInput(item.lowerTolerance) ?? 0);
+    if (
+      formatDecimal(currentUpper) === formatDecimal(Math.abs(upperValue)) &&
+      formatDecimal(currentLower) === formatDecimal(Math.abs(lowerValue))
+    ) {
+      continue;
+    }
+    item.upperTolerance = formatDecimal(Math.abs(upperValue));
+    item.lowerTolerance = formatDecimal(Math.abs(lowerValue));
+    appendDimensionChangeLog(item, user, now);
+    changedCount += 1;
+  }
+  return changedCount;
+}
+
 function formatLogTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
@@ -171,7 +270,8 @@ export function openDimensionResultsDialog({
   initialItems,
   truncated,
   elapsedMs,
-  defaultTolerance = null,
+  defaultTolerance: inputDefaultTolerance = null,
+  autoNumber: initialAutoNumber = true,
   user = '',
   log: inputLog = null,
   savedPath: initialSavedPath = null,
@@ -186,12 +286,17 @@ export function openDimensionResultsDialog({
   onStateChange = null,
   shortcuts: inputShortcuts = null,
   openFile = null,
+  recalculateTolerance = null,
 }) {
   let items = initialItems;
   let activeId = null;
   let addingNumber = false;
+  let autoNumber = initialAutoNumber !== false;
   let logRendered = false;
   let working = false;
+  let workingMessage = 'Saving…';
+  let defaultTolerance = readDefaultTolerance(inputDefaultTolerance);
+  let drawingDefaultTolerance = drawingToleranceDeclaration(defaultTolerance);
   let picker = null;
   let dialog = null;
   let closingPrompt = false;
@@ -210,7 +315,8 @@ export function openDimensionResultsDialog({
         item.inspectTool = defaultInspectTool(item.type, item.isNumeric);
       return item;
     });
-  renumberDimensions(items);
+  if (autoNumber) renumberDimensions(items);
+  else normalizeManualDimensionNumbers(items);
   if (!savedPath) {
     for (const item of items) {
       if (!item.changeLog.trim())
@@ -256,7 +362,8 @@ export function openDimensionResultsDialog({
             defaultTolerance,
             user,
           });
-  const stateSnapshot = () => JSON.stringify({ items, log });
+  const stateSnapshot = () =>
+    JSON.stringify({ items, log, defaultTolerance, drawingDefaultTolerance, autoNumber });
   let savedStateKey = stateSnapshot();
   const previewUrls = pages.map((page) => URL.createObjectURL(page.previewBlob));
   const pageByNumber = new Map(pages.map((page) => [page.pageNumber, page]));
@@ -294,6 +401,7 @@ export function openDimensionResultsDialog({
   let zoomLevel = 1;
   let pan = null;
   let badgeDrag = null;
+  let boxDrag = null;
   let lastStateJson = '';
   const lifecycle = new AbortController();
   const zoomStatus = el('span', { class: 'dimension-zoom-status' });
@@ -334,15 +442,16 @@ export function openDimensionResultsDialog({
         'The model reached its output limit, so some dimensions may be missing from this list.',
       )
     : null;
-  const defaultToleranceText = defaultToleranceDetail(defaultTolerance);
-  const defaultToleranceNote = el(
-    'p',
-    {
-      class: `dimension-default-tolerance${defaultToleranceText ? '' : ' is-empty'}`,
-      role: 'status',
-    },
-    defaultToleranceText || 'No default tolerance',
-  );
+  const defaultToleranceNote = el('p', {
+    class: 'dimension-default-tolerance',
+    role: 'status',
+  });
+  function renderDefaultTolerance() {
+    const text = defaultToleranceDetail(defaultTolerance);
+    defaultToleranceNote.textContent = text || t('No default tolerance');
+    defaultToleranceNote.classList.toggle('is-empty', !text);
+  }
+  renderDefaultTolerance();
   const logCount = el('span', { class: 'dimension-log-count' });
   const logList = el('ol', {
     class: 'dimension-log-list',
@@ -489,6 +598,7 @@ export function openDimensionResultsDialog({
       saved: !!savedPath,
       busy: working,
       addingNumber,
+      autoNumber,
       total,
       selected,
       allSelected: total > 0 && selected === total,
@@ -541,11 +651,24 @@ export function openDimensionResultsDialog({
         preview.releasePointerCapture?.(drag.pointerId);
       } catch {}
     }
+    if (boxDrag) {
+      const drag = boxDrag;
+      boxDrag = null;
+      try {
+        preview.releasePointerCapture?.(drag.pointerId);
+      } catch {}
+    }
     if (pan) endPan({});
     closePicker(false);
     setAddMode(false);
     typingKey = null;
     items = Array.isArray(parsed.items) ? parsed.items : [];
+    autoNumber =
+      typeof parsed.autoNumber === 'boolean' ? parsed.autoNumber : initialAutoNumber !== false;
+    defaultTolerance = readDefaultTolerance(parsed.defaultTolerance);
+    drawingDefaultTolerance =
+      drawingToleranceDeclaration(parsed.drawingDefaultTolerance) ??
+      drawingToleranceDeclaration(defaultTolerance);
     log =
       parsed.log && typeof parsed.log === 'object' ? parsed.log : emptyDimensionLog();
     if (!items.some((item) => item.id === activeId)) activeId = null;
@@ -558,6 +681,7 @@ export function openDimensionResultsDialog({
       updateTitle();
       onDirtyChange?.(dirty);
     }
+    renderDefaultTolerance();
     renderList();
     renderLog();
     emitState();
@@ -600,7 +724,7 @@ export function openDimensionResultsDialog({
       return;
     }
     if (working) {
-      summary.textContent = t('Saving…');
+      summary.textContent = t(workingMessage);
       return;
     }
     const total = items.length;
@@ -775,7 +899,11 @@ export function openDimensionResultsDialog({
 
   previewScroll.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || zoomLevel <= 1 || working || !preview.contains(event.target)) return;
-    if (event.target instanceof Element && event.target.closest('.dimension-overlay-badge')) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.dimension-overlay-badge, .dimension-overlay-box')
+    )
+      return;
     pan = {
       id: event.pointerId,
       x: event.clientX,
@@ -815,17 +943,41 @@ export function openDimensionResultsDialog({
       addNumberAt(pageView, event.clientX, event.clientY);
       return;
     }
-    const target =
-      event.target instanceof Element ? event.target.closest('.dimension-overlay-badge') : null;
-    if (!target) return;
-    const id = Number(target.dataset.id);
+    const element = event.target instanceof Element ? event.target : null;
+    const badgeTarget = element?.closest('.dimension-overlay-badge') ?? null;
+    const boxTarget = badgeTarget ? null : element?.closest('.dimension-overlay-box') ?? null;
+    if (!badgeTarget && !boxTarget) return;
+    const id = Number((badgeTarget ?? boxTarget).dataset.id);
     const item = items.find((entry) => entry.id === id);
-    const marker = overlayMarkers().find((entry) => entry.item.id === id);
     const pageView = pageViews.find((view) => view.pageNumber === item?.page);
-    if (!item || !marker || !pageView) return;
+    if (!item || !pageView) return;
     event.preventDefault();
     event.stopPropagation();
     preview.setPointerCapture?.(event.pointerId);
+    if (boxTarget) {
+      boxDrag = {
+        id,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        item,
+        pageView,
+        left: item.left,
+        top: item.top,
+        right: item.right,
+        bottom: item.bottom,
+      };
+      setActive(id);
+      return;
+    }
+    const marker = overlayMarkers().find((entry) => entry.item.id === id);
+    if (!marker) {
+      try {
+        preview.releasePointerCapture?.(event.pointerId);
+      } catch {}
+      return;
+    }
     badgeDrag = {
       id,
       pointerId: event.pointerId,
@@ -838,6 +990,39 @@ export function openDimensionResultsDialog({
     };
     setActive(id);
   });
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!boxDrag || event.pointerId !== boxDrag.pointerId) return;
+      const drag = boxDrag;
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3)
+        return;
+      const rect = drag.pageView.img.getBoundingClientRect();
+      if (!(rect.width > 0) || !(rect.height > 0)) return;
+      const deltaX = ((event.clientX - drag.startX) / rect.width) * 1000;
+      const deltaY = ((event.clientY - drag.startY) / rect.height) * 1000;
+      const next = moveDimensionBox(drag, deltaX, deltaY);
+      if (
+        next.left === drag.item.left &&
+        next.top === drag.item.top &&
+        next.right === drag.item.right &&
+        next.bottom === drag.item.bottom
+      )
+        return;
+      let firstMove = false;
+      if (!drag.moved) {
+        recordHistory();
+        drag.moved = true;
+        firstMove = true;
+      }
+      Object.assign(drag.item, next);
+      if (firstMove) markDirty();
+      renderOverlay();
+      event.preventDefault();
+    },
+    { signal: lifecycle.signal },
+  );
 
   window.addEventListener(
     'pointermove',
@@ -894,8 +1079,33 @@ export function openDimensionResultsDialog({
       revealRow(drag.id);
     }
   };
+  const finishBoxDrag = (event) => {
+    if (!boxDrag || (event.pointerId != null && event.pointerId !== boxDrag.pointerId)) return;
+    const drag = boxDrag;
+    boxDrag = null;
+    try {
+      preview.releasePointerCapture?.(drag.pointerId);
+    } catch {}
+    if (!drag.moved) {
+      revealRow(drag.id);
+      return;
+    }
+    const numberingBefore = items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|');
+    if (autoNumber) renumberDimensions(items);
+    const numberingChanged =
+      items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|') !== numberingBefore;
+    markItemEdited(drag.item);
+    if (numberingChanged) {
+      renderList();
+    } else {
+      markerKey = '';
+      renderOverlay();
+    }
+  };
   window.addEventListener('pointerup', finishBadgeDrag, { signal: lifecycle.signal });
   window.addEventListener('pointercancel', finishBadgeDrag, { signal: lifecycle.signal });
+  window.addEventListener('pointerup', finishBoxDrag, { signal: lifecycle.signal });
+  window.addEventListener('pointercancel', finishBoxDrag, { signal: lifecycle.signal });
 
   function fieldWrap(label, control, extraClass = '') {
     return el(
@@ -960,19 +1170,43 @@ export function openDimensionResultsDialog({
     emitState();
   }
 
+  function toggleAutoNumber() {
+    if (working || closingPrompt) return;
+    recordHistory();
+    autoNumber = !autoNumber;
+    if (autoNumber) renumberDimensions(items);
+    markDirty();
+    renderList();
+  }
+
   function toggleSelectAll() {
     if (!items.length) return;
     const allSelected = items.every((item) => item.included);
     const next = !allSelected;
     recordHistory();
-    for (const item of items) {
-      if (!!item.included === next) continue;
-      item.included = next;
+    if (next && !autoNumber) {
+      const used = new Set(
+        items.filter((item) => item.included).map((item) => item.seqNo),
+      );
+      for (const item of sortDimensions(items)) {
+        if (item.included) continue;
+        item.included = true;
+        if (!Number.isInteger(item.seqNo) || item.seqNo <= 0 || used.has(item.seqNo)) {
+          item.seqNo = nextDimensionNumber(items);
+        }
+        used.add(item.seqNo);
+      }
+    } else {
+      for (const item of items) {
+        if (!!item.included === next) continue;
+        item.included = next;
+      }
     }
     if (!allSelected) activeId = null;
     clearFeedback();
     markDirty();
-    renumberDimensions(items);
+    if (autoNumber) renumberDimensions(items);
+    else normalizeManualDimensionNumbers(items);
     renderList();
   }
 
@@ -1017,7 +1251,8 @@ export function openDimensionResultsDialog({
     });
     recordHistory();
     items.push(item);
-    renumberDimensions(items);
+    if (autoNumber) renumberDimensions(items);
+    else item.seqNo = nextDimensionNumber(items);
     item.changeLog = newDimensionChangeLog(item.seqNo, user);
     logAdd(log, item);
     renderLog();
@@ -1042,7 +1277,7 @@ export function openDimensionResultsDialog({
           Number.isFinite(entry.badgeU) && Number.isFinite(entry.badgeV)
             ? `m:${entry.badgeU},${entry.badgeV}`
             : '';
-        return `${entry.id}:${entry.page}:${entry.left},${entry.top},${entry.right},${entry.bottom}:${manual}`;
+        return `${entry.id}:${entry.page}:${entry.seqNo}:${entry.left},${entry.top},${entry.right},${entry.bottom}:${manual}`;
       })
       .join('|');
   }
@@ -1134,16 +1369,19 @@ export function openDimensionResultsDialog({
     if (active) {
       const view = pageViews.find((entry) => entry.pageNumber === active.page) ?? fallbackPageView;
       const frame = view.frame;
-      view.overlay.append(
-        svgEl('rect', {
-          x: (active.left / 1000) * frame.width,
-          y: (active.top / 1000) * frame.height,
-          width: Math.max(1, ((active.right - active.left) / 1000) * frame.width),
-          height: Math.max(1, ((active.bottom - active.top) / 1000) * frame.height),
-          class: 'dimension-overlay-box',
-          'stroke-width': Math.max(1.2, frame.width / 500),
-        }),
-      );
+      const box = svgEl('rect', {
+        x: (active.left / 1000) * frame.width,
+        y: (active.top / 1000) * frame.height,
+        width: Math.max(1, ((active.right - active.left) / 1000) * frame.width),
+        height: Math.max(1, ((active.bottom - active.top) / 1000) * frame.height),
+        class: `dimension-overlay-box${boxDrag?.moved && boxDrag.id === active.id ? ' dragging' : ''}`,
+        'data-id': String(active.id),
+        'stroke-width': Math.max(1.2, frame.width / 500),
+      });
+      const tooltip = svgEl('title');
+      tooltip.textContent = t('Drag to move the dimension box.');
+      box.append(tooltip);
+      view.overlay.append(box);
     }
     const byPage = new Map();
     for (const marker of overlayMarkers()) {
@@ -1394,6 +1632,7 @@ export function openDimensionResultsDialog({
         truncated,
         elapsedMs,
         defaultTolerance,
+        autoNumber,
         log,
       });
       if (!isAlive()) return false;
@@ -1424,8 +1663,62 @@ export function openDimensionResultsDialog({
     }
   }
 
-  function setWorking(on) {
-    if (on) setAddMode(false);
+  async function recalculateTolerances() {
+    if (working || closingPrompt || !items.length) return false;
+    if (typeof recalculateTolerance !== 'function') {
+      showFeedback('Tolerance recalculation is unavailable.');
+      return false;
+    }
+    closePicker(false);
+    clearFeedback();
+    clearStatus();
+    if (!isAlive()) return false;
+    typingKey = null;
+    const request = buildToleranceRecalcRequest(items, drawingDefaultTolerance);
+    const beforeSnapshot = stateSnapshot();
+    setWorking(true, 'Recalculating tolerances…');
+    let changedCount = null;
+    try {
+      const result = await recalculateTolerance(request);
+      if (!isAlive() || !dialog?.open) return false;
+      const nextSummary = readDefaultTolerance(result?.defaultTolerance);
+      const summaryChanged =
+        !!nextSummary && JSON.stringify(nextSummary) !== JSON.stringify(defaultTolerance);
+      if (summaryChanged) defaultTolerance = nextSummary;
+      const changed = applyRecalculatedTolerances(items, result, user, new Date());
+      if (changed > 0 || summaryChanged) {
+        pushHistory(undoStack, beforeSnapshot);
+        redoStack.length = 0;
+        typingKey = null;
+        setDirty(true);
+        if (summaryChanged) renderDefaultTolerance();
+        if (changed > 0) renderList();
+        else updateSummary();
+      }
+      changedCount = changed;
+      return true;
+    } catch (error) {
+      if (isAlive() && dialog?.open) {
+        showFeedback(error?.message || 'Tolerance recalculation failed.');
+      }
+      return false;
+    } finally {
+      if (dialog?.open && working) setWorking(false);
+      if (changedCount !== null && dialog?.open) {
+        showStatus(
+          changedCount > 0
+            ? t(`Recalculated tolerances for ${changedCount} dimensions.`)
+            : t('Tolerances are up to date.'),
+        );
+      }
+    }
+  }
+
+  function setWorking(on, message = 'Saving…') {
+    if (on) {
+      workingMessage = message;
+      setAddMode(false);
+    }
     working = on;
     dialog.classList.toggle('dimension-working', on);
     dialog.setAttribute('aria-busy', String(on));
@@ -1450,7 +1743,18 @@ export function openDimensionResultsDialog({
       if (!item.included && activeId === item.id) activeId = null;
       clearFeedback();
       markDirty();
-      renumberDimensions(items);
+      if (autoNumber) renumberDimensions(items);
+      else if (
+        item.included &&
+        (!Number.isInteger(item.seqNo) ||
+          item.seqNo <= 0 ||
+          items.some(
+            (entry) =>
+              entry.id !== item.id && entry.included && entry.seqNo === item.seqNo,
+          ))
+      ) {
+        item.seqNo = nextDimensionNumber(items);
+      }
       renderList();
       focusRowControl(item.id, '.dimension-include');
     });
@@ -1473,7 +1777,7 @@ export function openDimensionResultsDialog({
         if (activeId === item.id) activeId = null;
         clearFeedback();
         markDirty();
-        renumberDimensions(items);
+        if (autoNumber) renumberDimensions(items);
         renderList();
         const first = list.querySelector('.dimension-row .dimension-include');
         first?.focus({ preventScroll: true });
@@ -1517,13 +1821,70 @@ export function openDimensionResultsDialog({
 
     const numberInput = el('input', {
       type: 'text',
-      class: 'input dimension-static',
-      readonly: true,
-      tabindex: '-1',
+      class: `input dimension-number-input${item.included ? '' : ' dimension-static'}`,
+      inputmode: 'numeric',
+      maxlength: '10',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      readonly: !item.included,
+      tabindex: item.included ? null : '-1',
       'aria-label': t('Dimension number'),
       'data-field': 'seqNo',
       value: item.included ? String(item.seqNo) : '—',
     });
+    if (item.included) {
+      numberInput.addEventListener('focus', () => numberInput.select());
+      numberInput.addEventListener('input', () => numberInput.removeAttribute('aria-invalid'));
+      numberInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          numberInput.blur();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          numberInput.value = String(item.seqNo);
+          numberInput.removeAttribute('aria-invalid');
+          numberInput.blur();
+        }
+      });
+      numberInput.addEventListener('change', () => {
+        const raw = numberInput.value.trim();
+        const next = /^[1-9]\d*$/.test(raw) ? Number(raw) : 0;
+        if (!Number.isSafeInteger(next) || next <= 0 || next > 2147483647) {
+          numberInput.value = String(item.seqNo);
+          numberInput.setAttribute('aria-invalid', 'true');
+          showFeedback('Dimension number must be a positive whole number.');
+          return;
+        }
+        if (
+          items.some(
+            (entry) =>
+              entry.id !== item.id && entry.included && entry.seqNo === next,
+          )
+        ) {
+          numberInput.value = String(item.seqNo);
+          numberInput.setAttribute('aria-invalid', 'true');
+          showFeedback(`Dimension number ${next} is already in use.`);
+          return;
+        }
+        if (next === item.seqNo) {
+          numberInput.value = String(item.seqNo);
+          numberInput.removeAttribute('aria-invalid');
+          return;
+        }
+        numberInput.removeAttribute('aria-invalid');
+        recordHistory();
+        autoNumber = false;
+        item.seqNo = next;
+        markItemEdited(item);
+        markDirty();
+        seq.textContent = String(item.seqNo);
+        numberInput.value = String(item.seqNo);
+        numberInput.classList.remove('dimension-static');
+        markerKey = '';
+        renderOverlay();
+      });
+    }
 
     const numericBox = el('input', {
       type: 'checkbox',
@@ -1721,7 +2082,7 @@ export function openDimensionResultsDialog({
   function renderList() {
     closePicker(false);
     typingKey = null;
-    list.replaceChildren(...items.map((item) => dimensionRow(item)));
+    list.replaceChildren(...sortDimensions(items).map((item) => dimensionRow(item)));
     if (!items.length) {
       list.append(
         el(
@@ -1751,11 +2112,17 @@ export function openDimensionResultsDialog({
     redo: () => {
       if (!closingPrompt) redo();
     },
+    recalculateTolerances: () => {
+      if (!closingPrompt) return recalculateTolerances();
+    },
     setShortcuts: (next) => {
       activeShortcuts = normalizeShortcuts(next);
     },
     toggleAddNumber: () => {
       if (!working) setAddMode(!addingNumber);
+    },
+    toggleAutoNumber: () => {
+      if (!working) toggleAutoNumber();
     },
     toggleSelectAll: () => {
       if (!working) toggleSelectAll();

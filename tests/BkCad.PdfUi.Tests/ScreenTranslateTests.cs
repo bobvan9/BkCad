@@ -378,6 +378,85 @@ public sealed class ScreenTranslateTests
     }
 
     [Fact]
+    public async Task RecalculateDimensionTolerancesAsync_PostsDimensionsAndParsesTolerances()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, _) => Json(HttpStatusCode.OK, """
+                {"tolerances":[
+                  {"index":0,"upperTolerance":0.2,"lowerTolerance":0.2},
+                  {"index":5,"upperTolerance":0.05,"lowerTolerance":0.01},
+                  "junk"
+                ],
+                 "defaultTolerance":{"kind":"ISO2768M","source":"drawing","rawText":"未注公差按 ISO 2768-m",
+                   "appliedCount":2,"ranges":[]}}
+                """),
+        };
+        var dimensions = new[]
+        {
+            new DimensionToleranceRecalcItem(0, 2, true, 25m, 0.5m, 0.5m),
+            new DimensionToleranceRecalcItem(5, 9, true, 10m, 0.01m, 0m),
+        };
+        var declaration = new DimensionDefaultToleranceDeclaration(
+            "ISO2768M", "未注公差按 ISO 2768-m");
+
+        var result = await Client(handler).RecalculateDimensionTolerancesAsync(dimensions, declaration);
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/BkCad/Post/DimensionRecalcTolerance", call.Path);
+        Assert.Equal("Bearer tok-1", call.Authorization);
+        Assert.False(call.HasClientVersion);
+        var body = JsonNode.Parse(call.Body)!.AsObject();
+        var items = body["dimensions"]!.AsArray();
+        Assert.Equal(2, items.Count);
+        Assert.Equal(0, (int)items[0]!["index"]!);
+        Assert.Equal(2, (int)items[0]!["type"]!);
+        Assert.True((bool)items[0]!["isNumeric"]!);
+        Assert.Equal(25m, (decimal)items[0]!["nominalValue"]!);
+        Assert.Equal(0.5m, (decimal)items[0]!["upperTolerance"]!);
+        Assert.Equal(0.5m, (decimal)items[0]!["lowerTolerance"]!);
+        var requestedDefault = body["drawingDefaultTolerance"]!.AsObject();
+        Assert.Equal("ISO2768M", (string?)requestedDefault["kind"]);
+        Assert.Equal("未注公差按 ISO 2768-m", (string?)requestedDefault["rawText"]);
+        Assert.Empty(requestedDefault["ranges"]!.AsArray());
+
+        Assert.Equal(2, result.Tolerances.Count);
+        Assert.Equal(0, result.Tolerances[0].Index);
+        Assert.Equal(0.2m, result.Tolerances[0].UpperTolerance);
+        Assert.Equal(0.2m, result.Tolerances[0].LowerTolerance);
+        Assert.Equal(5, result.Tolerances[1].Index);
+        Assert.Equal(0.05m, result.Tolerances[1].UpperTolerance);
+        Assert.Equal(0.01m, result.Tolerances[1].LowerTolerance);
+        Assert.NotNull(result.DefaultTolerance);
+        Assert.Equal("ISO2768M", result.DefaultTolerance!.Kind);
+        Assert.Equal("drawing", result.DefaultTolerance.Source);
+        Assert.Equal(2, result.DefaultTolerance.AppliedCount);
+    }
+
+    [Fact]
+    public void ParseToleranceRecalc_HandlesRangesAndRejectsMissingArray()
+    {
+        var parsed = ErpTranslateClient.ParseToleranceRecalc("""
+            {"tolerances":[],"defaultTolerance":{"kind":"TABLE","source":"drawing","rawText":"公差表",
+             "appliedCount":0,"ranges":[{"minSize":0,"maxSize":6,"upperTolerance":0.05,"lowerTolerance":0.05},
+             {"minSize":6,"maxSize":null,"upperTolerance":0.1,"lowerTolerance":0.1}]}}
+            """);
+        Assert.Empty(parsed.Tolerances);
+        Assert.NotNull(parsed.DefaultTolerance);
+        Assert.Equal(2, parsed.DefaultTolerance!.Ranges.Count);
+        Assert.Equal(6m, parsed.DefaultTolerance.Ranges[0].MaxSize);
+        Assert.Null(parsed.DefaultTolerance.Ranges[1].MaxSize);
+
+        foreach (var bad in new[] { "not json", "[]", "null", "{}", """{"tolerances":{}}""" })
+        {
+            var ex = Assert.Throws<TranslateApiException>(() => ErpTranslateClient.ParseToleranceRecalc(bad));
+            Assert.Equal("bad_response", ex.Code);
+            Assert.Equal(Loc.T("The dimension recognition service returned an unexpected response."), ex.Message);
+        }
+    }
+
+    [Fact]
     public void ParseDimensions_MissingOrBlankDefaultToleranceIsNull()
     {
         var missing = ErpTranslateClient.ParseDimensions("""{"dimensions":[]}""");

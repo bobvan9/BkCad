@@ -178,6 +178,37 @@ describe('bk2d dimension file', () => {
     );
     expect(parsed.items.map((item) => item.id)).toEqual([1, 2]);
     expect(parsed.items.map((item) => item.seqNo)).toEqual([1, 0]);
+    expect(parsed.autoNumber).toBe(true);
+  });
+
+  it('persists manual numbering mode and restores custom numbers on reopen', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        autoNumber: false,
+        items: [
+          { ...baseItem, id: 1, top: 300, bottom: 360, seqNo: 7 },
+          { ...baseItem, id: 2, top: 100, bottom: 160, seqNo: 3 },
+          { ...baseItem, id: 3, top: 50, bottom: 110, included: false, seqNo: 9 },
+        ],
+      }),
+    );
+    expect(parsed.autoNumber).toBe(false);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([7, 3, 9]);
+  });
+
+  it('repairs missing manual numbers while preserving valid ones', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        autoNumber: false,
+        items: [
+          { ...baseItem, id: 1, top: 300, bottom: 360, seqNo: 5 },
+          { ...baseItem, id: 2, top: 100, bottom: 160, seqNo: 0 },
+          { ...baseItem, id: 3, top: 200, seqNo: 5 },
+        ],
+      }),
+    );
+    expect(parsed.autoNumber).toBe(false);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([7, 6, 5]);
   });
 
   it('records the numeric text and type along with the overlay badge position', async () => {

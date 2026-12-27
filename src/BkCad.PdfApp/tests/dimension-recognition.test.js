@@ -18,12 +18,16 @@ import {
   isNumericDimensionType,
   layoutBadges,
   manualBadgeSpot,
+  moveDimensionBox,
   newDimensionChangeLog,
+  nextDimensionNumber,
+  normalizeManualDimensionNumbers,
   normalizeRecognizedDimensions,
   orderedDimensions,
   parseDecimalInput,
   placeBadge,
   renumberDimensions,
+  sortDimensions,
 } from '../src/core/dimension-recognition.js';
 import { buildPdf, extractText, openPdf, pageTexts } from './helpers/pdf.js';
 
@@ -149,6 +153,28 @@ describe('dimension types and normalization', () => {
       bottom: 1000,
       badgeU: 0,
       badgeV: 0,
+    });
+  });
+
+  it('moves dimension boxes without resizing and clamps them to the page', () => {
+    const box = { left: 100, top: 200, right: 300, bottom: 250 };
+    expect(moveDimensionBox(box, 50, -20)).toEqual({
+      left: 150,
+      top: 180,
+      right: 350,
+      bottom: 230,
+    });
+    expect(moveDimensionBox(box, -500, 1500)).toEqual({
+      left: 0,
+      top: 950,
+      right: 200,
+      bottom: 1000,
+    });
+    expect(moveDimensionBox(box, 1000, -1000)).toEqual({
+      left: 800,
+      top: 0,
+      right: 1000,
+      bottom: 50,
     });
   });
 
@@ -286,12 +312,62 @@ describe('BKERP C payload', () => {
     expect(orderedDimensions(items).map((entry) => entry.id)).toEqual([2, 1]);
   });
 
+  it('fills numbering gaps after deletion and keeps rows in drawing order', () => {
+    const items = [
+      item({ id: 1, top: 300 }),
+      item({ id: 2, top: 100 }),
+      item({ id: 3, top: 200 }),
+    ];
+    renumberDimensions(items);
+    expect(sortDimensions(items).map((entry) => [entry.id, entry.seqNo])).toEqual([
+      [2, 1],
+      [3, 2],
+      [1, 3],
+    ]);
+
+    const remaining = items.filter((entry) => entry.id !== 3);
+    renumberDimensions(remaining);
+    expect(sortDimensions(remaining).map((entry) => [entry.id, entry.seqNo])).toEqual([
+      [2, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('allocates fresh numbers when automatic numbering is off', () => {
+    const items = [
+      item({ id: 1, seqNo: 3 }),
+      item({ id: 2, included: false, seqNo: 8 }),
+      item({ id: 3, seqNo: 0 }),
+    ];
+    expect(nextDimensionNumber(items)).toBe(9);
+    expect(nextDimensionNumber([])).toBe(1);
+  });
+
+  it('preserves valid manual numbers and repairs missing or duplicate included rows', () => {
+    const items = [
+      item({ id: 1, top: 300, seqNo: 10 }),
+      item({ id: 2, top: 100, seqNo: 10 }),
+      item({ id: 3, top: 200, seqNo: 0 }),
+      item({ id: 4, top: 50, included: false, seqNo: 4 }),
+      item({ id: 5, top: 400, seqNo: 7 }),
+    ];
+    normalizeManualDimensionNumbers(items);
+    expect(items.map((entry) => [entry.id, entry.seqNo])).toEqual([
+      [1, 12],
+      [2, 10],
+      [3, 11],
+      [4, 4],
+      [5, 7],
+    ]);
+  });
+
   it('builds PartQcDimension rows with camelCase fields and numeric enums', () => {
     const items = [
-      item({ id: 1, top: 300, nominalValue: '30', upperTolerance: '-0.1', lowerTolerance: '0.05', importance: 2, remarks: ' 关键 ' }),
+      item({ id: 1, top: 300, nominalValue: '30', upperTolerance: '-0.1', lowerTolerance: '0.05', importance: 2, remarks: ' 关键 ', seqNo: 2 }),
       item({
         id: 2,
         top: 100,
+        seqNo: 1,
         type: 1,
         isNumeric: false,
         nominalText: ' Ra3.2 ',
@@ -387,8 +463,16 @@ describe('BKERP C payload', () => {
     );
   });
 
-  it('carries explicit numeric, active and change log fields into PartQc rows', () => {
-    const manual = createManualDimension({ id: 1, page: 1, x: 500, y: 500 });
+  it('keeps manual numbers in PartQc rows', () => {
+    const rows = buildPartQcDimensions([
+      item({ id: 1, top: 300, seqNo: 8 }),
+      item({ id: 2, top: 100, seqNo: 3 }),
+      item({ id: 3, top: 50, included: false, seqNo: 99 }),
+    ]);
+    expect(rows.map((row) => row.seqNo)).toEqual([3, 8]);
+  });
+
+  it('carries explicit numeric, active and change log fields into PartQc rows', () => {    const manual = createManualDimension({ id: 1, page: 1, x: 500, y: 500 });
     expect(manual).toMatchObject({ isActive: true, changeLog: '' });
     const normalized = normalizeRecognizedDimensions([rawDimension()]);
     expect(normalized[0]).toMatchObject({ isActive: true, changeLog: '' });
@@ -567,7 +651,7 @@ describe('manual badge placement', () => {
     };
     const items = [
       item({ id: 1, page: 1, top: 100, left: 100, right: 200, bottom: 130 }),
-      item({ id: 2, page: 2, top: 100, left: 100, right: 200, bottom: 130 }),
+      item({ id: 2, page: 2, top: 100, left: 100, right: 200, bottom: 130, seqNo: 2 }),
     ];
     const markers = layoutBadges(items, (page) => frames[page], () => null);
     expect(markers.map((marker) => marker.seqNo)).toEqual([1, 2]);
@@ -582,6 +666,7 @@ describe('manual badge placement', () => {
       item({
         id: 2,
         page: 2,
+        seqNo: 2,
         top: 260,
         left: 180,
         right: 360,
@@ -654,7 +739,7 @@ describe('badge layout and numbered copy', () => {
     const frame = { width: 612, height: 792 };
     const items = [
       item({ id: 1, top: 100, left: 100, right: 200, bottom: 120 }),
-      item({ id: 2, top: 110, left: 100, right: 200, bottom: 130 }),
+      item({ id: 2, top: 110, left: 100, right: 200, bottom: 130, seqNo: 2 }),
     ];
     const markers = layoutBadges(items, frame);
     expect(markers.map((marker) => marker.seqNo)).toEqual([1, 2]);
@@ -666,12 +751,30 @@ describe('badge layout and numbered copy', () => {
     expect(Math.hypot(markers[0].u - markers[1].u, markers[0].v - markers[1].v)).toBeGreaterThan(19);
   });
 
+  it('uses manual dimension numbers for badges and numbered PDFs', async () => {
+    const frame = { width: 612, height: 792 };
+    const items = [
+      item({ id: 1, top: 100, seqNo: 8 }),
+      item({ id: 2, top: 200, bottom: 230, seqNo: 3 }),
+    ];
+    const markers = layoutBadges(items, frame);
+    expect(markers.map((marker) => marker.seqNo)).toEqual([8, 3]);
+
+    const { bytes } = await buildPdf([['Manual numbering']]);
+    const out = await annotateDimensions(bytes, items, { occupancy: () => null });
+    const drawn = await textItems(out);
+    expect(drawn[0]).toContain('8');
+    expect(drawn[0]).toContain('3');
+    expect(drawn[0]).not.toContain('1');
+    expect(drawn[0]).not.toContain('2');
+  });
+
   it('writes a new PDF with numbered marks and leaves the source untouched', async () => {
     const { bytes } = await buildPdf([['Drawing 30±0.1'], ['Second sheet']]);
     const snapshot = bytes.slice();
     const items = [
       item({ id: 1, page: 1, top: 100, left: 80, right: 300, bottom: 140 }),
-      item({ id: 2, page: 1, top: 240, left: 120, right: 280, bottom: 275, type: 1, isNumeric: false, nominalText: 'Ra3.2', rawText: 'Ra3.2', nominalValue: '0', upperTolerance: '0', lowerTolerance: '0', inspectTool: 502 }),
+      item({ id: 2, page: 1, top: 240, left: 120, right: 280, bottom: 275, seqNo: 2, type: 1, isNumeric: false, nominalText: 'Ra3.2', rawText: 'Ra3.2', nominalValue: '0', upperTolerance: '0', lowerTolerance: '0', inspectTool: 502 }),
       item({ id: 3, page: 1, top: 300, left: 150, right: 260, bottom: 340, included: false }),
     ];
 

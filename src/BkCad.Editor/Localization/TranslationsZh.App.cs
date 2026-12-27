@@ -145,6 +145,13 @@ public static partial class TranslationsZh
             "未安装 Microsoft Edge WebView2 运行时。请从 https://aka.ms/webview2 安装后使用 PDF 功能。";
         m["The PDF workspace could not start. {0}"] = "PDF 工作区无法启动。{0}";
         m["Confirm recognized dimensions"] = "确认识别到的尺寸";
+        m["Recalculate tolerances"] = "重算公差";
+        m["Recalculate tolerances for all dimensions using drawing defaults and the API settings"] =
+            "按图纸默认公差和尺寸类型设置重新计算所有尺寸的公差";
+        m["Auto numbering"] = "自动编号";
+        m["Automatically renumber dimensions in drawing order when dimensions change; uncheck to keep numbers for manual editing"] =
+            "尺寸变化时按图纸顺序自动重排编号；取消勾选后编号保持不变，可手工修改";
+        m["The tolerance recalculation request is invalid."] = "重算公差请求无效。";
         m["Add number"] = "添加编号";
         m["Cancel adding"] = "取消添加";
         m["Unselect all"] = "取消全选";

@@ -142,7 +142,7 @@ export function defaultInspectTool(type, isNumeric) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-function formatDecimal(value) {
+export function formatDecimal(value) {
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) return '0';
   let text = String(num);
@@ -345,6 +345,40 @@ export function renumberDimensions(items) {
   return ordered;
 }
 
+/** Highest number in use plus one, used when automatic numbering is off. */
+export function nextDimensionNumber(items) {
+  let max = 0;
+  for (const item of items) {
+    if (Number.isInteger(item.seqNo) && item.seqNo > max) max = item.seqNo;
+  }
+  return max + 1;
+}
+
+/**
+ * Keep valid manual numbers and fill missing or duplicate included rows with fresh numbers.
+ * Excluded rows retain their stored number so re-including them can restore it.
+ */
+export function normalizeManualDimensionNumbers(items) {
+  let max = 0;
+  for (const item of items) {
+    if (Number.isInteger(item.seqNo) && item.seqNo > max) max = item.seqNo;
+  }
+  const used = new Set();
+  for (const item of sortDimensions(items)) {
+    if (!item.included) {
+      if (!Number.isInteger(item.seqNo) || item.seqNo <= 0) item.seqNo = 0;
+      continue;
+    }
+    if (Number.isInteger(item.seqNo) && item.seqNo > 0 && !used.has(item.seqNo)) {
+      used.add(item.seqNo);
+    } else {
+      item.seqNo = ++max;
+      used.add(item.seqNo);
+    }
+  }
+  return orderedDimensions(items);
+}
+
 /** Fields that would stop a row from being exported; empty when every included row is valid. */
 export function dimensionIssues(items) {
   const ordered = orderedDimensions(items);
@@ -376,7 +410,8 @@ export function buildPartQcDimensions(items) {
     const lowerTolerance = isNumeric ? Math.abs(parseDecimalInput(item.lowerTolerance)) : 0;
     return {
       id: 0,
-      seqNo: index + 1,
+      seqNo:
+        Number.isInteger(item.seqNo) && item.seqNo > 0 ? item.seqNo : index + 1,
       type: item.type,
       isNumeric,
       nominalText: isNumeric ? dimensionTypeName(item.type) : String(item.nominalText ?? '').trim(),
@@ -590,6 +625,18 @@ export function manualBadgeSpot(box, radius, frame, badgeU, badgeV) {
   };
 }
 
+/** Move a normalized dimension box without resizing it, keeping its edges inside 0-1000. */
+export function moveDimensionBox(box, deltaX, deltaY) {
+  const shiftX = clamp(Math.round(Number(deltaX) || 0), -box.left, 1000 - box.right);
+  const shiftY = clamp(Math.round(Number(deltaY) || 0), -box.top, 1000 - box.bottom);
+  return {
+    left: box.left + shiftX,
+    top: box.top + shiftY,
+    right: box.right + shiftX,
+    bottom: box.bottom + shiftY,
+  };
+}
+
 /**
  * Badge, leader line and box for every included row, sharing the same layout between the
  * dialog preview and the numbered PDF. `frames` is a frame or a function mapping a page
@@ -611,7 +658,9 @@ export function layoutBadges(ordered, frames, occupancy = null) {
       : placeBadge(box, radius, frame, placed, occupancyFor(item.page));
     placed.push({ u: spot.u, v: spot.v });
     placedByPage.set(item.page, placed);
-    return { item, seqNo: index + 1, frame, box, radius, ...spot };
+    const seqNo =
+      Number.isInteger(item.seqNo) && item.seqNo > 0 ? item.seqNo : index + 1;
+    return { item, seqNo, frame, box, radius, ...spot };
   });
 }
 

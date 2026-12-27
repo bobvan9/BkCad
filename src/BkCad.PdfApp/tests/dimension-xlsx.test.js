@@ -69,6 +69,7 @@ describe('QC dimension Excel workbook', () => {
       item({
         id: 1,
         top: 300,
+        seqNo: 2,
         nominalValue: '30',
         upperTolerance: '-0.1',
         lowerTolerance: '0.05',
@@ -78,6 +79,7 @@ describe('QC dimension Excel workbook', () => {
       item({
         id: 2,
         top: 100,
+        seqNo: 1,
         type: 1,
         isNumeric: false,
         nominalText: ' Ra3.2 ',
@@ -125,12 +127,14 @@ describe('QC dimension Excel workbook', () => {
       item({
         id: 1,
         top: 300,
+        seqNo: 2,
         importance: 2,
         remarks: 'A<&>"B',
       }),
       item({
         id: 2,
         top: 100,
+        seqNo: 1,
         type: 1,
         isNumeric: false,
         nominalText: 'Ra3.2',

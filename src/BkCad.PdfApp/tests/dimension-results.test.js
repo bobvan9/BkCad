@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { defaultToleranceMessage, dimensionLogDescription } from '../src/dimension-results.js';
+import {
+  applyRecalculatedTolerances,
+  buildToleranceRecalcRequest,
+  defaultToleranceMessage,
+  dimensionLogDescription,
+} from '../src/dimension-results.js';
 
 describe('default tolerance banner', () => {
   it('describes a default tolerance read from the drawing', () => {
@@ -87,5 +92,170 @@ describe('dimension modification log descriptions', () => {
   it('only describes file-level events', () => {
     expect(dimensionLogDescription({ action: 'add', seqNo: 3 })).toBe('添加编号 #3');
     expect(dimensionLogDescription({ action: 'delete', seqNo: 3 })).toBe('删除编号 #3');
+  });
+});
+
+describe('tolerance recalculation helpers', () => {
+  it('builds request dimensions and includes only a drawing default declaration', () => {
+    const items = [
+      {
+        type: 1,
+        isNumeric: true,
+        nominalValue: '25.5',
+        upperTolerance: '-0.2',
+        lowerTolerance: '0.1',
+      },
+      {
+        type: 44,
+        isNumeric: false,
+        nominalValue: '',
+        upperTolerance: '',
+        lowerTolerance: '',
+      },
+    ];
+    const drawing = {
+      kind: 'TABLE',
+      source: 'drawing',
+      rawText: '未注线性尺寸公差',
+      appliedCount: 2,
+      ranges: [
+        { minSize: '0.5', maxSize: '6', upperTolerance: '-0.05', lowerTolerance: '0.05' },
+        { minSize: 6, maxSize: null, upperTolerance: 0.1, lowerTolerance: 0.1 },
+      ],
+    };
+
+    expect(buildToleranceRecalcRequest(items, drawing)).toEqual({
+      dimensions: [
+        {
+          index: 0,
+          type: 1,
+          isNumeric: true,
+          nominalValue: 25.5,
+          upperTolerance: 0.2,
+          lowerTolerance: 0.1,
+        },
+        {
+          index: 1,
+          type: 44,
+          isNumeric: false,
+          nominalValue: 0,
+          upperTolerance: 0,
+          lowerTolerance: 0,
+        },
+      ],
+      drawingDefaultTolerance: {
+        kind: 'TABLE',
+        rawText: '未注线性尺寸公差',
+        ranges: [
+          { minSize: 0.5, maxSize: 6, upperTolerance: 0.05, lowerTolerance: 0.05 },
+          { minSize: 6, maxSize: null, upperTolerance: 0.1, lowerTolerance: 0.1 },
+        ],
+      },
+    });
+
+    const config = {
+      kind: 'ISO2768M',
+      source: 'config',
+      rawText: '按尺寸类型配置的默认公差',
+      appliedCount: 2,
+      ranges: [],
+    };
+    expect(buildToleranceRecalcRequest(items, config).drawingDefaultTolerance).toBeUndefined();
+  });
+
+  it('applies only changed numeric tolerances and logs one edit per changed dimension', () => {
+    const items = [
+      {
+        seqNo: 1,
+        type: 1,
+        isNumeric: true,
+        upperTolerance: '0.1',
+        lowerTolerance: '0.1',
+        changeLog: '',
+      },
+      {
+        seqNo: 2,
+        type: 1,
+        isNumeric: true,
+        upperTolerance: '0.05',
+        lowerTolerance: '0.050',
+        changeLog: 'existing',
+      },
+      {
+        seqNo: 3,
+        type: 2,
+        isNumeric: false,
+        upperTolerance: '0.2',
+        lowerTolerance: '0.2',
+        changeLog: '',
+      },
+      {
+        seqNo: 4,
+        type: 1,
+        isNumeric: true,
+        upperTolerance: '0.3',
+        lowerTolerance: '0',
+        changeLog: '',
+      },
+      {
+        seqNo: 5,
+        type: 1,
+        isNumeric: true,
+        upperTolerance: '0.4',
+        lowerTolerance: '0.2',
+        changeLog: '',
+      },
+      {
+        seqNo: 6,
+        type: 1,
+        isNumeric: true,
+        upperTolerance: '0.4',
+        lowerTolerance: '0.4',
+        changeLog: '',
+      },
+    ];
+    const changed = applyRecalculatedTolerances(
+      items,
+      {
+        tolerances: [
+          { index: 0, upperTolerance: 0.2, lowerTolerance: 0.1 },
+          { index: 1, upperTolerance: 0.05, lowerTolerance: 0.05 },
+          { index: 2, upperTolerance: 9, lowerTolerance: 9 },
+          { index: 3, upperTolerance: 0.3, lowerTolerance: 0 },
+          { index: 4, upperTolerance: 0, lowerTolerance: 0.15 },
+          { index: 5, upperTolerance: 0, lowerTolerance: 0 },
+          { index: 99, upperTolerance: 1, lowerTolerance: 1 },
+          { index: 0, upperTolerance: 'bad', lowerTolerance: 0 },
+        ],
+      },
+      'alice',
+      new Date(2026, 0, 2, 3, 4, 5),
+    );
+
+    expect(changed).toBe(2);
+    expect(items[0]).toMatchObject({ upperTolerance: '0.2', lowerTolerance: '0.1' });
+    expect(items[0].changeLog).toBe('2026-01-02 03:04:05 alice 编辑尺寸1');
+    expect(items[1]).toMatchObject({
+      upperTolerance: '0.05',
+      lowerTolerance: '0.050',
+      changeLog: 'existing',
+    });
+    expect(items[2]).toMatchObject({
+      upperTolerance: '0.2',
+      lowerTolerance: '0.2',
+      changeLog: '',
+    });
+    expect(items[3]).toMatchObject({
+      upperTolerance: '0.3',
+      lowerTolerance: '0',
+      changeLog: '',
+    });
+    expect(items[4]).toMatchObject({ upperTolerance: '0', lowerTolerance: '0.15' });
+    expect(items[4].changeLog).toBe('2026-01-02 03:04:05 alice 编辑尺寸5');
+    expect(items[5]).toMatchObject({
+      upperTolerance: '0.4',
+      lowerTolerance: '0.4',
+      changeLog: '',
+    });
   });
 });

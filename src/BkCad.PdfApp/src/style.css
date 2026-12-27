@@ -3587,6 +3587,12 @@ dialog.dimension-dialog.picker-open {
   fill: color-mix(in srgb, #db2121 16%, transparent);
   stroke: #db2121;
   stroke-dasharray: 5 4;
+  pointer-events: all;
+  cursor: move;
+  touch-action: none;
+}
+.dimension-overlay-box.dragging {
+  cursor: grabbing;
 }
 .dimension-overlay-badge {
   pointer-events: all;
@@ -3748,6 +3754,11 @@ dialog.dimension-dialog.picker-open {
   background: var(--surface-2);
   color: var(--muted);
   cursor: default;
+}
+.dimension-number-input {
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .dimension-check-wrap {
   min-height: 32px;

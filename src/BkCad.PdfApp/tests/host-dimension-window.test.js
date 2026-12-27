@@ -139,6 +139,32 @@ describe('standalone dimension window bridge', () => {
     expect(sent).toEqual([{ id: 1, type: 'open-dimension-file' }]);
   });
 
+  it('posts tolerance recalculation requests and forwards host failures', async () => {
+    vi.resetModules();
+    const { hostRecalcDimensionTolerances } = await import('../src/lib/host.js');
+    const { sent } = fakeHost();
+    const payload = {
+      dimensions: [
+        {
+          index: 0,
+          type: 1,
+          isNumeric: true,
+          nominalValue: 10,
+          upperTolerance: 0.1,
+          lowerTolerance: 0.1,
+        },
+      ],
+      drawingDefaultTolerance: { kind: 'ISO2768M', rawText: '未注公差按 ISO 2768-m', ranges: [] },
+    };
+    await expect(hostRecalcDimensionTolerances(payload)).resolves.toBe(true);
+    expect(sent).toEqual([{ id: 1, type: 'dimension-recalc-tolerances', ...payload }]);
+
+    vi.resetModules();
+    const { hostRecalcDimensionTolerances: recalc } = await import('../src/lib/host.js');
+    fakeHost({ failType: 'dimension-recalc-tolerances' });
+    await expect(recalc({ dimensions: [] })).rejects.toThrow('Chunk rejected.');
+  });
+
   it('forwards host save requests and answers save-done', async () => {
     vi.resetModules();
     const { onSaveRequested, hostSaveDone } = await import('../src/lib/host.js');
@@ -153,17 +179,19 @@ describe('standalone dimension window bridge', () => {
     expect(sent).toEqual([{ type: 'save-done', saved: true }]);
   });
 
-  it('posts close, dirty and toast notifications without a request id', async () => {
+  it('posts close, dirty, state and toast notifications without a request id', async () => {
     vi.resetModules();
-    const { hostCloseWindow, hostWindowDirty, hostWindowToast } = await import(
+    const { hostCloseWindow, hostWindowDirty, hostWindowState, hostWindowToast } = await import(
       '../src/lib/host.js'
     );
     const { sent } = fakeHost();
     hostWindowDirty(true);
+    hostWindowState({ autoNumber: true, total: 2 });
     hostWindowToast('已保存尺寸文件 part.bk2d。');
     hostCloseWindow();
     expect(sent).toEqual([
       { type: 'window-dirty', dirty: true },
+      { type: 'window-state', autoNumber: true, total: 2 },
       { type: 'window-toast', message: '已保存尺寸文件 part.bk2d。' },
       { type: 'window-close' },
     ]);
