@@ -244,7 +244,7 @@ internal sealed class AppWindows : IDisposable
     /// <summary>Says why a file or workspace did not open: its module is switched off.</summary>
     internal static void NotifyModuleOff(AppModule module, IWin32Window? owner = null)
     {
-        var text = Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module)));
+        var text = Loc.F("The {0} module is turned off in Options > Modules.", Loc.T(AppModules.Label(module)));
         if (owner != null) MessageBox.Show(owner, text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
         else MessageBox.Show(text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

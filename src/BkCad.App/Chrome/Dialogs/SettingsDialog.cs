@@ -1,5 +1,5 @@
 // Options dialog shared by every workspace: a navigation rail on the left and
-// General, Theme, Translate, 2D, 3D, PDF, PIC, Email and ERP pages on the right.
+// General, Modules, Theme, Translate, 2D, 3D, PDF, PIC, Email and ERP pages on the right.
 
 using System.Globalization;
 using BkCad.App.Erp;
@@ -346,20 +346,18 @@ internal sealed class SettingsDialog : ShellDialog
         syncRow.Controls.Add(_uploadCloud);
         _syncHint = SettingsUi.Hint(CloudSyncHint, SettingsUi.CardInnerWidth);
         var pageGeneral = SettingsUi.Page(
-            SettingsUi.PageHeader("General", "Language, modules, startup and tray behavior."),
+            SettingsUi.PageHeader("General", "Language, startup and cloud configuration."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
             SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel,
                 SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
+            SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
+        var pageModules = SettingsUi.Page(
+            SettingsUi.PageHeader("Modules", "Modules, tray menu and tray click behavior."),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
-            SettingsUi.Card("Screenshot",
-                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_screenshotHotkey, _resetScreenshotHotkey),
-                    "Capture an area, copy it to the clipboard and open it for editing in PIC. Click the box and press a new key combination.",
-                    out _screenshotHotkeyHint)),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
-            SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),
-            SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
+            SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint));
 
         // Theme.
         _system = Dlg.Radio("System", theme == BkCad.App.Chrome.ThemeMode.System);
@@ -476,7 +474,11 @@ internal sealed class SettingsDialog : ShellDialog
             ModuleShortcutsCard(ModuleKind.Pdf, savedShortcuts),
             IdleTabsCard(ModuleKind.Pdf));
         var pagePic = SettingsUi.Page(
-            SettingsUi.PageHeader("PIC", "Picture tabs and windows."),
+            SettingsUi.PageHeader("PIC", "Picture tabs, windows and screenshot shortcut."),
+            SettingsUi.Card("Screenshot",
+                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_screenshotHotkey, _resetScreenshotHotkey),
+                    "Capture an area, copy it to the clipboard and open it for editing in PIC. Click the box and press a new key combination.",
+                    out _screenshotHotkeyHint)),
             ModuleShortcutsCard(ModuleKind.Pic, savedShortcuts),
             IdleTabsCard(ModuleKind.Pic));
 
@@ -532,6 +534,7 @@ internal sealed class SettingsDialog : ShellDialog
         var frameHeight = Math.Clamp(workHeight - 190, 420, 680);
         _frame = new SettingsFrame(SettingsUi.FrameWidth, frameHeight);
         _frame.AddPage("General", "sliders", pageGeneral);
+        _frame.AddPage("Modules", "grid-3x3", pageModules);
         _frame.AddPage("Theme", "palette", pageTheme);
         _frame.AddPage("Translate", "languages", pageTranslate);
         _moduleTabIndex[ModuleKind.TwoD] = _frame.TabCount;

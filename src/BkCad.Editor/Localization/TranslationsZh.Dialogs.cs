@@ -140,7 +140,8 @@ public static partial class TranslationsZh
             "打开 BkCad 主窗口时使用。仅“最小化到托盘”在未打开文件时生效；从资源管理器或命令行打开文件时仍会打开窗口。BK2D 编辑器也遵循相同的百分比；若百分比换算后的窗口小于最小尺寸，则按最小尺寸打开。";
         m["Enter a width and height percentage between 10 and 100."] = "请输入 10 到 100 之间的宽度和高度百分比。";
         m["Could not save the startup window setting."] = "无法保存启动窗口设置。";
-        m["Language, modules, startup and tray behavior."] = "语言、模块、启动与托盘行为。";
+        m["Language, startup and cloud configuration."] = "语言、启动与云端配置。";
+        m["Modules, tray menu and tray click behavior."] = "模块、托盘菜单与托盘单击/双击行为。";
         m["Choose how the application window looks."] = "选择应用窗口的外观。";
         m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";
         m["Drawing editor interaction and display."] = "二维绘图编辑器的交互与显示。";
@@ -154,7 +155,7 @@ public static partial class TranslationsZh
         m["Choose the default folder for saving PDFs"] = "选择 PDF 默认保存目录";
         m["The PDF save folder cannot be used. {0}"] = "无法使用 PDF 默认保存目录。{0}";
         m["Could not save the PDF save folder."] = "无法保存 PDF 默认保存目录设置。";
-        m["Picture tabs and windows."] = "图片标签页与窗口。";
+        m["Picture tabs, windows and screenshot shortcut."] = "图片标签页、窗口与截图快捷键。";
         m["Tabs"] = "标签页";
         m["Auto-close inactive tabs (minutes)"] = "自动关闭未激活标签页（分钟）";
         m["Tabs that have not been active for this many minutes close automatically to save memory. Set 0 to keep them open; tabs with unsaved changes are never closed automatically."] =
@@ -181,7 +182,7 @@ public static partial class TranslationsZh
         m["Double-click tray icon opens"] = "双击托盘图标打开";
         m["Choose what a double click opens: the main window or a workspace."] =
             "选择双击时打开的内容：主窗口或某个工作区。";
-        m["The {0} module is turned off in Options > General."] = "已在「选项 > 通用」中关闭 {0} 模块。";
+        m["The {0} module is turned off in Options > Modules."] = "已在「选项 > 模块」中关闭 {0} 模块。";
         m["Email"] = "邮箱";
         m["Drafting settings..."] = "草图设置...";
         m["Object snap, snap and grid, polar tracking and dynamic input."] =

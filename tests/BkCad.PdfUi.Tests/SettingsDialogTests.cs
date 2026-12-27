@@ -16,7 +16,7 @@ public sealed class SettingsDialogTests
     private static readonly BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     [Fact]
-    public void GeneralPageOffersTrayDoubleClickTargets()
+    public void ModulesPageOffersTrayDoubleClickTargets()
     {
         UiHost.Run(() =>
         {
@@ -112,7 +112,7 @@ public sealed class SettingsDialogTests
     }
 
     [Fact]
-    public void GeneralPageOffersTraySingleClickTargets()
+    public void ModulesPageOffersTraySingleClickTargets()
     {
         UiHost.Run(() =>
         {
@@ -232,7 +232,75 @@ public sealed class SettingsDialogTests
     }
 
     [Fact]
-    public void GeneralPageOffersEditableScreenshotShortcutWithoutSignIn()
+    public void ModulesPageGroupsModuleAndTraySettingsAndPicPageOffersScreenshotShortcut()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            RoamService.Shared.ClearSessionForTests();
+            try
+            {
+                Loc.Set(Lang.En);
+                AppModules.SetKeys(Array.Empty<string>());
+                RemoteComponent.SetInstalledForTests(true);
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                using var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
+                dialog.StartPosition = FormStartPosition.Manual;
+                dialog.Location = new Point(40, 40);
+                dialog.Show();
+                PumpIdle();
+
+                var frame = Field<SettingsFrame>(dialog, "_frame");
+                Assert.Equal(10, frame.TabCount);
+                var moduleTabs = Field<Dictionary<ModuleKind, int>>(dialog, "_moduleTabIndex");
+                var modules = CheckMap(dialog, typeof(SettingsDialog).GetField("_modules", AnyInstance)!);
+                var trayTools = Field<Dictionary<TrayTool, CheckBox>>(dialog, "_trayTools").Values.ToList();
+                var singleClick = Field<Dictionary<TraySingleClickTarget, RadioButton>>(dialog, "_singleClickTargets").Values.ToList();
+                var doubleClick = Field<Dictionary<string, RadioButton>>(dialog, "_doubleClickTargets").Values.ToList();
+                var screenshot = Field<HotkeyBox>(dialog, "_screenshotHotkey");
+                Assert.False(modules["Mail"].IsVisible, "module toggles should not be on the General page");
+                Assert.False(screenshot.IsVisible, "the screenshot shortcut should not be on the General page");
+
+                frame.Select(1);
+                PumpIdle();
+                Assert.True(modules["Mail"].IsVisible, "module toggles should be on the Modules page");
+                Assert.True(trayTools[0].IsVisible, "tray menu tools should be on the Modules page");
+                Assert.True(singleClick[0].IsVisible, "single-click targets should be on the Modules page");
+                Assert.True(doubleClick[0].IsVisible, "double-click targets should be on the Modules page");
+                Assert.False(screenshot.IsVisible);
+
+                frame.Select(moduleTabs[ModuleKind.Pic]);
+                PumpIdle();
+                Assert.True(screenshot.IsVisible, "the screenshot shortcut should be on the PIC page");
+                Assert.False(modules["Mail"].IsVisible);
+                Assert.False(trayTools[0].IsVisible);
+                Assert.Equal("模块、托盘菜单与托盘单击/双击行为。",
+                    TranslationsZh.Map["Modules, tray menu and tray click behavior."]);
+                Assert.Equal("图片标签页、窗口与截图快捷键。",
+                    TranslationsZh.Map["Picture tabs, windows and screenshot shortcut."]);
+            }
+            finally
+            {
+                RemoteComponent.SetInstalledForTests(null);
+                AppModules.SetKeys(Array.Empty<string>());
+                RoamService.Shared.ClearSessionForTests();
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public void PicPageOffersEditableScreenshotShortcutWithoutSignIn()
     {
         UiHost.Run(() =>
         {
@@ -407,8 +475,10 @@ public sealed class SettingsDialogTests
                 RaiseMouseMove(dialog, null);
                 Assert.Null(GateTip());
 
+                frame.Select(1);
+                PumpIdle();
                 var translateOn = Field<CheckBox>(dialog, "_translateOn");
-                Assert.True(translateOn.IsVisible, "the tray-menu toggle should be visible on the General page");
+                Assert.True(translateOn.IsVisible, "the tray-menu toggle should be visible on the Modules page");
                 RaiseMouseMove(dialog, translateOn);
                 var translateTip = GateTip();
                 Assert.NotNull(translateTip);
@@ -416,7 +486,7 @@ public sealed class SettingsDialogTests
                 Assert.Equal(ErpSessionUi.TranslationHint, translateTip.Desc);
 
                 RaiseMouseMove(dialog, null);
-                frame.Select(2);
+                frame.Select(3);
                 PumpIdle();
                 var shotHotkey = Field<HotkeyBox>(dialog, "_shotHotkey");
                 Assert.True(shotHotkey.IsVisible, "the shortcut box should be visible on the Translate page");

@@ -544,7 +544,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private bool RequireModule(AppModule module)
     {
         if (AppModules.IsEnabled(module)) return true;
-        ShowToast(Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module))), error: true);
+        ShowToast(Loc.F("The {0} module is turned off in Options > Modules.", Loc.T(AppModules.Label(module))), error: true);
         return false;
     }
 

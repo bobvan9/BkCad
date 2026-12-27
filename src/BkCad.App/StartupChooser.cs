@@ -947,7 +947,7 @@ internal sealed class StartupChooserForm : Form
             if (Program.ModuleOf(kind) is { } module && !AppModules.IsEnabled(module))
             {
                 Invalidate();
-                MessageBox.Show(this, Loc.F("The {0} module is turned off in Options > General.", Loc.T(AppModules.Label(module))),
+                MessageBox.Show(this, Loc.F("The {0} module is turned off in Options > Modules.", Loc.T(AppModules.Label(module))),
                     "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
