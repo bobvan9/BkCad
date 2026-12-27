@@ -232,6 +232,67 @@ public sealed class SettingsDialogTests
     }
 
     [Fact]
+    public void GeneralPageOffersEditableScreenshotShortcutWithoutSignIn()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            RoamService.Shared.ClearSessionForTests();
+            try
+            {
+                Loc.Set(Lang.En);
+                ScreenshotHotkey.Load();
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var box = Field<HotkeyBox>(dialog, "_screenshotHotkey");
+                    Assert.Equal(ScreenshotHotkey.Default, box.Gesture);
+                    Assert.Equal("Alt+X", box.Gesture.Format());
+                    Assert.True(box.Enabled, "the screenshot shortcut is not gated on the ERP session");
+                    Assert.False(Field<CheckBox>(dialog, "_translateOn").Enabled);
+
+                    var gesture = new HotkeyGesture(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, 0x58);
+                    box.Gesture = gesture;
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal("Ctrl+Alt+X", AppStore.LoadScreenshotHotkey());
+                    Assert.Equal("Ctrl+Alt+X", File.ReadAllText(Path.Combine(dataDir, "screenshot-hotkey.txt")));
+                    Assert.Equal(gesture, ScreenshotHotkey.Current);
+                }
+
+                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
+                {
+                    var box = Field<HotkeyBox>(dialog, "_screenshotHotkey");
+                    Assert.Equal(new HotkeyGesture(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, 0x58), box.Gesture);
+                    var reset = Field<Button>(dialog, "_resetScreenshotHotkey");
+                    reset.PerformClick();
+                    Assert.Equal(ScreenshotHotkey.Default, box.Gesture);
+                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
+                    ok.PerformClick();
+                    Assert.Equal("Alt+X", AppStore.LoadScreenshotHotkey());
+                }
+            }
+            finally
+            {
+                ScreenshotHotkey.CommitEdit(ScreenshotHotkey.Default);
+                RoamService.Shared.ClearSessionForTests();
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
     public void GeneralPageOffersManualCloudDownloadAndUpload()
     {
         UiHost.Run(() =>

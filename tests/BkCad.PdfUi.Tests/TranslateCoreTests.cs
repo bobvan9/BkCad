@@ -1,5 +1,6 @@
 using System.Drawing.Imaging;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
@@ -693,12 +694,57 @@ public sealed class TranslateCoreTests
     }
 
     [Fact]
+    public void ScreenshotHotkey_DefaultsToAltXAndPersistsSeparately()
+    {
+        using var scope = new DataDirScope();
+        try
+        {
+            ScreenshotHotkey.Load();
+            Assert.Null(AppStore.LoadScreenshotHotkey());
+            Assert.Equal("Alt+X", ScreenshotHotkey.Default.Format());
+            Assert.Equal(HotkeyGesture.ModAlt, ScreenshotHotkey.Default.Modifiers);
+            Assert.Equal(0x58u, ScreenshotHotkey.Default.Key);
+            Assert.Equal(ScreenshotHotkey.Default, ScreenshotHotkey.Current);
+
+            var next = new HotkeyGesture(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, 0x58);
+            Assert.True(ScreenshotHotkey.CommitEdit(next));
+            Assert.Equal("Ctrl+Alt+X", AppStore.LoadScreenshotHotkey());
+            Assert.Equal("Ctrl+Alt+X", File.ReadAllText(Path.Combine(scope.Dir, "screenshot-hotkey.txt")));
+            Assert.Null(AppStore.LoadHotkey());
+            Assert.Null(AppStore.LoadWindowHotkey());
+            Assert.Equal("Ctrl+Alt+X", ScreenshotHotkey.Current.Format());
+        }
+        finally
+        {
+            ScreenshotHotkey.CommitEdit(ScreenshotHotkey.Default);
+        }
+    }
+
+    [Fact]
+    public void ScreenshotShortcut_ChineseTranslationsCoverSettingsKeys()
+    {
+        Assert.Equal("截图快捷键", TranslationsZh.Map["Screenshot shortcut"]);
+        Assert.Equal("截图翻译快捷键", TranslationsZh.Map["Screenshot translate shortcut"]);
+        Assert.Equal("框选屏幕区域并复制到剪贴板。点击输入框后按下新的快捷键组合。",
+            TranslationsZh.Map["Capture an area and copy it to the clipboard. Click the box and press a new key combination."]);
+        Assert.Equal("快捷键不能重复。", TranslationsZh.Map["The shortcuts must be different."]);
+    }
+
+    [Fact]
     public void HotkeySlots_HaveDistinctIdsAndDefaultGestures()
     {
         Assert.Equal(0x7A54, ScreenTranslateHotkey.HotkeyId);
         Assert.Equal(0x7A55, TranslateWindowHotkey.HotkeyId);
+        Assert.Equal(0x7A56, ScreenshotHotkey.HotkeyId);
         Assert.Equal(ScreenTranslateHotkey.HotkeyId, ScreenTranslateHotkey.Slot.HotkeyId);
         Assert.Equal(TranslateWindowHotkey.HotkeyId, TranslateWindowHotkey.Slot.HotkeyId);
+        Assert.Equal(ScreenshotHotkey.HotkeyId, ScreenshotHotkey.Slot.HotkeyId);
+
+        var screenshotDefault = ScreenshotHotkey.Slot.Default;
+        Assert.Equal(HotkeyGesture.ModAlt, screenshotDefault.Modifiers);
+        Assert.Equal(0x58u, screenshotDefault.Key);
+        Assert.Equal("Alt+X", screenshotDefault.Format());
+        Assert.True(screenshotDefault.IsValid);
 
         var windowDefault = TranslateWindowHotkey.Slot.Default;
         Assert.Equal(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, windowDefault.Modifiers);
@@ -706,13 +752,15 @@ public sealed class TranslateCoreTests
         Assert.Equal("Ctrl+Alt+T", windowDefault.Format());
         Assert.True(windowDefault.IsValid);
         Assert.NotEqual(ScreenTranslateHotkey.Slot.Default, windowDefault);
+        Assert.NotEqual(screenshotDefault, windowDefault);
+        Assert.NotEqual(screenshotDefault, ScreenTranslateHotkey.Slot.Default);
     }
 
     [Fact]
     public void HotkeySlot_LoadsDefaultsCommitsChangedGesturesAndRejectsInvalid()
     {
         var saved = new List<string>();
-        var slot = new HotkeySlot(0x7A56, new HotkeyGesture(HotkeyGesture.ModAlt, 0x44),
+        var slot = new HotkeySlot(0x7A60, new HotkeyGesture(HotkeyGesture.ModAlt, 0x44),
             () => null, saved.Add, "Test hotkey");
         slot.Load();
         Assert.Equal(slot.Default, slot.Current);
@@ -729,10 +777,106 @@ public sealed class TranslateCoreTests
         Assert.Equal(next, slot.Current);
         Assert.Equal(["Ctrl+Alt+T"], saved);
 
-        var bad = new HotkeySlot(0x7A57, new HotkeyGesture(HotkeyGesture.ModAlt, 0x44),
+        var bad = new HotkeySlot(0x7A61, new HotkeyGesture(HotkeyGesture.ModAlt, 0x44),
             () => "Shift+D", saved.Add, "Bad hotkey");
         bad.Load();
         Assert.Equal(bad.Default, bad.Current);
+    }
+
+    [Fact]
+    public void HotkeyOwnerDetector_FormatsApplicationNamesAndSkipsSystemWindows()
+    {
+        Assert.Equal("网易有道词典 (YoudaoDict.exe)", HotkeyOwnerDetector.FormatOwnerLabel("网易有道词典", "YoudaoDict"));
+        Assert.Equal("YoudaoDict.exe", HotkeyOwnerDetector.FormatOwnerLabel("YoudaoDict", "YoudaoDict"));
+        Assert.Equal("YoudaoDict.exe", HotkeyOwnerDetector.FormatOwnerLabel(null, "YoudaoDict.exe"));
+        Assert.Equal("Some App", HotkeyOwnerDetector.FormatOwnerLabel("Some App", ""));
+        Assert.Equal("网易有道词典", HotkeyOwnerDetector.ChooseAppName(" 网易有道词典 ", "有道", "YoudaoDict"));
+        Assert.Equal("有道", HotkeyOwnerDetector.ChooseAppName("", "有道", "YoudaoDict"));
+        Assert.Equal("YoudaoDict", HotkeyOwnerDetector.ChooseAppName(null, null, "YoudaoDict"));
+
+        Assert.True(HotkeyOwnerDetector.IsCandidateProcess("YoudaoDict"));
+        Assert.False(HotkeyOwnerDetector.IsCandidateProcess("TextInputHost"));
+        Assert.False(HotkeyOwnerDetector.IsCandidateProcess(" "));
+        Assert.True(HotkeyOwnerDetector.IsIgnoredWindowClass("tooltips_class32"));
+        Assert.False(HotkeyOwnerDetector.IsIgnoredWindowClass("CabinetWClass"));
+
+        Assert.Null(HotkeyOwnerDetector.DescribeWindow(IntPtr.Zero, 0x0003, 0, 0, Environment.ProcessId));
+        Assert.Null(HotkeyOwnerDetector.DescribeProcess(Environment.ProcessId, Environment.ProcessId));
+        Assert.Null(HotkeyOwnerDetector.DescribeProcess(0, Environment.ProcessId));
+        var self = HotkeyOwnerDetector.DescribeProcess(Environment.ProcessId, -1);
+        Assert.NotNull(self);
+        Assert.Equal(Environment.ProcessId, self!.ProcessId);
+        Assert.Contains(self.ProcessName + ".exe", self.Label, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HotkeyConflict_ChineseTranslationsCoverDetectorMessages()
+    {
+        var keys = new[]
+        {
+            "This shortcut is already in use by {0}. Choose a different one.",
+            "Shortcut conflict",
+            "The shortcut {0} is already in use by another application.",
+            "Click Detect, then press {0} once. Windows does not report which program owns a shortcut, so BkCad identifies the program from the window that responds.",
+            "Detect",
+            "Detect again",
+            "Detecting...",
+            "Dismiss",
+            "Press {0} once to identify the program using it.",
+            "Waiting for {0}... Press it once now.",
+            "Detected: {0} is using {1}.",
+            "No visible window responded to {0}. The program using it may be running in the background; check the notification area or running apps, or choose another shortcut.",
+            "Detection canceled.",
+            "Unknown application",
+        };
+        foreach (var key in keys)
+        {
+            Assert.True(TranslationsZh.Map.TryGetValue(key, out var zh), key);
+            Assert.False(string.IsNullOrWhiteSpace(zh), key);
+            _ = string.Format(zh!, "A", "B");
+        }
+        Assert.Equal("该快捷键已被 网易有道词典 (YoudaoDict.exe) 占用，请换一个组合。",
+            string.Format(TranslationsZh.Map["This shortcut is already in use by {0}. Choose a different one."], "网易有道词典 (YoudaoDict.exe)"));
+        Assert.Equal("已识别：网易有道词典 (YoudaoDict.exe) 正在使用 Alt+D。",
+            string.Format(TranslationsZh.Map["Detected: {0} is using {1}."], "网易有道词典 (YoudaoDict.exe)", "Alt+D"));
+    }
+
+    [Fact]
+    public void HotkeyConflictDialog_ShowsGestureAndDetectAction()
+    {
+        UiHost.Run(() =>
+        {
+            var previous = Loc.Current;
+            try
+            {
+                Loc.Set(Lang.Zh);
+                var ctor = typeof(HotkeyConflictDialog)
+                    .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+                using var dialog = (HotkeyConflictDialog)ctor.Invoke(
+                    new object[] { new HotkeyGesture(HotkeyGesture.ModAlt, 0x44) });
+                var controls = dialog.Controls.Cast<Control>()
+                    .SelectMany(c => Descendants(c).Prepend(c)).ToList();
+                var labels = controls.OfType<Label>().Select(l => l.Text).ToList();
+                Assert.Contains(labels, t => t.Contains("快捷键 Alt+D 已被其他程序占用。"));
+                Assert.Contains(labels, t => t.Contains("点击“检测”，然后按一次 Alt+D"));
+                var buttons = controls.OfType<Button>().Select(b => b.Text).ToList();
+                Assert.Contains("检测", buttons);
+                Assert.Contains("关闭", buttons);
+            }
+            finally
+            {
+                Loc.Set(previous);
+            }
+
+            static IEnumerable<Control> Descendants(Control root)
+            {
+                foreach (Control child in root.Controls)
+                {
+                    yield return child;
+                    foreach (var nested in Descendants(child)) yield return nested;
+                }
+            }
+        }, TimeSpan.FromSeconds(30));
     }
 
     // ---- TargetPicker ------------------------------------------------------

@@ -80,6 +80,23 @@ public static partial class TranslationsZh
         m["This shortcut is already in use by another application."] = "该快捷键已被其他程序占用。";
         m["This shortcut is already in use by another application. Choose a different one."] =
             "该快捷键已被其他程序占用，请换一个组合。";
+        m["This shortcut is already in use by {0}. Choose a different one."] =
+            "该快捷键已被 {0} 占用，请换一个组合。";
+        m["Shortcut conflict"] = "快捷键冲突";
+        m["The shortcut {0} is already in use by another application."] = "快捷键 {0} 已被其他程序占用。";
+        m["Click Detect, then press {0} once. Windows does not report which program owns a shortcut, so BkCad identifies the program from the window that responds."] =
+            "点击“检测”，然后按一次 {0}。Windows 不提供快捷键占用程序的查询接口，BkCad 会根据响应快捷键的窗口来识别程序。";
+        m["Detect"] = "检测";
+        m["Detect again"] = "重新检测";
+        m["Detecting..."] = "正在检测…";
+        m["Dismiss"] = "关闭";
+        m["Press {0} once to identify the program using it."] = "请按一次 {0}，以识别占用它的程序。";
+        m["Waiting for {0}... Press it once now."] = "正在等待 {0}… 请现在按一次。";
+        m["Detected: {0} is using {1}."] = "已识别：{0} 正在使用 {1}。";
+        m["No visible window responded to {0}. The program using it may be running in the background; check the notification area or running apps, or choose another shortcut."] =
+            "没有检测到可见窗口响应 {0}。占用它的程序可能在后台运行，请检查通知区域或正在运行的程序，或换一个快捷键。";
+        m["Detection canceled."] = "已取消检测。";
+        m["Unknown application"] = "未知程序";
         m["Translation defaults"] = "翻译默认设置";
         m["Default target language"] = "默认翻译语言";
         m["Auto translates Chinese into English and other languages into Chinese."] = "自动：中文译为英文，其他语言译为中文。";
@@ -90,11 +107,15 @@ public static partial class TranslationsZh
         m["Overlay text grows to fill the selected area and shrinks to this size before scrolling."] =
             "选区译文会放大到铺满选区，缩至此字号后仍放不下才出现滚动条。";
         m["Global shortcuts"] = "全局快捷键";
-        m["Screenshot shortcut"] = "截图翻译快捷键";
+        m["Screenshot shortcut"] = "截图快捷键";
+        m["Capture an area and copy it to the clipboard. Click the box and press a new key combination."] =
+            "框选屏幕区域并复制到剪贴板。点击输入框后按下新的快捷键组合。";
+        m["Screenshot translate shortcut"] = "截图翻译快捷键";
         m["Translation window shortcut"] = "翻译窗口快捷键";
         m["Both shortcuts need Ctrl, Alt or Win and are reserved for translation while the feature is on."] =
             "两个快捷键都需包含 Ctrl、Alt 或 Win，启用翻译期间归翻译专用。";
         m["The two shortcuts must be different."] = "两个快捷键不能相同。";
+        m["The shortcuts must be different."] = "快捷键不能重复。";
         m["A shortcut needs Ctrl, Alt or Win plus another key."] = "快捷键需包含 Ctrl、Alt 或 Win 加另一个按键。";
         m["Startup"] = "启动";
         m["Start with Windows"] = "随系统自动启动";

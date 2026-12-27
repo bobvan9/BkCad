@@ -1,9 +1,9 @@
 // The roaming payload: every user configuration item from the local BkCad
-// profile (editor settings, theme, UI language, translate hotkey/switch,
-// translate defaults and window hotkey, plot defaults, mail accounts with
-// passwords, mail preferences including the attachment folder, mail storage
-// folder/limits, the feature-module switches, the tray-tool switches, the
-// tray single-click and double-click targets and 3D settings).
+// profile (editor settings, theme, UI language, screenshot hotkey, translate
+// hotkey/switch, translate defaults and window hotkey, plot defaults, mail
+// accounts with passwords, mail preferences including the attachment folder,
+// mail storage folder/limits, the feature-module switches, the tray-tool
+// switches, the tray single-click and double-click targets and 3D settings).
 // Webview profiles, window
 // sessions, recovery files, pending folder requests and the update cache stay
 // on the PC.
@@ -27,6 +27,7 @@ internal sealed class RoamApplyResult
     public bool Theme;
     public bool Language;
     public bool Hotkey;
+    public bool ScreenshotHotkey;
     public bool Translate;
     public bool TranslateSettings;
     public bool WindowHotkey;
@@ -42,7 +43,7 @@ internal sealed class RoamApplyResult
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings || ModuleShortcuts;
+    public bool Any => Settings || Theme || Language || Hotkey || ScreenshotHotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings || ModuleShortcuts;
 }
 
 internal static class RoamPayload
@@ -65,6 +66,7 @@ internal static class RoamPayload
             },
             ["lang"] = Loc.Code(AppStore.LoadLanguage()),
             ["hotkey"] = NormalizeHotkey(AppStore.LoadHotkey()),
+            ["screenshotHotkey"] = NormalizeHotkey(AppStore.LoadScreenshotHotkey()),
             ["translate"] = AppStore.LoadTranslateEnabled(),
             ["plot"] = ReadPlot(),
             ["mail"] = BuildMail(),
@@ -129,6 +131,16 @@ internal static class RoamPayload
             else
                 result.Hotkey = Delete("hotkey.txt");
             if (!result.Hotkey) failed = true;
+        }
+
+        if (payload.ContainsKey("screenshotHotkey"))
+        {
+            var hotkey = ReadString(payload, "screenshotHotkey");
+            if (!string.IsNullOrEmpty(hotkey) && HotkeyGesture.TryParse(hotkey, out var gesture))
+                result.ScreenshotHotkey = AppStore.SaveScreenshotHotkey(gesture.Format());
+            else
+                result.ScreenshotHotkey = Delete("screenshot-hotkey.txt");
+            if (!result.ScreenshotHotkey) failed = true;
         }
 
         if (payload["translate"] is JsonValue tv && tv.TryGetValue<bool>(out var translate))

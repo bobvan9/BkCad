@@ -102,6 +102,7 @@ public sealed class RoamTests
         AppStore.SaveTheme(ThemeMode.Dark);
         AppStore.SaveLanguage(Lang.En);
         AppStore.SaveHotkey("Ctrl+Alt+T");
+        AppStore.SaveScreenshotHotkey("Alt+X");
         AppStore.SaveTranslateEnabled(false);
         AppStore.SaveTranslateSettings(new TranslateSettings("xfyun", "ja", 14));
         AppStore.SaveWindowHotkey("Ctrl+Shift+Y");
@@ -173,6 +174,7 @@ public sealed class RoamTests
         Assert.Equal("dark", (string?)payload["theme"]);
         Assert.Equal("en", (string?)payload["lang"]);
         Assert.Equal("Ctrl+Alt+T", (string?)payload["hotkey"]);
+        Assert.Equal("Alt+X", (string?)payload["screenshotHotkey"]);
         Assert.False((bool)payload["translate"]!);
         Assert.Equal("xfyun", (string?)payload["translateSettings"]!["engine"]);
         Assert.Equal("ja", (string?)payload["translateSettings"]!["target"]);
@@ -232,6 +234,7 @@ public sealed class RoamTests
             Assert.NotEqual(ThemeMode.Dark, AppStore.LoadTheme());
             Assert.True(AppStore.LoadTranslateEnabled());
             Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
+            Assert.Null(AppStore.LoadScreenshotHotkey());
             Assert.Null(AppStore.LoadWindowHotkey());
             Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
             Assert.Null(AppStore.LoadTraySingleClick());
@@ -239,14 +242,15 @@ public sealed class RoamTests
 
             var result = RoamPayload.Apply(payload);
             Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
-                        result.Translate && result.TranslateSettings && result.WindowHotkey &&
-                        result.Plot && result.Mail && result.ThreeDSettings &&
+                        result.ScreenshotHotkey && result.Translate && result.TranslateSettings &&
+                        result.WindowHotkey && result.Plot && result.Mail && result.ThreeDSettings &&
                         result.TraySingleClick && result.TrayDoubleClick);
             Assert.False(result.Failed);
 
             Assert.Equal(ThemeMode.Dark, AppStore.LoadTheme());
             Assert.Equal("en", Loc.Code(AppStore.LoadLanguage()));
             Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
+            Assert.Equal("Alt+X", AppStore.LoadScreenshotHotkey());
             Assert.False(AppStore.LoadTranslateEnabled());
             Assert.Equal(new TranslateSettings("xfyun", "ja", 14), AppStore.LoadTranslateSettings());
             Assert.Equal("Ctrl+Shift+Y", AppStore.LoadWindowHotkey());
@@ -363,11 +367,27 @@ public sealed class RoamTests
 
         AppStore.SaveTranslateSettings(new TranslateSettings("bing", "en", 12));
         AppStore.SaveWindowHotkey("Alt+Q");
+        AppStore.SaveScreenshotHotkey("Alt+Z");
         var untouched = RoamPayload.Apply(new JsonObject { ["schema"] = 1 });
-        Assert.False(untouched.TranslateSettings || untouched.WindowHotkey || untouched.ThreeDSettings ||
-                     untouched.TraySingleClick || untouched.TrayDoubleClick);
+        Assert.False(untouched.ScreenshotHotkey || untouched.TranslateSettings || untouched.WindowHotkey ||
+                     untouched.ThreeDSettings || untouched.TraySingleClick || untouched.TrayDoubleClick);
         Assert.Equal(new TranslateSettings("bing", "en", 12), AppStore.LoadTranslateSettings());
         Assert.Equal("Alt+Q", AppStore.LoadWindowHotkey());
+        Assert.Equal("Alt+Z", AppStore.LoadScreenshotHotkey());
+
+        var screenshotPayload = new JsonObject
+        {
+            ["schema"] = 1,
+            ["screenshotHotkey"] = "ctrl+alt+x",
+        };
+        var screenshotApplied = RoamPayload.Apply(screenshotPayload);
+        Assert.True(screenshotApplied.ScreenshotHotkey);
+        Assert.Equal("Ctrl+Alt+X", AppStore.LoadScreenshotHotkey());
+
+        var blankScreenshot = RoamPayload.Apply(new JsonObject { ["schema"] = 1, ["screenshotHotkey"] = "" });
+        Assert.True(blankScreenshot.ScreenshotHotkey);
+        Assert.Null(AppStore.LoadScreenshotHotkey());
+        Assert.False(File.Exists(Path.Combine(scope.Dir, "screenshot-hotkey.txt")));
     }
 
     [Fact]

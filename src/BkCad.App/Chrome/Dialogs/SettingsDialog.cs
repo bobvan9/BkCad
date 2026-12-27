@@ -71,14 +71,14 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly Dictionary<TraySingleClickTarget, RadioButton> _singleClickTargets = new();
     private readonly Dictionary<string, RadioButton> _doubleClickTargets = new();
     private const string DoubleClickMainWindow = "MainWindow";
-    private readonly HotkeyBox _shotHotkey, _windowHotkey;
+    private readonly HotkeyBox _shotHotkey, _windowHotkey, _screenshotHotkey;
     private readonly Button _downloadCloud, _uploadCloud;
-    private readonly Button _resetShotHotkey, _resetWindowHotkey;
+    private readonly Button _resetShotHotkey, _resetWindowHotkey, _resetScreenshotHotkey;
     private readonly Label? _syncHint;
     private readonly List<Control> _translateGateControls = new();
     private bool _sessionEventsHooked;
     private bool _gateTipVisible;
-    private readonly Label? _shotHotkeyHint, _windowHotkeyHint;
+    private readonly Label? _shotHotkeyHint, _windowHotkeyHint, _screenshotHotkeyHint;
     private readonly ComboBox _translateTarget, _translateEngine;
     private readonly TextBox _translateFont;
     private readonly CheckBox _translateOn;
@@ -250,6 +250,9 @@ internal sealed class SettingsDialog : ShellDialog
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
         var toolHint = SettingsUi.Hint("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", SettingsUi.CardInnerWidth);
+        _screenshotHotkey = NewHotkeyBox(ScreenshotHotkey.Current, ScreenshotHotkey.Default);
+        _resetScreenshotHotkey = NewHotkeyResetButton(_screenshotHotkey, ScreenshotHotkey.Default);
+        _screenshotHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_screenshotHotkeyHint);
         var singleTargetGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -350,6 +353,10 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
+            SettingsUi.Card("Screenshot",
+                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_screenshotHotkey, _resetScreenshotHotkey),
+                    "Capture an area and copy it to the clipboard. Click the box and press a new key combination.",
+                    out _screenshotHotkeyHint)),
             SettingsUi.Card("Single-click tray icon opens", singleTargetGrid, singleClickHint),
             SettingsUi.Card("Double-click tray icon opens", targetGrid, doubleClickHint),
             SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
@@ -390,7 +397,7 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Field("Minimum font size (pt)", _translateFont,
                     "Overlay text grows to fill the selected area and shrinks to this size before scrolling.", out _, fill: false)),
             SettingsUi.Card("Global shortcuts",
-                SettingsUi.Field("Screenshot shortcut", HotkeyRow(_shotHotkey, _resetShotHotkey),
+                SettingsUi.Field("Screenshot translate shortcut", HotkeyRow(_shotHotkey, _resetShotHotkey),
                     "Click the box and press a new key combination.", out _shotHotkeyHint),
                 SettingsUi.Field("Translation window shortcut", HotkeyRow(_windowHotkey, _resetWindowHotkey),
                     "Click the box and press a new key combination.", out _windowHotkeyHint),
@@ -648,9 +655,11 @@ internal sealed class SettingsDialog : ShellDialog
             RoamService.Shared.SessionChanged += OnRoamSessionChanged;
             _sessionEventsHooked = true;
         }
+        ScreenshotHotkey.BeginEdit();
         ScreenTranslateHotkey.BeginEdit();
         TranslateWindowHotkey.BeginEdit();
         ApplySessionState();
+        if (!ScreenshotHotkey.CurrentAvailable) ShowHotkeyConflict(_screenshotHotkeyHint);
         if (ErpSessionUi.Connected)
         {
             if (!ScreenTranslateHotkey.CurrentAvailable) ShowHotkeyConflict(_shotHotkeyHint);
@@ -917,10 +926,12 @@ internal sealed class SettingsDialog : ShellDialog
         MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    private static void ShowHotkeyConflict(Label? hint)
+    private static void ShowHotkeyConflict(Label? hint, string? owner = null)
     {
         if (hint == null) return;
-        hint.Text = Loc.T("This shortcut is already in use by another application. Choose a different one.");
+        hint.Text = owner == null
+            ? Loc.T("This shortcut is already in use by another application. Choose a different one.")
+            : Loc.F("This shortcut is already in use by {0}. Choose a different one.", owner);
         hint.ForeColor = ThemeManager.Active.Danger;
     }
 
@@ -931,9 +942,11 @@ internal sealed class SettingsDialog : ShellDialog
         hint.ForeColor = ThemeManager.Active.FgMuted;
     }
 
-    private void ShowShortcutInUse() =>
-        MessageBox.Show(this, Loc.T("This shortcut is already in use by another application. Choose a different one."),
-            Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    private void ShowShortcutInUse(HotkeyGesture gesture, Label? hint)
+    {
+        var owner = HotkeyConflictDialog.Show(this, gesture);
+        ShowHotkeyConflict(hint, owner?.Label);
+    }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
@@ -942,6 +955,7 @@ internal sealed class SettingsDialog : ShellDialog
             RoamService.Shared.SessionChanged -= OnRoamSessionChanged;
             _sessionEventsHooked = false;
         }
+        ScreenshotHotkey.EndEdit();
         ScreenTranslateHotkey.EndEdit();
         TranslateWindowHotkey.EndEdit();
         HideGateTip();
@@ -1184,42 +1198,53 @@ internal sealed class SettingsDialog : ShellDialog
             return false;
         }
 
-        if (ErpSessionUi.Connected)
+        var connected = ErpSessionUi.Connected;
+        var screenshotGesture = _screenshotHotkey.Gesture;
+        var shotGesture = _shotHotkey.Gesture;
+        var windowGesture = _windowHotkey.Gesture;
+        if (!screenshotGesture.IsValid || (connected && (!shotGesture.IsValid || !windowGesture.IsValid)))
         {
-            var shotGesture = _shotHotkey.Gesture;
-            var windowGesture = _windowHotkey.Gesture;
-            if (!shotGesture.IsValid || !windowGesture.IsValid)
-            {
-                MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return false;
-            }
-            if (shotGesture == windowGesture)
-            {
-                MessageBox.Show(this, Loc.T("The two shortcuts must be different."),
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return false;
-            }
+            MessageBox.Show(this, Loc.T("A shortcut needs Ctrl, Alt or Win plus another key."),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (screenshotGesture == shotGesture || screenshotGesture == windowGesture ||
+            (connected && shotGesture == windowGesture))
+        {
+            MessageBox.Show(this, Loc.T("The shortcuts must be different."),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        if (connected && (_translateOn.Checked || _onlineTranslateOn.Checked) && TranslateAccess.IsBlocked)
+        {
+            NotifyTranslate(TranslateAccess.DisabledMessage);
+            return false;
+        }
+        var oldScreenshot = ScreenshotHotkey.Current;
+        if (!ScreenshotHotkey.CommitEdit(screenshotGesture))
+        {
+            ShowShortcutInUse(screenshotGesture, _screenshotHotkeyHint);
+            return false;
+        }
+        if (connected)
+        {
             var wasEnabled = ScreenTranslator.Enabled;
             var enable = _translateOn.Checked;
-            if ((enable || _onlineTranslateOn.Checked) && TranslateAccess.IsBlocked)
-            {
-                NotifyTranslate(TranslateAccess.DisabledMessage);
-                return false;
-            }
             var oldShot = ScreenTranslateHotkey.Current;
             if (enable != wasEnabled) ScreenTranslator.SetEnabled(enable);
             if (!ScreenTranslateHotkey.CommitEdit(shotGesture))
             {
+                if (screenshotGesture != oldScreenshot) ScreenshotHotkey.CommitEdit(oldScreenshot);
                 if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
-                ShowShortcutInUse();
+                ShowShortcutInUse(shotGesture, _shotHotkeyHint);
                 return false;
             }
             if (!TranslateWindowHotkey.CommitEdit(windowGesture))
             {
+                if (screenshotGesture != oldScreenshot) ScreenshotHotkey.CommitEdit(oldScreenshot);
                 if (shotGesture != oldShot) ScreenTranslateHotkey.CommitEdit(oldShot);
                 if (enable != wasEnabled) ScreenTranslator.SetEnabled(wasEnabled);
-                ShowShortcutInUse();
+                ShowShortcutInUse(windowGesture, _windowHotkeyHint);
                 return false;
             }
             var translateSettings = new TranslateSettings(

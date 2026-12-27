@@ -134,6 +134,7 @@ internal sealed class TrayIcon : IDisposable
         public Action? RightClick;
         public Action? Hotkey;
         public Action? WindowHotkey;
+        public Action? CaptureHotkey;
         public Action? TaskbarCreated;
         public IntPtr Handle { get; private set; }
 
@@ -251,6 +252,11 @@ internal sealed class TrayIcon : IDisposable
                 WindowHotkey?.Invoke();
                 return IntPtr.Zero;
             }
+            if (msg == WM_HOTKEY && wParam.ToInt32() == ScreenshotHotkey.HotkeyId)
+            {
+                CaptureHotkey?.Invoke();
+                return IntPtr.Zero;
+            }
             if (TaskbarCreatedMessage != 0 && (uint)msg == (uint)TaskbarCreatedMessage)
             {
                 TaskbarCreated?.Invoke();
@@ -308,6 +314,7 @@ internal sealed class TrayIcon : IDisposable
             RightClick = ShowMenu,
             Hotkey = ScreenTranslator.StartFromHotkey,
             WindowHotkey = ScreenTranslator.OpenWindowFromHotkey,
+            CaptureHotkey = QuickTools.Screenshot,
         };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
@@ -316,6 +323,7 @@ internal sealed class TrayIcon : IDisposable
         ScreenTranslator.Load();
         ScreenTranslateHotkey.Attach(_window.Handle);
         TranslateWindowHotkey.Attach(_window.Handle);
+        ScreenshotHotkey.Attach(_window.Handle);
         var icon = AppIcon.Tray ?? AppIcon.Small ?? SystemIcons.Application;
         _hIcon = icon.Handle;
         AddIcon();
@@ -453,7 +461,14 @@ internal sealed class TrayIcon : IDisposable
     {
         var items = new List<MenuItem>();
         if (TrayTools.IsEnabled(TrayTool.Screenshot))
-            items.Add(new MenuItem { Label = Loc.T("Screenshot"), Icon = MenuIcon.FromName("screenshot"), Accent = ShotColor, Action = QuickTools.Screenshot });
+            items.Add(new MenuItem
+            {
+                Label = Loc.T("Screenshot"),
+                Icon = MenuIcon.FromName("screenshot"),
+                Accent = ShotColor,
+                Shortcut = ScreenshotHotkey.Current.Format(),
+                Action = QuickTools.Screenshot,
+            });
         var translateModule = AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed;
         var connected = ErpSessionUi.Connected;
         var translateHint = connected ? null : ErpSessionUi.TranslationHint;
@@ -514,6 +529,7 @@ internal sealed class TrayIcon : IDisposable
     {
         ScreenTranslateHotkey.Detach();
         TranslateWindowHotkey.Detach();
+        ScreenshotHotkey.Detach();
         var data = NewData();
         if (_iconAdded && !Shell_NotifyIcon(NIM_DELETE, ref data))
             AppLog.Warn($"Tray icon could not be removed (Win32 error {Marshal.GetLastPInvokeError()}).");

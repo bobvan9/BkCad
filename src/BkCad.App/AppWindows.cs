@@ -803,6 +803,7 @@ internal sealed class AppWindows : IDisposable
         if (applied.Mail) RoamTarget()?.ResolveRoamedMailStorage();
         if (applied.Hotkey) ScreenTranslateHotkey.Reload();
         if (applied.WindowHotkey) TranslateWindowHotkey.Reload();
+        if (applied.ScreenshotHotkey) ScreenshotHotkey.Reload();
         if (applied.Hotkey || applied.Translate || applied.WindowHotkey) ScreenTranslator.Load();
         if (applied.TranslateSettings || applied.Translate) OnlineTranslateWindow.ReloadSettings();
         if (TranslateAccess.IsBlocked) DisableTranslationFeatures();
