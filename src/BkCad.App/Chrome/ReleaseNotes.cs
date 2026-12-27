@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.37":
+                return Loc.IsZh ? Zh_1_0_6_37 : En_1_0_6_37;
             case "1.0.6.36":
                 return Loc.IsZh ? Zh_1_0_6_36 : En_1_0_6_36;
             case "1.0.6.35":
@@ -159,6 +161,20 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_37 =
+        "• 新增内置轻量区域截图工具：从托盘菜单或全局快捷键启动，冻结屏幕后框选区域，松开鼠标即把截图复制到剪贴板并在选区旁短暂提示；默认快捷键 Alt+X，可在“选项 → 通用 → 截图”中修改，设置随云端配置同步。\n" +
+        "• 快捷键冲突提示改进：保存全局快捷键（截图、截屏翻译、翻译窗口）被其他程序占用时，冲突对话框可点击“检测”后按一次该快捷键，BkCad 会识别响应窗口所属的程序并在设置页显示占用程序名称；仅能识别弹出可见窗口的程序，后台驻留程序需自行排查。\n" +
+        "• 3D 工作区支持显示 STEP AP242 图形 PMI：导入带图形 PMI 的 STEP 文件后，尺寸、公差和文字注释等图形标注会叠加显示在模型上并随零件变换同步移动；“隐藏/显示”菜单和命令新增 PMI 开关，状态保存在 3D 设置中。\n" +
+        "• 修复双击或单独打开 .bk2d 文件时独立编辑窗口首次显示空白的问题。\n" +
+        "• 关闭 3D 模块时立即销毁并释放 3D 工作区、渲染器、GPU 资源、定时器和已打开的文档以释放内存；重新开启 3D 模块时再按需创建新的工作区。";
+
+    private const string En_1_0_6_37 =
+        "• Added a built-in lightweight region screenshot tool: launch it from the tray menu or a global shortcut, select an area on the frozen screen, and release the mouse to copy the capture to the clipboard with a brief notice beside the selection; the default shortcut is Alt+X and can be changed in Options → General → Screenshot, with the setting synced through cloud configuration.\n" +
+        "• Improved shortcut conflict reporting: when saving a global shortcut (screenshot, screen translate, or translation window) already used by another program, the conflict dialog can Detect it—press the shortcut once and BkCad identifies the program behind the responding window and shows its name in the settings hint; only programs that respond with a visible window can be identified, while background-only programs need manual checking.\n" +
+        "• The 3D workspace displays STEP AP242 graphical PMI: importing a STEP file with graphical PMI overlays dimensions, tolerances, and text annotations on the model, moving with part transforms; a PMI toggle is available in the Hide/Show menu and command and is persisted in 3D settings.\n" +
+        "• Fixed the standalone BK2D editor window opening blank on first launch.\n" +
+        "• Turning off the 3D module now disposes the 3D workspace, renderer, GPU resources, timers, and open documents immediately to free memory, and a fresh workspace is created on demand when the module is enabled again.";
 
     private const string Zh_1_0_6_36 =
         "• BK2D 编辑器的红色虚线尺寸框支持通过 8 个控制点调整大小；拖动或调整尺寸框不再写入尺寸项的更改记录，数值和字段修改仍会记录。\n" +
