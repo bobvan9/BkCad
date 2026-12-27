@@ -330,19 +330,18 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     }
 
     /// <summary>
-    /// Starts windowed at the configured percentage of the primary screen's
-    /// width and height, or maximized when requested or when that size falls
-    /// below the minimum window size.
+    /// Starts windowed at the configured percentage of the screen's width and
+    /// height, clamped to the minimum window size, or maximized when requested
+    /// or when the screen itself cannot fit the minimum size.
     /// </summary>
     internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum, StartupWindowSettings? settings = null)
     {
         var s = (settings ?? StartupWindowSettings.Default).Normalized();
         if (s.Mode == StartupWindowMode.Maximized) return (Size.Empty, true);
+        if (screen.Width < minimum.Width || screen.Height < minimum.Height) return (Size.Empty, true);
         var w = (int)Math.Round(screen.Width * s.WidthPercent / 100.0);
         var h = (int)Math.Round(screen.Height * s.HeightPercent / 100.0);
-        return w < minimum.Width || h < minimum.Height
-            ? (Size.Empty, true)
-            : (new Size(w, h), false);
+        return (new Size(Math.Max(minimum.Width, w), Math.Max(minimum.Height, h)), false);
     }
 
     private void ApplyInitialWindowSize(bool applyStartupChoice)

@@ -72,8 +72,12 @@ body.dimension-window .dimension-preview-scroll.dimension-adding,
 body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-preview-page,
 body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-preview img,
 body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-overlay-badge,
-body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-overlay-box {
+body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-overlay-box,
+body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-box-handle {
   cursor: crosshair;
+}
+body.dimension-window .dimension-preview-scroll.dimension-adding .dimension-box-handle {
+  pointer-events: none;
 }
 body.dimension-window .dimension-preview-scroll.dimension-zoomed .dimension-preview {
   flex: none;

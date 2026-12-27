@@ -29,6 +29,7 @@ import {
   orderedDimensions,
   parseDecimalInput,
   renumberDimensions,
+  resizeDimensionBox,
   sortDimensions,
 } from './core/dimension-recognition.js';
 import {
@@ -901,7 +902,9 @@ export function openDimensionResultsDialog({
     if (event.button !== 0 || zoomLevel <= 1 || working || !preview.contains(event.target)) return;
     if (
       event.target instanceof Element &&
-      event.target.closest('.dimension-overlay-badge, .dimension-overlay-box')
+      event.target.closest(
+        '.dimension-overlay-badge, .dimension-overlay-box, .dimension-box-handle',
+      )
     )
       return;
     pan = {
@@ -945,22 +948,30 @@ export function openDimensionResultsDialog({
     }
     const element = event.target instanceof Element ? event.target : null;
     const badgeTarget = element?.closest('.dimension-overlay-badge') ?? null;
-    const boxTarget = badgeTarget ? null : element?.closest('.dimension-overlay-box') ?? null;
-    if (!badgeTarget && !boxTarget) return;
-    const id = Number((badgeTarget ?? boxTarget).dataset.id);
+    const handleTarget = badgeTarget
+      ? null
+      : element?.closest('.dimension-box-handle') ?? null;
+    const boxTarget =
+      badgeTarget || handleTarget
+        ? null
+        : element?.closest('.dimension-overlay-box') ?? null;
+    if (!badgeTarget && !handleTarget && !boxTarget) return;
+    const id = Number((badgeTarget ?? handleTarget ?? boxTarget).dataset.id);
     const item = items.find((entry) => entry.id === id);
     const pageView = pageViews.find((view) => view.pageNumber === item?.page);
     if (!item || !pageView) return;
     event.preventDefault();
     event.stopPropagation();
     preview.setPointerCapture?.(event.pointerId);
-    if (boxTarget) {
+    if (boxTarget || handleTarget) {
       boxDrag = {
         id,
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
         moved: false,
+        mode: handleTarget ? 'resize' : 'move',
+        handle: handleTarget ? handleTarget.dataset.handle : null,
         item,
         pageView,
         left: item.left,
@@ -1002,7 +1013,10 @@ export function openDimensionResultsDialog({
       if (!(rect.width > 0) || !(rect.height > 0)) return;
       const deltaX = ((event.clientX - drag.startX) / rect.width) * 1000;
       const deltaY = ((event.clientY - drag.startY) / rect.height) * 1000;
-      const next = moveDimensionBox(drag, deltaX, deltaY);
+      const next =
+        drag.mode === 'resize'
+          ? resizeDimensionBox(drag, drag.handle, deltaX, deltaY)
+          : moveDimensionBox(drag, deltaX, deltaY);
       if (
         next.left === drag.item.left &&
         next.top === drag.item.top &&
@@ -1047,7 +1061,6 @@ export function openDimensionResultsDialog({
       if (!drag.moved) {
         if (badgeU === drag.item.badgeU && badgeV === drag.item.badgeV) return;
         recordHistory();
-        markItemEdited(drag.item);
         drag.moved = true;
         firstMove = true;
       }
@@ -1094,7 +1107,6 @@ export function openDimensionResultsDialog({
     if (autoNumber) renumberDimensions(items);
     const numberingChanged =
       items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|') !== numberingBefore;
-    markItemEdited(drag.item);
     if (numberingChanged) {
       renderList();
     } else {
@@ -1365,23 +1377,29 @@ export function openDimensionResultsDialog({
 
   function renderOverlay() {
     for (const view of pageViews) view.overlay.replaceChildren();
+    let activeBox = null;
     const active = items.find((item) => item.id === activeId && item.included);
     if (active) {
       const view = pageViews.find((entry) => entry.pageNumber === active.page) ?? fallbackPageView;
       const frame = view.frame;
+      const x = (active.left / 1000) * frame.width;
+      const y = (active.top / 1000) * frame.height;
+      const width = Math.max(1, ((active.right - active.left) / 1000) * frame.width);
+      const height = Math.max(1, ((active.bottom - active.top) / 1000) * frame.height);
       const box = svgEl('rect', {
-        x: (active.left / 1000) * frame.width,
-        y: (active.top / 1000) * frame.height,
-        width: Math.max(1, ((active.right - active.left) / 1000) * frame.width),
-        height: Math.max(1, ((active.bottom - active.top) / 1000) * frame.height),
+        x,
+        y,
+        width,
+        height,
         class: `dimension-overlay-box${boxDrag?.moved && boxDrag.id === active.id ? ' dragging' : ''}`,
         'data-id': String(active.id),
         'stroke-width': Math.max(1.2, frame.width / 500),
       });
       const tooltip = svgEl('title');
-      tooltip.textContent = t('Drag to move the dimension box.');
+      tooltip.textContent = t('Drag to move the dimension box; drag the handles to resize.');
       box.append(tooltip);
       view.overlay.append(box);
+      activeBox = { view, frame, x, y, width, height };
     }
     const byPage = new Map();
     for (const marker of overlayMarkers()) {
@@ -1391,6 +1409,34 @@ export function openDimensionResultsDialog({
     }
     for (const view of pageViews) {
       for (const marker of byPage.get(view.pageNumber) ?? []) view.overlay.append(badgeNode(marker));
+    }
+    if (activeBox) {
+      const { view, frame, x, y, width, height } = activeBox;
+      const size = Math.max(8, frame.width * 0.012);
+      const handles = [
+        ['nw', x, y],
+        ['n', x + width / 2, y],
+        ['ne', x + width, y],
+        ['e', x + width, y + height / 2],
+        ['se', x + width, y + height],
+        ['s', x + width / 2, y + height],
+        ['sw', x, y + height],
+        ['w', x, y + height / 2],
+      ];
+      for (const [handle, cx, cy] of handles) {
+        view.overlay.append(
+          svgEl('rect', {
+            x: cx - size / 2,
+            y: cy - size / 2,
+            width: size,
+            height: size,
+            rx: size * 0.18,
+            class: 'dimension-box-handle',
+            'data-id': String(active.id),
+            'data-handle': handle,
+          }),
+        );
+      }
     }
   }
 

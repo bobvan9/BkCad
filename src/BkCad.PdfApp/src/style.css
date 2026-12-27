@@ -3594,6 +3594,33 @@ dialog.dimension-dialog.picker-open {
 .dimension-overlay-box.dragging {
   cursor: grabbing;
 }
+.dimension-box-handle {
+  fill: var(--surface);
+  stroke: #db2121;
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  touch-action: none;
+}
+.dimension-box-handle:hover {
+  fill: #db2121;
+}
+.dimension-box-handle[data-handle="nw"],
+.dimension-box-handle[data-handle="se"] {
+  cursor: nwse-resize;
+}
+.dimension-box-handle[data-handle="ne"],
+.dimension-box-handle[data-handle="sw"] {
+  cursor: nesw-resize;
+}
+.dimension-box-handle[data-handle="n"],
+.dimension-box-handle[data-handle="s"] {
+  cursor: ns-resize;
+}
+.dimension-box-handle[data-handle="e"],
+.dimension-box-handle[data-handle="w"] {
+  cursor: ew-resize;
+}
 .dimension-overlay-badge {
   pointer-events: all;
   cursor: grab;

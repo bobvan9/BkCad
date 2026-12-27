@@ -69,24 +69,11 @@ internal sealed class DimensionWindow : Form, ITitleHost
         StartPosition = FormStartPosition.Manual;
         var targetScreen = owner != null ? Screen.FromControl(owner) : Screen.PrimaryScreen;
         var area = targetScreen.WorkingArea;
-        var minWidth = Math.Min(area.Width, Math.Max(860, area.Width / 2));
-        var minHeight = Math.Min(area.Height, Math.Max(560, area.Height / 2));
-        MinimumSize = new Size(minWidth, minHeight);
-        var (size, maximized) = MainForm.InitialWindowFor(
-            targetScreen.Bounds, MinimumSize, AppStore.LoadStartupWindow());
-        if (maximized)
-        {
-            Bounds = area;
-            WindowState = FormWindowState.Maximized;
-        }
-        else
-        {
-            var x = Math.Clamp(area.Left + (area.Width - size.Width) / 2,
-                area.Left, Math.Max(area.Left, area.Right - size.Width));
-            var y = Math.Clamp(area.Top + (area.Height - size.Height) / 2,
-                area.Top, Math.Max(area.Top, area.Bottom - size.Height));
-            Bounds = new Rectangle(x, y, size.Width, size.Height);
-        }
+        MinimumSize = MinimumSizeFor(area);
+        var (bounds, maximized) = InitialBoundsFor(
+            targetScreen.Bounds, area, AppStore.LoadStartupWindow());
+        Bounds = bounds;
+        if (maximized) WindowState = FormWindowState.Maximized;
         var theme = ModuleTheme.Ui(ModuleKind.Pdf);
         BackColor = theme.BgApp;
         if (owner?.Icon is { } icon) Icon = icon;
@@ -124,6 +111,25 @@ internal sealed class DimensionWindow : Form, ITitleHost
         ArrangeChrome();
         lock (Gate) Windows.Add(this);
         Shown += async (_, _) => await StartAsync();
+    }
+
+    internal const int MinimumWidth = 800;
+    internal const int MinimumHeight = 500;
+
+    internal static Size MinimumSizeFor(Rectangle workingArea) => new(
+        Math.Min(workingArea.Width, MinimumWidth),
+        Math.Min(workingArea.Height, MinimumHeight));
+
+    internal static (Rectangle Bounds, bool Maximized) InitialBoundsFor(
+        Rectangle screen, Rectangle workingArea, StartupWindowSettings? settings = null)
+    {
+        var (size, maximized) = MainForm.InitialWindowFor(screen, MinimumSizeFor(workingArea), settings);
+        if (maximized) return (workingArea, true);
+        var x = Math.Clamp(workingArea.Left + (workingArea.Width - size.Width) / 2,
+            workingArea.Left, Math.Max(workingArea.Left, workingArea.Right - size.Width));
+        var y = Math.Clamp(workingArea.Top + (workingArea.Height - size.Height) / 2,
+            workingArea.Top, Math.Max(workingArea.Top, workingArea.Bottom - size.Height));
+        return (new Rectangle(x, y, size.Width, size.Height), false);
     }
 
     public static void Open(Form? owner, string token) =>
@@ -418,7 +424,6 @@ internal sealed class DimensionWindow : Form, ITitleHost
             Id = "select-all", Icon = "select-all",
             LabelOf = () => _allSelected ? "Unselect all" : "Select all",
             Keys = "Ctrl+A",
-            Small = true,
             Click = () => SendCommand("select-all"),
             Checked = () => _allSelected,
             Disabled = () => !Ready() || _totalCount == 0,

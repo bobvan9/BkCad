@@ -74,12 +74,20 @@ public sealed class StartupLaunchTests
     }
 
     [Theory]
-    [InlineData(1024, 768)]
-    [InlineData(1200, 650)]
-    [InlineData(1366, 680)]
-    public void StartupWindowMaximizesWhenProportionalSizeIsBelowTheMinimumSize(int sw, int sh)
+    [InlineData(1024, 768, 900, 672)]
+    [InlineData(1200, 650, 900, 600)]
+    [InlineData(1366, 680, 1024, 600)]
+    public void StartupWindowClampsToTheMinimumSizeInsteadOfMaximizing(int sw, int sh, int w, int h)
     {
         var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, sw, sh), new Size(900, 600));
+        Assert.False(maximized);
+        Assert.Equal(new Size(w, h), size);
+    }
+
+    [Fact]
+    public void StartupWindowMaximizesWhenTheScreenCannotFitTheMinimumSize()
+    {
+        var (size, maximized) = MainForm.InitialWindowFor(new Rectangle(0, 0, 800, 720), new Size(900, 600));
         Assert.True(maximized);
         Assert.Equal(Size.Empty, size);
     }

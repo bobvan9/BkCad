@@ -115,8 +115,8 @@ public static partial class TranslationsZh
         m["Apply now (adjust the current window)"] = "马上启用（调整现有窗口）";
         m["On next app launch (keep the current window unchanged)"] = "下次软件启动时启用（现有窗口不变）";
         m["When to apply"] = "生效时机";
-        m["Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. If the percentage is smaller than the minimum window size (900 × 600), the window starts maximized."] =
-            "打开 BkCad 主窗口时使用。仅“最小化到托盘”在未打开文件时生效；从资源管理器或命令行打开文件时仍会打开窗口。若百分比换算后的窗口小于最小尺寸（900 × 600），则以最大化启动。";
+        m["Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. The BK2D editor follows the same percentage. If the percentage is smaller than the minimum window size, the window opens at the minimum size instead."] =
+            "打开 BkCad 主窗口时使用。仅“最小化到托盘”在未打开文件时生效；从资源管理器或命令行打开文件时仍会打开窗口。BK2D 编辑器也遵循相同的百分比；若百分比换算后的窗口小于最小尺寸，则按最小尺寸打开。";
         m["Enter a width and height percentage between 10 and 100."] = "请输入 10 到 100 之间的宽度和高度百分比。";
         m["Could not save the startup window setting."] = "无法保存启动窗口设置。";
         m["Language, modules, startup and tray behavior."] = "语言、模块、启动与托盘行为。";

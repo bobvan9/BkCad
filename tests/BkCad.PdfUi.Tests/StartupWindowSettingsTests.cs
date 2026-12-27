@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
+using BkCad.App.Pdf;
 using BkCad.Core;
 using BkCad.Editor;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -101,9 +102,51 @@ public sealed class StartupWindowSettingsTests
         Assert.False(trayMaximized);
         Assert.Equal(new Size(1280, 720), traySize);
 
-        var (_, tooSmall) = MainForm.InitialWindowFor(screen, minimum,
+        var (clampedSize, clampedMaximized) = MainForm.InitialWindowFor(screen, minimum,
             new StartupWindowSettings(StartupWindowMode.Percent, 50, 20));
-        Assert.True(tooSmall);
+        Assert.False(clampedMaximized);
+        Assert.Equal(new Size(1280, 600), clampedSize);
+
+        var (_, screenTooSmall) = MainForm.InitialWindowFor(new Rectangle(0, 0, 800, 720), minimum);
+        Assert.True(screenTooSmall);
+    }
+
+    [Fact]
+    public void DimensionWindow_InitialBoundsFollowConfiguredPercentage()
+    {
+        var screen = new Rectangle(0, 0, 3440, 1440);
+        var work = new Rectangle(0, 0, 3440, 1392);
+        var settings = new StartupWindowSettings(StartupWindowMode.Percent, 40, 80);
+
+        var (bounds, maximized) = DimensionWindow.InitialBoundsFor(screen, work, settings);
+
+        Assert.False(maximized);
+        Assert.Equal(new Rectangle(1032, 120, 1376, 1152), bounds);
+
+        var hdScreen = new Rectangle(0, 0, 1920, 1080);
+        var hdWork = new Rectangle(0, 0, 1920, 1040);
+        var (hdBounds, hdMaximized) = DimensionWindow.InitialBoundsFor(hdScreen, hdWork,
+            new StartupWindowSettings(StartupWindowMode.Percent, 50, 50));
+
+        Assert.False(hdMaximized);
+        Assert.Equal(new Rectangle(480, 250, 960, 540), hdBounds);
+    }
+
+    [Fact]
+    public void DimensionWindow_InitialBoundsClampToMinimumAndHonorMaximizedMode()
+    {
+        var screen = new Rectangle(-1920, 0, 1920, 1080);
+        var work = new Rectangle(-1920, 0, 1920, 1040);
+
+        var (clamped, clampedMaximized) = DimensionWindow.InitialBoundsFor(screen, work,
+            new StartupWindowSettings(StartupWindowMode.Percent, 10, 10));
+        Assert.False(clampedMaximized);
+        Assert.Equal(new Rectangle(-1360, 270, 800, 500), clamped);
+
+        var (maximum, isMaximized) = DimensionWindow.InitialBoundsFor(screen, work,
+            new StartupWindowSettings(StartupWindowMode.Maximized, 40, 80));
+        Assert.True(isMaximized);
+        Assert.Equal(work, maximum);
     }
 
     [Fact]

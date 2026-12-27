@@ -185,7 +185,7 @@ internal sealed class SettingsDialog : ShellDialog
         _startupApplyNow.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
         _startupApplyNextLaunch.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
         var startupWindowHint = SettingsUi.Hint(
-            "Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. If the percentage is smaller than the minimum window size (900 × 600), the window starts maximized.",
+            "Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. The BK2D editor follows the same percentage. If the percentage is smaller than the minimum window size, the window opens at the minimum size instead.",
             SettingsUi.CardInnerWidth);
         _startupPercent.CheckedChanged += (_, _) => UpdateStartupWindowControls();
         _startupMaximized.CheckedChanged += (_, _) => UpdateStartupWindowControls();

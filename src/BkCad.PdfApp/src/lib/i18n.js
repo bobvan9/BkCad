@@ -1833,7 +1833,7 @@ const STRINGS = {
   "Drawing preview": "图纸预览",
   "Ctrl + mouse wheel to zoom": "按住 Ctrl 滚动鼠标滚轮可缩放",
   "Drag to move the number; click to locate its dimension.": "拖动可移动编号；点击可定位到对应尺寸。",
-  "Drag to move the dimension box.": "拖动可移动尺寸框。",
+  "Drag to move the dimension box; drag the handles to resize.": "拖动可移动尺寸框；拖动控制点可调整大小。",
   "Dimensions": "尺寸",
   "Add number": "添加编号",
   "Cancel adding": "取消添加",

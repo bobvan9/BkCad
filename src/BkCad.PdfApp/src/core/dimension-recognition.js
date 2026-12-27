@@ -637,6 +637,23 @@ export function moveDimensionBox(box, deltaX, deltaY) {
   };
 }
 
+const MIN_DIMENSION_BOX_SIZE = 8;
+
+/** Resize a normalized dimension box by dragging a corner or edge handle inside 0-1000. */
+export function resizeDimensionBox(box, handle, deltaX, deltaY) {
+  const dx = Math.round(Number(deltaX) || 0);
+  const dy = Math.round(Number(deltaY) || 0);
+  const grip = String(handle ?? '').toLowerCase();
+  const minWidth = Math.min(MIN_DIMENSION_BOX_SIZE, box.right - box.left);
+  const minHeight = Math.min(MIN_DIMENSION_BOX_SIZE, box.bottom - box.top);
+  let { left, top, right, bottom } = box;
+  if (grip.includes('w')) left = clamp(left + dx, 0, right - minWidth);
+  if (grip.includes('e')) right = clamp(right + dx, left + minWidth, 1000);
+  if (grip.includes('n')) top = clamp(top + dy, 0, bottom - minHeight);
+  if (grip.includes('s')) bottom = clamp(bottom + dy, top + minHeight, 1000);
+  return { left, top, right, bottom };
+}
+
 /**
  * Badge, leader line and box for every included row, sharing the same layout between the
  * dialog preview and the numbered PDF. `frames` is a frame or a function mapping a page
