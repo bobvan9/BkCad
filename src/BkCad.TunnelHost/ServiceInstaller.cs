@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Security;
 using System.Security.AccessControl;
 using System.Text;
+using BkCad.Core;
 using BkCad.Tunnel;
 
 namespace BkCad.TunnelHost;
@@ -9,6 +10,7 @@ namespace BkCad.TunnelHost;
 internal static class ServiceInstaller
 {
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)";
 
     public static bool TryEnsureSecureDirectory(TunnelPaths paths, Action<string> log)
     {
@@ -27,14 +29,31 @@ internal static class ServiceInstaller
         }
     }
 
+    public static bool TryEnsureLogsDirectory(TunnelPaths paths, Action<string> log)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.LogsDir);
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm(LogsDirSddl);
+            new DirectoryInfo(paths.LogsDir).SetAccessControl(security);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
+        {
+            log($"could not secure {paths.LogsDir}: {ex.Message}");
+            return false;
+        }
+    }
+
     public static int Install(Action<string> log)
     {
         var paths = TunnelPaths.Default();
         try
         {
             TryEnsureSecureDirectory(paths, log);
+            TryEnsureLogsDirectory(paths, log);
             Directory.CreateDirectory(paths.ConfigsDir);
-            Directory.CreateDirectory(paths.LogsDir);
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.TunnelHost.exe");
             using var scm = new WindowsScm();
             RemoveManagerServices(scm, log);
@@ -49,6 +68,8 @@ internal static class ServiceInstaller
                 log("Conflicting external WireGuard tunnel services could not be removed.");
                 return 1;
             }
+            BkCadLogPaths.DeleteLegacyLogs(Path.Combine(paths.DataRoot, "logs"), paths.LogsDir, log);
+            BkCadLogPaths.PruneOldLogs(paths.LogsDir, DateTime.Today, log: log);
             scm.Create(new ServiceSpec(
                 TunnelPaths.ManagerServiceName,
                 TunnelPaths.ManagerDisplayName,

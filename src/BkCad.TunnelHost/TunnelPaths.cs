@@ -1,3 +1,5 @@
+using BkCad.Core;
+
 namespace BkCad.TunnelHost;
 
 internal sealed class TunnelPaths
@@ -11,14 +13,20 @@ internal sealed class TunnelPaths
     public const string LegacyTunnelServicePrefix = "WireGuardTunnel$";
 
     public string DataRoot { get; }
+    public string LogsDir { get; }
 
     public TunnelPaths(string dataRoot)
+        : this(dataRoot, Path.Combine(dataRoot, "logs"))
+    {
+    }
+
+    private TunnelPaths(string dataRoot, string logsDir)
     {
         DataRoot = dataRoot;
+        LogsDir = logsDir;
     }
 
     public string ConfigsDir => Path.Combine(DataRoot, "configs");
-    public string LogsDir => Path.Combine(DataRoot, "logs");
 
     public static TunnelPaths Default()
     {
@@ -26,7 +34,7 @@ internal sealed class TunnelPaths
         string root = !string.IsNullOrWhiteSpace(overridden)
             ? overridden
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BkCad", "WireGuard");
-        return new TunnelPaths(root);
+        return new TunnelPaths(root, BkCadLogPaths.Resolve(DataEnvVar));
     }
 
     public string ConfigPath(string tunnelName) => Path.Combine(ConfigsDir, tunnelName + ".conf");

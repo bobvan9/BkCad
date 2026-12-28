@@ -15,6 +15,8 @@ import {
   DIMENSION_TYPE_NAMES,
   INSPECT_TOOL_NAMES,
   appendDimensionChangeLog,
+  badgeArrowShape,
+  badgeLabelFontSize,
   buildContentMap,
   createManualDimension,
   defaultInspectTool,
@@ -1040,8 +1042,6 @@ export function openDimensionResultsDialog({
       item.badgeV = badgeV;
       marker.u = u;
       marker.v = v;
-      marker.targetU = clampValue(u, marker.box.u0, marker.box.u1);
-      marker.targetV = clampValue(v, marker.box.vBottom, marker.box.vTop);
       markerKey = markerCacheKey(orderedDimensions(items));
       if (firstMove) markDirty();
       renderOverlay();
@@ -1249,7 +1249,7 @@ export function openDimensionResultsDialog({
           Number.isFinite(entry.badgeU) && Number.isFinite(entry.badgeV)
             ? `m:${entry.badgeU},${entry.badgeV}`
             : '';
-        return `${entry.id}:${entry.page}:${entry.seqNo}:${entry.left},${entry.top},${entry.right},${entry.bottom}:${manual}`;
+        return `${entry.id}:${entry.page}:${entry.seqNo}:${entry.left},${entry.top},${entry.right},${entry.bottom}:${entry.rawText ?? ''}:${entry.nominalText ?? ''}:${entry.nominalValue ?? ''}:${manual}`;
       })
       .join('|');
   }
@@ -1293,8 +1293,7 @@ export function openDimensionResultsDialog({
       const svgDy = targetY - y;
       const ux = svgDx / distance;
       const uy = svgDy / distance;
-      const arrowLength = Math.min(Math.max(marker.radius * 0.5, 2.5), distance * 0.45);
-      const arrowWidth = arrowLength * 0.45;
+      const { arrowLength, arrowWidth } = badgeArrowShape(marker.radius, distance);
       const baseX = targetX - ux * arrowLength;
       const baseY = targetY - uy * arrowLength;
       const perpX = -uy * arrowWidth;
@@ -1352,7 +1351,6 @@ export function openDimensionResultsDialog({
       }),
     );
     const label = String(marker.seqNo);
-    const scale = label.length <= 2 ? 1.12 : label.length === 3 ? 0.9 : 0.62;
     const text = svgEl('text', {
       x,
       y,
@@ -1362,7 +1360,7 @@ export function openDimensionResultsDialog({
       'dominant-baseline': 'central',
       'font-family': 'Arial, Helvetica, sans-serif',
       'font-weight': '700',
-      'font-size': marker.radius * scale,
+      'font-size': badgeLabelFontSize(marker.radius, label),
     });
     text.textContent = label;
     group.append(text);

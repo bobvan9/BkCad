@@ -1,5 +1,5 @@
 // Uploads this PC's running logs (app.log, app.1.log, recent crash reports and
-// the BKUpdateService update.log / update.log.old) to the company ERP API once
+// the BKUpdateService's newest date-stamped update logs) to the company ERP API once
 // a day at 05:00 local time. No ERP sign-in is needed on the PC: the request
 // is authenticated with a fixed client token and carries only whitelisted log
 // file names. The API stores them under
@@ -13,6 +13,7 @@ using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
 using BkCad.App.Roam;
+using BkCad.Core;
 using BkCad.Update;
 
 namespace BkCad.App;
@@ -183,8 +184,8 @@ internal static class LogUploadService
         }
 
         string serviceLogs = updateLogDir ?? UpdateServiceDefaults.UpdateLogsDir;
-        Add(Path.Combine(serviceLogs, "update.log"));
-        Add(Path.Combine(serviceLogs, "update.log.old"));
+        foreach (string updateLog in BkCadLogPaths.RecentDailyLogs(serviceLogs, "update", 2))
+            Add(updateLog);
         Add(Path.Combine(dir, "app.log"));
         Add(Path.Combine(dir, "app.1.log"));
         if (Directory.Exists(dir))

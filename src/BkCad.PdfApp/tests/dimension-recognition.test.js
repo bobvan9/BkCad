@@ -5,6 +5,9 @@ import {
   applyDimensionType,
   annotateDimensions,
   appendDimensionChangeLog,
+  badgeArrowShape,
+  badgeLabelFontSize,
+  badgeRadius,
   buildContentMap,
   buildPartQcDimensions,
   combineRecognizedDimensions,
@@ -640,8 +643,76 @@ describe('manual badge placement', () => {
     const [marker] = layoutBadges(items, frame);
     expect(marker.u).toBeCloseTo(500, 6);
     expect(marker.v).toBeCloseTo(250, 6);
-    expect(marker.targetU).toBeCloseTo(200, 6);
-    expect(marker.targetV).toBeCloseTo(275, 6);
+    expect(marker.targetU).toBeCloseTo(108.3333, 3);
+    expect(marker.targetV).toBeCloseTo(287.5, 6);
+  });
+
+  it('aims the arrow at the first digit of a horizontal value', () => {
+    const frame = { width: 1000, height: 500 };
+    const items = [
+      item({
+        id: 1,
+        page: 1,
+        top: 400,
+        left: 100,
+        right: 250,
+        bottom: 430,
+        rawText: 'Ø25.4 +0.05/-0.02',
+      }),
+    ];
+    const [marker] = layoutBadges(items, frame);
+    expect(marker.targetU).toBeCloseTo(113.2353, 3);
+    expect(marker.targetV).toBeCloseTo(292.5, 6);
+    expect(marker.targetU - marker.box.u0).toBeLessThan(
+      (marker.box.u1 - marker.box.u0) * 0.1,
+    );
+  });
+
+  it('aims the arrow at the first digit of a vertical value', () => {
+    const frame = { width: 1000, height: 1000 };
+    const items = [
+      item({
+        id: 1,
+        page: 1,
+        top: 200,
+        left: 100,
+        right: 150,
+        bottom: 400,
+        rawText: '98,5',
+      }),
+    ];
+    const [marker] = layoutBadges(items, frame);
+    expect(marker.targetU).toBeCloseTo(125, 6);
+    expect(marker.targetV).toBeCloseTo(625, 6);
+    expect(marker.targetV).toBeLessThan((marker.box.vBottom + marker.box.vTop) / 2);
+  });
+
+  it('sizes badges, labels and arrowheads compactly with a clear arrow gap', () => {
+    expect(badgeRadius({ width: 595, height: 841 })).toBeCloseTo(6.8425, 5);
+    expect(badgeRadius({ width: 612, height: 792 })).toBeCloseTo(7.038, 5);
+    expect(badgeRadius({ width: 100, height: 100 })).toBe(3.5);
+    expect(badgeRadius({ width: 2000, height: 2000 })).toBe(10);
+    expect(badgeLabelFontSize(7, '8')).toBeCloseTo(7, 6);
+    expect(badgeLabelFontSize(7, '88')).toBeCloseTo(7, 6);
+    expect(badgeLabelFontSize(7, '888')).toBeCloseTo(5.88, 6);
+    expect(badgeLabelFontSize(7, '8888')).toBeCloseTo(4.2, 6);
+
+    const radius = 7;
+    const distance = radius + Math.max(4.5, radius * 1.15);
+    const { arrowLength, arrowWidth } = badgeArrowShape(radius, distance);
+    expect(arrowLength).toBeCloseTo(4.34, 6);
+    expect(arrowWidth).toBeCloseTo(1.9964, 6);
+    expect(distance - arrowLength - radius).toBeGreaterThan(3);
+  });
+
+  it('prefers the side of the box nearest the value start', () => {
+    const frame = { width: 600, height: 800 };
+    const box = { u0: 100, u1: 200, vBottom: 600, vTop: 630 };
+    const target = { u: 106, v: 615 };
+    const spot = placeBadge(box, 10, frame, [], null, target);
+    expect(spot.targetU).toBeCloseTo(106, 6);
+    expect(spot.targetV).toBeCloseTo(615, 6);
+    expect(spot.u).toBeLessThan(box.u0);
   });
 
   it('lays out badges against each page frame', () => {
@@ -825,8 +896,10 @@ describe('badge layout and numbered copy', () => {
     expect(markers[0].box.u1).toBeCloseTo(122.4, 6);
     expect(markers[0].box.vBottom).toBeCloseTo(696.96, 6);
     expect(markers[0].box.vTop).toBeCloseTo(712.8, 6);
-    expect(markers[0].radius).toBeCloseTo(9.792, 5);
-    expect(Math.hypot(markers[0].u - markers[1].u, markers[0].v - markers[1].v)).toBeGreaterThan(19);
+    expect(markers[0].radius).toBeCloseTo(7.038, 5);
+    expect(Math.hypot(markers[0].u - markers[1].u, markers[0].v - markers[1].v)).toBeGreaterThan(
+      markers[0].radius * 2,
+    );
   });
 
   it('uses manual dimension numbers for badges and numbered PDFs', async () => {

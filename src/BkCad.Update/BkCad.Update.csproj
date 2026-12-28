@@ -7,4 +7,8 @@
     <RootNamespace>BkCad.Update</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\BkCad.Core\BkCad.Core.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -35,10 +35,10 @@ internal static class TunnelHostProgram
         var paths = TunnelPaths.Default();
         var log = HostLog.ConsoleOnly;
         ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
+        ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
         try
         {
             Directory.CreateDirectory(paths.ConfigsDir);
-            Directory.CreateDirectory(paths.LogsDir);
         }
         catch (Exception ex)
         {

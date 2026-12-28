@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="..\..\src\BkCad.Core\LogPaths.cs" Link="Shared\LogPaths.cs" />
     <Compile Include="..\..\src\BkCad.Tunnel\TunnelName.cs" Link="Shared\TunnelName.cs" />
     <Compile Include="..\..\src\BkCad.Tunnel\TunnelStates.cs" Link="Shared\TunnelStates.cs" />
     <Compile Include="..\..\src\BkCad.Tunnel\TunnelConfigPolicy.cs" Link="Shared\TunnelConfigPolicy.cs" />

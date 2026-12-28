@@ -127,12 +127,14 @@ public sealed class LogUploadTests
         private readonly string? _oldData;
         private readonly string? _oldErpApi;
         private readonly string? _oldUpdateData;
+        private readonly string? _oldLogDir;
 
         public EnvScope(string erpApiBase)
         {
             _oldData = Environment.GetEnvironmentVariable("BKCad_DATA");
             _oldErpApi = Environment.GetEnvironmentVariable("BkCad_ERP_API");
             _oldUpdateData = Environment.GetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar);
+            _oldLogDir = Environment.GetEnvironmentVariable(BkCad.Core.BkCadLogPaths.EnvVar);
             Dir = Path.Combine(Path.GetTempPath(), "bkcad_log_upload_tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Dir);
             UpdateDataDir = Path.Combine(Dir, "update-data");
@@ -140,6 +142,7 @@ public sealed class LogUploadTests
             Environment.SetEnvironmentVariable("BKCad_DATA", Dir);
             Environment.SetEnvironmentVariable("BkCad_ERP_API", erpApiBase);
             Environment.SetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar, UpdateDataDir);
+            Environment.SetEnvironmentVariable(BkCad.Core.BkCadLogPaths.EnvVar, null);
         }
 
         public string Dir { get; }
@@ -151,6 +154,7 @@ public sealed class LogUploadTests
             Environment.SetEnvironmentVariable("BKCad_DATA", _oldData);
             Environment.SetEnvironmentVariable("BkCad_ERP_API", _oldErpApi);
             Environment.SetEnvironmentVariable(UpdateServiceDefaults.DataEnvVar, _oldUpdateData);
+            Environment.SetEnvironmentVariable(BkCad.Core.BkCadLogPaths.EnvVar, _oldLogDir);
             try { Directory.Delete(Dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
@@ -178,8 +182,9 @@ public sealed class LogUploadTests
         File.WriteAllText(Path.Combine(AppLog.Dir, "app.1.log"), "older line\n");
         File.WriteAllText(Path.Combine(AppLog.Dir, "crash-20261223-010203.log"), "boom\n");
         File.WriteAllText(Path.Combine(AppLog.Dir, "notes.txt"), "do not send\n");
-        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update.log"), "service line\n");
-        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update.log.old"), "service older line\n");
+        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update-20261228.log"), "service line\n");
+        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update-20261227.log"), "service older line\n");
+        File.WriteAllText(Path.Combine(env.UpdateLogsDir, "update-20261226.log"), "service stale line\n");
 
         bool ok = await LogUploadService.RunUploadAsync("manual", force: true);
 
@@ -193,14 +198,16 @@ public sealed class LogUploadTests
         Assert.Contains("name=machine", body);
         Assert.Contains("name=machineId", body);
         Assert.Contains("name=user", body);
-        Assert.Contains("update.log", body);
-        Assert.Contains("update.log.old", body);
+        Assert.Contains("update-20261228.log", body);
+        Assert.Contains("update-20261227.log", body);
+        Assert.DoesNotContain("update-20261226.log", body);
         Assert.Contains("app.log", body);
         Assert.Contains("app.1.log", body);
         Assert.Contains("crash-20261223-010203.log", body);
         Assert.DoesNotContain("notes.txt", body);
         Assert.Contains("service line", body);
         Assert.Contains("service older line", body);
+        Assert.DoesNotContain("service stale line", body);
         Assert.Contains("line one", body);
         Assert.Contains("older line", body);
         Assert.Contains("boom", body);
@@ -221,7 +228,7 @@ public sealed class LogUploadTests
 
         var request = Assert.Single(server.Requests);
         Assert.Contains("app.log", request.BodyText);
-        Assert.DoesNotContain("name=\"file\"; filename=update.log", request.BodyText);
+        Assert.DoesNotContain("filename=update-", request.BodyText);
     }
 
     [Fact]

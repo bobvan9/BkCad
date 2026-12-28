@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows.Threading;
+using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
 using BkCad.App.Remote;
@@ -408,6 +409,47 @@ public sealed class SettingsDialogTests
             finally
             {
                 RoamService.Shared.ClearSessionForTests();
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public void GeneralPageOffersLogFolderButtons()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            try
+            {
+                Loc.Set(Lang.En);
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
+                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                using var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
+
+                var appLogs = Field<Button>(dialog, "_openAppLogs");
+                var serviceLogs = Field<Button>(dialog, "_openServiceLogs");
+                Assert.Equal("Open app log folder", appLogs.Text);
+                Assert.Equal("Open service log folder", serviceLogs.Text);
+                Assert.Equal("打开应用日志文件夹", TranslationsZh.Map["Open app log folder"]);
+                Assert.Equal("打开服务日志文件夹", TranslationsZh.Map["Open service log folder"]);
+                Assert.Equal("日志", TranslationsZh.Map["Logs"]);
+                Assert.Equal("无法打开日志文件夹。", TranslationsZh.Map["Could not open the log folder."]);
+                Assert.Contains("无需管理员权限", TranslationsZh.Map[
+                    "App logs (app.log and crash reports) are kept in your user folder. Service logs share one logs folder that standard users can open read-only without administrator approval."]);
+                Assert.Equal(AppInfo.AppLogFolder, Path.Combine(dataDir, "logs"));
+            }
+            finally
+            {
                 Loc.Set(previousLang);
                 Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
                 try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }

@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Security;
 using System.Security.AccessControl;
 using System.Text;
+using BkCad.Core;
 using BkCad.Remote;
 
 namespace BkCad.RemoteHost;
@@ -9,6 +10,7 @@ namespace BkCad.RemoteHost;
 internal static class ServiceInstaller
 {
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)";
 
     public static bool TryEnsureSecureDirectory(RemotePaths paths, Action<string> log)
     {
@@ -23,6 +25,23 @@ internal static class ServiceInstaller
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
         {
             log($"could not secure {paths.DataRoot}: {ex.Message}");
+            return false;
+        }
+    }
+
+    public static bool TryEnsureLogsDirectory(RemotePaths paths, Action<string> log)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.LogsDir);
+            var security = new DirectorySecurity();
+            security.SetSecurityDescriptorSddlForm(LogsDirSddl);
+            new DirectoryInfo(paths.LogsDir).SetAccessControl(security);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
+        {
+            log($"could not secure {paths.LogsDir}: {ex.Message}");
             return false;
         }
     }
@@ -50,7 +69,7 @@ internal static class ServiceInstaller
         {
             TryEnsureSecureDirectory(paths, log);
             TryEnsureRuntimeDirectory(paths, log);
-            Directory.CreateDirectory(paths.LogsDir);
+            TryEnsureLogsDirectory(paths, log);
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.RemoteHost.exe");
             string zip = RuntimeArchive.LocateZip(Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory);
             using var scm = new WindowsScm();
@@ -63,6 +82,8 @@ internal static class ServiceInstaller
             RuntimeArchive.EnsureExtracted(paths, zip, log);
             RemoveLegacyRuntime(paths, log);
             RemoveExisting(scm, log);
+            BkCadLogPaths.DeleteLegacyLogs(Path.Combine(paths.DataRoot, "logs"), paths.LogsDir, log);
+            BkCadLogPaths.PruneOldLogs(paths.LogsDir, DateTime.Today, log: log);
             bool created = false;
             try
             {

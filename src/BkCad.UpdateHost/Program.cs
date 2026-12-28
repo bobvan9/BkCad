@@ -56,7 +56,7 @@ internal static class UpdateHostProgram
         try
         {
             var paths = UpdateHostPaths.Default();
-            return HostLog.ForFile(Path.Combine(paths.LogsDir, "update.log")).Write;
+            return HostLog.ForDailyFile(paths.LogsDir, "update").Write;
         }
         catch (Exception)
         {

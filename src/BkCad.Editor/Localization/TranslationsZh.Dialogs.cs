@@ -141,6 +141,12 @@ public static partial class TranslationsZh
         m["Enter a width and height percentage between 10 and 100."] = "请输入 10 到 100 之间的宽度和高度百分比。";
         m["Could not save the startup window setting."] = "无法保存启动窗口设置。";
         m["Language, startup and cloud configuration."] = "语言、启动与云端配置。";
+        m["Logs"] = "日志";
+        m["Open app log folder"] = "打开应用日志文件夹";
+        m["Open service log folder"] = "打开服务日志文件夹";
+        m["Could not open the log folder."] = "无法打开日志文件夹。";
+        m["App logs (app.log and crash reports) are kept in your user folder. Service logs share one logs folder that standard users can open read-only without administrator approval."] =
+            "应用日志（app.log 与崩溃报告）保存在当前用户目录；服务日志统一保存在共享 logs 文件夹，普通用户无需管理员权限即可只读打开。";
         m["Modules, tray menu and tray click behavior."] = "模块、托盘菜单与托盘单击/双击行为。";
         m["Choose how the application window looks."] = "选择应用窗口的外观。";
         m["Screen translation defaults and global shortcuts."] = "截屏翻译的默认选项与全局快捷键。";

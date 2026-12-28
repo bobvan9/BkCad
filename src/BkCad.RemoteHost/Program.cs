@@ -39,12 +39,7 @@ internal static class RemoteHostProgram
         var log = HostLog.ConsoleOnly;
         ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
         ServiceInstaller.TryEnsureRuntimeDirectory(paths, log.Write);
-        try { Directory.CreateDirectory(paths.LogsDir); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            log.Write("could not create log directory: " + ex.Message);
-            return 1;
-        }
+        ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
         string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.RemoteHost.exe");
         string zip = RuntimeArchive.LocateZip(Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory);
         var supervisor = new RemoteHostSupervisor(paths, zip, log.Write);

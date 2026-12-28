@@ -202,9 +202,11 @@
            unused culture folders, WebView2 XML docs, pre-folder engine files and the old
            ProgramData remote runtime). Runs after InstallFinalize so the old product has been
            removed, old services are stopped and the new runtime already lives next to the
-           engine; user data (WireGuard configs, remote state/logs, settings) is kept. -->
+           engine; user data (WireGuard configs, remote state, settings) is kept. -->
       <CustomAction Id="CleanLegacyLeftovers" BinaryRef="BkSetupCa" DllEntry="CleanLegacyLeftovers"
                     Execute="immediate" Return="ignore" />
+      <CustomAction Id="RemoveSharedLogs" BinaryRef="BkSetupCa" DllEntry="RemoveSharedLogs"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
       <!-- Microsoft Defender exclusion for the install folder (best effort): avoids real-time
            scanning of the bundled native libraries on the first launch after an install or
            update. Third-party antivirus or a policy/tamper protection blocking local exclusions
@@ -245,6 +247,8 @@
                 Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="UninstallTunnelServiceClean" Before="RemoveFiles"
                       Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+        <Custom Action="RemoveSharedLogs" After="UninstallTunnelServiceClean"
+                Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
         <Custom Action="RemoveRemoteFiles" After="RemoveFiles"
                 Condition="((REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE) OR (NOT (REMOVE = &quot;ALL&quot;) AND (&amp;Remote = 2))" />
         <Custom Action="ClearRemoteEngineVersion" After="RemoveRemoteFiles"

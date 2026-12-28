@@ -11,7 +11,8 @@ internal sealed class AboutAppDialog : AppFormDialog
     private RectangleF _logoRect, _nameRect, _verRect, _descRect, _gitRect;
 
     public AboutAppDialog() : base(Loc.T("About BkCad"), wide: false,
-        new FootSpec(Loc.IsZh ? "打开日志文件夹" : "Open Log Folder", "logs"),
+        new FootSpec(Loc.IsZh ? "打开应用日志" : "Open app logs", "app-logs"),
+        new FootSpec(Loc.IsZh ? "打开服务日志" : "Open service logs", "service-logs"),
         new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
         AppTheme.SyncChoice(ThemeManager.Mode);
@@ -20,9 +21,24 @@ internal sealed class AboutAppDialog : AppFormDialog
 
     protected override bool OnAction(string value)
     {
-        if (value != "logs") return true;
-        AppInfo.OpenLogFolder();
-        return false;
+        if (value == "app-logs")
+        {
+            OpenLogs(AppInfo.OpenLogFolder());
+            return false;
+        }
+        if (value == "service-logs")
+        {
+            OpenLogs(AppInfo.OpenServiceLogFolder());
+            return false;
+        }
+        return true;
+    }
+
+    private void OpenLogs(bool opened)
+    {
+        if (!opened)
+            MessageBox.Show(this, Loc.T("Could not open the log folder."), Loc.T("Logs"),
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     protected override void OnHit(string id)

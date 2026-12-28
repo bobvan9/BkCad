@@ -47,7 +47,7 @@ internal static class UpdateServiceHost
         HostLog log;
         try
         {
-            log = HostLog.ForFile(paths.LogFile);
+            log = HostLog.ForDailyFile(paths.LogsDir, "update");
         }
         catch (Exception)
         {

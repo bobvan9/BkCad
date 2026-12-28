@@ -1,5 +1,6 @@
 using System.Security;
 using System.Security.AccessControl;
+using BkCad.Core;
 using BkCad.Update;
 
 namespace BkCad.UpdateHost;
@@ -11,8 +12,8 @@ internal static class ServiceInstaller
     // modify them between verification and installation.
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     // Logs are read-only for local users so the log upload running in the user
-    // session can include the service's update.log without weakening the cache.
-    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)";
+    // session can include the service's date-stamped logs without weakening the cache.
+    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)";
 
     public static bool TryEnsureSecureDirectory(UpdateHostPaths paths, Action<string> log)
     {
@@ -39,14 +40,6 @@ internal static class ServiceInstaller
             var directorySecurity = new DirectorySecurity();
             directorySecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
             new DirectoryInfo(paths.LogsDir).SetAccessControl(directorySecurity);
-            foreach (string name in new[] { "update.log", "update.log.old" })
-            {
-                var file = new FileInfo(Path.Combine(paths.LogsDir, name));
-                if (!file.Exists) continue;
-                var fileSecurity = new FileSecurity();
-                fileSecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
-                file.SetAccessControl(fileSecurity);
-            }
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
@@ -71,6 +64,8 @@ internal static class ServiceInstaller
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.UpdateHost.exe");
             using var scm = new WindowsScm();
             RemoveExisting(scm, log);
+            BkCadLogPaths.DeleteLegacyLogs(Path.Combine(paths.DataRoot, "logs"), paths.LogsDir, log);
+            BkCadLogPaths.PruneOldLogs(paths.LogsDir, DateTime.Today, log: log);
             bool created = false;
             try
             {

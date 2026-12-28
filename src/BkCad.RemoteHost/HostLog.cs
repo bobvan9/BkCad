@@ -1,25 +1,30 @@
 using System.Security;
 using System.Text;
+using BkCad.Core;
 
 namespace BkCad.RemoteHost;
 
 internal sealed class HostLog
 {
-    private const long MaxBytes = 2 * 1024 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false);
     private readonly object _lock = new();
-    private readonly string? _file;
+    private readonly string? _dir;
+    private readonly string? _stem;
+    private DateTime _day;
+    private string _file = "";
 
-    private HostLog(string? file)
+    private HostLog(string? dir, string? stem)
     {
-        _file = file;
+        _dir = dir;
+        _stem = stem;
     }
 
-    public static HostLog ConsoleOnly => new(null);
+    public static HostLog ConsoleOnly => new(null, null);
 
-    public static HostLog ForFile(string path)
+    public static HostLog ForDailyFile(string directory, string stem)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        return new HostLog(path);
+        Directory.CreateDirectory(directory);
+        return new HostLog(directory, stem);
     }
 
     public void Write(string message)
@@ -27,24 +32,24 @@ internal sealed class HostLog
         string line = $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ} {message}";
         lock (_lock)
         {
-            if (_file != null)
+            if (_dir != null && _stem != null)
             {
                 try
                 {
-                    var info = new FileInfo(_file);
-                    if (info.Exists && info.Length > MaxBytes)
+                    DateTime now = DateTime.Now;
+                    if (now.Date != _day)
                     {
-                        string old = _file + ".old";
-                        try { File.Delete(old); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                        File.Move(_file, old, overwrite: true);
+                        _day = now.Date;
+                        _file = BkCadLogPaths.DailyFile(_dir, _stem, now);
+                        BkCadLogPaths.PruneOldLogs(_dir, _day);
                     }
-                    File.AppendAllText(_file, line + "\n", new UTF8Encoding(false));
+                    File.AppendAllText(_file, line + "\n", Utf8);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
                 {
                 }
             }
-            if (_file == null)
+            if (_dir == null)
             {
                 try { Console.WriteLine(line); } catch (IOException) { }
             }

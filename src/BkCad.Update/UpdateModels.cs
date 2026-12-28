@@ -1,3 +1,5 @@
+using BkCad.Core;
+
 namespace BkCad.Update;
 
 public sealed record ReleaseInfo(
@@ -51,5 +53,5 @@ public static class UpdateServiceDefaults
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BkCad", "Update");
     }
 
-    public static string UpdateLogsDir => Path.Combine(UpdateDataRoot(), "logs");
+    public static string UpdateLogsDir => BkCadLogPaths.Resolve(DataEnvVar);
 }

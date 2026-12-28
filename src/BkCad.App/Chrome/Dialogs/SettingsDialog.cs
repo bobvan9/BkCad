@@ -68,7 +68,7 @@ internal sealed class SettingsDialog : ShellDialog
     private readonly Dictionary<string, RadioButton> _doubleClickTargets = new();
     private const string DoubleClickMainWindow = "MainWindow";
     private readonly HotkeyBox _shotHotkey, _windowHotkey, _screenshotHotkey;
-    private readonly Button _downloadCloud, _uploadCloud;
+    private readonly Button _downloadCloud, _uploadCloud, _openAppLogs, _openServiceLogs;
     private readonly Button _resetShotHotkey, _resetWindowHotkey, _resetScreenshotHotkey;
     private readonly Label? _syncHint;
     private readonly List<Control> _translateGateControls = new();
@@ -339,13 +339,29 @@ internal sealed class SettingsDialog : ShellDialog
         syncRow.Controls.Add(_downloadCloud);
         syncRow.Controls.Add(_uploadCloud);
         _syncHint = SettingsUi.Hint(CloudSyncHint, SettingsUi.CardInnerWidth);
+        _openAppLogs = Dlg.SmallButton("Open app log folder");
+        _openAppLogs.Click += (_, _) => OpenLogFolder(service: false);
+        _openServiceLogs = Dlg.SmallButton("Open service log folder");
+        _openServiceLogs.Click += (_, _) => OpenLogFolder(service: true);
+        var logsRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        logsRow.Controls.Add(_openAppLogs);
+        logsRow.Controls.Add(_openServiceLogs);
+        var logsHint = SettingsUi.Hint(LogsHint, SettingsUi.CardInnerWidth);
         var pageGeneral = SettingsUi.Page(
             SettingsUi.PageHeader("General", "Language, startup and cloud configuration."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
             SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel,
                 SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
-            SettingsUi.Card("Cloud configuration", syncRow, _syncHint));
+            SettingsUi.Card("Cloud configuration", syncRow, _syncHint),
+            SettingsUi.Card("Logs", logsRow, logsHint));
         var pageModules = SettingsUi.Page(
             SettingsUi.PageHeader("Modules", "Modules, tray menu and tray click behavior."),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
@@ -536,6 +552,14 @@ internal sealed class SettingsDialog : ShellDialog
         Action("OK", primary: true, Apply);
     }
 
+    private void OpenLogFolder(bool service)
+    {
+        bool opened = service ? AppInfo.OpenServiceLogFolder() : AppInfo.OpenLogFolder();
+        if (!opened)
+            MessageBox.Show(this, Loc.T("Could not open the log folder."), Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
     private void SyncErpCombos()
     {
         _erpLight.Enabled = _erpFollow.Checked;
@@ -614,6 +638,9 @@ internal sealed class SettingsDialog : ShellDialog
 
     private const string CloudSyncHint =
         "Download replaces this computer's settings with the cloud copy; upload overwrites the cloud copy. Settings are only uploaded or downloaded when you click these buttons.";
+
+    private const string LogsHint =
+        "App logs (app.log and crash reports) are kept in your user folder. Service logs share one logs folder that standard users can open read-only without administrator approval.";
 
     private const string PdfSaveDirectoryHint =
         "A PDF opened from this computer saves beside its original file. A PDF opened from an online address or not yet saved uses this folder. Defaults to the Desktop.";

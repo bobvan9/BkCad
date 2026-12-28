@@ -159,6 +159,24 @@ public static class LegacyCleanup
         DeleteDirectory(legacyRuntime, "legacy remote runtime", log);
     }
 
+    [CustomAction]
+    public static ActionResult RemoveSharedLogs(Session session)
+    {
+        try
+        {
+            string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrWhiteSpace(common))
+                return ActionResult.Success;
+            string logs = Path.Combine(common, "BkCad", "logs");
+            DeleteDirectory(logs, "shared service logs", line => session.Log("uninstall cleanup: " + line));
+        }
+        catch (Exception ex)
+        {
+            session.Log("uninstall cleanup: shared service logs step failed: " + ex.Message);
+        }
+        return ActionResult.Success;
+    }
+
     private static void DeleteDirectory(string path, string label, Action<string> log)
     {
         if (!Directory.Exists(path))

@@ -45,7 +45,7 @@ internal static class RemoteServiceHost
         HostLog log;
         try
         {
-            log = HostLog.ForFile(Path.Combine(paths.LogsDir, "remote-host.log"));
+            log = HostLog.ForDailyFile(paths.LogsDir, "remote-host");
         }
         catch (Exception)
         {
@@ -57,6 +57,7 @@ internal static class RemoteServiceHost
         try
         {
             ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
+            ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.RemoteHost.exe");
             string zip = RuntimeArchive.LocateZip(Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory);
             var supervisor = new RemoteHostSupervisor(paths, zip, log.Write);

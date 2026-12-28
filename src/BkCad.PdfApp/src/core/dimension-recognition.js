@@ -451,7 +451,41 @@ const boxOf = (item, frame) => {
 };
 
 export function badgeRadius(frame) {
-  return clamp(Math.min(frame.width, frame.height) * 0.016, 4, 15);
+  return clamp(Math.min(frame.width, frame.height) * 0.0115, 3.5, 10);
+}
+
+/** Font size used for the sequence number inside a badge of the given radius. */
+export function badgeLabelFontSize(radius, label = '') {
+  const digits = String(label ?? '').length;
+  const scale = digits <= 2 ? 1 : digits === 3 ? 0.84 : 0.6;
+  return radius * scale;
+}
+
+/** Arrowhead dimensions for a leader from a badge of `radius` to a target `distance` away. */
+export function badgeArrowShape(radius, distance) {
+  const leader = Math.max(0, distance - radius);
+  const arrowLength = Math.min(
+    Math.max(radius * 0.62, 2.6),
+    distance * 0.38,
+    leader * 0.55,
+  );
+  return { arrowLength, arrowWidth: arrowLength * 0.46 };
+}
+
+/** Point inside a dimension box where its numeric value starts (reading direction aware). */
+function valueAnchorOf(box, item = null) {
+  const text =
+    [item?.rawText, item?.nominalText, item?.nominalValue]
+      .map((value) => String(value ?? '').trim())
+      .find((value) => /\d/.test(value)) ?? '';
+  const width = box.u1 - box.u0;
+  const height = box.vTop - box.vBottom;
+  const digit = text.match(/\d/);
+  const progress = digit ? clamp((digit.index + 0.5) / text.length, 0.03, 0.97) : 0.5;
+  if (height > width * 1.15) {
+    return { u: (box.u0 + box.u1) / 2, v: box.vBottom + progress * height };
+  }
+  return { u: box.u0 + progress * width, v: (box.vBottom + box.vTop) / 2 };
 }
 
 /**
@@ -563,8 +597,8 @@ function candidateSamples(start, end, step) {
  * With an occupancy map the circle always lands in whitespace clear of drawing text and
  * graphics. Reader coordinates have their origin at the bottom left of the upright page.
  */
-export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
-  const gap = Math.max(2, radius * 0.45);
+export function placeBadge(box, radius, frame, placed = [], occupancy = null, target = null) {
+  const gap = Math.max(4.5, radius * 1.15);
   const margin = Math.min(radius + 2, frame.width / 2, frame.height / 2);
   const clearance = Math.max(0.75, radius * 0.12);
   const midU = (box.u0 + box.u1) / 2;
@@ -586,10 +620,19 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
     candidate.u - radius >= box.u1 ||
     candidate.v + radius <= box.vBottom ||
     candidate.v - radius >= box.vTop;
-  const targetOf = (candidate) => ({
-    targetU: clamp(candidate.u, box.u0, box.u1),
-    targetV: clamp(candidate.v, box.vBottom, box.vTop),
-  });
+  const anchor = target
+    ? {
+        u: clamp(target.u, box.u0, box.u1),
+        v: clamp(target.v, box.vBottom, box.vTop),
+      }
+    : null;
+  const targetOf = (candidate) =>
+    anchor
+      ? { targetU: anchor.u, targetV: anchor.v }
+      : {
+          targetU: clamp(candidate.u, box.u0, box.u1),
+          targetV: clamp(candidate.v, box.vBottom, box.vTop),
+        };
   const overlapOf = (candidate) =>
     occupiedCells(
       occupancy,
@@ -698,15 +741,21 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
 }
 
 /** A manually dragged badge position (normalized 0-1000, reader coordinates) on the page. */
-export function manualBadgeSpot(box, radius, frame, badgeU, badgeV) {
+export function manualBadgeSpot(box, radius, frame, badgeU, badgeV, target = null) {
   const margin = Math.min(radius + 2, frame.width / 2, frame.height / 2);
   const u = clamp((clamp(badgeU, 0, 1000) / 1000) * frame.width, margin, Math.max(margin, frame.width - margin));
   const v = clamp((clamp(badgeV, 0, 1000) / 1000) * frame.height, margin, Math.max(margin, frame.height - margin));
+  const anchor = target
+    ? {
+        u: clamp(target.u, box.u0, box.u1),
+        v: clamp(target.v, box.vBottom, box.vTop),
+      }
+    : null;
   return {
     u,
     v,
-    targetU: clamp(u, box.u0, box.u1),
-    targetV: clamp(v, box.vBottom, box.vTop),
+    targetU: anchor ? anchor.u : clamp(u, box.u0, box.u1),
+    targetV: anchor ? anchor.v : clamp(v, box.vBottom, box.vTop),
   };
 }
 
@@ -738,9 +787,10 @@ export function layoutBadges(ordered, frames, occupancy = null) {
     const radius = badgeRadius(frame);
     const placed = placedByPage.get(item.page) ?? [];
     const manual = Number.isFinite(item.badgeU) && Number.isFinite(item.badgeV);
+    const target = valueAnchorOf(box, item);
     const spot = manual
-      ? manualBadgeSpot(box, radius, frame, item.badgeU, item.badgeV)
-      : placeBadge(box, radius, frame, placed, occupancyFor(item.page));
+      ? manualBadgeSpot(box, radius, frame, item.badgeU, item.badgeV, target)
+      : placeBadge(box, radius, frame, placed, occupancyFor(item.page), target);
     placed.push({ u: spot.u, v: spot.v });
     placedByPage.set(item.page, placed);
     const seqNo =
@@ -770,8 +820,7 @@ function drawBadge(page, marker, font) {
       thickness: strokeWidth,
       color: MARK_RED,
     });
-    const arrowLength = Math.min(Math.max(radius * 0.5, 2.5), distance * 0.45);
-    const arrowWidth = arrowLength * 0.45;
+    const { arrowLength, arrowWidth } = badgeArrowShape(radius, distance);
     const baseU = targetU - (dx / distance) * arrowLength;
     const baseV = targetV - (dy / distance) * arrowLength;
     const perpU = (-dy / distance) * arrowWidth;
@@ -793,8 +842,7 @@ function drawBadge(page, marker, font) {
     borderWidth: clamp(radius * 0.13, 0.5, 1.6),
   });
   const label = String(seqNo);
-  const scale = label.length <= 2 ? 1.12 : label.length === 3 ? 0.9 : 0.62;
-  const fontSize = radius * scale;
+  const fontSize = badgeLabelFontSize(radius, label);
   const textWidth = font.widthOfTextAtSize(label, fontSize);
   const capHeight = fontSize * 0.718;
   const baseline = frame.toPdf(u - textWidth / 2, v - capHeight / 2);

@@ -232,7 +232,7 @@ internal sealed class WindowsScm : IScm
         IntPtr scm = OpenScm();
         try
         {
-            IntPtr svc = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG);
+            IntPtr svc = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG | SERVICE_START);
             if (svc == IntPtr.Zero)
             {
                 int err = Marshal.GetLastWin32Error();

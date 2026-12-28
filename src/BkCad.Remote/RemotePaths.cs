@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using BkCad.Core;
 
 namespace BkCad.Remote;
 
@@ -32,7 +33,7 @@ public sealed class RemotePaths
 
     public string DataRoot { get; }
     public string RuntimeRoot { get; }
-    public string LogsDir => Path.Combine(DataRoot, "logs");
+    public string LogsDir { get; }
     public string StateFile => Path.Combine(DataRoot, "state.json");
     public string SystemConfigDir { get; }
 
@@ -42,10 +43,16 @@ public sealed class RemotePaths
     }
 
     public RemotePaths(string dataRoot, string systemConfigDir, string? runtimeRoot)
+        : this(dataRoot, systemConfigDir, runtimeRoot, Path.Combine(dataRoot, "logs"))
+    {
+    }
+
+    private RemotePaths(string dataRoot, string systemConfigDir, string? runtimeRoot, string logsDir)
     {
         DataRoot = dataRoot;
         SystemConfigDir = systemConfigDir;
         RuntimeRoot = string.IsNullOrWhiteSpace(runtimeRoot) ? Path.Combine(dataRoot, "runtime") : runtimeRoot!;
+        LogsDir = logsDir;
     }
 
     public static RemotePaths Default()
@@ -63,7 +70,7 @@ public sealed class RemotePaths
         string runtimeRoot = Environment.GetEnvironmentVariable(RuntimeEnvVar) is { Length: > 0 } overriddenRuntime
             ? overriddenRuntime
             : DefaultRuntimeRoot();
-        return new RemotePaths(root, configDir, runtimeRoot);
+        return new RemotePaths(root, configDir, runtimeRoot, BkCadLogPaths.Resolve(DataEnvVar));
     }
 
     // The extracted runtime lives next to the engine under the install folder

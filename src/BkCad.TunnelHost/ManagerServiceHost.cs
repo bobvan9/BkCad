@@ -44,7 +44,7 @@ internal static class ManagerServiceHost
         HostLog log;
         try
         {
-            log = HostLog.ForFile(Path.Combine(paths.LogsDir, "manager.log"));
+            log = HostLog.ForDailyFile(paths.LogsDir, "manager");
         }
         catch (Exception)
         {
@@ -56,6 +56,7 @@ internal static class ManagerServiceHost
         try
         {
             ServiceInstaller.TryEnsureSecureDirectory(paths, log.Write);
+            ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
             using var scm = new WindowsScm();
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BkCad.TunnelHost.exe");
             var server = new ManagerServer(scm, paths, exe, log.Write);

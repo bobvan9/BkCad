@@ -48,12 +48,13 @@ internal static class TunnelServiceEntry
         HostLog log;
         try
         {
-            log = HostLog.ForFile(Path.Combine(paths.LogsDir, "tunnel-" + name + ".log"));
+            log = HostLog.ForDailyFile(paths.LogsDir, "tunnel-" + name);
         }
         catch (Exception)
         {
             log = HostLog.ConsoleOnly;
         }
+        ServiceInstaller.TryEnsureLogsDirectory(paths, log.Write);
         _configPath = fullPath;
         _tunnelName = name;
         _serviceName = paths.ServiceName(name);
