@@ -6,10 +6,10 @@ using WixToolset.Dtf.WindowsInstaller;
 namespace BkCad.SetupCa;
 
 // Removes leftovers placed by older BkCad installers that the MSI major-upgrade uninstall
-// cannot reach: legacy ProgIDs/associations (including the retired 3D formats), unused
-// culture folders, WebView2 XML docs, pre-folder engine files and the old ProgramData remote
-// runtime. Runs after InstallFinalize so the old services are stopped, the old product is
-// uninstalled and the new runtime is already extracted next to the engine.
+// cannot reach: stale file associations, unused culture folders, WebView2 XML docs,
+// pre-folder engine files and the old ProgramData remote runtime. Runs after
+// InstallFinalize so the old services are stopped, the old product is uninstalled and the
+// new runtime is already extracted next to the engine.
 public static class LegacyCleanup
 {
     private static readonly string[] LegacyCultureDirs =
@@ -28,42 +28,9 @@ public static class LegacyCleanup
         "Microsoft.Web.WebView2.Wpf.xml",
     };
 
-    private static readonly string[] LegacyIconFiles =
-    {
-        "bk3d.ico", "iges.ico", "igs.ico", "sldprt.ico", "step.ico", "stp.ico", "stl.ico", "xt.ico",
-    };
-
-    private static readonly string[] LegacyProgIdValues =
-    {
-        @".step\OpenWithProgids|BkCad.STP",
-        @".iges\OpenWithProgids|BkCad.IGS",
-        @".stp\OpenWithProgids|BkCad.STEP",
-        @".igs\OpenWithProgids|BkCad.IGES",
-        @".step\OpenWithProgids|BkCad.STEP",
-        @".stp\OpenWithProgids|BkCad.STP",
-        @".iges\OpenWithProgids|BkCad.IGES",
-        @".igs\OpenWithProgids|BkCad.IGS",
-        @".sldprt\OpenWithProgids|BkCad.SLDPRT",
-        @".x_t\OpenWithProgids|BkCad.XT",
-        @".stl\OpenWithProgids|BkCad.STL",
-        @".bk3d\OpenWithProgids|BkCad.BK3D",
-    };
-
     private static readonly string[] AssociatedExtensions =
     {
-        ".pdf", ".bk2d", ".dwg", ".dxf", ".cad", ".step", ".stp", ".igs", ".iges",
-        ".sldprt", ".x_t", ".stl", ".bk3d",
-    };
-
-    private static readonly string[] LegacyThreeDExtensions =
-    {
-        ".step", ".stp", ".igs", ".iges", ".sldprt", ".x_t", ".stl", ".bk3d",
-    };
-
-    private static readonly string[] LegacyThreeDProgIds =
-    {
-        "BkCad.STEP", "BkCad.STP", "BkCad.IGES", "BkCad.IGS",
-        "BkCad.SLDPRT", "BkCad.XT", "BkCad.STL", "BkCad.BK3D",
+        ".pdf", ".bk2d", ".dwg", ".dxf", ".cad",
     };
 
     [CustomAction]
@@ -79,12 +46,6 @@ public static class LegacyCleanup
                     log("legacy cleanup: HKLM\\Software\\Classes not accessible.");
                 else
                     CleanRegistry(classes, log);
-            }
-            using (RegistryKey? fileAssociations = baseKey.OpenSubKey(
-                @"Software\BkCad\Capabilities\FileAssociations", writable: true))
-            {
-                if (fileAssociations != null)
-                    CleanCapabilities(fileAssociations, log);
             }
         }
         catch (Exception ex)
@@ -118,19 +79,6 @@ public static class LegacyCleanup
 
     internal static void CleanRegistry(RegistryKey classes, Action<string> log)
     {
-        foreach (string entry in LegacyProgIdValues)
-        {
-            string[] parts = entry.Split('|');
-            using RegistryKey? openWith = classes.OpenSubKey(parts[0], writable: true);
-            if (openWith == null)
-                continue;
-            if (ContainsValue(openWith, parts[1]))
-            {
-                openWith.DeleteValue(parts[1], false);
-                log("legacy cleanup: removed value " + parts[1] + " from " + parts[0]);
-            }
-        }
-
         foreach (string ext in AssociatedExtensions)
         {
             using RegistryKey? extKey = classes.OpenSubKey(ext, writable: false);
@@ -143,48 +91,6 @@ public static class LegacyCleanup
             writable.DeleteValue("", false);
             log("legacy cleanup: removed default handler " + defaultValue + " from " + ext);
         }
-
-        foreach (string progId in LegacyThreeDProgIds)
-        {
-            if (!SubKeyExists(classes, progId))
-                continue;
-            try
-            {
-                classes.DeleteSubKeyTree(progId, false);
-                log("legacy cleanup: removed ProgID " + progId);
-            }
-            catch (Exception ex)
-            {
-                log("legacy cleanup: could not remove ProgID " + progId + ": " + ex.Message);
-            }
-        }
-    }
-
-    internal static void CleanCapabilities(RegistryKey fileAssociations, Action<string> log)
-    {
-        foreach (string ext in LegacyThreeDExtensions)
-        {
-            if (!ContainsValue(fileAssociations, ext))
-                continue;
-            fileAssociations.DeleteValue(ext, false);
-            log("legacy cleanup: removed capability " + ext);
-        }
-    }
-
-    private static bool SubKeyExists(RegistryKey parent, string name)
-    {
-        using RegistryKey? key = parent.OpenSubKey(name, writable: false);
-        return key != null;
-    }
-
-    private static bool ContainsValue(RegistryKey key, string name)
-    {
-        foreach (string existing in key.GetValueNames())
-        {
-            if (string.Equals(existing, name, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
     }
 
     internal static string? ResolveInstallDir(Session session)
@@ -216,23 +122,6 @@ public static class LegacyCleanup
         foreach (string name in LegacyRootFiles)
         {
             string path = Path.Combine(root, name);
-            if (!File.Exists(path))
-                continue;
-            try
-            {
-                File.Delete(path);
-                log("legacy cleanup: removed " + path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                log("legacy cleanup: could not remove " + path + ": " + ex.Message);
-            }
-        }
-
-        string iconsDir = Path.Combine(root, "icons");
-        foreach (string name in LegacyIconFiles)
-        {
-            string path = Path.Combine(iconsDir, name);
             if (!File.Exists(path))
                 continue;
             try

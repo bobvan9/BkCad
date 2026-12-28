@@ -13,14 +13,13 @@ internal enum ModuleKind
     Erp,
     Pdf,
     Pic,
-    ThreeD,
     Mail,
     Remote,
 }
 
 internal static class ModuleTheme
 {
-    public const int Count = 7;
+    public const int Count = 6;
 
     // Light theme: soft pastel backdrops with readable ink on top (contrast >= 4.5:1).
     private static readonly Color[] LightSoft =
@@ -29,7 +28,6 @@ internal static class ModuleTheme
         Color.FromArgb(0xd7, 0xe5, 0xfa), // ERP — light blue
         Color.FromArgb(0xf8, 0xed, 0xc8), // PDF — light yellow
         Color.FromArgb(0xf9, 0xdc, 0xd6), // PIC — light red
-        Color.FromArgb(0xe6, 0xde, 0xf8), // 3D — lavender
         Color.FromArgb(0xd5, 0xec, 0xf0), // MAIL — pale teal
         Color.FromArgb(0xfb, 0xe3, 0xcc), // REMOTE — light apricot
     };
@@ -40,7 +38,6 @@ internal static class ModuleTheme
         Color.FromArgb(0x1a, 0x4f, 0x9e),
         Color.FromArgb(0x6b, 0x4e, 0x05),
         Color.FromArgb(0x96, 0x30, 0x1f),
-        Color.FromArgb(0x4f, 0x36, 0x9e),
         Color.FromArgb(0x0d, 0x55, 0x60),
         Color.FromArgb(0x8a, 0x4a, 0x0c),
     };
@@ -52,7 +49,6 @@ internal static class ModuleTheme
         Color.FromArgb(0x24, 0x37, 0x4f),
         Color.FromArgb(0x3c, 0x34, 0x21),
         Color.FromArgb(0x45, 0x2a, 0x25),
-        Color.FromArgb(0x34, 0x2e, 0x4f),
         Color.FromArgb(0x1f, 0x3b, 0x40),
         Color.FromArgb(0x44, 0x30, 0x1f),
     };
@@ -63,7 +59,6 @@ internal static class ModuleTheme
         Color.FromArgb(0xa4, 0xc8, 0xff),
         Color.FromArgb(0xf0, 0xce, 0x82),
         Color.FromArgb(0xf4, 0xad, 0xa1),
-        Color.FromArgb(0xc6, 0xb4, 0xfa),
         Color.FromArgb(0x8b, 0xd5, 0xdd),
         Color.FromArgb(0xf0, 0xbf, 0x8a),
     };

@@ -1,6 +1,5 @@
-// Modal form dialogs of the parametric workspace: the shared frame of the dialogs of
-// reference/everything/src/parametric/src/app/dialogs.ts (showDialog in ui/overlay.ts):
-// title, close button, scrolling body, footer buttons, Escape and Enter.
+// Shared modal form dialogs: title, close button, scrolling body, footer
+// buttons, Escape and Enter.
 
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -470,7 +469,7 @@ internal abstract class AppFormDialog : Form
         ChromeStyle.Box(g, r, 3, AppTheme.Color("--panel"), AppTheme.Color("--border-strong"));
         ChromeStyle.Text(g, label, ChromeStyle.Ui(13), AppTheme.Color("--text"),
             new RectangleF(r.X + 8, r.Y, Math.Max(0, r.Width - 8 - 24), r.Height), StringAlignment.Near);
-        ChromeStyle.Icon(g, ("3d:" + "chevronDown"), new RectangleF(r.Right - 22, r.Y + (r.Height - 16) / 2, 16, 16), AppTheme.Color("--text-2"));
+        ChromeStyle.Icon(g, "chevronDown", new RectangleF(r.Right - 22, r.Y + (r.Height - 16) / 2, 16, 16), AppTheme.Color("--text-2"));
     }
 
     protected void PaintSmallButton(UiGraphics g, RectangleF contentRect, string iconName, string label, bool hot)
@@ -481,7 +480,7 @@ internal abstract class AppFormDialog : Form
         var tw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
         const float iconSz = 14, gap = 6;
         var x = r.X + (r.Width - (iconSz + gap + tw)) / 2;
-        ChromeStyle.Icon(g, ("3d:" + iconName), new RectangleF(x, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz), AppTheme.Color("--text"));
+        ChromeStyle.Icon(g, iconName, new RectangleF(x, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz), AppTheme.Color("--text"));
         ChromeStyle.Text(g, label, font, AppTheme.Color("--text"), new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
     }
 
@@ -535,7 +534,7 @@ internal abstract class AppFormDialog : Form
         if (Dismissible)
         {
             if (_hoverClose) ChromeStyle.Fill(g, _closeRect, 3, AppTheme.Color("--hover"));
-            ChromeStyle.Icon(g, "3d:close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
+            ChromeStyle.Icon(g, "close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
                 AppTheme.Color(_hoverClose ? "--text" : "--text-2"));
         }
         using (var pen = new Pen(AppTheme.Color("--border")))

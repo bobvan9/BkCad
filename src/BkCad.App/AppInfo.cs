@@ -18,8 +18,6 @@ internal static class AppInfo
 
     public static Version Normalize(Version? v) => UpdateVersions.Normalize(v);
 
-    public static string NoticesPath => Path.Combine(AppContext.BaseDirectory, "licenses", "THIRD_PARTY_NOTICES.txt");
-
     public static bool OpenUrl(string? url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
@@ -32,21 +30,6 @@ internal static class AppInfo
         catch (Exception ex)
         {
             AppLog.Warn($"Could not open {uri.AbsoluteUri} in the browser.", ex);
-            return false;
-        }
-    }
-
-    public static bool OpenNotices()
-    {
-        if (!File.Exists(NoticesPath)) return false;
-        try
-        {
-            Process.Start(new ProcessStartInfo(NoticesPath) { UseShellExecute = true });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn($"Could not open {NoticesPath} in the browser.", ex);
             return false;
         }
     }

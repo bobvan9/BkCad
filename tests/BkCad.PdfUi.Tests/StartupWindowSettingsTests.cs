@@ -6,7 +6,6 @@ using BkCad.App.Mail;
 using BkCad.App.Pdf;
 using BkCad.Core;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -244,7 +243,7 @@ public sealed class StartupWindowSettingsTests
                 var applyNowField = typeof(SettingsDialog).GetField("_startupApplyNow", AnyInstance)!;
                 var applyNextField = typeof(SettingsDialog).GetField("_startupApplyNextLaunch", AnyInstance)!;
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 var physical = Screen.PrimaryPhysicalSize();
                 string Preview(double widthPercent, double heightPercent) =>

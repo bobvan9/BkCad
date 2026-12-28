@@ -11,7 +11,6 @@ using BkCad.Editor;
 using BkCad.Imaging;
 using SkiaSharp;
 using ImageFormat = BkCad.Imaging.ImageFormat;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -38,7 +37,7 @@ public sealed class ModuleShortcutSettingsTests
                 var boxesField = typeof(SettingsDialog).GetField("_shortcutBoxes", AnyInstance)!;
                 Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>? saved = null;
                 SettingsDialogActions MakeActions(bool writeStore) => new(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { },
                     SaveModuleShortcuts: map =>
                     {

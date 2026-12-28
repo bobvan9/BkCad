@@ -1,9 +1,9 @@
 // Title bar: the application icon and workspace name, the menubar (File, Edit,
 // View, Tools, Help), quick access tools, the centered document name with its
-// state, command search, theme, help and the mode switch. Every
-// workspace uses the parametric workspace's layout.
+// state, command search, theme, help and the mode switch. Every workspace
+// shares the same layout.
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
-// (AGPL-3.0-only); the three-menu layout from the parametric app's shell.ts.
+// (AGPL-3.0-only).
 
 using BkCad.App.Remote;
 using BkCad.Editor;

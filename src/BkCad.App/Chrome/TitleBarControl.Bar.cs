@@ -65,7 +65,7 @@ internal sealed partial class TitleBarControl
         {
             var mr = new RectangleF(x, 6, 28, 28);
             if (_hot == "mobile") ChromeStyle.Fill(g, mr, 3, hover);
-            ChromeStyle.Icon(g, "3d:menu", new RectangleF(mr.X + 4, mr.Y + 4, 20, 20),
+            ChromeStyle.Icon(g, "menu", new RectangleF(mr.X + 4, mr.Y + 4, 20, 20),
                 _hot == "mobile" ? fg : fg2);
             var mrect = mr;
             _regions.Add(new Region
@@ -234,7 +234,7 @@ internal sealed partial class TitleBarControl
 
         // Command search box: opens the command palette.
         ChromeStyle.Box(g, searchRect, 5, AppTheme.Color("--panel"), border, 1f);
-        ChromeStyle.Icon(g, "3d:search",
+        ChromeStyle.Icon(g, "search",
             new RectangleF(searchRect.X + 8, searchRect.Y + 7, 14, 14), fg3);
         var kbd = "Ctrl K";
         var kw = ChromeStyle.Measure(g, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;

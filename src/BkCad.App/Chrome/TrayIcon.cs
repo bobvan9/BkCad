@@ -451,7 +451,6 @@ internal sealed class TrayIcon : IDisposable
         Add(ModuleKind.Pdf, "PDF", "file-text", AppModule.Pdf);
         Add(ModuleKind.Pic, "PIC", "image", AppModule.Pic);
         Add(ModuleKind.TwoD, "2D", "pencil", null);
-        Add(ModuleKind.ThreeD, "3D", "layers", AppModule.ThreeD);
         if (RemoteComponent.IsInstalled) Add(ModuleKind.Remote, "REMOTE", "app-window", AppModule.Remote);
         return items;
     }

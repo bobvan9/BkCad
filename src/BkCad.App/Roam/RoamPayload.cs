@@ -3,10 +3,9 @@
 // hotkey/switch, translate defaults and window hotkey, plot defaults, mail
 // accounts with passwords, mail preferences including the attachment folder,
 // mail storage folder/limits, the feature-module switches, the tray-tool
-// switches, the tray single-click and double-click targets and 3D settings).
-// Webview profiles, window
-// sessions, recovery files, pending folder requests and the update cache stay
-// on the PC.
+// switches, the tray single-click and double-click targets and the module
+// shortcuts). Webview profiles, window sessions, recovery files, pending
+// folder requests and the update cache stay on the PC.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -14,10 +13,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using BkCad.ThreeD.App;
 
 namespace BkCad.App.Roam;
 
@@ -37,13 +34,12 @@ internal sealed class RoamApplyResult
     public bool TrayTools;
     public bool TraySingleClick;
     public bool TrayDoubleClick;
-    public bool ThreeDSettings;
     public bool ModuleShortcuts;
 
     /// <summary>At least one group could not be written; the caller must not advance its cloud watermark.</summary>
     public bool Failed;
 
-    public bool Any => Settings || Theme || Language || Hotkey || ScreenshotHotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ThreeDSettings || ModuleShortcuts;
+    public bool Any => Settings || Theme || Language || Hotkey || ScreenshotHotkey || Translate || TranslateSettings || WindowHotkey || Plot || Mail || Modules || TrayTools || TraySingleClick || TrayDoubleClick || ModuleShortcuts;
 }
 
 internal static class RoamPayload
@@ -81,7 +77,6 @@ internal static class RoamPayload
                 ["minFontPt"] = translate.MinFontPt,
             },
             ["translateHotkey"] = NormalizeHotkey(AppStore.LoadWindowHotkey()),
-            ["threeD"] = BuildThreeD(),
             ["shortcuts"] = BuildModuleShortcuts(),
         };
     }
@@ -310,13 +305,6 @@ internal static class RoamPayload
             }
         }
 
-        if (payload["threeD"] is JsonObject threeD)
-        {
-            var next = AppSettings.NormalizeSettings(threeD, AppSettings.Default);
-            result.ThreeDSettings = ThreeDDesktop.SaveThreeDSettings(next);
-            if (!result.ThreeDSettings) failed = true;
-        }
-
         if (payload["shortcuts"] is JsonObject shortcuts)
         {
             result.ModuleShortcuts = AppStore.SaveModuleShortcuts(ModuleShortcuts.ParsePayload(shortcuts));
@@ -396,20 +384,6 @@ internal static class RoamPayload
         var arr = new JsonArray();
         foreach (var key in TrayTools.Normalize(AppStore.LoadDisabledTrayTools())) arr.Add(key);
         return arr;
-    }
-
-    private static JsonObject BuildThreeD()
-    {
-        var s = ThreeDDesktop.LoadThreeDSettings();
-        return new JsonObject
-        {
-            ["showPlanes"] = s.ShowPlanes,
-            ["showOrigin"] = s.ShowOrigin,
-            ["showPmi"] = s.ShowPmi,
-            ["invertZoom"] = s.InvertZoom,
-            ["quality"] = s.Quality,
-            ["defaultUnits"] = s.DefaultUnits,
-        };
     }
 
     private static JsonObject BuildModuleShortcuts()

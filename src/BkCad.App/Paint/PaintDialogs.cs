@@ -1,5 +1,5 @@
 // Paint workspace modal dialogs: new picture, resize, rotate by angle, text,
-// export/compress and merge. Styled like the parametric dialogs (AppFormDialog).
+// export/compress and merge. Styled like the shared dialogs (AppFormDialog).
 
 using System.Globalization;
 using BkCad.App.Chrome;

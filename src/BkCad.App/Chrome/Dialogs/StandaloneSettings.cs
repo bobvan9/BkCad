@@ -8,9 +8,7 @@ using BkCad.App.Mail;
 using BkCad.App.Pdf;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App.Chrome;
 
@@ -111,16 +109,6 @@ internal static class StandaloneSettings
             refresh();
         }
 
-        ThreeDSettings GetThreeD()
-        {
-            return ThreeDDesktop.LoadThreeDSettings();
-        }
-
-        void SetThreeD(ThreeDSettings next)
-        {
-            ThreeDDesktop.SaveThreeDSettings(next);
-        }
-
         void OpenDrafting(IWin32Window dialogOwner) => DraftingDialog.Show(dialogOwner, settings, ApplySetting);
 
         async void ApplyMailAccounts(MailAccountsDialogResult result)
@@ -156,7 +144,7 @@ internal static class StandaloneSettings
 
         var actions = new SettingsDialogActions(
             ApplySetting, SetTheme, SetLanguage,
-            GetThreeD, SetThreeD, OpenDrafting,
+            OpenDrafting,
             book, storage, prefs, ApplyMailAccounts, ApplyMailPreferences,
             AutoStart.IsEnabled, AutoStart.SetEnabled,
             GetTranslateService: TranslateBackgroundService.IsSettingEnabled,

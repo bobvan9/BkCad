@@ -110,7 +110,6 @@ public sealed class ModuleTests
         Assert.False(AppModules.IsEnabled(AppModule.Pdf));
         Assert.False(AppModules.IsEnabled(AppModule.Pic));
         Assert.True(AppModules.IsEnabled(AppModule.Translate));
-        Assert.False(AppModules.IsEnabled(AppModule.ThreeD));
         Assert.True(AppModules.IsEnabled(AppModule.Mail));
         Assert.True(AppModules.IsEnabled(AppModule.Erp));
         Assert.Equal(new[] { "pdf", "pic" }, AppModules.Normalize(new[] { "pic", "nope", "PDF", "pdf" }));
@@ -140,7 +139,6 @@ public sealed class ModuleTests
     [Fact]
     public void ModuleKeysAndLabelsAreStable()
     {
-        Assert.Equal("3d", AppModules.Key(AppModule.ThreeD));
         Assert.Equal("pdf", AppModules.Key(AppModule.Pdf));
         Assert.Equal("pic", AppModules.Key(AppModule.Pic));
         Assert.Equal("mail", AppModules.Key(AppModule.Mail));
@@ -274,12 +272,8 @@ public sealed class ModuleTests
         Assert.Null(TrayDoubleClick.ResolveTarget());
         Assert.True(TrayDoubleClick.TryParse("2d", out var twoD));
         Assert.Equal(ModuleKind.TwoD, twoD);
-        Assert.Equal("3d", TrayDoubleClick.NormalizeKey("3D"));
         Assert.Null(TrayDoubleClick.NormalizeKey("nope"));
         Assert.Null(TrayDoubleClick.NormalizeKey(null));
-        Assert.True(TrayDoubleClick.TryParse("3d", out var retired));
-        Assert.Equal(ModuleKind.ThreeD, retired);
-        Assert.False(TrayDoubleClick.IsAvailable(ModuleKind.ThreeD));
 
         var file = Path.Combine(scope.Dir, "tray-double-click.txt");
         TrayDoubleClick.Save(ModuleKind.Pdf);
@@ -352,10 +346,6 @@ public sealed class ModuleTests
         Assert.Equal("recent", TraySingleClick.NormalizeKey(null));
         Assert.Equal("recent", TraySingleClick.NormalizeKey("nope"));
         Assert.Equal("main", TraySingleClick.NormalizeKey("MAIN"));
-        Assert.Equal("3d", TraySingleClick.NormalizeKey("3D"));
-        Assert.True(TraySingleClick.TryParse("3d", out var retired));
-        Assert.Equal(TraySingleClickTarget.ThreeD, retired);
-        Assert.False(TraySingleClick.IsAvailable(TraySingleClickTarget.ThreeD));
 
         var file = Path.Combine(scope.Dir, "tray-single-click.txt");
         TraySingleClick.Save(TraySingleClickTarget.MainWindow);
@@ -400,13 +390,13 @@ public sealed class ModuleTests
         Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, null, mainDiffersFromRecent: false));
         Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, null, mainDiffersFromRecent: true));
         Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.MainWindow, null, mainDiffersFromRecent: true));
-        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.ThreeD, null, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.Pdf, null, mainDiffersFromRecent: false));
 
         // A configured double-click workspace only delays a different single-click target.
-        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, ModuleKind.ThreeD, mainDiffersFromRecent: false));
-        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.MainWindow, ModuleKind.ThreeD, mainDiffersFromRecent: false));
-        Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.ThreeD, ModuleKind.ThreeD, mainDiffersFromRecent: false));
-        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.Pdf, ModuleKind.ThreeD, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.RecentWindow, ModuleKind.Pdf, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.MainWindow, ModuleKind.Pdf, mainDiffersFromRecent: false));
+        Assert.False(TraySingleClick.NeedsDelay(TraySingleClickTarget.Pdf, ModuleKind.Pdf, mainDiffersFromRecent: false));
+        Assert.True(TraySingleClick.NeedsDelay(TraySingleClickTarget.Pic, ModuleKind.Pdf, mainDiffersFromRecent: false));
     }
 
     [Fact]
@@ -904,7 +894,6 @@ public sealed class ModuleTests
             var all = ChooserOpenFilter();
             Assert.Contains("PDF documents (*.pdf)|*.pdf", all);
             Assert.Contains("Dimension files (*.bk2d)|*.bk2d", all);
-            Assert.DoesNotContain("3D parts and models", all);
             Assert.DoesNotContain("*.step", all);
             Assert.Contains("Pictures (*.png;*.jpg", all);
             Assert.Contains("Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad", all);
@@ -918,7 +907,7 @@ public sealed class ModuleTests
             Assert.DoesNotContain("Dimension files", noPdfPic);
             Assert.DoesNotContain("*.png", noPdfPic);
             Assert.DoesNotContain("Pictures", noPdfPic);
-            Assert.DoesNotContain("3D parts and models", noPdfPic);
+            Assert.DoesNotContain("*.step", noPdfPic);
             Assert.Contains("*.dwg;*.dxf;*.cad", noPdfPic);
             Assert.Contains("All files (*.*)|*.*", noPdfPic);
 

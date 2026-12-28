@@ -4,11 +4,8 @@ using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
 using BkCad.App.Roam;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using BkCad.ThreeD.App;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 // Tests move the process-wide BKCad_DATA variable, so run the suite serially.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -134,14 +131,6 @@ public sealed class RoamTests
             RecentCount = 300,
             SyncMinutes = 30,
         });
-        Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings
-        {
-            ShowPlanes = true,
-            ShowOrigin = false,
-            InvertZoom = true,
-            Quality = 2,
-            DefaultUnits = "IPS",
-        }));
         Assert.True(AppStore.SaveTraySingleClick("main"));
         Assert.True(AppStore.SaveTrayDoubleClick("mail"));
     }
@@ -202,12 +191,6 @@ public sealed class RoamTests
         Assert.Equal(2048, (int)storage["limitMb"]!);
         Assert.Equal(300, (int)storage["recentCount"]!);
         Assert.Equal(30, (int)storage["syncMinutes"]!);
-        var threeD = payload["threeD"]!;
-        Assert.True((bool)threeD["showPlanes"]!);
-        Assert.False((bool)threeD["showOrigin"]!);
-        Assert.True((bool)threeD["invertZoom"]!);
-        Assert.Equal(2, (int)threeD["quality"]!);
-        Assert.Equal("IPS", (string?)threeD["defaultUnits"]);
         Assert.Equal("mail", (string?)payload["trayDoubleClick"]);
         Assert.Equal("main", (string?)payload["traySingleClick"]);
 
@@ -236,14 +219,13 @@ public sealed class RoamTests
             Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
             Assert.Null(AppStore.LoadScreenshotHotkey());
             Assert.Null(AppStore.LoadWindowHotkey());
-            Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
             Assert.Null(AppStore.LoadTraySingleClick());
             Assert.Null(AppStore.LoadTrayDoubleClick());
 
             var result = RoamPayload.Apply(payload);
             Assert.True(result.Settings && result.Theme && result.Language && result.Hotkey &&
                         result.ScreenshotHotkey && result.Translate && result.TranslateSettings &&
-                        result.WindowHotkey && result.Plot && result.Mail && result.ThreeDSettings &&
+                        result.WindowHotkey && result.Plot && result.Mail &&
                         result.TraySingleClick && result.TrayDoubleClick);
             Assert.False(result.Failed);
 
@@ -301,14 +283,6 @@ public sealed class RoamTests
             Assert.False(storage.KeepLocalFolder);
             Assert.Null(MailRoamFolderStore.Load());
 
-            Assert.Equal(new ThreeDSettings
-            {
-                ShowPlanes = true,
-                ShowOrigin = false,
-                InvertZoom = true,
-                Quality = 2,
-                DefaultUnits = "IPS",
-            }, ThreeDDesktop.LoadThreeDSettings());
             Assert.Equal("mail", AppStore.LoadTrayDoubleClick());
             Assert.Equal("main", AppStore.LoadTraySingleClick());
 
@@ -370,7 +344,7 @@ public sealed class RoamTests
         AppStore.SaveScreenshotHotkey("Alt+Z");
         var untouched = RoamPayload.Apply(new JsonObject { ["schema"] = 1 });
         Assert.False(untouched.ScreenshotHotkey || untouched.TranslateSettings || untouched.WindowHotkey ||
-                     untouched.ThreeDSettings || untouched.TraySingleClick || untouched.TrayDoubleClick);
+                     untouched.TraySingleClick || untouched.TrayDoubleClick);
         Assert.Equal(new TranslateSettings("bing", "en", 12), AppStore.LoadTranslateSettings());
         Assert.Equal("Alt+Q", AppStore.LoadWindowHotkey());
         Assert.Equal("Alt+Z", AppStore.LoadScreenshotHotkey());
@@ -568,71 +542,14 @@ public sealed class RoamTests
     }
 
     [Fact]
-    public void ThreeDSettingsUploadRestoreAndKeepOtherLocalStorageKeys()
-    {
-        var payload = BuildPayloadInFreshProfile(() =>
-        {
-            Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings
-            {
-                ShowPlanes = true,
-                ShowOrigin = false,
-                InvertZoom = true,
-                Quality = 0,
-                DefaultUnits = "CGS",
-            }));
-        });
-        var threeD = payload["threeD"]!.AsObject();
-        Assert.True(payload.ContainsKey("threeD"));
-        Assert.True((bool)threeD["showPlanes"]!);
-        Assert.False((bool)threeD["showOrigin"]!);
-        Assert.True((bool)threeD["invertZoom"]!);
-        Assert.Equal(0, (int)threeD["quality"]!);
-        Assert.Equal("CGS", (string?)threeD["defaultUnits"]);
-
-        using var scope = new DataDirScope();
-        Directory.CreateDirectory(Path.Combine(scope.Dir, "3d"));
-        File.WriteAllText(Path.Combine(scope.Dir, "3d", "localstorage.json"),
-            "{\"parametric:theme\":\"dark\",\"3d:settings\":\"{\\\"showPlanes\\\":false}\"}");
-
-        var result = RoamPayload.Apply(payload);
-
-        Assert.True(result.ThreeDSettings);
-        Assert.False(result.Failed);
-        Assert.Equal(new ThreeDSettings
-        {
-            ShowPlanes = true,
-            ShowOrigin = false,
-            InvertZoom = true,
-            Quality = 0,
-            DefaultUnits = "CGS",
-        }, ThreeDDesktop.LoadThreeDSettings());
-        var stored = JsonNode.Parse(File.ReadAllText(Path.Combine(scope.Dir, "3d", "localstorage.json")))!.AsObject();
-        Assert.Equal("dark", (string?)stored["parametric:theme"]);
-        Assert.True(stored.ContainsKey("3d:settings"));
-
-        // Partial threeD objects fall back to defaults for the missing fields.
-        var partial = new JsonObject
-        {
-            ["schema"] = 1,
-            ["threeD"] = new JsonObject { ["defaultUnits"] = "MKS", ["quality"] = 9 },
-        };
-        Assert.True(RoamPayload.Apply(partial).ThreeDSettings);
-        var normalized = ThreeDDesktop.LoadThreeDSettings();
-        Assert.Equal("MKS", normalized.DefaultUnits);
-        Assert.Equal(1, normalized.Quality);
-        Assert.False(normalized.ShowPlanes);
-        Assert.True(normalized.ShowOrigin);
-    }
-
-    [Fact]
     public void TraySingleClickUploadsAndRestores()
     {
         var unset = BuildPayloadInFreshProfile(() => { });
         Assert.True(unset.ContainsKey("traySingleClick"));
         Assert.Equal("recent", (string?)unset["traySingleClick"]);
 
-        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveTraySingleClick("3d")));
-        Assert.Equal("3d", (string?)payload["traySingleClick"]);
+        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveTraySingleClick("erp")));
+        Assert.Equal("erp", (string?)payload["traySingleClick"]);
 
         using var scope = new DataDirScope();
         Assert.True(AppStore.SaveTraySingleClick("pic"));
@@ -643,8 +560,8 @@ public sealed class RoamTests
         var result = RoamPayload.Apply(payload);
         Assert.True(result.TraySingleClick);
         Assert.False(result.Failed);
-        Assert.Equal("3d", AppStore.LoadTraySingleClick());
-        Assert.Equal("3d", (string?)RoamPayload.Build()["traySingleClick"]);
+        Assert.Equal("erp", AppStore.LoadTraySingleClick());
+        Assert.Equal("erp", (string?)RoamPayload.Build()["traySingleClick"]);
 
         var invalid = payload.DeepClone().AsObject();
         invalid["traySingleClick"] = "nope";
@@ -670,8 +587,8 @@ public sealed class RoamTests
         Assert.True(unset.ContainsKey("trayDoubleClick"));
         Assert.Null(unset["trayDoubleClick"]);
 
-        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveTrayDoubleClick("3d")));
-        Assert.Equal("3d", (string?)payload["trayDoubleClick"]);
+        var payload = BuildPayloadInFreshProfile(() => Assert.True(AppStore.SaveTrayDoubleClick("erp")));
+        Assert.Equal("erp", (string?)payload["trayDoubleClick"]);
 
         using var scope = new DataDirScope();
         Assert.True(AppStore.SaveTrayDoubleClick("pic"));
@@ -682,8 +599,8 @@ public sealed class RoamTests
         var result = RoamPayload.Apply(payload);
         Assert.True(result.TrayDoubleClick);
         Assert.False(result.Failed);
-        Assert.Equal("3d", AppStore.LoadTrayDoubleClick());
-        Assert.Equal("3d", (string?)RoamPayload.Build()["trayDoubleClick"]);
+        Assert.Equal("erp", AppStore.LoadTrayDoubleClick());
+        Assert.Equal("erp", (string?)RoamPayload.Build()["trayDoubleClick"]);
 
         var invalid = payload.DeepClone().AsObject();
         invalid["trayDoubleClick"] = "nope";
@@ -957,8 +874,7 @@ public sealed class RoamTests
         Assert.True(applied.Hotkey);
         Assert.True(applied.Plot);
         Assert.False(applied.Settings || applied.Theme || applied.Language || applied.Translate || applied.Mail ||
-                     applied.Modules || applied.TrayTools || applied.TraySingleClick || applied.TrayDoubleClick ||
-                     applied.ThreeDSettings);
+                     applied.Modules || applied.TrayTools || applied.TraySingleClick || applied.TrayDoubleClick);
         Assert.Null(AppStore.LoadHotkey());
         Assert.False(File.Exists(Path.Combine(scope.Dir, "plot.json")));
     }
@@ -1044,7 +960,6 @@ public sealed class RoamTests
         Assert.Equal(ThemeMode.Light, AppStore.LoadTheme());
         Assert.Equal("Ctrl+Alt+T", AppStore.LoadHotkey());
         Assert.Null(AppStore.LoadWindowHotkey());
-        Assert.Equal(AppSettings.Default, ThreeDDesktop.LoadThreeDSettings());
         var saved = RoamStateStore.Load();
         Assert.Equal("alice", saved.Username);
         Assert.Equal(Tok1, saved.Token);
@@ -1086,15 +1001,14 @@ public sealed class RoamTests
         AppStore.SaveWindowHotkey("Ctrl+Shift+Y");
         AppStore.SaveDisabledModules(new[] { "pdf" });
         AppStore.SaveDisabledTrayTools(new[] { "calculator" });
-        AppStore.SaveTraySingleClick("3d");
-        AppStore.SaveTrayDoubleClick("3d");
+        AppStore.SaveTraySingleClick("erp");
+        AppStore.SaveTrayDoubleClick("erp");
         PlotStore.Save(new PlotState { Paper = "A4" });
         var book = new MailAccountBook { ActiveEmail = "a@x.com" };
         book.Accounts.Add(new MailAccount { Email = "a@x.com", Password = "secret", ImapHost = "imap.x.com" });
         MailAccountStore.Save(book);
         MailPreferencesStore.Save(new MailPreferences { Density = "compact", Signature = "sig" });
         MailStorageSettingsStore.Save(new MailStorageSettings { LimitMb = 512 });
-        Assert.True(ThreeDDesktop.SaveThreeDSettings(new ThreeDSettings { ShowPlanes = true, Quality = 2 }));
 
         // Wait past the old debounce window; nothing may leave the PC or be overwritten from the cloud.
         await Task.Delay(2100);
@@ -1111,13 +1025,12 @@ public sealed class RoamTests
         Assert.Equal("Ctrl+Shift+Y", AppStore.LoadWindowHotkey());
         Assert.Equal(new[] { "pdf" }, AppStore.LoadDisabledModules());
         Assert.Equal(new[] { "calculator" }, AppStore.LoadDisabledTrayTools());
-        Assert.Equal("3d", AppStore.LoadTrayDoubleClick());
-        Assert.Equal("3d", AppStore.LoadTraySingleClick());
+        Assert.Equal("erp", AppStore.LoadTrayDoubleClick());
+        Assert.Equal("erp", AppStore.LoadTraySingleClick());
         Assert.Equal("A4", PlotStore.Load().Paper);
         Assert.Equal("secret", Assert.Single(MailAccountStore.Load().Accounts).Password);
         Assert.Equal("compact", MailPreferencesStore.Load().Density);
         Assert.Equal(512, MailStorageSettingsStore.Load().LimitMb);
-        Assert.True(ThreeDDesktop.LoadThreeDSettings().ShowPlanes);
         Assert.Equal("t1", RoamStateStore.Load().ServerUpdatedAt);
     }
 

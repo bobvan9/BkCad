@@ -212,7 +212,6 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Alt+U", (string?)saved["erp"]!["undo"]);
         Assert.Null(saved["mail"]!["saveAs"]);
         Assert.Null(saved["erp"]!["saveAs"]);
-        Assert.Null(saved["3d"]);
         Assert.NotNull(saved["pdf"]);
 
         var loaded = AppStore.LoadModuleShortcuts();
@@ -221,7 +220,6 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Shift+Y", Format(loaded, ModuleKind.Pic, ModuleShortcutAction.Redo));
         Assert.Equal("Ctrl+Alt+S", Format(loaded, ModuleKind.Mail, ModuleShortcutAction.Save));
         Assert.Equal("Ctrl+Alt+U", Format(loaded, ModuleKind.Erp, ModuleShortcutAction.Undo));
-        Assert.False(loaded.ContainsKey(ModuleKind.ThreeD));
         Assert.Equal("Ctrl+Z", Format(loaded, ModuleKind.Pdf, ModuleShortcutAction.Undo));
 
         // Saving invalid or colliding values stores the repaired defaults.
@@ -268,7 +266,6 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Alt+U", (string?)shortcuts["erp"]!["undo"]);
         Assert.Null(shortcuts["mail"]!["saveAs"]);
         Assert.Null(shortcuts["erp"]!["saveAs"]);
-        Assert.Null(shortcuts["3d"]);
         Assert.NotNull(shortcuts["pdf"]);
 
         var hash = RoamPayload.Hash(payload);

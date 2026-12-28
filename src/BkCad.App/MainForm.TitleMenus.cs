@@ -1,5 +1,5 @@
 // Title bar menus, quick access buttons and document state for the workspaces
-// that share the parametric title bar layout (2D drafting, PDF, PIC).
+// that share the title bar layout (2D drafting, PDF, PIC).
 
 using System.Globalization;
 using BkCad.App.Chrome;

@@ -531,7 +531,6 @@ internal static class AppStore
         ModuleKind.TwoD => "2d",
         ModuleKind.Pdf => "pdf",
         ModuleKind.Pic => "pic",
-        ModuleKind.ThreeD => "3d",
         _ => module.ToString(),
     };
 

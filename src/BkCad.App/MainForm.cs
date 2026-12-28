@@ -20,7 +20,6 @@ using BkCad.App.Panels;
 using BkCad.App.Pdf;
 using BkCad.App.Remote;
 using BkCad.App.Roam;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Editor;
@@ -34,7 +33,6 @@ using BkCad.Rendering;
 using SkiaSharp;
 using CadEditor = BkCad.Editor.Editor;
 using MenuItem = BkCad.App.Chrome.MenuItem;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App;
 
@@ -1966,7 +1964,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         var (book, storage, prefs) = _mail.SettingsSnapshot();
         var actions = new SettingsDialogActions(
             SetSetting, SetThemeMode, SetLanguage,
-            GetThreeDSettings, ApplyThreeDSettings,
             owner => DraftingDialog.Show(owner, _editor.Settings, SetSetting),
             book, storage, prefs, _mail.ApplyAccountsFromDialog, _mail.ApplyPreferencesFromDialog,
             AutoStart.IsEnabled, AutoStart.SetEnabled,
@@ -2024,10 +2021,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _pdfs.CheckIdleTabs(now);
         _paint.CheckIdleTabs(now);
     }
-
-    private ThreeDSettings GetThreeDSettings() => ThreeDDesktop.LoadThreeDSettings();
-
-    private void ApplyThreeDSettings(ThreeDSettings next) => ThreeDDesktop.SaveThreeDSettings(next);
 
     public void ToggleSetting(string key)
     {

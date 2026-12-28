@@ -8,7 +8,6 @@ using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App.Chrome;
 
@@ -25,8 +24,6 @@ internal sealed record SettingsDialogActions(
     Action<string, object> SetSetting,
     Action<ThemeMode> SetTheme,
     Action<Lang> SetLanguage,
-    Func<ThreeDSettings> GetThreeD,
-    Action<ThreeDSettings> SetThreeD,
     Action<IWin32Window> OpenDrafting,
     MailAccountBook MailBook,
     MailStorageSettings MailStorage,

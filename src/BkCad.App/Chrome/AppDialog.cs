@@ -224,7 +224,7 @@ internal abstract class AppDialog : Form
         ChromeStyle.Text(g, _title, ChromeStyle.Ui(16, bold: true), t.Fg,
             new RectangleF(PadX, 0, w - PadX - 12 - 28 - 8 - PadX, _headH));
         if (_hoverClose) ChromeStyle.Fill(g, _closeRect, 3, t.BgHover);
-        ChromeStyle.Icon(g, "3d:close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
+        ChromeStyle.Icon(g, "close", new RectangleF(_closeRect.X + 5, _closeRect.Y + 5, 18, 18),
             _hoverClose ? t.Fg : t.FgMuted);
         using (var pen = new Pen(t.Border))
             g.DrawLine(pen, 0, _headH - 0.5f, w, _headH - 0.5f);

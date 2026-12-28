@@ -3,7 +3,6 @@ using BkCad.App.Chrome;
 using BkCad.App.Mail;
 using BkCad.Editor;
 using Microsoft.Win32;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -101,7 +100,7 @@ public sealed class AutoStartTests
                 var checkboxField = typeof(SettingsDialog).GetField("_autoStart", AnyInstance)!;
 
                 SettingsDialogActions Actions(bool initial, List<bool> calls, Func<bool, bool>? save = null) => new(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { },
                     () => initial, v => { calls.Add(v); return save?.Invoke(v) ?? true; });
 

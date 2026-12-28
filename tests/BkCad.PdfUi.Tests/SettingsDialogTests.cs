@@ -6,7 +6,6 @@ using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -36,7 +35,7 @@ public sealed class SettingsDialogTests
                 var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
                 var targetsField = typeof(SettingsDialog).GetField("_doubleClickTargets", AnyInstance)!;
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
 
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
@@ -133,7 +132,7 @@ public sealed class SettingsDialogTests
                 var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
                 var targetsField = typeof(SettingsDialog).GetField("_singleClickTargets", AnyInstance)!;
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
 
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
@@ -249,7 +248,7 @@ public sealed class SettingsDialogTests
                 AppModules.SetKeys(Array.Empty<string>());
                 RemoteComponent.SetInstalledForTests(true);
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 using var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
@@ -316,7 +315,7 @@ public sealed class SettingsDialogTests
                 Loc.Set(Lang.En);
                 ScreenshotHotkey.Load();
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
 
@@ -380,8 +379,6 @@ public sealed class SettingsDialogTests
                     (key, _) => calls.Add("setting:" + key),
                     _ => calls.Add("theme"),
                     _ => calls.Add("language"),
-                    () => new ThreeDSettings(),
-                    _ => calls.Add("3d"),
                     _ => calls.Add("drafting"),
                     new MailAccountBook(),
                     new MailStorageSettings(),
@@ -441,7 +438,7 @@ public sealed class SettingsDialogTests
             {
                 Loc.Set(Lang.En);
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
@@ -598,7 +595,7 @@ public sealed class SettingsDialogTests
 
                 RemoteComponent.SetInstalledForTests(true);
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {

@@ -3,7 +3,6 @@ using BkCad.App.Chrome;
 using BkCad.App.Erp;
 using BkCad.App.Mail;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -99,7 +98,7 @@ public sealed class ErpThemeTests
                 Loc.Set(Lang.En);
                 var calls = new List<ErpThemeSettings>();
                 SettingsDialogActions Actions(ErpThemeSettings initial, List<ErpThemeSettings> sink, bool save = true) => new(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { },
                     () => false, _ => true,
                     () => initial, s => { sink.Add(s); return save; });

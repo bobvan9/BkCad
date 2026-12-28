@@ -27,11 +27,8 @@ internal static partial class SvgIcons
     private static readonly Regex Attr = new(@"([a-zA-Z][a-zA-Z0-9-]*)=""([^""]*)""", RegexOptions.Compiled);
     private static readonly Regex Tokens = new(@"[AaCcHhLlMmQqSsTtVvZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?", RegexOptions.Compiled);
 
-    private const string ThreeDPrefix = "3d:";
-
-    public static bool Has(string name) => name.StartsWith(ThreeDPrefix, StringComparison.Ordinal)
-        ? AppIcons.TryGet(name[ThreeDPrefix.Length..], out _)
-        : IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
+    public static bool Has(string name) =>
+        IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
             || AppIcons.TryGet(name, out _);
 
     public static void Draw(UiGraphics g, string name, RectangleF box, Color color)
@@ -86,23 +83,12 @@ internal static partial class SvgIcons
         string markup;
         var width = 2f;
         var viewBox = 24f;
-        var inner = name.StartsWith(ThreeDPrefix, StringComparison.Ordinal) ? name[ThreeDPrefix.Length..] : name;
-        var isRel = inner.StartsWith("rel:", StringComparison.Ordinal);
-        if (isRel)
+        if (name.StartsWith("rel:", StringComparison.Ordinal))
         {
             // Relation glyphs (RELATION_GLYPHS) draw on a 16px grid with 1.4px strokes.
             viewBox = 16f;
             width = 1.4f;
-            if (!AppIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
-        }
-        else if (name.StartsWith(ThreeDPrefix, StringComparison.Ordinal))
-        {
-            // ThreeD glyphs (ui/icons.ts) draw on a 24px grid. The source's 1.5px
-            // stroke reads thin and soft next to the 2px Lucide and 1.6px CAD
-            // chrome icons once the ribbon scales them to 30px, so they use the
-            // same 2px weight.
-            width = 2f;
-            if (!AppIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
+            if (!AppIcons.TryGet(name, out markup)) markup = "M12 7v10M7 12h10";
         }
         else if (!IconsData.Lucide.TryGetValue(name, out markup))
         {

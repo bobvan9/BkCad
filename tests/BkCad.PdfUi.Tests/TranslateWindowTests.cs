@@ -8,7 +8,6 @@ using BkCad.App.Mail;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -989,8 +988,6 @@ public sealed class TranslateWindowTests
                         (key, _) => calls.Add("setting:" + key),
                         _ => calls.Add("theme"),
                         _ => calls.Add("language"),
-                        () => new ThreeDSettings(),
-                        _ => calls.Add("3d"),
                         _ => calls.Add("drafting"),
                         new MailAccountBook(),
                         new MailStorageSettings(),
@@ -1231,8 +1228,6 @@ public sealed class TranslateWindowTests
         var actions = new SettingsDialogActions(
             (_, _) => { },
             _ => { },
-            _ => { },
-            () => new ThreeDSettings(),
             _ => { },
             _ => { },
             new MailAccountBook(),

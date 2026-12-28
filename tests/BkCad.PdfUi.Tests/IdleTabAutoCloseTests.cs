@@ -9,7 +9,6 @@ using BkCad.App.Mail;
 using BkCad.Core;
 using BkCad.Editor;
 using SkiaSharp;
-using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.PdfUi.Tests;
 
@@ -114,7 +113,7 @@ public sealed class IdleTabAutoCloseTests
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 Dictionary<ModuleKind, int>? saved = null;
                 var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { },
                     SaveIdleTabMinutes: minutes =>
                     {
@@ -145,7 +144,7 @@ public sealed class IdleTabAutoCloseTests
                 Assert.Equal(AppStore.MaxIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
 
                 var defaults = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, () => new ThreeDSettings(), _ => { }, _ => { },
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, defaults }))
                 {
@@ -197,18 +196,16 @@ public sealed class IdleTabAutoCloseTests
             Assert.Equal(15, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));
             Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.Pdf));
             Assert.Equal(AppStore.MaxIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
-            Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
 
             var file = Path.Combine(dataDir, "idle-tabs.json");
             File.WriteAllText(file, "{ broken");
             foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic })
                 Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(module));
 
-            File.WriteAllText(file, "{\"2d\":\"bad\",\"pdf\":12.6,\"pic\":null,\"3d\":-2}");
+            File.WriteAllText(file, "{\"2d\":\"bad\",\"pdf\":12.6,\"pic\":null}");
             Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));
             Assert.Equal(13, AppStore.LoadIdleTabMinutes(ModuleKind.Pdf));
             Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
-            Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
 
             File.WriteAllText(file, "{\"pdf\":5}");
             Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));

@@ -13,7 +13,6 @@ internal enum TraySingleClickTarget
     Pdf,
     Pic,
     TwoD,
-    ThreeD,
     Mail,
     Remote,
 }
@@ -40,7 +39,6 @@ internal static class TraySingleClick
         TraySingleClickTarget.Pdf => ModuleKind.Pdf,
         TraySingleClickTarget.Pic => ModuleKind.Pic,
         TraySingleClickTarget.TwoD => ModuleKind.TwoD,
-        TraySingleClickTarget.ThreeD => ModuleKind.ThreeD,
         TraySingleClickTarget.Mail => ModuleKind.Mail,
         TraySingleClickTarget.Remote => ModuleKind.Remote,
         _ => null,
@@ -72,11 +70,6 @@ internal static class TraySingleClick
 
     public static bool TryParse(string? key, out TraySingleClickTarget target)
     {
-        if (string.Equals(key, "3d", StringComparison.OrdinalIgnoreCase))
-        {
-            target = TraySingleClickTarget.ThreeD;
-            return true;
-        }
         foreach (var candidate in Order)
         {
             if (!string.Equals(Key(candidate), key, StringComparison.OrdinalIgnoreCase)) continue;

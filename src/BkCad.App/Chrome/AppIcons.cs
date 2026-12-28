@@ -1,161 +1,23 @@
-// The parametric icon set: the CAD glyphs of ui/icons.ts (24px grid, 1.5px
-// round strokes) and the Lucide glyphs it maps, in the SVG markup subset
-// SvgIcons paints. Accent and soft fills become translucent currentColor
-// fills, so the icons stay one ink colour like the rest of the chrome.
+// App icon glyphs in the SVG markup subset SvgIcons paints: generic interface
+// glyphs from the pinned lucide 1.55.0 and sketch relation glyphs on the
+// 16px grid.
 
 namespace BkCad.App.Chrome;
 
 internal static class AppIcons
 {
-    private static string Cls(string? cls)
-    {
-        if (string.IsNullOrEmpty(cls)) return "";
-        var parts = cls.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        // A glyph with no outline (the "shaded" cube) is carried by its fills
-        // alone, so the light washes used inside stroked glyphs would leave it
-        // nearly invisible; those faces get solid tints instead.
-        var fillOnly = parts.Contains("nostroke");
-        var attrs = new List<string>();
-        foreach (var c in parts)
-        {
-            switch (c)
-            {
-                case "a": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".55\"" : "fill=\"currentColor\" fill-opacity=\".30\""); break;
-                case "a2": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".38\"" : "fill=\"currentColor\" fill-opacity=\".18\""); break;
-                case "s": attrs.Add(fillOnly ? "fill=\"currentColor\" fill-opacity=\".24\"" : "fill=\"currentColor\" fill-opacity=\".12\""); break;
-                case "f": attrs.Add("fill=\"currentColor\" stroke=\"none\""); break;
-                case "nostroke": attrs.Add("stroke=\"none\""); break;
-                case "thin": attrs.Add("stroke-width=\"1.35\""); break;
-                case "thick": attrs.Add("stroke-width=\"3.3\""); break;
-                case "thick-a": attrs.Add("stroke-width=\"4.7\""); break;
-            }
-        }
-        return attrs.Count > 0 ? " " + string.Join(" ", attrs) : "";
-    }
+    private static string P(string d) => $"<path d=\"{d}\"/>";
 
-    private static string P(string d, string? cls = null) => $"<path d=\"{d}\"{Cls(cls)}/>";
+    private static string C(double cx, double cy, double r, bool filled = false) =>
+        $"<circle cx=\"{Iv(cx)}\" cy=\"{Iv(cy)}\" r=\"{Iv(r)}\"{(filled ? " fill=\"currentColor\" stroke=\"none\"" : "")}/>";
 
-    private static string C(double cx, double cy, double r, string? cls = null) =>
-        $"<circle cx=\"{Iv(cx)}\" cy=\"{Iv(cy)}\" r=\"{Iv(r)}\"{Cls(cls)}/>";
-
-    private static string DOT(double cx, double cy) => C(cx, cy, 1.4, "f");
+    private static string DOT(double cx, double cy) => C(cx, cy, 1.4, true);
 
     private static string DASH(string d, string dash = "3 2") => $"<path d=\"{d}\" stroke-dasharray=\"{dash}\"/>";
 
-    private static string RECT(double x, double y, double w, double h, double rx = 0, string? cls = null) =>
-        $"<rect x=\"{Iv(x)}\" y=\"{Iv(y)}\" width=\"{Iv(w)}\" height=\"{Iv(h)}\"{(rx > 0 ? $" rx=\"{Iv(rx)}\"" : "")}{Cls(cls)}/>";
-
     private static string Iv(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
 
-    private const string CubeTop = "M12 3l8 4-8 4-8-4z";
-    private const string CubeLeft = "M4 7l8 4v10l-8-4z";
-    private const string CubeRight = "M20 7l-8 4v10l8-4z";
-
-    /// <summary>The CAD glyphs of ui/icons.ts.</summary>
-    public static readonly IReadOnlyDictionary<string, string> Markup = new Dictionary<string, string>
-    {
-        // Sketching and features.
-        ["sketch"] = P("M2.5 18.5l5-4h14l-5 4z", "a") + P("M14.5 3.5l2.5 2.5-7 7H7.5V10.5z") + P("M12.5 5.5l2.5 2.5"),
-        ["line"] = P("M5 19L19 5") + DOT(5, 19) + DOT(19, 5),
-        ["rectangle"] = RECT(4, 6, 16, 12, 0.5) + DOT(4, 6) + DOT(20, 18),
-        ["centerRectangle"] = RECT(4, 6, 16, 12, 0.5) + DASH("M4 6l16 12M20 6L4 18", "2 2") + DOT(12, 12),
-        ["circle"] = C(12, 12, 8) + DOT(12, 12) + DASH("M12 12h8", "2 2"),
-        ["perimeterCircle"] = C(12, 12, 8) + DOT(5, 8) + DOT(19, 8) + DOT(12, 20),
-        ["arc3"] = P("M4 17a9 9 0 0 1 16 0") + DOT(4, 17) + DOT(20, 17) + DOT(12, 8),
-        ["centerArc"] = P("M18 16a7 7 0 1 0-12 0") + DOT(12, 14) + DASH("M12 14L6 16M12 14l6 2", "2 2"),
-        ["tangentArc"] = P("M3 18h7") + P("M10 18a6 6 0 0 0 6-6V5") + DOT(10, 18),
-        ["polygon"] = P("M12 3.5l7.4 4.25v8.5L12 20.5l-7.4-4.25v-8.5z") + DASH("M12 12V3.5", "2 2") + DOT(12, 12),
-        ["slot"] = P("M8 7.5h8a4.5 4.5 0 0 1 0 9H8a4.5 4.5 0 0 1 0-9z") + DOT(8, 12) + DOT(16, 12),
-        ["spline"] = P("M3 17c3-10 6-10 9-5s6 5 9-5") + DOT(3, 17) + DOT(12, 12) + DOT(21, 7),
-        ["point"] = C(12, 12, 2.5, "f") + P("M12 4v4M12 16v4M4 12h4M16 12h4", "thin"),
-        ["centerline"] = DASH("M4 20L20 4", "5 2 1.5 2"),
-        ["construction"] = DASH("M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16z", "3 2.5"),
-        ["relation"] = P("M3 19h13M8 19V5") + P("M8 15h4v4", "thin") + P("M17 6h4M19 4v4"),
-        ["showRelations"] = P("M4 19L15 6") + RECT(14, 13, 6, 6, 1) + P("M16 16h2", "thin"),
-        ["sketchFillet"] = P("M5 4v8a7 7 0 0 0 7 7h8") + DASH("M5 12v7h7", "2 2"),
-        ["sketchChamfer"] = P("M5 4v9l6 6h9") + DASH("M5 13v6h6", "2 2"),
-        ["trim"] = P("M4 12h7") + DASH("M11 12h9", "2 2") + P("M14 4v16") + P("M9 7l-2-2M9 17l-2 2", "thin"),
-        ["extend"] = P("M3 12h10") + DASH("M13 12h5", "2 2") + P("M20 4v16") + P("M15 9.5l3 2.5-3 2.5"),
-        ["offset"] = P("M4 15c4-7 12-7 16 0") + DASH("M4 20c4-7 12-7 16 0", "2.5 2") + P("M12 10v4", "thin"),
-        ["mirrorEntities"] = DASH("M12 3v18", "4 2 1 2") + P("M9 7L4 17h5z", "a") + P("M15 7l5 10h-5z"),
-        ["sketchPattern"] = RECT(3, 9, 5, 6) + RECT(10, 9, 5, 6) + DASH("M17 9h5v6h-5z", "2 1.5"),
-        ["convertEntities"] = P("M4 9l6-4h10l-6 4z", "s") + P("M4 9v8h10V9") + P("M14 9l6-4v8l-6 4") + P("M8 20l4 2 4-2", "thin"),
-        ["extrude"] = P("M5 12l7-3.5 7 3.5-7 3.5z", "a") + P("M5 12v6l7 3.5 7-3.5v-6") + P("M12 15.5v6") + P("M12 2v7M9.5 4.5L12 2l2.5 2.5"),
-        ["extrudeCut"] = P("M4 9l8-4 8 4-8 4z", "s") + P("M4 9v8l8 4 8-4V9") + P("M12 13v8") + P("M9 9.5l3-1.5 3 1.5-3 1.5z", "a") + P("M12 1v6M10 5l2 2 2-2"),
-        ["revolve"] = P("M7 5v14h4a4 4 0 0 0 0-8H7", "a") + DASH("M4 3v18", "4 2 1 2") + P("M16 4.5a8.5 8.5 0 0 1 0 15") + P("M14 18l2 1.6-.4 2.4"),
-        ["revolveCut"] = P("M7 5h5v14H7z", "s") + P("M9 9h3v6H9z", "a") + DASH("M4 3v18", "4 2 1 2") + P("M16 4.5a8.5 8.5 0 0 1 0 15") + P("M14 18l2 1.6-.4 2.4"),
-        ["sweep"] = P("M3 19c5 0 6-12 15-12", "thick-a") + P("M3 19c5 0 6-12 15-12") +
-                    "<ellipse cx=\"19\" cy=\"7\" rx=\"2\" ry=\"3.5\"/><ellipse cx=\"3.5\" cy=\"19\" rx=\"1.6\" ry=\"2.8\" fill=\"currentColor\" fill-opacity=\".28\"/>",
-        ["loft"] = P("M3 18l5-3h12l-5 3z", "a") + "<ellipse cx=\"13\" cy=\"6\" rx=\"4\" ry=\"1.8\"/>" + P("M3 18L9 6M15 18l2-12M20 15l1-9") + DASH("M8 15l1-9", "2 2"),
-        ["fillet"] = P("M4 20V4h7a9 9 0 0 1 9 9v7z", "s") + P("M11 4a9 9 0 0 1 9 9", "thick-a") + P("M4 20V4h7a9 9 0 0 1 9 9v7z"),
-        ["chamfer"] = P("M4 20V4h9l7 7v9z", "s") + P("M13 4l7 7", "thick-a") + P("M4 20V4h9l7 7v9z"),
-        ["shell"] = P("M4 8l8-4 8 4-8 4z") + P("M7 8l5-2.5L17 8l-5 2.5z", "a") + P("M4 8v9l8 4 8-4V8") + P("M12 12v9"),
-        ["hole"] = RECT(3, 5, 18, 14, 1, "s") + C(12, 12, 4.5, "a") + C(12, 12, 4.5) + DASH("M12 3v18", "3 1.5 1 1.5"),
-        ["draft"] = P("M8 4h8l4 16H4z", "s") + P("M8 4h8l4 16H4z") + DASH("M12 2v20", "3 1.5 1 1.5"),
-        ["linearPattern"] = RECT(2.5, 8, 5, 5, 0, "a") + RECT(9.5, 8, 5, 5) + RECT(16.5, 8, 5, 5) + P("M3 18h17M18 16l2 2-2 2", "thin"),
-        ["circularPattern"] = C(12, 4.5, 2, "a") + C(18.5, 8.2, 2) + C(18.5, 15.8, 2) + C(12, 19.5, 2) + C(5.5, 15.8, 2) + C(5.5, 8.2, 2) + DOT(12, 12),
-        ["mirror"] = DASH("M12 2v20", "4 2 1 2") + P("M3 8l6-2v12l-6-2z", "a") + P("M21 8l-6-2v12l6-2z"),
-        ["plane"] = P("M3 17l5-10h13l-5 10z", "a") + P("M3 17l5-10h13l-5 10z"),
-        ["axis"] = DASH("M4 20L20 4", "5 2 1.5 2") + DOT(12, 12),
-        ["origin"] = P("M5 19V5M5 19h14") + P("M3 7l2-2 2 2M17 17l2 2-2 2") + DOT(5, 19),
-        ["material"] = P("M4 8l8-4 8 4-8 4z", "a") + P("M4 8v8l8 4 8-4V8M12 12v8") + P("M6 13.5l4 2M6 16.5l4 2M14 15.5l4-2M14 18.5l4-2", "thin"),
-        ["part"] = P(CubeTop, "a") + P(CubeLeft, "s") + P(CubeRight),
-        ["assembly"] = P("M7.5 1l4 2-4 2-4-2z", "s") + P("M3.5 3l4 2v5.5l-4-2z") + P("M11.5 3l-4 2v5.5l4-2z") +
-                       P("M15.5 8l4.5 2.25-4.5 2.25-4.5-2.25z", "a") + P("M11 10.25l4.5 2.25v6l-4.5-2.25z", "s") + P("M20 10.25l-4.5 2.25v6l4.5-2.25z"),
-        ["sketchFeature"] = P("M3 17l5-4h13l-5 4z", "s") + P("M7 15l4-6 4 4 3-5", "thin"),
-        ["rollback"] = P("M3 12h18", "thick") + P("M8 8l-4 4 4 4"),
-        ["rebuild"] = P("M12 8l4 2v4l-4 2-4-2v-4z", "a") + P("M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3") + P("M18 3v4h-4M6 21v-4h4"),
-        ["cutList"] = P("M3 5h18v14H3z", "s") + P("M3 10h18M3 14.5h18M9 5v14", "thin"),
-
-        // View and display commands.
-        ["zoomFit"] = P("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5") + RECT(8, 8, 8, 8, 0, "a"),
-        ["zoomArea"] = C(10, 10, 6) + P("M14.5 14.5L20 20") + DASH("M7 7h6v6H7z", "1.5 1.5"),
-        ["previousView"] = P("M9 7L4 12l5 5") + P("M4 12h10a6 6 0 0 1 0 12", "thin") + RECT(14, 4, 6, 5, 1),
-        ["normalTo"] = P("M3 17l5-8h13l-5 8z", "a") + P("M12 13V3M9.5 5.5L12 3l2.5 2.5"),
-        ["centerOrigin"] = C(12, 12, 7) + P("M12 2v4M12 18v4M2 12h4M18 12h4") + DOT(12, 12),
-        ["alignToXy"] = P("M3 17l5-5h13l-5 5z", "a") + P("M12 11V3M9.5 5.5L12 3l2.5 2.5"),
-        ["scale"] = RECT(4, 4, 16, 16, 1.5, "s") + P("M8 16L16 8") + P("M11 8h5v5", "thin") + DOT(8, 16),
-        ["scaleUp"] = RECT(3, 10, 11, 11, 1, "s") + P("M10 14L20 4") + P("M14 4h6v6", "thin"),
-        ["scaleDown"] = RECT(4, 4, 16, 16, 1.5, "s") + P("M15 9L10 14") + P("M10 11v3h3", "thin"),
-        ["sectionView"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) + P("M2 12l10-5 10 5-10 5z", "a"),
-        ["viewFront"] = P(CubeTop) + P(CubeLeft, "a") + P(CubeRight),
-        ["viewBack"] = P(CubeTop) + DASH(CubeLeft) + P(CubeRight) + P(CubeLeft, "a2"),
-        ["viewLeft"] = P(CubeTop) + P(CubeLeft) + DASH(CubeRight) + P(CubeRight, "a2"),
-        ["viewRight"] = P(CubeTop) + P(CubeLeft) + P(CubeRight, "a"),
-        ["viewTop"] = P(CubeTop, "a") + P(CubeLeft) + P(CubeRight),
-        ["viewBottom"] = DASH(CubeTop) + P(CubeTop, "a2") + P(CubeLeft) + P(CubeRight),
-        ["viewIso"] = P(CubeTop, "a") + P(CubeLeft, "a2") + P(CubeRight, "s"),
-        ["viewOrientation"] = P(CubeTop) + P(CubeLeft) + P(CubeRight, "a") + P("M17 20.5l3 1.5", "thin"),
-        ["shadedEdges"] = P(CubeTop, "a") + P(CubeLeft, "a2") + P(CubeRight, "s"),
-        ["shaded"] = P(CubeTop, "a nostroke") + P(CubeLeft, "a2 nostroke") + P(CubeRight, "s nostroke"),
-        ["hiddenRemoved"] = P(CubeTop) + P(CubeLeft) + P(CubeRight),
-        ["hiddenVisible"] = P(CubeTop) + P(CubeLeft) + P(CubeRight) + DASH("M4 17l8-4 8 4M12 13V3", "1.5 1.5"),
-        ["wireframe"] = P(CubeTop) + P(CubeLeft) + P(CubeRight) + P("M4 17l8-4 8 4M12 13V3", "thin"),
-        ["perspective"] = P("M3 6l18-3v18L3 18z") + P("M8 8.5l8-1.5v10l-8-1.5z", "a"),
-
-        // Measure tools.
-        ["measure"] = P("M3 15l12-12 6 6-12 12z") + P("M7 11l2 2M10 8l2 2M13 5l2 2", "thin"),
-        ["massProperties"] = P("M6 8h12l2 12H4z", "a") + C(12, 5, 2) + P("M10 15h4", "thin"),
-        ["quickMeasure"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) +
-                           P("M3 21h18") + P("M3 21l2-1.5M3 21l2 1.5M21 21l-2-1.5M21 21l-2 1.5", "thin"),
-        ["smartDimension"] = P("M4 6v12M20 6v12") + P("M4 12h16") + P("M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5") + P("M9.5 5.5h5", "thin"),
-        ["measurePointToPoint"] = C(5, 19, 2.2, "f") + C(19, 5, 2.2, "f") + DASH("M7 17L17 7", "2.5 2"),
-        ["measurePointToLine"] = P("M7 5L21 19") + C(5, 17, 2.2, "f") + DASH("M5 17L12 10", "2.2 1.8"),
-        ["measurePointToFace"] = P("M3 19l6-9h12l-6 9z", "a") + C(12, 3.4, 2.2, "f") + DASH("M12 6V13.5", "2 1.6"),
-        ["measureLineToLine"] = P("M4 8L18 4") + P("M6 18L20 14") + DASH("M10 6.8V16.2", "2 1.6"),
-        ["measureLineToFace"] = P("M4 20l6-8h12l-6 8z", "a") + P("M5 7L19 4") + DASH("M12 6.3V12", "2 1.6"),
-        ["measureFaceToFace"] = P("M4 9l5-5h11l-5 5z", "a") + P("M4 21l5-5h11l-5 5z", "a") +
-                                DASH("M12 9.5V15.5", "1.8 1.6") + P("M10.3 11.2L12 9.5l1.7 1.7M10.3 13.8L12 15.5l1.7-1.7", "thin"),
-        ["measureRadius"] = C(12, 12, 8) + C(12, 12, 2.1, "f") + P("M12 12L17.7 6.3") + P("M15.2 7.2l2.5-.9-.9 2.5", "thin"),
-        ["measureDiameter"] = C(12, 12, 8) + P("M6.3 17.7L17.7 6.3") +
-                             P("M6.3 17.7l2.4-.3M6.3 17.7l.3-2.4M17.7 6.3l-2.4.3M17.7 6.3l-.3 2.4", "thin"),
-        ["measureAngle"] = P("M4 19H21") + P("M4 19L19 5") + P("M12 19A8 8 0 0 0 9.85 13.54", "thin") + C(4, 19, 2, "f"),
-
-        // The 3 x 3 dot grid of the Apps launcher.
-        ["apps"] = string.Concat(new[] { 5.0, 12.0, 19.0 }.SelectMany(y => new[] { 5.0, 12.0, 19.0 }.Select(x => C(x, y, 2, "f")))),
-    };
-
-    /// <summary>The Lucide glyphs of ui/icons.ts, from the pinned lucide 1.55.0.</summary>
+    /// <summary>Generic interface glyphs from the pinned lucide 1.55.0.</summary>
     public static readonly IReadOnlyDictionary<string, string> Lucide = new Dictionary<string, string>
     {
         ["new"] = "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M9 15h6\"/><path d=\"M12 18v-6\"/>",
@@ -252,7 +114,7 @@ internal static class AppIcons
             markup = "";
             return false;
         }
-        if (Markup.TryGetValue(name, out var hit) || Lucide.TryGetValue(name, out hit))
+        if (Lucide.TryGetValue(name, out var hit))
         {
             markup = hit;
             return true;

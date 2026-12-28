@@ -46,14 +46,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- About -> Third-party notices, as served at ./licenses/ by the browser edition. -->
-    <Content Include="..\..\reference\everything\src\parametric\public\licenses\**\*.txt"
-             Link="licenses\%(RecursiveDir)%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest"
-             CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
     <EmbeddedResource Include="Resources\bkcad.ico" LogicalName="BkCad.App.Resources.bkcad.ico" />
   </ItemGroup>
 

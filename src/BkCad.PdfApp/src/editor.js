@@ -989,7 +989,7 @@ export function createEditor({
   const missingFontSubstitutions = new Map();
   let missingFontLookup = 0;
   let sidebarTab = 'pages';
-  // The side panel's tabs run across its top, drawn like the 3D ribbon's tabs.
+  // The side panel's tabs run across its top, drawn like the ribbon tabs.
   const SIDEBAR_TABS = [
     ['pages', 'Pages'],
     ['outline', 'Outline'],

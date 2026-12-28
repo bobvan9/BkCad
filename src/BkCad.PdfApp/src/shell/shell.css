@@ -272,7 +272,7 @@
   border-right: 1px solid var(--chrome-line);
   background: var(--surface);
 }
-/* The panel's text tabs across the top, drawn like the 3D workspace's ribbon tabs. */
+/* The panel's text tabs across the top, drawn like the ribbon tabs. */
 .editor .sidebar-head {
   display: flex;
   align-items: flex-end;

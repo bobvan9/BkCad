@@ -26,7 +26,6 @@ internal static class TrayDoubleClick
         ModuleKind.Pdf => "pdf",
         ModuleKind.Pic => "pic",
         ModuleKind.TwoD => "2d",
-        ModuleKind.ThreeD => "3d",
         ModuleKind.Mail => "mail",
         _ => "remote",
     };
@@ -37,7 +36,6 @@ internal static class TrayDoubleClick
         ModuleKind.Pdf => "PDF",
         ModuleKind.Pic => "PIC",
         ModuleKind.TwoD => "2D",
-        ModuleKind.ThreeD => "3D",
         ModuleKind.Mail => "EMAIL",
         _ => "REMOTE",
     };
@@ -47,7 +45,6 @@ internal static class TrayDoubleClick
         ModuleKind.Erp => AppModule.Erp,
         ModuleKind.Pdf => AppModule.Pdf,
         ModuleKind.Pic => AppModule.Pic,
-        ModuleKind.ThreeD => AppModule.ThreeD,
         ModuleKind.Mail => AppModule.Mail,
         ModuleKind.Remote => AppModule.Remote,
         _ => null,
@@ -70,11 +67,6 @@ internal static class TrayDoubleClick
         {
             if (!string.Equals(Key(candidate), key, StringComparison.OrdinalIgnoreCase)) continue;
             kind = candidate;
-            return true;
-        }
-        if (string.Equals(key, "3d", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = ModuleKind.ThreeD;
             return true;
         }
         kind = default;

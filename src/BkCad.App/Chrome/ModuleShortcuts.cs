@@ -55,7 +55,6 @@ internal static class ModuleShortcuts
     public static string ModuleKey(ModuleKind module) => module switch
     {
         ModuleKind.TwoD => "2d",
-        ModuleKind.ThreeD => "3d",
         ModuleKind.Pdf => "pdf",
         ModuleKind.Pic => "pic",
         ModuleKind.Mail => "mail",
