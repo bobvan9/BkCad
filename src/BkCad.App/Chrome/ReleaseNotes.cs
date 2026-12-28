@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.38":
+                return Loc.IsZh ? Zh_1_0_6_38 : En_1_0_6_38;
             case "1.0.6.37":
                 return Loc.IsZh ? Zh_1_0_6_37 : En_1_0_6_37;
             case "1.0.6.36":
@@ -161,6 +163,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_38 =
+        "• 3D 工作区已拆分到独立项目 Bk3D：本版移除 BkCad 的 3D 工作区、渲染引擎及其文件关联和安装包内的 3D 图标，3D 文件请使用独立程序 Bk3D 打开。\n" +
+        "• 升级时自动清理旧版遗留的 3D 注册表项、文件图标与打开方式能力项。\n" +
+        "• 翻译窗口默认全局快捷键改为 Alt+E，默认翻译引擎改为讯飞，仍可在“选项”中修改。";
+
+    private const string En_1_0_6_38 =
+        "• The 3D workspace has been split into the standalone Bk3D project: this release removes the 3D workspace, rendering engine, file associations, and bundled 3D icons from BkCad; open 3D files with the standalone Bk3D program.\n" +
+        "• Upgrading automatically cleans up legacy 3D registry entries, file icons, and open-with capability entries.\n" +
+        "• The translation window's default global shortcut is now Alt+E and its default engine is Xfyun; both remain configurable in Options.";
 
     private const string Zh_1_0_6_37 =
         "• 新增内置轻量区域截图工具：从托盘菜单或全局快捷键启动，冻结屏幕后框选区域，松开鼠标即把截图复制到剪贴板并在选区旁短暂提示；默认快捷键 Alt+X，可在“选项 → 通用 → 截图”中修改，设置随云端配置同步。\n" +
