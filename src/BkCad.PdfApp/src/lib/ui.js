@@ -195,6 +195,9 @@ const icons = {
  * menus, status) have no drawing and stay Lucide; `plain` asks for the Lucide icon regardless, for
  * places that tint it themselves.
  */
+export function lucideIconNodes(name) {
+  return icons[name] || null;
+}
 export function icon(name, size = 18, { plain = false } = {}) {
   if (!plain) {
     const glass = glassIcon(name, size);

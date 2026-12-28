@@ -17,6 +17,12 @@
   --rb-accent-text: #1659c7;
   --rb-accent-soft: rgba(31, 111, 235, 0.122);
   --rb-danger: #c93636;
+  --rb-ico-b: #2563eb;
+  --rb-ico-t: #0e8c86;
+  --rb-ico-a: #c4740b;
+  --rb-ico-v: #7a4dd8;
+  --rb-ico-r: #c9427a;
+  --rb-ico-g: #258a55;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -41,6 +47,12 @@
     --rb-accent-text: #7aa9ff;
     --rb-accent-soft: rgba(77, 141, 255, 0.16);
     --rb-danger: #ff6b6b;
+    --rb-ico-b: #7eb2ff;
+    --rb-ico-t: #4cd0c4;
+    --rb-ico-a: #f2b25c;
+    --rb-ico-v: #b79bff;
+    --rb-ico-r: #f58cb6;
+    --rb-ico-g: #66d8a0;
   }
 }
 :root[data-theme='dark'] .ribbon {
@@ -57,6 +69,12 @@
   --rb-accent-text: #7aa9ff;
   --rb-accent-soft: rgba(77, 141, 255, 0.16);
   --rb-danger: #ff6b6b;
+  --rb-ico-b: #7eb2ff;
+  --rb-ico-t: #4cd0c4;
+  --rb-ico-a: #f2b25c;
+  --rb-ico-v: #b79bff;
+  --rb-ico-r: #f58cb6;
+  --rb-ico-g: #66d8a0;
 }
 .ribbon button:focus-visible {
   outline: 2px solid var(--rb-accent);
@@ -303,6 +321,39 @@
   flex: none;
   width: 30px;
   height: 30px;
+}
+.rb-ico .tool-icon {
+  display: block;
+  flex: none;
+}
+.rb-ico .rb-tone-b {
+  --rb-tone: var(--rb-ico-b);
+}
+.rb-ico .rb-tone-t {
+  --rb-tone: var(--rb-ico-t);
+}
+.rb-ico .rb-tone-a {
+  --rb-tone: var(--rb-ico-a);
+}
+.rb-ico .rb-tone-v {
+  --rb-tone: var(--rb-ico-v);
+}
+.rb-ico .rb-tone-r {
+  --rb-tone: var(--rb-ico-r);
+}
+.rb-ico .rb-tone-g {
+  --rb-tone: var(--rb-ico-g);
+}
+.rb-ico .rb-tone-b,
+.rb-ico .rb-tone-t,
+.rb-ico .rb-tone-a,
+.rb-ico .rb-tone-v,
+.rb-ico .rb-tone-r,
+.rb-ico .rb-tone-g {
+  stroke: var(--rb-tone);
+}
+.rb-ico .rb-tone-fill {
+  fill: var(--rb-tone);
 }
 .rb-big .rb-label {
   display: -webkit-box;

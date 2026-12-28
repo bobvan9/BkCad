@@ -180,7 +180,7 @@ export const TOOL_COLORS = {
   convert: '#d43f8d',
 };
 
-export const hasToolIcon = (name) => name in GLYPHS;
+export const toolGlyph = (name) => GLYPHS[name] || null;
 
 /** An inline SVG for a tool. `color: false` draws the accent in the text color too. */
 export function toolIcon(name, size = 20, { color = true } = {}) {

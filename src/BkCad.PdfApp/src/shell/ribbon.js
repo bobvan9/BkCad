@@ -8,19 +8,12 @@
 import { el, icon } from '../lib/ui.js';
 import { openMenu } from '../lib/menu.js';
 import { t } from '../lib/i18n.js';
-import { hasToolIcon, toolIcon } from './icons.js';
+import { ribbonIcon } from './ribbon-icons.js';
 
 const COLLAPSE_KEY = 'pdf-editor:ribbon-collapsed';
 const COLUMN = 3;
 
 const valueOf = (value) => (typeof value === 'function' ? value() : value);
-/** A single-colour icon for a command: its drawn glyph when it has one, else a line icon. */
-function glyph(name, size) {
-  if (!name) return null;
-  return hasToolIcon(name)
-    ? toolIcon(name, size, { color: false })
-    : icon(name, size, { plain: true });
-}
 
 /**
  * tabs: [{ id, label, panels: [{ title, items: [item | { col: [item, ...] }] }] }]
@@ -100,7 +93,7 @@ export function createRibbon({
       ico,
       labelEl,
     );
-    const drawing = glyph(def.icon, big ? 30 : 16);
+    const drawing = ribbonIcon(def.icon, big ? 30 : 16, big);
     if (drawing) ico.append(drawing);
     if (def.tool) button.dataset.tool = def.tool;
     if (def.pressed !== undefined) button.setAttribute('aria-pressed', 'false');
