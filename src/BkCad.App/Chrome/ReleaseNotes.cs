@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.40":
+                return Loc.IsZh ? Zh_1_0_6_40 : En_1_0_6_40;
             case "1.0.6.39":
                 return Loc.IsZh ? Zh_1_0_6_39 : En_1_0_6_39;
             case "1.0.6.38":
@@ -165,6 +167,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_40 =
+        "• 尺寸识别标注改为圆圈编号、细引线和小箭头，不再显示方框和缩放手柄；编号圆圈与箭头目标可分别拖动调整位置，手工新增编号时箭头与编号自动错开。\n" +
+        "• 尺寸识别等待窗口实时提示已返回的分类与数量（默认公差、表面粗糙度、形位公差、孔相关、轴相关、长度等），最终结果仍一次性显示。\n" +
+        "• 修复 BK2D 编辑器位于前台时，双击托盘图标无法打开其他工作区的问题。";
+
+    private const string En_1_0_6_40 =
+        "• Dimension markers now use a circled number, thin leader line, and small arrow without a box or resize handles; the number circle and arrow target can be dragged independently, and manually added numbers are offset from the arrow.\n" +
+        "• The dimension recognition wait dialog now shows which categories and how many items have been returned so far (default tolerance, surface roughness, geometric tolerances, holes, shafts, lengths, etc.), while the final result is still shown all at once.\n" +
+        "• Fixed an issue where double-clicking the tray icon could not open another workspace while the BK2D editor was in the foreground.";
 
     private const string Zh_1_0_6_39 =
         "• PDF 和 PIC 模块顶部快捷栏新增“新建”按钮，可直接新建 PDF 文档或图片。\n" +
