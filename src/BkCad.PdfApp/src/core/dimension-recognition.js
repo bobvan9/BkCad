@@ -60,6 +60,33 @@ export const DIMENSION_TYPE_NAMES = Object.freeze([
 /** Types whose target is text rather than a measured number, matching the server's prompt. */
 export const NON_NUMERIC_DIMENSION_TYPES = new Set([0, 1, 40, 42, 43]);
 
+/** First dimension number and step used by automatic numbering unless the user changes them. */
+export const DEFAULT_START_NUMBER = 2;
+export const MAX_START_NUMBER = 999;
+export const DEFAULT_INCREMENT = 1;
+export const MAX_INCREMENT = 10;
+export const isValidStartNumber = (value) =>
+  Number.isInteger(value) && value >= 1 && value <= MAX_START_NUMBER;
+export const isValidIncrement = (value) =>
+  Number.isInteger(value) && value >= 1 && value <= MAX_INCREMENT;
+const resolveStartNumber = (value) =>
+  isValidStartNumber(value) ? value : DEFAULT_START_NUMBER;
+const resolveIncrement = (value) =>
+  isValidIncrement(value) ? value : DEFAULT_INCREMENT;
+
+const DIMENSION_CATEGORY_RANKS = new Map([
+  [0, 0],
+  [43, 1],
+  [1, 2],
+  ...[24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35].map((type) => [type, 3]),
+  ...[6, 11, 12, 13, 14, 36, 37, 38, 39, 40].map((type) => [type, 4]),
+  ...[5, 9, 10, 16].map((type) => [type, 5]),
+  ...[2, 3, 4, 7, 8, 15, 17, 18, 19, 20, 21].map((type) => [type, 6]),
+]);
+
+/** Numbering group: material, post-processing, roughness, geometric, hole, shaft, length, other. */
+export const dimensionCategoryRank = (type) => DIMENSION_CATEGORY_RANKS.get(type) ?? 7;
+
 export const DIMENSION_IMPORTANCE = Object.freeze([
   { value: 0, label: '一般' },
   { value: 1, label: '重点' },
@@ -236,8 +263,11 @@ export function createManualDimension({ id, page, x, y }) {
   return applyDimensionType(item, item.type);
 }
 
-/** Turn one server response into editable rows, ordered by position and numbered from 1. */
-export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
+/** Turn one server response into editable rows in numbering order, starting at startNumber. */
+export function normalizeRecognizedDimensions(
+  list,
+  { page = 1, startNumber = DEFAULT_START_NUMBER, increment = DEFAULT_INCREMENT } = {},
+) {
   const items = [];
   for (const raw of Array.isArray(list) ? list : []) {
     if (!raw || typeof raw !== 'object') continue;
@@ -286,7 +316,7 @@ export function normalizeRecognizedDimensions(list, { page = 1 } = {}) {
       seqNo: 0,
     });
   }
-  return renumberDimensions(items);
+  return renumberDimensions(items, startNumber, increment);
 }
 
 /** Format a wait duration as mm:ss for the recognition progress dialog timer. */
@@ -298,13 +328,22 @@ export function formatElapsedTime(elapsedMs) {
 }
 
 /** Combine per-page recognition results into one continuous list numbered across pages. */
-export function combineRecognizedDimensions(pages) {
+export function combineRecognizedDimensions(
+  pages,
+  { startNumber = DEFAULT_START_NUMBER, increment = DEFAULT_INCREMENT } = {},
+) {
+  const start = resolveStartNumber(startNumber);
+  const step = resolveIncrement(increment);
   const items = [];
   let truncated = false;
   let elapsedMs = 0;
   const tolerances = [];
   for (const { page, result } of Array.isArray(pages) ? pages : []) {
-    const normalized = normalizeRecognizedDimensions(result?.dimensions, { page });
+    const normalized = normalizeRecognizedDimensions(result?.dimensions, {
+      page,
+      startNumber: start,
+      increment: step,
+    });
     for (const item of normalized) {
       item.id = items.length + 1;
       items.push(item);
@@ -314,8 +353,18 @@ export function combineRecognizedDimensions(pages) {
     if (result?.defaultTolerance && typeof result.defaultTolerance === 'object')
       tolerances.push(result.defaultTolerance);
   }
-  renumberDimensions(items);
-  return { items, truncated, elapsedMs, defaultTolerance: combineDefaultTolerances(tolerances) };
+  const ordered = renumberDimensions(items, start, step);
+  ordered.forEach((item, index) => {
+    item.id = index + 1;
+  });
+  return {
+    items: ordered,
+    truncated,
+    elapsedMs,
+    defaultTolerance: combineDefaultTolerances(tolerances),
+    startNumber: start,
+    increment: step,
+  };
 }
 
 /** Summarize the default tolerance reported by each page, preferring a drawing declaration. */
@@ -336,48 +385,72 @@ function combineDefaultTolerances(list) {
   };
 }
 
-/** Rows in drawing order: page, then top to bottom, then left to right. */
+/**
+ * Rows in numbering order: material and post-processing first, then roughness, geometric
+ * tolerances, holes, shafts, lengths and other types. Returned order is kept within a group.
+ */
 export function sortDimensions(items) {
-  return [...items].sort(
-    (a, b) =>
-      a.page - b.page ||
-      a.top - b.top ||
-      a.left - b.left ||
-      a.right - b.right ||
-      a.id - b.id,
-  );
+  return [...items].sort((a, b) => {
+    const rank = dimensionCategoryRank(a.type) - dimensionCategoryRank(b.type);
+    if (rank) return rank;
+    const leftId = Number.isFinite(a.id) ? a.id : 0;
+    const rightId = Number.isFinite(b.id) ? b.id : 0;
+    return leftId - rightId;
+  });
 }
 
 export const orderedDimensions = (items) => sortDimensions(items).filter((item) => item.included);
 
-/** Give included rows their numbers 1..N in drawing order; excluded rows carry no number. */
-export function renumberDimensions(items) {
+/** Give included rows numbers from startNumber with the given increment; excluded rows carry no number. */
+export function renumberDimensions(
+  items,
+  startNumber = DEFAULT_START_NUMBER,
+  increment = DEFAULT_INCREMENT,
+) {
+  const start = resolveStartNumber(startNumber);
+  const step = resolveIncrement(increment);
   for (const item of items) item.seqNo = 0;
   const ordered = orderedDimensions(items);
   ordered.forEach((item, index) => {
-    item.seqNo = index + 1;
+    item.seqNo = start + index * step;
   });
   return ordered;
 }
 
-/** Highest number in use plus one, used when automatic numbering is off. */
-export function nextDimensionNumber(items) {
+/** Next number after the current maximum using the increment, never below the configured start. */
+export function nextDimensionNumber(
+  items,
+  startNumber = DEFAULT_START_NUMBER,
+  increment = DEFAULT_INCREMENT,
+) {
+  const start = resolveStartNumber(startNumber);
+  const step = resolveIncrement(increment);
   let max = 0;
   for (const item of items) {
     if (Number.isInteger(item.seqNo) && item.seqNo > max) max = item.seqNo;
   }
-  return max + 1;
+  return Math.max(max + step, start);
 }
 
 /**
  * Keep valid manual numbers and fill missing or duplicate included rows with fresh numbers.
  * Excluded rows retain their stored number so re-including them can restore it.
  */
-export function normalizeManualDimensionNumbers(items) {
-  let max = 0;
+export function normalizeManualDimensionNumbers(
+  items,
+  startNumber = DEFAULT_START_NUMBER,
+  increment = DEFAULT_INCREMENT,
+) {
+  const start = resolveStartNumber(startNumber);
+  const step = resolveIncrement(increment);
+  let max = start - step;
   for (const item of items) {
     if (Number.isInteger(item.seqNo) && item.seqNo > max) max = item.seqNo;
   }
+  const allocate = () => {
+    max = max < start ? start : max + step;
+    return max;
+  };
   const used = new Set();
   for (const item of sortDimensions(items)) {
     if (!item.included) {
@@ -387,7 +460,7 @@ export function normalizeManualDimensionNumbers(items) {
     if (Number.isInteger(item.seqNo) && item.seqNo > 0 && !used.has(item.seqNo)) {
       used.add(item.seqNo);
     } else {
-      item.seqNo = ++max;
+      item.seqNo = allocate();
       used.add(item.seqNo);
     }
   }
@@ -416,8 +489,14 @@ export function dimensionIssues(items) {
  * BKERP C PartQcDimension rows: camelCase fields with numeric enums, sequential SeqNo over the
  * included rows, tolerances as non-negative magnitudes, and no part number or computed fields.
  */
-export function buildPartQcDimensions(items) {
+export function buildPartQcDimensions(
+  items,
+  startNumber = DEFAULT_START_NUMBER,
+  increment = DEFAULT_INCREMENT,
+) {
   if (dimensionIssues(items).length) throw new Error('Check the highlighted dimension fields.');
+  const start = resolveStartNumber(startNumber);
+  const step = resolveIncrement(increment);
   return orderedDimensions(items).map((item, index) => {
     const isNumeric = !!item.isNumeric;
     const nominalValue = isNumeric ? parseDecimalInput(item.nominalValue) : 0;
@@ -426,7 +505,9 @@ export function buildPartQcDimensions(items) {
     return {
       id: 0,
       seqNo:
-        Number.isInteger(item.seqNo) && item.seqNo > 0 ? item.seqNo : index + 1,
+        Number.isInteger(item.seqNo) && item.seqNo > 0
+          ? item.seqNo
+          : start + index * step,
       type: item.type,
       isNumeric,
       nominalText: isNumeric ? dimensionTypeName(item.type) : String(item.nominalText ?? '').trim(),
@@ -824,7 +905,9 @@ export function layoutBadges(ordered, frames, occupancy = null) {
     placed.push({ u: spot.u, v: spot.v });
     placedByPage.set(item.page, placed);
     const seqNo =
-      Number.isInteger(item.seqNo) && item.seqNo > 0 ? item.seqNo : index + 1;
+      Number.isInteger(item.seqNo) && item.seqNo > 0
+        ? item.seqNo
+        : DEFAULT_START_NUMBER + index;
     return { item, seqNo, frame, box, radius, ...spot };
   });
 }

@@ -11,9 +11,13 @@ import {
   normalizeShortcuts,
 } from './lib/shortcuts.js';
 import {
+  DEFAULT_INCREMENT,
+  DEFAULT_START_NUMBER,
   DIMENSION_IMPORTANCE,
   DIMENSION_TYPE_NAMES,
   INSPECT_TOOL_NAMES,
+  MAX_INCREMENT,
+  MAX_START_NUMBER,
   appendDimensionChangeLog,
   badgeArrowShape,
   badgeLabelFontSize,
@@ -23,6 +27,8 @@ import {
   dimensionTypeName,
   formatDecimal,
   isNumericDimensionType,
+  isValidIncrement,
+  isValidStartNumber,
   layoutBadges,
   moveDimensionBox,
   newDimensionChangeLog,
@@ -274,6 +280,8 @@ export function openDimensionResultsDialog({
   elapsedMs,
   defaultTolerance: inputDefaultTolerance = null,
   autoNumber: initialAutoNumber = true,
+  startNumber: initialStartNumber = DEFAULT_START_NUMBER,
+  increment: initialIncrement = DEFAULT_INCREMENT,
   user = '',
   log: inputLog = null,
   savedPath: initialSavedPath = null,
@@ -294,6 +302,10 @@ export function openDimensionResultsDialog({
   let activeId = null;
   let addingNumber = false;
   let autoNumber = initialAutoNumber !== false;
+  let startNumber = isValidStartNumber(initialStartNumber)
+    ? initialStartNumber
+    : DEFAULT_START_NUMBER;
+  let increment = isValidIncrement(initialIncrement) ? initialIncrement : DEFAULT_INCREMENT;
   let logRendered = false;
   let working = false;
   let workingMessage = 'Saving…';
@@ -317,8 +329,8 @@ export function openDimensionResultsDialog({
         item.inspectTool = defaultInspectTool(item.type, item.isNumeric);
       return item;
     });
-  if (autoNumber) renumberDimensions(items);
-  else normalizeManualDimensionNumbers(items);
+  if (autoNumber) renumberDimensions(items, startNumber, increment);
+  else normalizeManualDimensionNumbers(items, startNumber, increment);
   if (!savedPath) {
     for (const item of items) {
       if (!item.changeLog.trim())
@@ -365,7 +377,15 @@ export function openDimensionResultsDialog({
             user,
           });
   const stateSnapshot = () =>
-    JSON.stringify({ items, log, defaultTolerance, drawingDefaultTolerance, autoNumber });
+    JSON.stringify({
+      items,
+      log,
+      defaultTolerance,
+      drawingDefaultTolerance,
+      autoNumber,
+      startNumber,
+      increment,
+    });
   let savedStateKey = stateSnapshot();
   const previewUrls = pages.map((page) => URL.createObjectURL(page.previewBlob));
   const pageByNumber = new Map(pages.map((page) => [page.pageNumber, page]));
@@ -452,6 +472,26 @@ export function openDimensionResultsDialog({
     defaultToleranceNote.classList.toggle('is-empty', !text);
   }
   renderDefaultTolerance();
+  const startNumberInput = el('input', {
+    type: 'text',
+    class: 'input dimension-numbering-input',
+    inputmode: 'numeric',
+    maxlength: String(MAX_START_NUMBER).length,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': 'Start number',
+    value: String(startNumber),
+  });
+  const incrementInput = el('input', {
+    type: 'text',
+    class: 'input dimension-numbering-input',
+    inputmode: 'numeric',
+    maxlength: String(MAX_INCREMENT).length,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': 'Increment',
+    value: String(increment),
+  });
   const logCount = el('span', { class: 'dimension-log-count' });
   const logList = el('ol', {
     class: 'dimension-log-list',
@@ -465,6 +505,32 @@ export function openDimensionResultsDialog({
       { class: 'dimension-sidebar-section dimension-default-tolerance-card' },
       el('h3', { class: 'dimension-sidebar-title' }, 'Default tolerance'),
       defaultToleranceNote,
+    ),
+    el(
+      'section',
+      { class: 'dimension-sidebar-section dimension-numbering-card' },
+      el('h3', { class: 'dimension-sidebar-title' }, 'Numbering'),
+      el(
+        'div',
+        { class: 'dimension-numbering-fields' },
+        el(
+          'label',
+          { class: 'dimension-numbering-field' },
+          el('span', { class: 'dimension-numbering-label' }, 'Start number'),
+          startNumberInput,
+        ),
+        el(
+          'label',
+          { class: 'dimension-numbering-field' },
+          el('span', { class: 'dimension-numbering-label' }, 'Increment'),
+          incrementInput,
+        ),
+      ),
+      el(
+        'p',
+        { class: 'dimension-numbering-hint' },
+        'Start (1-999) and increment (1-10) used by automatic numbering.',
+      ),
     ),
     el(
       'section',
@@ -599,6 +665,8 @@ export function openDimensionResultsDialog({
       busy: working,
       addingNumber,
       autoNumber,
+      startNumber,
+      increment,
       total,
       selected,
       allSelected: total > 0 && selected === total,
@@ -658,6 +726,14 @@ export function openDimensionResultsDialog({
     items = Array.isArray(parsed.items) ? parsed.items : [];
     autoNumber =
       typeof parsed.autoNumber === 'boolean' ? parsed.autoNumber : initialAutoNumber !== false;
+    startNumber = isValidStartNumber(parsed.startNumber)
+      ? parsed.startNumber
+      : DEFAULT_START_NUMBER;
+    increment = isValidIncrement(parsed.increment) ? parsed.increment : DEFAULT_INCREMENT;
+    startNumberInput.value = String(startNumber);
+    startNumberInput.removeAttribute('aria-invalid');
+    incrementInput.value = String(increment);
+    incrementInput.removeAttribute('aria-invalid');
     defaultTolerance = readDefaultTolerance(parsed.defaultTolerance);
     drawingDefaultTolerance =
       drawingToleranceDeclaration(parsed.drawingDefaultTolerance) ??
@@ -1063,7 +1139,7 @@ export function openDimensionResultsDialog({
     }
     if (drag.kind === 'arrow') {
       const numberingBefore = items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|');
-      if (autoNumber) renumberDimensions(items);
+      if (autoNumber) renumberDimensions(items, startNumber, increment);
       const numberingChanged =
         items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|') !== numberingBefore;
       markerKey = '';
@@ -1142,13 +1218,77 @@ export function openDimensionResultsDialog({
     emitState();
   }
 
+  function applyNumbering() {
+    if (autoNumber) renumberDimensions(items, startNumber, increment);
+    else normalizeManualDimensionNumbers(items, startNumber, increment);
+  }
+
   function toggleAutoNumber() {
     if (working || closingPrompt) return;
     recordHistory();
     autoNumber = !autoNumber;
-    if (autoNumber) renumberDimensions(items);
+    if (autoNumber) applyNumbering();
     markDirty();
     renderList();
+  }
+
+  function bindNumberSetting(input, { getValue, setValue, isValid, errorMessage }) {
+    input.addEventListener('focus', () => input.select());
+    input.addEventListener('input', () => input.removeAttribute('aria-invalid'));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        input.blur();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = String(getValue());
+        input.removeAttribute('aria-invalid');
+        input.blur();
+      }
+    });
+    input.addEventListener('change', () => {
+      const raw = input.value.trim();
+      const next = /^[1-9]\d*$/.test(raw) ? Number(raw) : 0;
+      if (!isValid(next)) {
+        input.value = String(getValue());
+        input.setAttribute('aria-invalid', 'true');
+        showFeedback(errorMessage);
+        return;
+      }
+      input.value = String(next);
+      input.removeAttribute('aria-invalid');
+      if (next === getValue()) return;
+      recordHistory();
+      setValue(next);
+      markDirty();
+      applyNumbering();
+      renderList();
+    });
+  }
+
+  bindNumberSetting(startNumberInput, {
+    getValue: () => startNumber,
+    setValue: (value) => {
+      startNumber = value;
+    },
+    isValid: isValidStartNumber,
+    errorMessage: 'Start number must be a whole number from 1 to 999.',
+  });
+  bindNumberSetting(incrementInput, {
+    getValue: () => increment,
+    setValue: (value) => {
+      increment = value;
+    },
+    isValid: isValidIncrement,
+    errorMessage: 'Increment must be a whole number from 1 to 10.',
+  });
+
+  function focusStartNumber() {
+    if (working || closingPrompt) return;
+    startNumberInput.scrollIntoView({ block: 'nearest' });
+    startNumberInput.focus({ preventScroll: true });
+    startNumberInput.select();
   }
 
   function toggleSelectAll() {
@@ -1164,7 +1304,7 @@ export function openDimensionResultsDialog({
         if (item.included) continue;
         item.included = true;
         if (!Number.isInteger(item.seqNo) || item.seqNo <= 0 || used.has(item.seqNo)) {
-          item.seqNo = nextDimensionNumber(items);
+          item.seqNo = nextDimensionNumber(items, startNumber, increment);
         }
         used.add(item.seqNo);
       }
@@ -1177,8 +1317,7 @@ export function openDimensionResultsDialog({
     if (!allSelected) activeId = null;
     clearFeedback();
     markDirty();
-    if (autoNumber) renumberDimensions(items);
-    else normalizeManualDimensionNumbers(items);
+    applyNumbering();
     renderList();
   }
 
@@ -1223,8 +1362,8 @@ export function openDimensionResultsDialog({
     });
     recordHistory();
     items.push(item);
-    if (autoNumber) renumberDimensions(items);
-    else item.seqNo = nextDimensionNumber(items);
+    if (autoNumber) renumberDimensions(items, startNumber, increment);
+    else item.seqNo = nextDimensionNumber(items, startNumber, increment);
     item.changeLog = newDimensionChangeLog(item.seqNo, user);
     logAdd(log, item);
     renderLog();
@@ -1471,6 +1610,7 @@ export function openDimensionResultsDialog({
         item.type = type;
         if (!currentText || currentText === previousTypeName)
           item.nominalText = dimensionTypeName(type);
+        if (autoNumber) renumberDimensions(items, startNumber, increment);
         markDirty();
         renderList();
       }
@@ -1620,6 +1760,8 @@ export function openDimensionResultsDialog({
         elapsedMs,
         defaultTolerance,
         autoNumber,
+        startNumber,
+        increment,
         log,
       });
       if (!isAlive()) return false;
@@ -1730,7 +1872,7 @@ export function openDimensionResultsDialog({
       if (!item.included && activeId === item.id) activeId = null;
       clearFeedback();
       markDirty();
-      if (autoNumber) renumberDimensions(items);
+      if (autoNumber) renumberDimensions(items, startNumber, increment);
       else if (
         item.included &&
         (!Number.isInteger(item.seqNo) ||
@@ -1740,7 +1882,7 @@ export function openDimensionResultsDialog({
               entry.id !== item.id && entry.included && entry.seqNo === item.seqNo,
           ))
       ) {
-        item.seqNo = nextDimensionNumber(items);
+        item.seqNo = nextDimensionNumber(items, startNumber, increment);
       }
       renderList();
       focusRowControl(item.id, '.dimension-include');
@@ -1764,7 +1906,7 @@ export function openDimensionResultsDialog({
         if (activeId === item.id) activeId = null;
         clearFeedback();
         markDirty();
-        if (autoNumber) renumberDimensions(items);
+        if (autoNumber) renumberDimensions(items, startNumber, increment);
         renderList();
         const first = list.querySelector('.dimension-row .dimension-include');
         first?.focus({ preventScroll: true });
@@ -2113,6 +2255,9 @@ export function openDimensionResultsDialog({
     },
     toggleSelectAll: () => {
       if (!working) toggleSelectAll();
+    },
+    focusStartNumber: () => {
+      focusStartNumber();
     },
     zoomIn: () => {
       if (!working) stepZoom(1);

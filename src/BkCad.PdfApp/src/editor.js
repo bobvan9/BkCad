@@ -12232,6 +12232,7 @@ export function createEditor({
 
   /** Recognize every page with the company vision model, then open the results in their own window. */
   const RECOGNITION_SECTION_LABELS = {
+    materialTreatment: 'Material and post-processing',
     surfaceRoughness: 'Surface roughness',
     geometricTolerance: 'Geometric tolerances',
     hole: 'Hole dimensions',
@@ -12341,7 +12342,8 @@ export function createEditor({
         controller.signal.throwIfAborted();
         results.push({ page: pageNumber, result });
       }
-      const { items, truncated, elapsedMs, defaultTolerance } = combineRecognizedDimensions(results);
+      const { items, truncated, elapsedMs, defaultTolerance, startNumber, increment } =
+        combineRecognizedDimensions(results);
       if (!items.length)
         throw new Error(
           totalPages > 1
@@ -12360,6 +12362,8 @@ export function createEditor({
         truncated,
         elapsedMs,
         defaultTolerance,
+        startNumber,
+        increment,
       };
       controller.signal.throwIfAborted();
       progress.textContent = t('Opening dimension window…');

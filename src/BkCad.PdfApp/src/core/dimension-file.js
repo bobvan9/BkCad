@@ -15,10 +15,14 @@ import {
   parseDimensionLog,
 } from './dimension-log.js';
 import {
+  DEFAULT_INCREMENT,
+  DEFAULT_START_NUMBER,
   DIMENSION_TYPE_NAMES,
   INSPECT_TOOL_NAMES,
   defaultInspectTool,
   isNumericDimensionType,
+  isValidIncrement,
+  isValidStartNumber,
   normalizeManualDimensionNumbers,
   renumberDimensions,
 } from './dimension-recognition.js';
@@ -315,12 +319,16 @@ export async function buildDimensionFileBytes({
   elapsedMs = 0,
   defaultTolerance = null,
   autoNumber = true,
+  startNumber = DEFAULT_START_NUMBER,
+  increment = DEFAULT_INCREMENT,
   user = '',
   log = null,
   now = new Date(),
 } = {}) {
   if (!Array.isArray(pages) || !pages.length || pages.length > MAX_PAGES) throw writeFailed();
   if (!Array.isArray(items)) throw writeFailed();
+  if (!isValidStartNumber(startNumber)) throw writeFailed();
+  if (!isValidIncrement(increment)) throw writeFailed();
   const pageNumbers = new Set();
   const manifestPages = [];
   const files = [];
@@ -347,6 +355,8 @@ export async function buildDimensionFileBytes({
     elapsedMs: Math.max(0, Math.trunc(Number(elapsedMs) || 0)),
     defaultTolerance: tolerance,
     autoNumber: autoNumber !== false,
+    startNumber,
+    increment,
   };
   let logBytes;
   try {
@@ -568,9 +578,13 @@ function parseManifest(raw) {
   if (!Array.isArray(raw.items)) throw invalidFile();
   if (raw.autoNumber != null && typeof raw.autoNumber !== 'boolean') throw invalidFile();
   const autoNumber = raw.autoNumber !== false;
+  const startNumber = raw.startNumber == null ? DEFAULT_START_NUMBER : raw.startNumber;
+  if (!isValidStartNumber(startNumber)) throw invalidFile();
+  const increment = raw.increment == null ? DEFAULT_INCREMENT : raw.increment;
+  if (!isValidIncrement(increment)) throw invalidFile();
   const items = raw.items.map((item, index) => parseItem(item, index, pageNumbers));
-  if (autoNumber) renumberDimensions(items);
-  else normalizeManualDimensionNumbers(items);
+  if (autoNumber) renumberDimensions(items, startNumber, increment);
+  else normalizeManualDimensionNumbers(items, startNumber, increment);
   return {
     pages,
     items,
@@ -578,6 +592,8 @@ function parseManifest(raw) {
     elapsedMs: Math.max(0, Math.trunc(Number(raw.elapsedMs) || 0)),
     defaultTolerance: readDefaultTolerance(raw.defaultTolerance),
     autoNumber,
+    startNumber,
+    increment,
   };
 }
 
@@ -630,6 +646,8 @@ export async function parseDimensionFile(input) {
     elapsedMs: manifest.elapsedMs,
     defaultTolerance: manifest.defaultTolerance,
     autoNumber: manifest.autoNumber,
+    startNumber: manifest.startNumber,
+    increment: manifest.increment,
     log,
   };
 }

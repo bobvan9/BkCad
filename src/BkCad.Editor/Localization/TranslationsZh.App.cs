@@ -146,8 +146,13 @@ public static partial class TranslationsZh
         m["Recalculate tolerances for all dimensions using drawing defaults and the API settings"] =
             "按图纸默认公差和尺寸类型设置重新计算所有尺寸的公差";
         m["Auto numbering"] = "自动编号";
-        m["Automatically renumber dimensions in drawing order when dimensions change; uncheck to keep numbers for manual editing"] =
-            "尺寸变化时按图纸顺序自动重排编号；取消勾选后编号保持不变，可手工修改";
+        m["Start number"] = "起始编号";
+        m["Automatically renumber included dimensions by category in returned order when dimensions change; uncheck to keep numbers for manual editing"] =
+            "尺寸变化时按类别顺序自动重排编号；取消勾选后编号保持不变，可手工修改";
+        m["First number used by automatic numbering"] = "自动编号时使用的第一个编号";
+        m["Increment"] = "递增";
+        m["First number and increment used by automatic numbering"] =
+            "自动编号时使用的第一个编号和递增";
         m["The tolerance recalculation request is invalid."] = "重算公差请求无效。";
         m["Add number"] = "添加编号";
         m["Cancel adding"] = "取消添加";

@@ -148,8 +148,10 @@ describe('bk2d dimension file', () => {
       included: true,
       badgeU: 123.5,
       badgeV: 456.25,
-      seqNo: 1,
+      seqNo: 2,
     });
+    expect(parsed.startNumber).toBe(2);
+    expect(parsed.increment).toBe(1);
     expect(parsed.items[1]).toMatchObject({
       id: 2,
       page: 2,
@@ -177,8 +179,120 @@ describe('bk2d dimension file', () => {
       }),
     );
     expect(parsed.items.map((item) => item.id)).toEqual([1, 2]);
-    expect(parsed.items.map((item) => item.seqNo)).toEqual([1, 0]);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([2, 0]);
     expect(parsed.autoNumber).toBe(true);
+    expect(parsed.startNumber).toBe(2);
+    expect(parsed.increment).toBe(1);
+  });
+
+  it('round-trips a custom start number and preserves category numbering on reopen', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        startNumber: 100,
+        items: [
+          { ...baseItem, id: 1, top: 300, bottom: 360, seqNo: 5, type: 2 },
+          { ...baseItem, id: 2, top: 50, bottom: 110, seqNo: 0, type: 0, isNumeric: false, nominalText: '45钢' },
+          { ...baseItem, id: 3, top: 150, bottom: 210, seqNo: 0, type: 43, isNumeric: false, nominalText: '发黑' },
+        ],
+      }),
+    );
+    expect(parsed.startNumber).toBe(100);
+    expect(parsed.increment).toBe(1);
+    expect(parsed.items.map((item) => [item.type, item.seqNo])).toEqual([
+      [2, 102],
+      [0, 100],
+      [43, 101],
+    ]);
+  });
+
+  it('round-trips a custom increment and numbers categories by step on reopen', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        startNumber: 100,
+        increment: 5,
+        items: [
+          { ...baseItem, id: 1, top: 300, bottom: 360, seqNo: 5, type: 2 },
+          { ...baseItem, id: 2, top: 50, bottom: 110, seqNo: 0, type: 0, isNumeric: false, nominalText: '45钢' },
+          { ...baseItem, id: 3, top: 150, bottom: 210, seqNo: 0, type: 43, isNumeric: false, nominalText: '发黑' },
+        ],
+      }),
+    );
+    expect(parsed.startNumber).toBe(100);
+    expect(parsed.increment).toBe(5);
+    expect(parsed.items.map((item) => [item.type, item.seqNo])).toEqual([
+      [2, 110],
+      [0, 100],
+      [43, 105],
+    ]);
+  });
+
+  it('rejects an invalid saved start number', async () => {
+    const withStart = async (startNumber) => {
+      const manifest = {
+        format: 'bk2d',
+        version: BK2D_VERSION,
+        pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+        items: [],
+        startNumber,
+      };
+      return encryptDimensionArchive(
+        await zipPackage([
+          { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+          { name: 'pages/1.png', data: png([1]), store: true },
+        ]),
+      );
+    };
+    for (const invalid of [0, -2, 1.5, '100', 1000]) {
+      await expect(parseDimensionFile(await withStart(invalid))).rejects.toThrow(
+        'This is not a valid BkCad dimension file.',
+      );
+    }
+    await expect(
+      buildDimensionFileBytes({
+        pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, bytes: png([1]) }],
+        items: [],
+        startNumber: 0,
+      }),
+    ).rejects.toThrow('The dimension file could not be written.');
+    await expect(
+      buildDimensionFileBytes({
+        pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, bytes: png([1]) }],
+        items: [],
+        startNumber: 1000,
+      }),
+    ).rejects.toThrow('The dimension file could not be written.');
+  });
+
+  it('rejects an invalid saved increment', async () => {
+    const withIncrement = async (increment) => {
+      const manifest = {
+        format: 'bk2d',
+        version: BK2D_VERSION,
+        pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+        items: [],
+        increment,
+      };
+      return encryptDimensionArchive(
+        await zipPackage([
+          { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+          { name: 'pages/1.png', data: png([1]), store: true },
+        ]),
+      );
+    };
+    for (const invalid of [0, -1, 1.5, '2', 11]) {
+      await expect(parseDimensionFile(await withIncrement(invalid))).rejects.toThrow(
+        'This is not a valid BkCad dimension file.',
+      );
+    }
+    for (const invalid of [0, 11, 2.5]) {
+      await expect(
+        buildDimensionFileBytes({
+          pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, bytes: png([1]) }],
+          items: [],
+          increment: invalid,
+        }),
+      ).rejects.toThrow('The dimension file could not be written.');
+    }
   });
 
   it('persists manual numbering mode and restores custom numbers on reopen', async () => {
@@ -208,7 +322,39 @@ describe('bk2d dimension file', () => {
       }),
     );
     expect(parsed.autoNumber).toBe(false);
-    expect(parsed.items.map((item) => item.seqNo)).toEqual([7, 6, 5]);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([5, 6, 7]);
+  });
+
+  it('uses a custom start number when repairing missing manual numbers', async () => {
+    const parsed = await parseDimensionFile(
+      await sampleFile({
+        autoNumber: false,
+        startNumber: 100,
+        items: [
+          { ...baseItem, id: 1, seqNo: 3 },
+          { ...baseItem, id: 2, top: 100, seqNo: 0 },
+        ],
+      }),
+    );
+    expect(parsed.startNumber).toBe(100);
+    expect(parsed.increment).toBe(1);
+    expect(parsed.items.map((item) => item.seqNo)).toEqual([3, 100]);
+
+    const stepped = await parseDimensionFile(
+      await sampleFile({
+        autoNumber: false,
+        startNumber: 100,
+        increment: 5,
+        items: [
+          { ...baseItem, id: 1, seqNo: 100 },
+          { ...baseItem, id: 2, top: 100, seqNo: 105 },
+          { ...baseItem, id: 3, top: 150, seqNo: 100 },
+          { ...baseItem, id: 4, top: 200, seqNo: 0 },
+        ],
+      }),
+    );
+    expect(stepped.increment).toBe(5);
+    expect(stepped.items.map((item) => item.seqNo)).toEqual([100, 105, 110, 115]);
   });
 
   it('records the numeric text and type along with the overlay badge position', async () => {
@@ -346,7 +492,7 @@ describe('bk2d dimension file', () => {
       upperTolerance: '0',
       lowerTolerance: '0',
       included: true,
-      seqNo: 1,
+      seqNo: 2,
       badgeU: 275,
       badgeV: 625,
     });
@@ -354,7 +500,7 @@ describe('bk2d dimension file', () => {
     expect(parsed.log.events[1]).toMatchObject({
       action: 'add',
       itemKey: '1:245,395,255,405',
-      item: { seqNo: 1, badgeU: 275, badgeV: 625 },
+      item: { seqNo: 2, badgeU: 275, badgeV: 625 },
     });
   });
 
@@ -384,7 +530,7 @@ describe('bk2d dimension file', () => {
     expect(second.log.events[1]).toMatchObject({
       seq: 2,
       action: 'delete',
-      seqNo: 1,
+      seqNo: 2,
       itemKey: '1:100,200,300,260',
     });
   });

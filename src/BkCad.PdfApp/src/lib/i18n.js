@@ -1761,6 +1761,7 @@ const STRINGS = {
   "Sending the page to the vision model…": "正在上传页面并调用大模型识别…",
   "Sending page {x} of {x} to the vision model…": "正在上传第 {x} 页（共 {x} 页）并调用大模型识别…",
   "Received so far: {x}": "已返回：{x}",
+  "Material and post-processing": "材料型号和后处理",
   "Surface roughness": "表面粗糙度",
   "Geometric tolerances": "形位公差",
   "Hole dimensions": "孔相关尺寸",
@@ -1855,6 +1856,16 @@ const STRINGS = {
   "Dimension number": "尺寸编号",
   "Dimension number must be a positive whole number.": "尺寸编号必须是正整数。",
   "Dimension number {x} is already in use.": "尺寸编号 {x} 已被使用。",
+  "First number used by automatic numbering.": "自动编号时使用的第一个编号。",
+  "Start number must be a positive whole number.": "起始编号必须是正整数。",
+  "Numbering": "编号设置",
+  "Increment": "递增",
+  "Start (1-999) and increment (1-10) used by automatic numbering.":
+    "自动编号使用的起始值（1-999）和递增（1-10）。",
+  "Start number must be a whole number from 1 to 999.":
+    "起始编号必须是 1 到 999 的整数。",
+  "Increment must be a whole number from 1 to 10.":
+    "递增必须是 1 到 10 的整数。",
   "Dimension types": "尺寸类型",
   "Search dimension types": "搜索尺寸类型",
   "No matching types.": "没有匹配的尺寸类型。",

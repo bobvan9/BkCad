@@ -20,6 +20,8 @@ describe('dimension window snapshot', () => {
       initialItems: [item, { ...item, id: 2, page: 2 }],
       truncated: true,
       elapsedMs: 1500,
+      startNumber: 100,
+      increment: 5,
       defaultTolerance: {
         kind: 'ISO2768F',
         source: 'iso2768F',
@@ -44,6 +46,8 @@ describe('dimension window snapshot', () => {
       user: 'alice',
       truncated: true,
       elapsedMs: 1500,
+      startNumber: 100,
+      increment: 5,
       defaultTolerance: { kind: 'ISO2768F', appliedCount: 4 },
     });
   });
@@ -60,6 +64,19 @@ describe('dimension window snapshot', () => {
       { pageNumber: 3, frame: { width: 100, height: 200 }, previewBytes: expect.any(Uint8Array) },
     ]);
     expect(snapshot.user).toBe('');
+    expect(snapshot.startNumber).toBe(2);
+    expect(snapshot.increment).toBe(1);
+  });
+
+  it('falls back to default numbering settings when snapshot values are invalid', () => {
+    const base = {
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 200 } }],
+      initialItems: [item],
+    };
+    expect(readDimensionSnapshot({ ...base, startNumber: 0 }, [bytes(1)]).startNumber).toBe(2);
+    expect(readDimensionSnapshot({ ...base, startNumber: 1000 }, [bytes(1)]).startNumber).toBe(2);
+    expect(readDimensionSnapshot({ ...base, increment: 11 }, [bytes(1)]).increment).toBe(1);
+    expect(readDimensionSnapshot({ ...base, increment: 0 }, [bytes(1)]).increment).toBe(1);
   });
 
   it('rejects missing previews, duplicate pages and invalid frames', () => {

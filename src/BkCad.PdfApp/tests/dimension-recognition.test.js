@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, degrees } from 'pdf-lib';
 import {
+  DEFAULT_INCREMENT,
+  DEFAULT_START_NUMBER,
   DIMENSION_TYPE_NAMES,
+  MAX_INCREMENT,
+  MAX_START_NUMBER,
   applyDimensionType,
   annotateDimensions,
   appendDimensionChangeLog,
@@ -19,6 +23,8 @@ import {
   formatElapsedTime,
   inspectToolName,
   isNumericDimensionType,
+  isValidIncrement,
+  isValidStartNumber,
   layoutBadges,
   manualBadgeSpot,
   moveDimensionBox,
@@ -193,7 +199,7 @@ describe('dimension types and normalization', () => {
       { page: 2 },
     );
 
-    expect(items.map((entry) => entry.id)).toEqual([3, 2, 4, 1]);
+    expect(items.map((entry) => entry.id)).toEqual([2, 1, 3, 4]);
     expect(items.every((entry) => entry.page === 2)).toBe(true);
     expect(items.every((entry) => entry.seqNo > 0)).toBe(true);
 
@@ -220,14 +226,95 @@ describe('dimension types and normalization', () => {
     });
 
     const clamped = items.find((entry) => entry.left === 0);
-    expect(clamped).toMatchObject({ right: 1000, top: 50, bottom: 80, seqNo: 1 });
+    expect(clamped).toMatchObject({ right: 1000, top: 50, bottom: 80, seqNo: 4 });
     expect(clamped.rawText).toBe('Ø25.4 +0.05/-0.02');
 
     const fallback = items.find((entry) => entry.nominalValue === '12');
     expect(fallback.type).toBe(2);
     expect(fallback.nominalText).toBe('长度');
     expect(fallback.inspectTool).toBe(101);
-    expect(fallback.seqNo).toBe(3);
+    expect(fallback.seqNo).toBe(5);
+  });
+
+  it('numbers by category in returned order and honours a custom start number', () => {
+    const items = normalizeRecognizedDimensions([
+      rawDimension({ type: 2, rawText: '30', top: 400, bottom: 430 }),
+      rawDimension({ type: 11, rawText: 'Ø8', top: 300, bottom: 330 }),
+      rawDimension({ type: 28, rawText: '▱0.02', top: 200, bottom: 230 }),
+      rawDimension({ type: 0, isNumeric: false, nominalText: '45钢', rawText: '45钢', top: 100 }),
+      rawDimension({ type: 43, isNumeric: false, nominalText: '发黑', rawText: '发黑', top: 90, bottom: 120 }),
+      rawDimension({ type: 36, rawText: 'M8底孔', top: 310, bottom: 340 }),
+      rawDimension({ type: 1, isNumeric: false, nominalText: 'Ra3.2', rawText: 'Ra3.2', top: 150, bottom: 180 }),
+      rawDimension({ type: 5, rawText: 'Ø20', top: 250, bottom: 280 }),
+      rawDimension({ type: 44, rawText: '镀层8μm', top: 350, bottom: 380 }),
+      rawDimension({ type: 31, rawText: '⊥0.05', top: 180, bottom: 210 }),
+    ]);
+
+    expect(items.map((entry) => entry.type)).toEqual([
+      0, 43, 1, 28, 31, 11, 36, 5, 2, 44,
+    ]);
+    expect(items.map((entry) => entry.seqNo)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+
+    const custom = normalizeRecognizedDimensions(
+      [
+        rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' }),
+        rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' }),
+        rawDimension({ type: 2 }),
+      ],
+      { startNumber: 100 },
+    );
+    expect(custom.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 101],
+      [2, 102],
+    ]);
+
+    const fromOne = normalizeRecognizedDimensions(
+      [
+        rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' }),
+        rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' }),
+      ],
+      { startNumber: 1 },
+    );
+    expect(fromOne.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 1],
+      [43, 2],
+    ]);
+
+    const stepped = normalizeRecognizedDimensions(
+      [
+        rawDimension({ type: 2 }),
+        rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' }),
+        rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' }),
+      ],
+      { startNumber: 100, increment: 5 },
+    );
+    expect(stepped.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 105],
+      [2, 110],
+    ]);
+  });
+
+  it('validates numbering start and increment bounds and falls back safely in normalization', () => {
+    expect([DEFAULT_START_NUMBER, MAX_START_NUMBER]).toEqual([2, 999]);
+    expect([DEFAULT_INCREMENT, MAX_INCREMENT]).toEqual([1, 10]);
+    expect([1, 2, 999].every(isValidStartNumber)).toBe(true);
+    expect([0, -1, 1000, 1.5, '5', Number.NaN].some(isValidStartNumber)).toBe(false);
+    expect([1, 5, 10].every(isValidIncrement)).toBe(true);
+    expect([0, -1, 11, 1.5, '2', Number.NaN].some(isValidIncrement)).toBe(false);
+
+    const fallback = normalizeRecognizedDimensions(
+      [rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' }), rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' })],
+      { startNumber: 1000, increment: 11 },
+    );
+    expect(fallback.map((entry) => entry.seqNo)).toEqual([2, 3]);
+
+    const max = normalizeRecognizedDimensions(
+      [rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' }), rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' })],
+      { startNumber: 999, increment: 10 },
+    );
+    expect(max.map((entry) => entry.seqNo)).toEqual([999, 1009]);
   });
 
   it('keeps rows without a numeric nominal as non-numeric when the flag says so', () => {
@@ -300,22 +387,51 @@ describe('BKERP C payload', () => {
     expect(dimensionIssues([text])).toEqual([{ id: 4, field: 'nominalText' }]);
   });
 
-  it('renumbers included rows in drawing order and clears excluded rows', () => {
+  it('renumbers included rows by category and returned order and clears excluded rows', () => {
     const items = [
-      item({ id: 1, top: 300, seqNo: 9 }),
-      item({ id: 2, top: 100, seqNo: 8 }),
-      item({ id: 3, top: 50, included: false, seqNo: 7 }),
+      item({ id: 1, type: 2, top: 300, seqNo: 9 }),
+      item({ id: 2, type: 28, top: 100, seqNo: 8 }),
+      item({ id: 3, type: 2, top: 50, included: false, seqNo: 7 }),
     ];
     expect(renumberDimensions(items).map((entry) => entry.id)).toEqual([2, 1]);
     expect(items.map((entry) => [entry.id, entry.seqNo])).toEqual([
-      [1, 2],
-      [2, 1],
+      [1, 3],
+      [2, 2],
       [3, 0],
     ]);
     expect(orderedDimensions(items).map((entry) => entry.id)).toEqual([2, 1]);
   });
 
-  it('fills numbering gaps after deletion and keeps rows in drawing order', () => {
+  it('supports a custom starting number when renumbering dimensions', () => {
+    const items = [
+      item({ id: 1, type: 43, isNumeric: false, seqNo: 0 }),
+      item({ id: 2, type: 0, isNumeric: false, seqNo: 0 }),
+      item({ id: 3, type: 2, seqNo: 0 }),
+    ];
+    const ordered = renumberDimensions(items, 100);
+    expect(ordered.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 101],
+      [2, 102],
+    ]);
+
+    const stepped = renumberDimensions(
+      [
+        item({ id: 1, type: 2, seqNo: 0 }),
+        item({ id: 2, type: 0, isNumeric: false, seqNo: 0 }),
+        item({ id: 3, type: 43, isNumeric: false, seqNo: 0 }),
+      ],
+      100,
+      5,
+    );
+    expect(stepped.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 105],
+      [2, 110],
+    ]);
+  });
+
+  it('keeps returned order after deletion and closes numbering gaps', () => {
     const items = [
       item({ id: 1, top: 300 }),
       item({ id: 2, top: 100 }),
@@ -323,16 +439,16 @@ describe('BKERP C payload', () => {
     ];
     renumberDimensions(items);
     expect(sortDimensions(items).map((entry) => [entry.id, entry.seqNo])).toEqual([
-      [2, 1],
-      [3, 2],
-      [1, 3],
+      [1, 2],
+      [2, 3],
+      [3, 4],
     ]);
 
     const remaining = items.filter((entry) => entry.id !== 3);
     renumberDimensions(remaining);
     expect(sortDimensions(remaining).map((entry) => [entry.id, entry.seqNo])).toEqual([
-      [2, 1],
       [1, 2],
+      [2, 3],
     ]);
   });
 
@@ -343,7 +459,13 @@ describe('BKERP C payload', () => {
       item({ id: 3, seqNo: 0 }),
     ];
     expect(nextDimensionNumber(items)).toBe(9);
-    expect(nextDimensionNumber([])).toBe(1);
+    expect(nextDimensionNumber([])).toBe(2);
+    expect(nextDimensionNumber([], 100)).toBe(100);
+    expect(nextDimensionNumber(items, 100)).toBe(100);
+    expect(nextDimensionNumber([item({ id: 1, seqNo: 150 })], 100)).toBe(151);
+    expect(nextDimensionNumber([item({ id: 1, seqNo: 150 })], 100, 5)).toBe(155);
+    expect(nextDimensionNumber([], 100, 5)).toBe(100);
+    expect(nextDimensionNumber([item({ id: 1, seqNo: 13 }), item({ id: 2, seqNo: 8, included: false })], 2, 5)).toBe(18);
   });
 
   it('preserves valid manual numbers and repairs missing or duplicate included rows', () => {
@@ -356,12 +478,28 @@ describe('BKERP C payload', () => {
     ];
     normalizeManualDimensionNumbers(items);
     expect(items.map((entry) => [entry.id, entry.seqNo])).toEqual([
-      [1, 12],
-      [2, 10],
-      [3, 11],
+      [1, 10],
+      [2, 11],
+      [3, 12],
       [4, 4],
       [5, 7],
     ]);
+
+    const custom = [
+      item({ id: 1, type: 2, seqNo: 3 }),
+      item({ id: 2, type: 2, seqNo: 0 }),
+    ];
+    normalizeManualDimensionNumbers(custom, 100);
+    expect(custom.map((entry) => entry.seqNo)).toEqual([3, 100]);
+
+    const stepped = [
+      item({ id: 1, seqNo: 100 }),
+      item({ id: 2, seqNo: 105 }),
+      item({ id: 3, seqNo: 100 }),
+      item({ id: 4, seqNo: 0 }),
+    ];
+    normalizeManualDimensionNumbers(stepped, 100, 5);
+    expect(stepped.map((entry) => entry.seqNo)).toEqual([100, 105, 110, 115]);
   });
 
   it('builds PartQcDimension rows with camelCase fields and numeric enums', () => {
@@ -472,7 +610,17 @@ describe('BKERP C payload', () => {
       item({ id: 2, top: 100, seqNo: 3 }),
       item({ id: 3, top: 50, included: false, seqNo: 99 }),
     ]);
-    expect(rows.map((row) => row.seqNo)).toEqual([3, 8]);
+    expect(rows.map((row) => row.seqNo)).toEqual([8, 3]);
+
+    const steppedRows = buildPartQcDimensions(
+      [
+        item({ id: 1, top: 300, seqNo: 0 }),
+        item({ id: 2, top: 100, seqNo: 0 }),
+      ],
+      100,
+      5,
+    );
+    expect(steppedRows.map((row) => row.seqNo)).toEqual([100, 105]);
   });
 
   it('carries explicit numeric, active and change log fields into PartQc rows', () => {    const manual = createManualDimension({ id: 1, page: 1, x: 500, y: 500 });
@@ -562,10 +710,12 @@ describe('multi-page recognition', () => {
     ]);
 
     expect(combined.items.map((entry) => [entry.id, entry.page, entry.seqNo])).toEqual([
-      [1, 1, 1],
-      [2, 1, 2],
-      [3, 2, 3],
+      [1, 1, 2],
+      [2, 1, 3],
+      [3, 2, 4],
     ]);
+    expect(combined.startNumber).toBe(2);
+    expect(combined.increment).toBe(1);
     expect(combined.items.every((entry) => entry.included)).toBe(true);
     expect(combined.truncated).toBe(true);
     expect(combined.elapsedMs).toBe(2000);
@@ -604,14 +754,58 @@ describe('multi-page recognition', () => {
       },
     ]);
     expect(combined.items).toHaveLength(1);
-    expect(combined.items[0]).toMatchObject({ page: 2, seqNo: 1 });
+    expect(combined.items[0]).toMatchObject({ page: 2, seqNo: 2 });
     expect(combined.defaultTolerance).toMatchObject({ kind: 'ISO2768F', appliedCount: 3 });
     expect(combineRecognizedDimensions([])).toMatchObject({
       items: [],
       truncated: false,
       elapsedMs: 0,
       defaultTolerance: null,
+      startNumber: 2,
+      increment: 1,
     });
+
+    const custom = combineRecognizedDimensions(
+      [
+        {
+          page: 1,
+          result: { dimensions: [rawDimension({ type: 2 }), rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' })] },
+        },
+        {
+          page: 2,
+          result: { dimensions: [rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' })] },
+        },
+      ],
+      { startNumber: 100 },
+    );
+    expect(custom.items.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 101],
+      [2, 102],
+    ]);
+    expect(custom.startNumber).toBe(100);
+    expect(custom.increment).toBe(1);
+
+    const stepped = combineRecognizedDimensions(
+      [
+        {
+          page: 1,
+          result: { dimensions: [rawDimension({ type: 2 }), rawDimension({ type: 0, isNumeric: false, nominalText: '45钢' })] },
+        },
+        {
+          page: 2,
+          result: { dimensions: [rawDimension({ type: 43, isNumeric: false, nominalText: '发黑' })] },
+        },
+      ],
+      { startNumber: 100, increment: 5 },
+    );
+    expect(stepped.items.map((entry) => [entry.type, entry.seqNo])).toEqual([
+      [0, 100],
+      [43, 105],
+      [2, 110],
+    ]);
+    expect(stepped.startNumber).toBe(100);
+    expect(stepped.increment).toBe(5);
   });
 });
 

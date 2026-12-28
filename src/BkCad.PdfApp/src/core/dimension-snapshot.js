@@ -1,5 +1,11 @@
 import { safeName } from './file-limits.js';
 import { readDefaultTolerance } from './dimension-file.js';
+import {
+  DEFAULT_INCREMENT,
+  DEFAULT_START_NUMBER,
+  isValidIncrement,
+  isValidStartNumber,
+} from './dimension-recognition.js';
 
 /** Validate the metadata and preview buffers transferred into the standalone dimension window. */
 export function readDimensionSnapshot(meta, buffers) {
@@ -59,6 +65,10 @@ export function readDimensionSnapshot(meta, buffers) {
     truncated: !!meta.truncated,
     elapsedMs: Number(meta.elapsedMs) || 0,
     defaultTolerance: readDefaultTolerance(meta.defaultTolerance),
+    startNumber: isValidStartNumber(meta.startNumber)
+      ? meta.startNumber
+      : DEFAULT_START_NUMBER,
+    increment: isValidIncrement(meta.increment) ? meta.increment : DEFAULT_INCREMENT,
     user: typeof meta.user === 'string' ? meta.user.trim().slice(0, 128) : '',
   };
 }

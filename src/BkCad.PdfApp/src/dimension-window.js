@@ -68,6 +68,7 @@ onCommandRequested((command) => {
     'recalc-tolerance': () => controller?.recalculateTolerances?.(),
     'add-number': () => controller?.toggleAddNumber?.(),
     'toggle-auto-number': () => controller?.toggleAutoNumber?.(),
+    'start-number': () => controller?.focusStartNumber?.(),
     'select-all': () => controller?.toggleSelectAll?.(),
     'zoom-in': () => controller?.zoomIn?.(),
     'zoom-out': () => controller?.zoomOut?.(),
@@ -176,6 +177,8 @@ async function start() {
       truncated: snapshot.truncated,
       elapsedMs: snapshot.elapsedMs,
       defaultTolerance: snapshot.defaultTolerance,
+      startNumber: snapshot.startNumber,
+      increment: snapshot.increment,
       user: snapshot.user,
     };
     sourcePath = snapshot.drawingPath;
@@ -203,6 +206,8 @@ async function start() {
     elapsedMs: data.elapsedMs,
     defaultTolerance: data.defaultTolerance,
     autoNumber: data.autoNumber !== false,
+    startNumber: data.startNumber,
+    increment: data.increment,
     user: data.user ?? '',
     log: data.log ?? null,
     savedPath,

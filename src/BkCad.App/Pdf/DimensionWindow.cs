@@ -39,6 +39,8 @@ internal sealed class DimensionWindow : Form, ITitleHost
     private bool _busy;
     private bool _addingNumber;
     private bool _autoNumber = true;
+    private int _startNumber = 2;
+    private int _increment = 1;
     private bool _allSelected;
     private int _totalCount;
     private bool _canZoomIn;
@@ -439,9 +441,17 @@ internal sealed class DimensionWindow : Form, ITitleHost
             Id = "auto-number",
             IconOf = () => _autoNumber ? "check" : "list",
             Label = "Auto numbering",
-            Desc = "Automatically renumber dimensions in drawing order when dimensions change; uncheck to keep numbers for manual editing",
+            Desc = "Automatically renumber included dimensions by category in returned order when dimensions change; uncheck to keep numbers for manual editing",
             Click = () => SendCommand("toggle-auto-number"),
             Checked = () => _autoNumber,
+            Disabled = () => !Ready(),
+        });
+        edit.Items.Add(new RibbonBarItem
+        {
+            Id = "start-number", Icon = "hash",
+            LabelOf = () => Loc.IsZh ? $"起始编号 {_startNumber} · 递增 {_increment}" : $"Start {_startNumber} · Increment {_increment}",
+            Desc = "First number and increment used by automatic numbering",
+            Click = () => SendCommand("start-number"),
             Disabled = () => !Ready(),
         });
         edit.Items.Add(new RibbonBarItem
@@ -537,6 +547,13 @@ internal sealed class DimensionWindow : Form, ITitleHost
                 Checked = _autoNumber,
                 Disabled = !_pageReady || _busy,
                 Action = () => SendCommand("toggle-auto-number"),
+            },
+            new()
+            {
+                Label = Loc.IsZh ? $"起始编号 {_startNumber} · 递增 {_increment}" : $"Start {_startNumber} · Increment {_increment}",
+                Icon = MenuIcon.FromName("hash"),
+                Disabled = !_pageReady || _busy,
+                Action = () => SendCommand("start-number"),
             },
             Sep(),
             new() { Label = "Options...", Icon = MenuIcon.FromName("settings"), Action = ShowOptions },
@@ -924,6 +941,8 @@ internal sealed class DimensionWindow : Form, ITitleHost
         _busy = PdfWorkspace.ReadBool(message, "busy");
         _addingNumber = PdfWorkspace.ReadBool(message, "addingNumber");
         _autoNumber = PdfWorkspace.ReadBool(message, "autoNumber", true);
+        _startNumber = (int)Math.Clamp(PdfWorkspace.ReadLong(message, "startNumber", 2), 1, 999);
+        _increment = (int)Math.Clamp(PdfWorkspace.ReadLong(message, "increment", 1), 1, 10);
         _allSelected = PdfWorkspace.ReadBool(message, "allSelected");
         _totalCount = (int)Math.Clamp(PdfWorkspace.ReadLong(message, "total", 0), 0, int.MaxValue);
         _canZoomIn = PdfWorkspace.ReadBool(message, "canZoomIn");

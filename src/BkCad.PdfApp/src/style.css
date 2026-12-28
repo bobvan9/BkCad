@@ -3391,6 +3391,36 @@ dialog.dimension-dialog.picker-open {
   border-color: color-mix(in srgb, var(--accent) 26%, var(--border));
   background: color-mix(in srgb, var(--accent) 7%, var(--surface));
 }
+.dimension-numbering-card {
+  flex: none;
+}
+.dimension-numbering-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.dimension-numbering-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dimension-numbering-label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.dimension-numbering-input {
+  width: 100%;
+  min-height: 32px;
+  font-variant-numeric: tabular-nums;
+}
+.dimension-numbering-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
 .dimension-sidebar-head {
   flex: none;
   display: flex;
@@ -3952,6 +3982,10 @@ dialog.dimension-dialog.picker-open {
     flex-direction: row;
   }
   .dimension-default-tolerance-card {
+    flex: 0 1 230px;
+    overflow-y: auto;
+  }
+  .dimension-numbering-card {
     flex: 0 1 230px;
     overflow-y: auto;
   }
