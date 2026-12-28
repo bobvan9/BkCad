@@ -20,6 +20,7 @@ internal sealed class ErpWorkspace : Panel
     private const string DefaultStartUrl = "https://bkerp.cn/";
 
     private readonly string _bridgeNonce = Guid.NewGuid().ToString("N");
+    private readonly string? _initialUrl;
     private PdfWebView _webView;
     private readonly Label _fallback;
     private Func<string>? _fallbackText;
@@ -43,8 +44,9 @@ internal sealed class ErpWorkspace : Panel
         }
     }
 
-    public ErpWorkspace()
+    public ErpWorkspace(string? initialUrl = null)
     {
+        _initialUrl = NormalizeWebUrl(initialUrl);
         _erpTheme = ErpThemeStore.Load();
         _shortcuts = ModuleShortcuts.ToPayload(AppStore.LoadModuleShortcuts()[ModuleKind.Erp]);
         ErpThemeStore.Changed += OnErpThemePreferenceChanged;
@@ -81,6 +83,20 @@ internal sealed class ErpWorkspace : Panel
         _fallback.SetBounds(0, 0, w, h);
     }
 
+    private static string? NormalizeWebUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var trimmed = url.Trim();
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? trimmed
+            : null;
+    }
+
+    public string? CurrentUrl => NormalizeWebUrl(_webView.CoreWebView2?.Source);
+
+    private string EntryUrl => _initialUrl ?? StartUrl;
+
     /// <summary>Shows and focuses the ERP page, starting WebView2 on first use.</summary>
     public void Activate()
     {
@@ -104,8 +120,7 @@ internal sealed class ErpWorkspace : Panel
     /// <summary>Opens the current ERP page (or the start page) in the system browser.</summary>
     public void OpenExternal()
     {
-        var url = _webView.CoreWebView2?.Source;
-        AppInfo.OpenUrl(string.IsNullOrWhiteSpace(url) ? StartUrl : url);
+        AppInfo.OpenUrl(CurrentUrl ?? StartUrl);
     }
 
     /// <summary>Shows a short transient notice on top of the ERP page.</summary>
@@ -446,7 +461,7 @@ internal sealed class ErpWorkspace : Panel
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
                 if (IsDisposed) return;
                 ApplyTheme(_theme);
-                core.Navigate(StartUrl);
+                core.Navigate(EntryUrl);
                 _started = true;
             }
             catch (WebView2RuntimeNotFoundException)

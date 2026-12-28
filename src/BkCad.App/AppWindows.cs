@@ -289,11 +289,11 @@ internal sealed class AppWindows : IDisposable
     /// <paramref name="relativeTo"/> for a menu action. A <paramref name="workspace"/>
     /// opens the window directly in that workspace.
     /// </summary>
-    internal MainForm OpenDetachedWindow(Point? screenPoint = null, Form? relativeTo = null, ModuleKind? workspace = null)
+    internal MainForm OpenDetachedWindow(Point? screenPoint = null, Form? relativeTo = null, ModuleKind? workspace = null, string? initialErpUrl = null)
     {
         _trayOnly = false;
         AppLog.Info(workspace is { } kind ? $"Open window: detached {kind} module" : "Open window: detached tab");
-        var form = new MainForm(detached: true, workspace) { WindowColorIndex = NextWindowColorIndex() };
+        var form = new MainForm(detached: true, workspace, initialErpUrl) { WindowColorIndex = NextWindowColorIndex() };
         form.StartPosition = FormStartPosition.Manual;
         if (screenPoint is { } drop)
         {

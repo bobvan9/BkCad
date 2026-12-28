@@ -224,6 +224,46 @@ public sealed class StartupWindowSettingsTests
     }
 
     [Fact]
+    public void MainForm_DetachedWindow_UsesConfiguredStartupSize()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        try
+        {
+            Loc.Set(Lang.En);
+            var configured = new StartupWindowSettings(StartupWindowMode.Percent, 45, 85);
+            Assert.True(AppStore.SaveStartupWindow(configured));
+            UiHost.Run(() =>
+            {
+                Exception? error = null;
+                using var form = new MainForm(detached: true);
+                var (expectedSize, expectedMaximized) =
+                    MainForm.InitialWindowFor(Screen.PrimaryScreen.Bounds, form.MinimumSize, configured);
+                form.Shown += (_, _) =>
+                {
+                    try
+                    {
+                        Assert.Equal(expectedMaximized, form.WindowState == FormWindowState.Maximized);
+                        if (!expectedMaximized) Assert.Equal(expectedSize, form.Size);
+                        form.Close();
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                        form.Close();
+                    }
+                };
+                Application.Run(form);
+                if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
     public void SettingsDialog_StartupWindowShowsResolutionValidatesPercentagesAndSaves()
     {
         UiHost.Run(() =>

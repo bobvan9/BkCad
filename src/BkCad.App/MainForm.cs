@@ -145,9 +145,10 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     internal MainForm(StartupChoice startup) : this(new Drawing(), "Drawing1", startup) { }
 
-    internal MainForm(bool detached, ModuleKind? workspace = null) : this(new Drawing(), "Drawing1", null, detached, workspace) { }
+    internal MainForm(bool detached, ModuleKind? workspace = null, string? initialErpUrl = null)
+        : this(new Drawing(), "Drawing1", null, detached, workspace, initialErpUrl) { }
 
-    private MainForm(Drawing drawing, string name, StartupChoice? startup, bool detached = false, ModuleKind? workspace = null)
+    private MainForm(Drawing drawing, string name, StartupChoice? startup, bool detached = false, ModuleKind? workspace = null, string? initialErpUrl = null)
     {
         _startup = startup;
         _detachedWorkspace = workspace;
@@ -159,7 +160,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Icon = AppIcon.Small;
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        ApplyInitialWindowSize(!detached);
+        ApplyInitialWindowSize();
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.Dpi;
 
@@ -219,7 +220,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _mail.TitleChanged += SetMailTitle;
         _mailTitle = _mail.Title;
         Controls.Add(_mail);
-        _erp = new ErpWorkspace { Visible = false };
+        _erp = new ErpWorkspace(initialErpUrl) { Visible = false };
         Controls.Add(_erp);
         _remote = new RemoteWorkspace { Visible = false };
         _remote.StateChanged += () =>
@@ -339,10 +340,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         return (new Size(Math.Max(minimum.Width, w), Math.Max(minimum.Height, h)), false);
     }
 
-    private void ApplyInitialWindowSize(bool applyStartupChoice)
+    private void ApplyInitialWindowSize()
     {
-        var settings = applyStartupChoice ? AppStore.LoadStartupWindow() : StartupWindowSettings.Default;
-        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, settings);
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, AppStore.LoadStartupWindow());
         if (maximized) WindowState = FormWindowState.Maximized;
         else Size = size;
     }
@@ -3385,7 +3385,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (AppWindows.Current is not { } windows) return;
         try
         {
-            windows.OpenDetachedWindow(screenPoint, this, kind);
+            var initialErpUrl = kind == ModuleKind.Erp ? _erp.CurrentUrl : null;
+            windows.OpenDetachedWindow(screenPoint, this, kind, initialErpUrl);
         }
         catch (Exception ex)
         {

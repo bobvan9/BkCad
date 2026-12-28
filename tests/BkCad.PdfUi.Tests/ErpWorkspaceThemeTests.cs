@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
@@ -304,6 +308,205 @@ public sealed class ErpWorkspaceThemeTests
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             Environment.SetEnvironmentVariable("BkCad_ERP_URL", previousUrl);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public async Task ErpWorkspaceStartsAtProvidedCurrentPage()
+    {
+        try
+        {
+            _ = CoreWebView2Environment.GetAvailableBrowserVersionString();
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            return;
+        }
+
+        using var server = new LoopbackHttpServer(StubHtml);
+        var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+        var dataDir = Path.Combine(root, "data");
+        Directory.CreateDirectory(dataDir);
+        var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+        var previousUrl = Environment.GetEnvironmentVariable("BkCad_ERP_URL");
+        var previousMode = ThemeManager.Mode;
+        var homeUrl = server.Url("/home");
+        var detailUrl = server.Url("/detail?id=42");
+        Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+        Environment.SetEnvironmentVariable("BkCad_ERP_URL", homeUrl);
+        try
+        {
+            await UiHost.RunAsync(async () =>
+            {
+                ThemeManager.Set(ThemeMode.Light);
+                using var sourceForm = new Form
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(20, 20),
+                    Size = new Size(1000, 700),
+                };
+                var source = new ErpWorkspace { Dock = DockStyle.Fill };
+                sourceForm.Controls.Add(source);
+                sourceForm.Show();
+                try
+                {
+                    source.Activate();
+                    var sourceCore = await WaitForCoreAsync(source);
+                    await WaitForUrlAsync(source, homeUrl);
+
+                    sourceCore.Navigate(detailUrl);
+                    await WaitForUrlAsync(source, detailUrl);
+                    var currentUrl = source.CurrentUrl;
+                    Assert.Equal(detailUrl, currentUrl);
+
+                    server.ClearRequests();
+                    using var targetForm = new Form
+                    {
+                        StartPosition = FormStartPosition.Manual,
+                        Location = new Point(80, 80),
+                        Size = new Size(1000, 700),
+                    };
+                    var target = new ErpWorkspace(currentUrl) { Dock = DockStyle.Fill };
+                    targetForm.Controls.Add(target);
+                    targetForm.Show();
+                    try
+                    {
+                        target.Activate();
+                        await WaitForCoreAsync(target);
+                        await WaitForUrlAsync(target, detailUrl);
+                        Assert.Contains(server.Requests,
+                            line => line.StartsWith("GET /detail?id=42 ", StringComparison.Ordinal));
+                        Assert.DoesNotContain(server.Requests,
+                            line => line.StartsWith("GET /home ", StringComparison.Ordinal));
+
+                        target.GoHome();
+                        await WaitForUrlAsync(target, homeUrl);
+                    }
+                    finally
+                    {
+                        try { target.Dispose(); } catch { }
+                        try { if (!targetForm.IsDisposed) targetForm.Close(); } catch { try { targetForm.Dispose(); } catch { } }
+                    }
+                }
+                finally
+                {
+                    try { source.Dispose(); } catch { }
+                    try { if (!sourceForm.IsDisposed) sourceForm.Close(); } catch { try { sourceForm.Dispose(); } catch { } }
+                }
+            }, TimeSpan.FromSeconds(120));
+        }
+        finally
+        {
+            ThemeManager.Set(previousMode);
+            Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+            Environment.SetEnvironmentVariable("BkCad_ERP_URL", previousUrl);
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<CoreWebView2> WaitForCoreAsync(ErpWorkspace workspace)
+    {
+        var webView = (PdfWebView)typeof(ErpWorkspace).GetField("_webView", AnyInstance)!.GetValue(workspace)!;
+        CoreWebView2? core = null;
+        for (var i = 0; i < 80 && core == null; i++)
+        {
+            await Task.Delay(200);
+            core = webView.CoreWebView2;
+        }
+        Assert.NotNull(core);
+        return core!;
+    }
+
+    private static async Task WaitForUrlAsync(ErpWorkspace workspace, string expected)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (string.Equals(workspace.CurrentUrl, expected, StringComparison.Ordinal)) return;
+            await Task.Delay(100);
+        }
+        Assert.Fail($"Timed out waiting for ERP URL {expected}; current: {workspace.CurrentUrl ?? "<none>"}");
+    }
+
+    private sealed class LoopbackHttpServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _acceptLoop;
+        private readonly byte[] _body;
+
+        public ConcurrentQueue<string> Requests { get; } = new();
+        public int Port { get; }
+
+        public LoopbackHttpServer(string html)
+        {
+            _body = Encoding.UTF8.GetBytes(html);
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _acceptLoop = Task.Run(AcceptLoopAsync);
+        }
+
+        public string Url(string pathAndQuery) => $"http://127.0.0.1:{Port}{pathAndQuery}";
+
+        public void ClearRequests()
+        {
+            while (Requests.TryDequeue(out _)) { }
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (ObjectDisposedException) { return; }
+                catch (SocketException) { return; }
+                _ = Task.Run(() => ServeAsync(client));
+            }
+        }
+
+        private async Task ServeAsync(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var buffer = new byte[4096];
+                    var request = new StringBuilder();
+                    while (request.Length < 65536)
+                    {
+                        var n = await stream.ReadAsync(buffer.AsMemory(), _cts.Token);
+                        if (n == 0) break;
+                        request.Append(Encoding.ASCII.GetString(buffer, 0, n));
+                        if (request.ToString().Contains("\r\n\r\n", StringComparison.Ordinal)) break;
+                    }
+                    var line = request.ToString().Split("\r\n", 2, StringSplitOptions.None)[0];
+                    if (line.Length > 0) Requests.Enqueue(line);
+                    var head = Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {_body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(head, _cts.Token);
+                    await stream.WriteAsync(_body, _cts.Token);
+                    await stream.FlushAsync(_cts.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            try { _acceptLoop.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            _cts.Dispose();
         }
     }
 
