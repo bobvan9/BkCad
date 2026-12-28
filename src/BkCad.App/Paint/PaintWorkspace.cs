@@ -277,7 +277,6 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void NewPicture()
     {
-        if (_viewing) return;
         (int Width, int Height, SKColor Background)? picked;
         using (var dlg = new PaintNewDialog())
         {

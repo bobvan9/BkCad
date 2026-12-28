@@ -689,6 +689,7 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
+            new("NEW", "file-plus", "New blank PDF", null, true, () => _pdf.RunCommand("new")),
             new("OPEN", "folder-open", "Open", null, true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close PDF", null, true, () => RunAppCommand("CLOSE")),
         };
@@ -903,6 +904,7 @@ public sealed partial class MainForm
     {
         var items = new List<TitleQuick>
         {
+            new("NEW", "file-plus", "New picture", null, true, () => _paint.NewPicture()),
             new("OPEN", "folder-open", "Open picture...", null, true, () => RunAppCommand("OPEN")),
             new("CLOSE", "x", "Close picture", null, _paint.HasDocument, () => RunAppCommand("CLOSE")),
         };
