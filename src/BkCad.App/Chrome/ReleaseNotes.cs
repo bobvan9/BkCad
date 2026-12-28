@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.39":
+                return Loc.IsZh ? Zh_1_0_6_39 : En_1_0_6_39;
             case "1.0.6.38":
                 return Loc.IsZh ? Zh_1_0_6_38 : En_1_0_6_38;
             case "1.0.6.37":
@@ -163,6 +165,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_39 =
+        "• PDF 和 PIC 模块顶部快捷栏新增“新建”按钮，可直接新建 PDF 文档或图片。\n" +
+        "• 清理已下线模块的残留代码、旧图标、云端同步字段与升级清理项，不再保留相关兼容逻辑。";
+
+    private const string En_1_0_6_39 =
+        "• The top quick toolbar in the PDF and PIC workspaces now includes a New button for creating a PDF document or picture directly.\n" +
+        "• Removed leftover code, legacy icons, cloud-sync fields, and upgrade cleanup entries for the retired module; related compatibility logic is no longer kept.";
 
     private const string Zh_1_0_6_38 =
         "• 翻译窗口默认全局快捷键改为 Alt+E，默认翻译引擎改为讯飞，仍可在“选项”中修改。";
