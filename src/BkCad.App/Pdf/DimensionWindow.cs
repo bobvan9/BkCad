@@ -133,7 +133,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
     }
 
     public static void Open(Form? owner, string token) =>
-        ShowWindow(new DimensionWindow(owner, token, null), owner);
+        ShowWindow(new DimensionWindow(owner, token, null));
 
     internal static bool OpenFile(Form? owner, string path)
     {
@@ -148,16 +148,17 @@ internal sealed class DimensionWindow : Form, ITitleHost
             return false;
         }
         if (ActivatePath(fullPath)) return true;
-        ShowWindow(new DimensionWindow(owner, null, fullPath), owner);
+        ShowWindow(new DimensionWindow(owner, null, fullPath));
         return true;
     }
 
-    private static void ShowWindow(DimensionWindow window, Form? owner)
+    private static void ShowWindow(DimensionWindow window)
     {
         try
         {
-            if (owner != null) window.Show(owner);
-            else window.Show();
+            // Show as an independent top-level window: an owned window always stays above its
+            // owner, which would cover the main window when the tray opens another workspace.
+            window.Show();
         }
         catch
         {
@@ -245,6 +246,39 @@ internal sealed class DimensionWindow : Form, ITitleHost
             return true;
         }
         return false;
+    }
+
+    /// <summary>Closes the dimension windows attached to a main window after it has closed.</summary>
+    internal static void CloseAllForOwner(Form owner) =>
+        CloseWindows(window => ReferenceEquals(window._owner, owner));
+
+    /// <summary>Closes any remaining dimension windows when the application exits.</summary>
+    internal static void CloseAllForExit() => CloseWindows(_ => true);
+
+    private static void CloseWindows(Func<DimensionWindow, bool> match)
+    {
+        foreach (var window in Snapshot())
+        {
+            if (window.IsDisposed || !match(window)) continue;
+            void CloseNow()
+            {
+                if (window.IsDisposed) return;
+                window._allowClose = true;
+                window.Close();
+            }
+            if (window.InvokeRequired)
+            {
+                try { window.BeginInvoke(CloseNow); }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+                {
+                    // The window is already closing.
+                }
+            }
+            else
+            {
+                CloseNow();
+            }
+        }
     }
 
     /// <summary>Asks about each dirty dimension window before the app window closes.</summary>

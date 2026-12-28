@@ -23,6 +23,7 @@ const commandHandlers = new Set();
 const transferExportHandlers = new Set();
 const transferImportHandlers = new Set();
 const shortcutHandlers = new Set();
+const recognizeProgressHandlers = new Map();
 
 function listen() {
   if (listening || !webview()) return;
@@ -54,6 +55,14 @@ function listen() {
       for (const handler of transferImportHandlers) handler(message.token);
     } else if (message.type === 'shortcuts' && message.shortcuts && typeof message.shortcuts === 'object') {
       for (const handler of shortcutHandlers) handler(message.shortcuts);
+    } else if (message.type === 'recognize-progress' && message.token != null) {
+      const handler = recognizeProgressHandlers.get(String(message.token));
+      if (!handler) return;
+      try {
+        handler(message.progress);
+      } catch {
+        // Progress hints are best-effort and must not break the bridge.
+      }
     }
   });
 }
@@ -241,12 +250,18 @@ export function hostRecognizeAccess() {
 /**
  * Send one rendered drawing page to the host for dimension recognition with the company
  * vision model; resolves `{ dimensions, truncated, elapsedMs }`. Cancelling aborts the upload
- * and the server request; the watchdog rejects if the host never answers.
+ * and the server request; the watchdog rejects if the host never answers. `onProgress` only
+ * receives category-count hints while the server streams its ordered results; the final
+ * payload is still resolved once, complete.
  */
-export async function hostRecognizeDimensions(png, { page = 1, fileName = '', signal } = {}) {
+export async function hostRecognizeDimensions(
+  png,
+  { page = 1, fileName = '', signal, onProgress } = {},
+) {
   signal?.throwIfAborted();
   const started = await request('recognize-begin');
   const { token } = started;
+  if (typeof onProgress === 'function') recognizeProgressHandlers.set(String(token), onProgress);
   let onAbort = null;
   const aborted = new Promise((resolve, reject) => {
     if (!signal) return;
@@ -278,6 +293,7 @@ export async function hostRecognizeDimensions(png, { page = 1, fileName = '', si
     request('recognize-abort', { token }).catch(() => {});
     throw error;
   } finally {
+    recognizeProgressHandlers.delete(String(token));
     clearTimeout(watchdog);
     if (onAbort) signal?.removeEventListener('abort', onAbort);
   }

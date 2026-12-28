@@ -3520,7 +3520,8 @@ dialog.dimension-dialog.picker-open {
 .dimension-preview-scroll.dimension-adding,
 .dimension-preview-scroll.dimension-adding .dimension-preview-page,
 .dimension-preview-scroll.dimension-adding .dimension-preview img,
-.dimension-preview-scroll.dimension-adding .dimension-overlay-badge {
+.dimension-preview-scroll.dimension-adding .dimension-overlay-badge,
+.dimension-preview-scroll.dimension-adding .dimension-overlay-badge * {
   cursor: crosshair;
 }
 .dimension-preview-scroll {
@@ -3583,44 +3584,6 @@ dialog.dimension-dialog.picker-open {
   height: 100%;
   pointer-events: none;
 }
-.dimension-overlay-box {
-  fill: color-mix(in srgb, #db2121 16%, transparent);
-  stroke: #db2121;
-  stroke-dasharray: 5 4;
-  pointer-events: all;
-  cursor: move;
-  touch-action: none;
-}
-.dimension-overlay-box.dragging {
-  cursor: grabbing;
-}
-.dimension-box-handle {
-  fill: var(--surface);
-  stroke: #db2121;
-  stroke-width: 1.4;
-  vector-effect: non-scaling-stroke;
-  pointer-events: all;
-  touch-action: none;
-}
-.dimension-box-handle:hover {
-  fill: #db2121;
-}
-.dimension-box-handle[data-handle="nw"],
-.dimension-box-handle[data-handle="se"] {
-  cursor: nwse-resize;
-}
-.dimension-box-handle[data-handle="ne"],
-.dimension-box-handle[data-handle="sw"] {
-  cursor: nesw-resize;
-}
-.dimension-box-handle[data-handle="n"],
-.dimension-box-handle[data-handle="s"] {
-  cursor: ns-resize;
-}
-.dimension-box-handle[data-handle="e"],
-.dimension-box-handle[data-handle="w"] {
-  cursor: ew-resize;
-}
 .dimension-overlay-badge {
   pointer-events: all;
   cursor: grab;
@@ -3636,8 +3599,19 @@ dialog.dimension-dialog.picker-open {
 .dimension-badge-label {
   pointer-events: all;
 }
-.dimension-overlay-leader {
+.dimension-overlay-leader,
+.dimension-overlay-arrow {
   pointer-events: none;
+}
+.dimension-overlay-arrow-handle {
+  fill: none;
+  stroke: transparent;
+  pointer-events: stroke;
+  cursor: move;
+  touch-action: none;
+}
+.dimension-overlay-badge.dragging .dimension-overlay-arrow-handle {
+  cursor: grabbing;
 }
 .dimension-overlay-badge:hover .dimension-badge-ring {
   fill: rgba(219, 33, 33, 0.1);

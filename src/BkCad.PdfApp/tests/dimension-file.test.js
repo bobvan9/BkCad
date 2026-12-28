@@ -347,14 +347,14 @@ describe('bk2d dimension file', () => {
       lowerTolerance: '0',
       included: true,
       seqNo: 1,
-      badgeU: 250,
-      badgeV: 600,
+      badgeU: 275,
+      badgeV: 625,
     });
     expect(parsed.log.events.map((event) => event.action)).toEqual(['create', 'add']);
     expect(parsed.log.events[1]).toMatchObject({
       action: 'add',
       itemKey: '1:245,395,255,405',
-      item: { seqNo: 1, badgeU: 250, badgeV: 600 },
+      item: { seqNo: 1, badgeU: 275, badgeV: 625 },
     });
   });
 

@@ -27,7 +27,6 @@ import {
   parseDecimalInput,
   placeBadge,
   renumberDimensions,
-  resizeDimensionBox,
   sortDimensions,
 } from '../src/core/dimension-recognition.js';
 import { buildPdf, extractText, openPdf, pageTexts } from './helpers/pdf.js';
@@ -103,7 +102,7 @@ describe('dimension types and normalization', () => {
     expect(defaultInspectTool(40, false)).toBe(601);
   });
 
-  it('creates a manual dimension centered on the clicked point', () => {
+  it('creates a manual dimension targeting the clicked point with an offset badge', () => {
     const manual = createManualDimension({ id: 8, page: 2, x: 250, y: 400 });
     expect(manual).toMatchObject({
       id: 8,
@@ -124,36 +123,36 @@ describe('dimension types and normalization', () => {
       rawText: '',
       included: true,
       seqNo: 0,
-      badgeU: 250,
-      badgeV: 600,
+      badgeU: 275,
+      badgeV: 625,
     });
     expect(dimensionIssues([manual])).toEqual([]);
   });
 
-  it('keeps manual dimension boxes inside the page near its edges', () => {
+  it('keeps manual dimension boxes and offset badges inside the page near its edges', () => {
     expect(createManualDimension({ id: 1, page: 1, x: 0, y: 0 })).toMatchObject({
       left: 0,
       top: 0,
       right: 10,
       bottom: 10,
-      badgeU: 0,
-      badgeV: 1000,
+      badgeU: 25,
+      badgeV: 975,
     });
     expect(createManualDimension({ id: 2, page: 1, x: 1000, y: 1000 })).toMatchObject({
       left: 990,
       top: 990,
       right: 1000,
       bottom: 1000,
-      badgeU: 1000,
-      badgeV: 0,
+      badgeU: 975,
+      badgeV: 25,
     });
     expect(createManualDimension({ id: 3, page: 1, x: -50, y: 1200 })).toMatchObject({
       left: 0,
       top: 990,
       right: 10,
       bottom: 1000,
-      badgeU: 0,
-      badgeV: 0,
+      badgeU: 25,
+      badgeV: 25,
     });
   });
 
@@ -176,58 +175,6 @@ describe('dimension types and normalization', () => {
       top: 0,
       right: 1000,
       bottom: 50,
-    });
-  });
-
-  it('resizes dimension boxes from corner and edge handles with minimum size', () => {
-    const box = { left: 100, top: 200, right: 300, bottom: 250 };
-    expect(resizeDimensionBox(box, 'se', 50, 25)).toEqual({
-      left: 100,
-      top: 200,
-      right: 350,
-      bottom: 275,
-    });
-    expect(resizeDimensionBox(box, 'nw', -50, -25)).toEqual({
-      left: 50,
-      top: 175,
-      right: 300,
-      bottom: 250,
-    });
-    expect(resizeDimensionBox(box, 'n', 40, -20)).toEqual({
-      left: 100,
-      top: 180,
-      right: 300,
-      bottom: 250,
-    });
-    expect(resizeDimensionBox(box, 's', 0, 20)).toEqual({
-      left: 100,
-      top: 200,
-      right: 300,
-      bottom: 270,
-    });
-    expect(resizeDimensionBox(box, 'w', 500, 0)).toEqual({
-      left: 292,
-      top: 200,
-      right: 300,
-      bottom: 250,
-    });
-    expect(resizeDimensionBox(box, 'e', -500, 0)).toEqual({
-      left: 100,
-      top: 200,
-      right: 108,
-      bottom: 250,
-    });
-    expect(resizeDimensionBox(box, 'nw', -1000, -1000)).toEqual({
-      left: 0,
-      top: 0,
-      right: 300,
-      bottom: 250,
-    });
-    expect(resizeDimensionBox(box, 'se', 1000, 1000)).toEqual({
-      left: 100,
-      top: 200,
-      right: 1000,
-      bottom: 1000,
     });
   });
 

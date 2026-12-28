@@ -547,6 +547,8 @@ internal sealed class AppWindows : IDisposable
             var forms = _forms.ToArray();
             if (forms.Length == 0)
             {
+                if (!await DimensionWindow.ConfirmAllForExitAsync()) return;
+                DimensionWindow.CloseAllForExit();
                 if (_chooser is { IsDisposed: false } chooser) chooser.Close();
                 ExitThread();
                 return;
@@ -554,6 +556,7 @@ internal sealed class AppWindows : IDisposable
             foreach (var form in forms)
                 if (!await form.ConfirmCloseAsync()) return;
             foreach (var form in forms) form.CloseForExit();
+            DimensionWindow.CloseAllForExit();
         }
         finally
         {
@@ -624,6 +627,7 @@ internal sealed class AppWindows : IDisposable
         {
             if (!form.IsDisposed) form.CloseForExit();
         }
+        DimensionWindow.CloseAllForExit();
         if (_chooser is { IsDisposed: false } chooser) chooser.Dismiss();
         if (forms.Length == 0)
         {

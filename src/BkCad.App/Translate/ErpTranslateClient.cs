@@ -69,6 +69,15 @@ internal sealed record DimensionRecognitionResult(
     IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs,
     DimensionDefaultToleranceInfo? DefaultTolerance = null);
 
+internal sealed record DimensionRecognitionSectionProgress(string Key, int Count, bool Done);
+
+internal sealed record DimensionRecognitionProgress(
+    IReadOnlyList<DimensionRecognitionSectionProgress> Sections,
+    int DimensionCount,
+    bool DefaultToleranceDone,
+    string DefaultToleranceLabel,
+    long ElapsedMs);
+
 internal sealed record DimensionToleranceRecalcItem(
     int Index, int Type, bool IsNumeric, decimal NominalValue,
     decimal UpperTolerance, decimal LowerTolerance);
@@ -207,18 +216,147 @@ internal sealed class ErpTranslateClient
     }
 
     /// <summary>Drawing dimension recognition: one page PNG in, normalized dimensions in BKERP C PartQcDimension shape out.</summary>
+    public Task<DimensionRecognitionResult> RecognizeDimensionsAsync(
+        byte[] png, int page, string fileName, CancellationToken ct = default) =>
+        RecognizeDimensionsAsync(png, page, fileName, null, ct);
+
+    /// <summary>
+    /// Drawing dimension recognition with a hint-only progress callback: the server streams
+    /// category counts as sections complete; the final result is still delivered in full.
+    /// </summary>
     public async Task<DimensionRecognitionResult> RecognizeDimensionsAsync(
-        byte[] png, int page, string fileName, CancellationToken ct = default)
+        byte[] png, int page, string fileName,
+        Action<DimensionRecognitionProgress>? onProgress,
+        CancellationToken ct = default)
     {
         var payload = new JsonObject
         {
             ["image"] = "data:image/png;base64," + Convert.ToBase64String(png),
             ["page"] = page,
             ["fileName"] = fileName,
+            ["stream"] = true,
         };
-        var body = await PostAsync("/BkCad/Post/DimensionRecognize", payload, ct, "dimension").ConfigureAwait(false);
-        return ParseDimensions(body);
+        var json = payload.ToJsonString();
+        var token = _token();
+        if (string.IsNullOrEmpty(token))
+            throw new TranslateApiException("not_signed_in",
+                Loc.T("Sign in to the ERP workspace first to use dimension recognition."));
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(_requestTimeout);
+
+            var attempt = await SendDimensionStreamOnceAsync(json, token, onProgress, timeout.Token).ConfigureAwait(false);
+            if (attempt.Unauthorized)
+            {
+                var renewed = await _renew(token, timeout.Token).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(renewed)) throw SessionExpired();
+                attempt = await SendDimensionStreamOnceAsync(json, renewed, onProgress, timeout.Token).ConfigureAwait(false);
+                if (attempt.Unauthorized) throw SessionExpired();
+            }
+
+            if (attempt.Error is not null) throw attempt.Error;
+            return attempt.Result ?? throw BadDimensionResponse();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            var seconds = Math.Max(1, (int)Math.Round(_requestTimeout.TotalSeconds));
+            throw new TranslateApiException("timeout", Loc.F(
+                "Dimension recognition timed out after {0} seconds. Please try again later.", seconds));
+        }
     }
+
+    private async Task<DimensionStreamAttempt> SendDimensionStreamOnceAsync(
+        string json, string token, Action<DimensionRecognitionProgress>? onProgress, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/BkCad/Post/DimensionRecognize");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            return new DimensionStreamAttempt(null, true, null);
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return new DimensionStreamAttempt(null, false, DimensionHttpError(response.StatusCode, body));
+        }
+
+        if (!mediaType.Equals("application/x-ndjson", StringComparison.OrdinalIgnoreCase))
+        {
+            // Older servers (or a non-streaming response) still return one JSON payload.
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return new DimensionStreamAttempt(ParseDimensions(body), false, null);
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        DimensionRecognitionResult? result = null;
+        while (true)
+        {
+            var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+            if (line is null) break;
+            line = line.Trim();
+            if (line.Length == 0) continue;
+
+            JsonObject ev;
+            try
+            {
+                ev = JsonNode.Parse(line) as JsonObject ?? throw new JsonException("Expected a JSON object.");
+            }
+            catch (JsonException)
+            {
+                throw BadDimensionResponse();
+            }
+
+            var type = Text(ev, "type");
+            if (type == "progress")
+            {
+                if (onProgress is null) continue;
+                try
+                {
+                    onProgress(ParseDimensionProgress(ev));
+                }
+                catch (Exception)
+                {
+                    // Progress is only a hint and must never fail the recognition call.
+                }
+            }
+            else if (type == "result")
+            {
+                if (ev["result"] is not JsonObject payload) throw BadDimensionResponse();
+                result = ParseDimensionPayload(payload);
+            }
+            else if (type == "error")
+            {
+                var error = ev["error"] as JsonObject;
+                var code = error is null ? "" : Text(error, "code");
+                var message = error is null ? "" : Text(error, "message");
+                if (message.Length == 0) message = Loc.T("Dimension recognition failed.");
+                return new DimensionStreamAttempt(null, false,
+                    new TranslateApiException(code.Length == 0 ? "recognize_failed" : code, message));
+            }
+        }
+
+        if (result is null) throw BadDimensionResponse();
+        return new DimensionStreamAttempt(result, false, null);
+    }
+
+    private static TranslateApiException DimensionHttpError(HttpStatusCode status, string body)
+    {
+        if (TryReadError(body, out var code, out var message))
+            return new TranslateApiException(code, message);
+        if (status == HttpStatusCode.Forbidden)
+            return new TranslateApiException("forbidden",
+                Loc.T("This ERP account cannot use dimension recognition."));
+        return new TranslateApiException("http_" + (int)status,
+            Loc.F("The dimension recognition service returned HTTP {0}.", (int)status));
+    }
+
+    private sealed record DimensionStreamAttempt(
+        DimensionRecognitionResult? Result, bool Unauthorized, TranslateApiException? Error);
 
     /// <summary>Recalculates dimension tolerances from a drawing default tolerance and the server-side type configuration.</summary>
     public async Task<DimensionToleranceRecalcResult> RecalculateDimensionTolerancesAsync(
@@ -445,13 +583,16 @@ internal sealed class ErpTranslateClient
         }
         catch (JsonException)
         {
-            throw new TranslateApiException("bad_response",
-                Loc.T("The dimension recognition service returned an unexpected response."));
+            throw BadDimensionResponse();
         }
 
+        return ParseDimensionPayload(root);
+    }
+
+    private static DimensionRecognitionResult ParseDimensionPayload(JsonObject root)
+    {
         if (root["dimensions"] is not JsonArray items)
-            throw new TranslateApiException("bad_response",
-                Loc.T("The dimension recognition service returned an unexpected response."));
+            throw BadDimensionResponse();
 
         var dimensions = new List<RecognizedDimension>();
         foreach (var node in items)
@@ -481,6 +622,27 @@ internal sealed class ErpTranslateClient
         var elapsedMs = (long)Number(root, "elapsedMs");
         var defaultTolerance = ParseDefaultTolerance(root["defaultTolerance"] as JsonObject);
         return new DimensionRecognitionResult(dimensions, truncated, elapsedMs, defaultTolerance);
+    }
+
+    private static DimensionRecognitionProgress ParseDimensionProgress(JsonObject root)
+    {
+        var sections = new List<DimensionRecognitionSectionProgress>();
+        if (root["sections"] is JsonArray items)
+        {
+            foreach (var node in items)
+            {
+                if (node is not JsonObject item) continue;
+                sections.Add(new DimensionRecognitionSectionProgress(
+                    Text(item, "key"), (int)Number(item, "count"), Bool(item, "done")));
+            }
+        }
+
+        return new DimensionRecognitionProgress(
+            sections,
+            (int)Number(root, "dimensionCount"),
+            Bool(root, "defaultToleranceDone"),
+            Text(root, "defaultToleranceLabel"),
+            (long)Number(root, "elapsedMs"));
     }
 
     internal static DimensionToleranceRecalcResult ParseToleranceRecalc(string body)

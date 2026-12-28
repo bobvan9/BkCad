@@ -697,7 +697,14 @@ internal sealed class PdfWorkspace : Panel
                         try
                         {
                             var result = await ErpTranslateClient.Shared
-                                .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName, cancel.Token);
+                                .RecognizeDimensionsAsync(recognition.ToArray(), page, fileName,
+                                    progress => PostRaw(JsonSerializer.Serialize(new
+                                    {
+                                        type = "recognize-progress",
+                                        token,
+                                        progress,
+                                    }, BridgeJson)),
+                                    cancel.Token);
                             var elapsed = Environment.TickCount64 - started;
                             var toleranceNote = result.DefaultTolerance is { } tolerance
                                 ? $", default tolerance {tolerance.Kind}/{tolerance.Source} filled {tolerance.AppliedCount}" : "";

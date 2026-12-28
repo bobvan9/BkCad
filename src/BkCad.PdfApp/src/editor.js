@@ -12231,6 +12231,38 @@ export function createEditor({
   }
 
   /** Recognize every page with the company vision model, then open the results in their own window. */
+  const RECOGNITION_SECTION_LABELS = {
+    surfaceRoughness: 'Surface roughness',
+    geometricTolerance: 'Geometric tolerances',
+    hole: 'Hole dimensions',
+    shaft: 'Shaft dimensions',
+    length: 'Length dimensions',
+    other: 'Other dimensions',
+  };
+
+  /** Hint-only text for streamed progress: which categories have come back, never the dimensions themselves. */
+  function recognitionProgressHint(progress) {
+    if (!progress || typeof progress !== 'object') return '';
+    const parts = [];
+    if (progress.defaultToleranceDone) {
+      const label =
+        typeof progress.defaultToleranceLabel === 'string' && progress.defaultToleranceLabel.trim()
+          ? progress.defaultToleranceLabel.trim()
+          : t('not specified');
+      parts.push(`${t('Default tolerance')} (${label})`);
+    }
+    const sections = Array.isArray(progress.sections) ? progress.sections : [];
+    for (const section of sections) {
+      if (!section || !section.key || section.key === 'defaultTolerance') continue;
+      const count = Number(section.count) || 0;
+      if (!section.done && count <= 0) continue;
+      const source = RECOGNITION_SECTION_LABELS[section.key];
+      const name = source ? t(source) : String(section.key);
+      parts.push(`${name} (${t(`${count} items`)})`);
+    }
+    return parts.length ? t(`Received so far: ${parts.join('、')}`) : '';
+  }
+
   async function recognizeDimensionsDialog() {
     if (destroyed || busy || !pdf) return;
     if (!hostAvailable())
@@ -12291,15 +12323,20 @@ export function createEditor({
         frames.push({ pageNumber, frame });
         previews.push(bytes);
         controller.signal.throwIfAborted();
-        progress.textContent = t(
+        const pageStatus = t(
           totalPages > 1
             ? `Sending page ${pageNumber} of ${totalPages} to the vision model…`
             : 'Sending the page to the vision model…',
         );
+        progress.textContent = pageStatus;
         const result = await hostRecognizeDimensions(bytes, {
           page: pageNumber,
           fileName: name,
           signal: controller.signal,
+          onProgress: (update) => {
+            const hintText = recognitionProgressHint(update);
+            if (hintText) progress.textContent = hintText;
+          },
         });
         controller.signal.throwIfAborted();
         results.push({ page: pageNumber, result });

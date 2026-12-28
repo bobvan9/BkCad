@@ -29,7 +29,6 @@ import {
   orderedDimensions,
   parseDecimalInput,
   renumberDimensions,
-  resizeDimensionBox,
   sortDimensions,
 } from './core/dimension-recognition.js';
 import {
@@ -392,7 +391,6 @@ export function openDimensionResultsDialog({
     );
     return { ...page, img, overlay, element };
   });
-  const fallbackPageView = pageViews[0];
   const preview = el(
     'div',
     { class: 'dimension-preview' },
@@ -402,7 +400,6 @@ export function openDimensionResultsDialog({
   let zoomLevel = 1;
   let pan = null;
   let badgeDrag = null;
-  let boxDrag = null;
   let lastStateJson = '';
   const lifecycle = new AbortController();
   const zoomStatus = el('span', { class: 'dimension-zoom-status' });
@@ -652,13 +649,6 @@ export function openDimensionResultsDialog({
         preview.releasePointerCapture?.(drag.pointerId);
       } catch {}
     }
-    if (boxDrag) {
-      const drag = boxDrag;
-      boxDrag = null;
-      try {
-        preview.releasePointerCapture?.(drag.pointerId);
-      } catch {}
-    }
     if (pan) endPan({});
     closePicker(false);
     setAddMode(false);
@@ -902,9 +892,7 @@ export function openDimensionResultsDialog({
     if (event.button !== 0 || zoomLevel <= 1 || working || !preview.contains(event.target)) return;
     if (
       event.target instanceof Element &&
-      event.target.closest(
-        '.dimension-overlay-badge, .dimension-overlay-box, .dimension-box-handle',
-      )
+      event.target.closest('.dimension-overlay-badge')
     )
       return;
     pan = {
@@ -948,40 +936,14 @@ export function openDimensionResultsDialog({
     }
     const element = event.target instanceof Element ? event.target : null;
     const badgeTarget = element?.closest('.dimension-overlay-badge') ?? null;
-    const handleTarget = badgeTarget
-      ? null
-      : element?.closest('.dimension-box-handle') ?? null;
-    const boxTarget =
-      badgeTarget || handleTarget
-        ? null
-        : element?.closest('.dimension-overlay-box') ?? null;
-    if (!badgeTarget && !handleTarget && !boxTarget) return;
-    const id = Number((badgeTarget ?? handleTarget ?? boxTarget).dataset.id);
+    if (!badgeTarget) return;
+    const id = Number(badgeTarget.dataset.id);
     const item = items.find((entry) => entry.id === id);
     const pageView = pageViews.find((view) => view.pageNumber === item?.page);
     if (!item || !pageView) return;
     event.preventDefault();
     event.stopPropagation();
     preview.setPointerCapture?.(event.pointerId);
-    if (boxTarget || handleTarget) {
-      boxDrag = {
-        id,
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        moved: false,
-        mode: handleTarget ? 'resize' : 'move',
-        handle: handleTarget ? handleTarget.dataset.handle : null,
-        item,
-        pageView,
-        left: item.left,
-        top: item.top,
-        right: item.right,
-        bottom: item.bottom,
-      };
-      setActive(id);
-      return;
-    }
     const marker = overlayMarkers().find((entry) => entry.item.id === id);
     if (!marker) {
       try {
@@ -989,12 +951,30 @@ export function openDimensionResultsDialog({
       } catch {}
       return;
     }
+    const arrowTarget = element?.closest('.dimension-overlay-arrow-handle') ?? null;
+    const rect = pageView.img.getBoundingClientRect();
+    let offsetU = 0;
+    let offsetV = 0;
+    if (!arrowTarget && rect.width > 0 && rect.height > 0) {
+      const frame = pageView.frame;
+      const pointerU = ((event.clientX - rect.left) / rect.width) * frame.width;
+      const pointerV = (1 - (event.clientY - rect.top) / rect.height) * frame.height;
+      offsetU = pointerU - marker.u;
+      offsetV = pointerV - marker.v;
+    }
     badgeDrag = {
       id,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       moved: false,
+      kind: arrowTarget ? 'arrow' : 'badge',
+      offsetU,
+      offsetV,
+      left: item.left,
+      top: item.top,
+      right: item.right,
+      bottom: item.bottom,
       item,
       marker,
       pageView,
@@ -1005,67 +985,59 @@ export function openDimensionResultsDialog({
   window.addEventListener(
     'pointermove',
     (event) => {
-      if (!boxDrag || event.pointerId !== boxDrag.pointerId) return;
-      const drag = boxDrag;
-      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3)
-        return;
-      const rect = drag.pageView.img.getBoundingClientRect();
-      if (!(rect.width > 0) || !(rect.height > 0)) return;
-      const deltaX = ((event.clientX - drag.startX) / rect.width) * 1000;
-      const deltaY = ((event.clientY - drag.startY) / rect.height) * 1000;
-      const next =
-        drag.mode === 'resize'
-          ? resizeDimensionBox(drag, drag.handle, deltaX, deltaY)
-          : moveDimensionBox(drag, deltaX, deltaY);
-      if (
-        next.left === drag.item.left &&
-        next.top === drag.item.top &&
-        next.right === drag.item.right &&
-        next.bottom === drag.item.bottom
-      )
-        return;
-      let firstMove = false;
-      if (!drag.moved) {
-        recordHistory();
-        drag.moved = true;
-        firstMove = true;
-      }
-      Object.assign(drag.item, next);
-      if (firstMove) markDirty();
-      renderOverlay();
-      event.preventDefault();
-    },
-    { signal: lifecycle.signal },
-  );
-
-  window.addEventListener(
-    'pointermove',
-    (event) => {
       if (!badgeDrag || event.pointerId !== badgeDrag.pointerId) return;
       const drag = badgeDrag;
       if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3)
         return;
       const rect = drag.pageView.img.getBoundingClientRect();
       if (!(rect.width > 0) || !(rect.height > 0)) return;
-      const { marker, pageView } = drag;
+      const { item, marker, pageView } = drag;
       const frame = pageView.frame;
+      if (drag.kind === 'arrow') {
+        const deltaX = ((event.clientX - drag.startX) / rect.width) * 1000;
+        const deltaY = ((event.clientY - drag.startY) / rect.height) * 1000;
+        const next = moveDimensionBox(drag, deltaX, deltaY);
+        if (
+          next.left === item.left &&
+          next.top === item.top &&
+          next.right === item.right &&
+          next.bottom === item.bottom
+        )
+          return;
+        let firstMove = false;
+        if (!drag.moved) {
+          recordHistory();
+          drag.moved = true;
+          firstMove = true;
+          item.badgeU = (marker.u / frame.width) * 1000;
+          item.badgeV = (marker.v / frame.height) * 1000;
+        }
+        Object.assign(item, next);
+        if (firstMove) markDirty();
+        markerKey = '';
+        renderOverlay();
+        event.preventDefault();
+        return;
+      }
       const margin = Math.min(marker.radius + 2, frame.width / 2, frame.height / 2);
       const clampValue = (value, min, max) => Math.min(max, Math.max(min, value));
-      const rawU = ((event.clientX - rect.left) / rect.width) * frame.width;
-      const rawV = (1 - (event.clientY - rect.top) / rect.height) * frame.height;
+      const pointerU = ((event.clientX - rect.left) / rect.width) * frame.width;
+      const pointerV = (1 - (event.clientY - rect.top) / rect.height) * frame.height;
+      const rawU = pointerU - drag.offsetU;
+      const rawV = pointerV - drag.offsetV;
       const u = clampValue(rawU, margin, Math.max(margin, frame.width - margin));
       const v = clampValue(rawV, margin, Math.max(margin, frame.height - margin));
       const badgeU = (u / frame.width) * 1000;
       const badgeV = (v / frame.height) * 1000;
       let firstMove = false;
       if (!drag.moved) {
-        if (badgeU === drag.item.badgeU && badgeV === drag.item.badgeV) return;
+        if (badgeU === item.badgeU && badgeV === item.badgeV) return;
         recordHistory();
         drag.moved = true;
         firstMove = true;
       }
-      drag.item.badgeU = badgeU;
-      drag.item.badgeV = badgeV;
+      item.badgeU = badgeU;
+      item.badgeV = badgeV;
       marker.u = u;
       marker.v = v;
       marker.targetU = clampValue(u, marker.box.u0, marker.box.u1);
@@ -1085,39 +1057,27 @@ export function openDimensionResultsDialog({
     try {
       preview.releasePointerCapture?.(drag.pointerId);
     } catch {}
-    if (drag.moved) {
-      markerKey = '';
-      renderOverlay();
-    } else {
-      revealRow(drag.id);
-    }
-  };
-  const finishBoxDrag = (event) => {
-    if (!boxDrag || (event.pointerId != null && event.pointerId !== boxDrag.pointerId)) return;
-    const drag = boxDrag;
-    boxDrag = null;
-    try {
-      preview.releasePointerCapture?.(drag.pointerId);
-    } catch {}
     if (!drag.moved) {
       revealRow(drag.id);
       return;
     }
-    const numberingBefore = items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|');
-    if (autoNumber) renumberDimensions(items);
-    const numberingChanged =
-      items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|') !== numberingBefore;
-    if (numberingChanged) {
-      renderList();
+    if (drag.kind === 'arrow') {
+      const numberingBefore = items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|');
+      if (autoNumber) renumberDimensions(items);
+      const numberingChanged =
+        items.map((entry) => `${entry.id}:${entry.seqNo}`).join('|') !== numberingBefore;
+      markerKey = '';
+      if (numberingChanged) {
+        renderList();
+        return;
+      }
     } else {
       markerKey = '';
-      renderOverlay();
     }
+    renderOverlay();
   };
   window.addEventListener('pointerup', finishBadgeDrag, { signal: lifecycle.signal });
   window.addEventListener('pointercancel', finishBadgeDrag, { signal: lifecycle.signal });
-  window.addEventListener('pointerup', finishBoxDrag, { signal: lifecycle.signal });
-  window.addEventListener('pointercancel', finishBoxDrag, { signal: lifecycle.signal });
 
   function fieldWrap(label, control, extraClass = '') {
     return el(
@@ -1324,9 +1284,34 @@ export function openDimensionResultsDialog({
       'data-page': marker.item.page,
     });
     const tooltip = svgEl('title');
-    tooltip.textContent = t('Drag to move the number; click to locate its dimension.');
+    tooltip.textContent = t('Drag the number or arrow to reposition it; click to locate its dimension.');
     group.append(tooltip);
+    const leaderStroke = Math.min(1.2, Math.max(0.5, marker.radius * 0.11));
+    let arrowHandle = null;
     if (distance > marker.radius) {
+      const svgDx = targetX - x;
+      const svgDy = targetY - y;
+      const ux = svgDx / distance;
+      const uy = svgDy / distance;
+      const arrowLength = Math.min(Math.max(marker.radius * 0.5, 2.5), distance * 0.45);
+      const arrowWidth = arrowLength * 0.45;
+      const baseX = targetX - ux * arrowLength;
+      const baseY = targetY - uy * arrowLength;
+      const perpX = -uy * arrowWidth;
+      const perpY = ux * arrowWidth;
+      const arrowPath = `M ${baseX + perpX} ${baseY + perpY} L ${targetX} ${targetY} L ${baseX - perpX} ${baseY - perpY}`;
+      const handleWidth = Math.max(10, marker.radius * 1.4);
+      const handleExtend = handleWidth * 0.6;
+      arrowHandle = svgEl('line', {
+        x1: startX,
+        y1: frame.height - startY,
+        x2: targetX + ux * handleExtend,
+        y2: targetY + uy * handleExtend,
+        class: 'dimension-overlay-arrow-handle',
+        stroke: 'transparent',
+        'stroke-width': handleWidth,
+        'stroke-linecap': 'butt',
+      });
       group.append(
         svgEl('line', {
           x1: startX,
@@ -1335,8 +1320,17 @@ export function openDimensionResultsDialog({
           y2: targetY,
           class: 'dimension-overlay-leader',
           stroke: '#db2121',
-          'stroke-width': Math.min(1.2, Math.max(0.5, marker.radius * 0.11)),
+          'stroke-width': leaderStroke,
           'stroke-linecap': 'round',
+        }),
+        svgEl('path', {
+          d: arrowPath,
+          class: 'dimension-overlay-arrow',
+          fill: 'none',
+          stroke: '#db2121',
+          'stroke-width': leaderStroke,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
         }),
       );
     }
@@ -1372,35 +1366,12 @@ export function openDimensionResultsDialog({
     });
     text.textContent = label;
     group.append(text);
+    if (arrowHandle) group.append(arrowHandle);
     return group;
   }
 
   function renderOverlay() {
     for (const view of pageViews) view.overlay.replaceChildren();
-    let activeBox = null;
-    const active = items.find((item) => item.id === activeId && item.included);
-    if (active) {
-      const view = pageViews.find((entry) => entry.pageNumber === active.page) ?? fallbackPageView;
-      const frame = view.frame;
-      const x = (active.left / 1000) * frame.width;
-      const y = (active.top / 1000) * frame.height;
-      const width = Math.max(1, ((active.right - active.left) / 1000) * frame.width);
-      const height = Math.max(1, ((active.bottom - active.top) / 1000) * frame.height);
-      const box = svgEl('rect', {
-        x,
-        y,
-        width,
-        height,
-        class: `dimension-overlay-box${boxDrag?.moved && boxDrag.id === active.id ? ' dragging' : ''}`,
-        'data-id': String(active.id),
-        'stroke-width': Math.max(1.2, frame.width / 500),
-      });
-      const tooltip = svgEl('title');
-      tooltip.textContent = t('Drag to move the dimension box; drag the handles to resize.');
-      box.append(tooltip);
-      view.overlay.append(box);
-      activeBox = { view, frame, x, y, width, height };
-    }
     const byPage = new Map();
     for (const marker of overlayMarkers()) {
       const list = byPage.get(marker.item.page) ?? [];
@@ -1409,34 +1380,6 @@ export function openDimensionResultsDialog({
     }
     for (const view of pageViews) {
       for (const marker of byPage.get(view.pageNumber) ?? []) view.overlay.append(badgeNode(marker));
-    }
-    if (activeBox) {
-      const { view, frame, x, y, width, height } = activeBox;
-      const size = Math.max(8, frame.width * 0.012);
-      const handles = [
-        ['nw', x, y],
-        ['n', x + width / 2, y],
-        ['ne', x + width, y],
-        ['e', x + width, y + height / 2],
-        ['se', x + width, y + height],
-        ['s', x + width / 2, y + height],
-        ['sw', x, y + height],
-        ['w', x, y + height / 2],
-      ];
-      for (const [handle, cx, cy] of handles) {
-        view.overlay.append(
-          svgEl('rect', {
-            x: cx - size / 2,
-            y: cy - size / 2,
-            width: size,
-            height: size,
-            rx: size * 0.18,
-            class: 'dimension-box-handle',
-            'data-id': String(active.id),
-            'data-handle': handle,
-          }),
-        );
-      }
     }
   }
 

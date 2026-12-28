@@ -43,6 +43,11 @@ public sealed class ScreenTranslateTests
         Content = new StringContent(json, Encoding.UTF8, "application/json"),
     };
 
+    private static HttpResponseMessage Ndjson(params string[] lines) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(string.Join("\n", lines) + "\n", Encoding.UTF8, "application/x-ndjson"),
+    };
+
     private static ErpTranslateClient Client(FakeHandler handler, string? token = "tok-1",
         Func<string, CancellationToken, Task<string?>>? renew = null, TimeSpan? timeout = null) =>
         new(new HttpClient(handler), "https://erp.test/", () => token,
@@ -335,6 +340,7 @@ public sealed class ScreenTranslateTests
         Assert.Equal("data:image/png;base64," + Convert.ToBase64String(png), (string?)body["image"]);
         Assert.Equal(2, (int?)body["page"]);
         Assert.Equal("图纸.pdf", (string?)body["fileName"]);
+        Assert.True((bool?)body["stream"]);
 
         Assert.True(result.Truncated);
         Assert.Equal(1234, result.ElapsedMs);
@@ -375,6 +381,105 @@ public sealed class ScreenTranslateTests
         Assert.Null(tolerance.Ranges[1].MaxSize);
         Assert.Equal(0.1m, tolerance.Ranges[1].UpperTolerance);
         Assert.Equal(0.1m, tolerance.Ranges[1].LowerTolerance);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_StreamsProgressHintsAndParsesFinalResult()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, _) => Ndjson(
+                """{"type":"progress","sections":[{"key":"defaultTolerance","count":0,"done":true},{"key":"surfaceRoughness","count":1,"done":true}],"dimensionCount":0,"defaultToleranceDone":true,"defaultToleranceLabel":"ISO 2768-M","elapsedMs":120}""",
+                "",
+                """{"type":"progress","sections":[{"key":"defaultTolerance","count":0,"done":true},{"key":"surfaceRoughness","count":1,"done":true},{"key":"hole","count":2,"done":false}],"dimensionCount":1,"defaultToleranceDone":true,"defaultToleranceLabel":"ISO 2768-M","elapsedMs":240}""",
+                """{"type":"result","result":{"dimensions":[{"left":1,"top":2,"right":3,"bottom":4,"type":6,"typeName":"内径","isNumeric":true,"nominalText":"Ø10","nominalValue":10,"upperTolerance":0.1,"lowerTolerance":0.1,"inspectTool":101,"importance":1,"isActive":true,"remarks":"","changeLog":"","rawText":"Ø10"},{"left":5,"top":6,"right":7,"bottom":8,"type":1,"isNumeric":false,"nominalText":"Ra3.2","rawText":"Ra3.2"}],"truncated":false,"elapsedMs":510,"defaultTolerance":{"kind":"ISO2768M","source":"drawing","rawText":"未注公差按 ISO 2768-m","appliedCount":1,"ranges":[]}}}"""),
+        };
+        var hints = new List<DimensionRecognitionProgress>();
+
+        var result = await Client(handler).RecognizeDimensionsAsync(
+            new byte[] { 1 }, 3, "b.pdf", hint => hints.Add(hint));
+
+        var body = JsonNode.Parse(Assert.Single(handler.Calls).Body)!.AsObject();
+        Assert.True((bool?)body["stream"]);
+        Assert.Equal(2, hints.Count);
+        Assert.True(hints[0].DefaultToleranceDone);
+        Assert.Equal("ISO 2768-M", hints[0].DefaultToleranceLabel);
+        Assert.Equal(0, hints[0].DimensionCount);
+        Assert.Equal(2, hints[0].Sections.Count);
+        Assert.Equal("surfaceRoughness", hints[0].Sections[1].Key);
+        Assert.Equal(1, hints[0].Sections[1].Count);
+        Assert.True(hints[0].Sections[1].Done);
+        Assert.Equal(120, hints[0].ElapsedMs);
+        Assert.Equal(1, hints[1].DimensionCount);
+        Assert.Equal("hole", hints[1].Sections[2].Key);
+        Assert.Equal(2, hints[1].Sections[2].Count);
+        Assert.False(hints[1].Sections[2].Done);
+        Assert.Equal(240, hints[1].ElapsedMs);
+
+        Assert.Equal(2, result.Dimensions.Count);
+        Assert.Equal(6, result.Dimensions[0].Type);
+        Assert.Equal(10m, result.Dimensions[0].NominalValue);
+        Assert.Equal("Ra3.2", result.Dimensions[1].NominalText);
+        Assert.Equal(510, result.ElapsedMs);
+        Assert.Equal("ISO2768M", result.DefaultTolerance!.Kind);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_StreamErrorEventBecomesApiException()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, _) => Ndjson(
+                """{"type":"progress","sections":[],"dimensionCount":0,"defaultToleranceDone":false,"defaultToleranceLabel":"","elapsedMs":10}""",
+                """{"type":"error","error":{"code":"recognize_failed","message":"大模型暂时不可用"}}"""),
+        };
+        var hints = 0;
+
+        var ex = await Assert.ThrowsAsync<TranslateApiException>(() =>
+            Client(handler).RecognizeDimensionsAsync(
+                new byte[] { 1 }, 1, "a.pdf", _ => hints++));
+
+        Assert.Equal("recognize_failed", ex.Code);
+        Assert.Equal("大模型暂时不可用", ex.Message);
+        Assert.Equal(1, hints);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_ProgressCallbackFailureDoesNotBreakRecognition()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, _) => Ndjson(
+                """{"type":"progress","sections":[],"dimensionCount":0,"defaultToleranceDone":true,"defaultToleranceLabel":"ISO 2768-M","elapsedMs":10}""",
+                """{"type":"result","result":{"dimensions":[{"type":1,"nominalText":"Ra3.2"}],"truncated":false,"elapsedMs":5}}"""),
+        };
+
+        var result = await Client(handler).RecognizeDimensionsAsync(
+            new byte[] { 1 }, 1, "a.pdf", _ => throw new InvalidOperationException("hint failed"));
+
+        var dimension = Assert.Single(result.Dimensions);
+        Assert.Equal(1, dimension.Type);
+        Assert.Equal("Ra3.2", dimension.NominalText);
+    }
+
+    [Fact]
+    public async Task RecognizeDimensionsAsync_StreamUnauthorizedRenewsAndRetries()
+    {
+        var handler = new FakeHandler
+        {
+            Respond = (_, index) => index == 0
+                ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                : Ndjson(
+                    """{"type":"result","result":{"dimensions":[{"type":1,"nominalText":"Ra3.2"}],"truncated":false,"elapsedMs":5}}"""),
+        };
+        var client = Client(handler, "tok-1", (_, _) => Task.FromResult<string?>("tok-2"));
+
+        var result = await client.RecognizeDimensionsAsync(new byte[] { 1 }, 1, "a.pdf");
+
+        Assert.Single(result.Dimensions);
+        Assert.Equal(2, handler.Calls.Count);
+        Assert.Equal("Bearer tok-1", handler.Calls[0].Authorization);
+        Assert.Equal("Bearer tok-2", handler.Calls[1].Authorization);
     }
 
     [Fact]

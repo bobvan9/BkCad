@@ -3806,6 +3806,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        DimensionWindow.CloseAllForOwner(this);
         ThemeManager.Changed -= ApplyTheme;
         AppModules.Changed -= OnModulesChanged;
         LeaveSession();

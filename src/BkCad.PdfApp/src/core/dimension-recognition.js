@@ -184,15 +184,30 @@ export function applyDimensionType(item, type) {
 }
 
 /**
- * Create an editable dimension centered on a clicked point of a page (normalized 0-1000,
- * top-left origin). The badge and its target share that point until the badge is moved.
+ * Create an editable dimension targeting a clicked point of a page (normalized 0-1000,
+ * top-left origin). The badge sits up-right of the click so the arrow and leader stay
+ * visible, flipping toward the page interior near edges.
  */
 export function createManualDimension({ id, page, x, y }) {
   const size = 10;
+  const badgeOffset = 25;
+  const edgeReserve = 25;
   const centerX = clamp(Number.isFinite(x) ? x : 500, 0, 1000);
   const centerY = clamp(Number.isFinite(y) ? y : 500, 0, 1000);
   const left = Math.round(clamp(centerX - size / 2, 0, 1000 - size));
   const top = Math.round(clamp(centerY - size / 2, 0, 1000 - size));
+  const badgeX =
+    centerX <= 1000 - edgeReserve - badgeOffset
+      ? centerX + badgeOffset
+      : centerX >= edgeReserve + badgeOffset
+        ? centerX - badgeOffset
+        : centerX;
+  const badgeY =
+    centerY >= edgeReserve + badgeOffset
+      ? centerY - badgeOffset
+      : centerY <= 1000 - edgeReserve - badgeOffset
+        ? centerY + badgeOffset
+        : centerY;
   const round = (value) => Math.round(value * 1000) / 1000;
   const item = {
     id: Number.isInteger(id) && id > 0 ? id : 1,
@@ -215,8 +230,8 @@ export function createManualDimension({ id, page, x, y }) {
     rawText: '',
     included: true,
     seqNo: 0,
-    badgeU: round(centerX),
-    badgeV: round(1000 - centerY),
+    badgeU: round(badgeX),
+    badgeV: round(1000 - badgeY),
   };
   return applyDimensionType(item, item.type);
 }
@@ -625,7 +640,7 @@ export function manualBadgeSpot(box, radius, frame, badgeU, badgeV) {
   };
 }
 
-/** Move a normalized dimension box without resizing it, keeping its edges inside 0-1000. */
+/** Move a normalized dimension target range without resizing it, keeping its edges inside 0-1000. */
 export function moveDimensionBox(box, deltaX, deltaY) {
   const shiftX = clamp(Math.round(Number(deltaX) || 0), -box.left, 1000 - box.right);
   const shiftY = clamp(Math.round(Number(deltaY) || 0), -box.top, 1000 - box.bottom);
@@ -635,23 +650,6 @@ export function moveDimensionBox(box, deltaX, deltaY) {
     right: box.right + shiftX,
     bottom: box.bottom + shiftY,
   };
-}
-
-const MIN_DIMENSION_BOX_SIZE = 8;
-
-/** Resize a normalized dimension box by dragging a corner or edge handle inside 0-1000. */
-export function resizeDimensionBox(box, handle, deltaX, deltaY) {
-  const dx = Math.round(Number(deltaX) || 0);
-  const dy = Math.round(Number(deltaY) || 0);
-  const grip = String(handle ?? '').toLowerCase();
-  const minWidth = Math.min(MIN_DIMENSION_BOX_SIZE, box.right - box.left);
-  const minHeight = Math.min(MIN_DIMENSION_BOX_SIZE, box.bottom - box.top);
-  let { left, top, right, bottom } = box;
-  if (grip.includes('w')) left = clamp(left + dx, 0, right - minWidth);
-  if (grip.includes('e')) right = clamp(right + dx, left + minWidth, 1000);
-  if (grip.includes('n')) top = clamp(top + dy, 0, bottom - minHeight);
-  if (grip.includes('s')) bottom = clamp(bottom + dy, top + minHeight, 1000);
-  return { left, top, right, bottom };
 }
 
 /**
@@ -695,12 +693,27 @@ function drawBadge(page, marker, font) {
       u + (dx / distance) * radius,
       v + (dy / distance) * radius,
     );
+    const strokeWidth = clamp(radius * 0.11, 0.5, 1.2);
     page.drawLine({
       start,
       end: target,
-      thickness: clamp(radius * 0.11, 0.5, 1.2),
+      thickness: strokeWidth,
       color: MARK_RED,
     });
+    const arrowLength = Math.min(Math.max(radius * 0.5, 2.5), distance * 0.45);
+    const arrowWidth = arrowLength * 0.45;
+    const baseU = targetU - (dx / distance) * arrowLength;
+    const baseV = targetV - (dy / distance) * arrowLength;
+    const perpU = (-dy / distance) * arrowWidth;
+    const perpV = (dx / distance) * arrowWidth;
+    for (const side of [-1, 1]) {
+      page.drawLine({
+        start: target,
+        end: frame.toPdf(baseU + perpU * side, baseV + perpV * side),
+        thickness: strokeWidth,
+        color: MARK_RED,
+      });
+    }
   }
   page.drawCircle({
     x: center.x,
