@@ -1,10 +1,9 @@
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Update;
 
 namespace BkCad.App.Chrome;
 
-internal sealed class UpdateDialog : ThreeDFormDialog
+internal sealed class UpdateDialog : AppFormDialog
 {
     private readonly string _heading;
     private readonly string _sub;
@@ -18,8 +17,8 @@ internal sealed class UpdateDialog : ThreeDFormDialog
         _heading = heading;
         _sub = sub;
         _body = body;
-        ThreeDTheme.SyncChoice(ThemeManager.Mode);
-        BackColor = ThreeDTheme.Color("--panel");
+        AppTheme.SyncChoice(ThemeManager.Mode);
+        BackColor = AppTheme.Color("--panel");
     }
 
     public static UpdateDialog Available(ReleaseInfo release)
@@ -94,16 +93,16 @@ internal sealed class UpdateDialog : ThreeDFormDialog
     protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_iconRect));
-        ChromeStyle.Text(g, _heading, ChromeStyle.Ui(15, bold: true), ThreeDTheme.Color("--text"),
+        ChromeStyle.Text(g, _heading, ChromeStyle.Ui(15, bold: true), AppTheme.Color("--text"),
             ViewRect(_headingRect), StringAlignment.Near, ellipsis: false);
-        ChromeStyle.Text(g, _sub, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"),
+        ChromeStyle.Text(g, _sub, ChromeStyle.Ui(12), AppTheme.Color("--text-2"),
             ViewRect(_subRect), StringAlignment.Near, ellipsis: false);
         if (_paras.Count == 0) return;
         var font = ChromeStyle.Ui(13);
         foreach (var (text, rect) in _paras)
         {
             var r = ViewRect(rect);
-            ChromeStyle.Text(g, text, font, ThreeDTheme.Color("--text-2"),
+            ChromeStyle.Text(g, text, font, AppTheme.Color("--text-2"),
                 new RectangleF(r.X, r.Y, r.Width, r.Height + 6), StringAlignment.Near, wrap: true, ellipsis: false);
         }
     }

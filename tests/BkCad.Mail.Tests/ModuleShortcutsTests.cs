@@ -68,10 +68,10 @@ public sealed class ModuleShortcutsTests
     public void DefaultsAreValidUniqueAndCompleteForEveryConfigurableModule()
     {
         Assert.Equal(
-            new[] { ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.Mail, ModuleKind.Erp },
+            new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.Mail, ModuleKind.Erp },
             ModuleShortcuts.ConfigurableModules);
         Assert.Equal(
-            new[] { "2d", "3d", "pdf", "pic", "mail", "erp" },
+            new[] { "2d", "pdf", "pic", "mail", "erp" },
             ModuleShortcuts.ConfigurableModules.Select(ModuleShortcuts.ModuleKey));
         Assert.Equal(ModuleShortcuts.ConfigurableModules,
             ModuleShortcuts.CreateDefaults().Keys);
@@ -178,7 +178,6 @@ public sealed class ModuleShortcutsTests
         AssertDefaults(new Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>
         {
             [ModuleKind.TwoD] = parsed[ModuleKind.TwoD],
-            [ModuleKind.ThreeD] = parsed[ModuleKind.ThreeD],
             [ModuleKind.Pdf] = parsed[ModuleKind.Pdf],
             [ModuleKind.Pic] = ModuleShortcuts.CreateDefaults()[ModuleKind.Pic],
             [ModuleKind.Mail] = ModuleShortcuts.CreateDefaults()[ModuleKind.Mail],
@@ -213,7 +212,7 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Alt+U", (string?)saved["erp"]!["undo"]);
         Assert.Null(saved["mail"]!["saveAs"]);
         Assert.Null(saved["erp"]!["saveAs"]);
-        Assert.NotNull(saved["3d"]);
+        Assert.Null(saved["3d"]);
         Assert.NotNull(saved["pdf"]);
 
         var loaded = AppStore.LoadModuleShortcuts();
@@ -222,7 +221,7 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Shift+Y", Format(loaded, ModuleKind.Pic, ModuleShortcutAction.Redo));
         Assert.Equal("Ctrl+Alt+S", Format(loaded, ModuleKind.Mail, ModuleShortcutAction.Save));
         Assert.Equal("Ctrl+Alt+U", Format(loaded, ModuleKind.Erp, ModuleShortcutAction.Undo));
-        Assert.Equal("Ctrl+S", Format(loaded, ModuleKind.ThreeD, ModuleShortcutAction.Save));
+        Assert.False(loaded.ContainsKey(ModuleKind.ThreeD));
         Assert.Equal("Ctrl+Z", Format(loaded, ModuleKind.Pdf, ModuleShortcutAction.Undo));
 
         // Saving invalid or colliding values stores the repaired defaults.
@@ -269,7 +268,7 @@ public sealed class ModuleShortcutsTests
         Assert.Equal("Ctrl+Alt+U", (string?)shortcuts["erp"]!["undo"]);
         Assert.Null(shortcuts["mail"]!["saveAs"]);
         Assert.Null(shortcuts["erp"]!["saveAs"]);
-        Assert.NotNull(shortcuts["3d"]);
+        Assert.Null(shortcuts["3d"]);
         Assert.NotNull(shortcuts["pdf"]);
 
         var hash = RoamPayload.Hash(payload);

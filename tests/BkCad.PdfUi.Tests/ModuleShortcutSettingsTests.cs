@@ -9,7 +9,6 @@ using BkCad.App.Translate;
 using BkCad.Core;
 using BkCad.Editor;
 using BkCad.Imaging;
-using BkCad.ThreeD.App;
 using SkiaSharp;
 using ImageFormat = BkCad.Imaging.ImageFormat;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
@@ -65,11 +64,10 @@ public sealed class ModuleShortcutSettingsTests
                             Assert.Equal("Reset", reset.Text);
                         }
                     }
-                    Assert.Equal(22, totalBoxes);
+                    Assert.Equal(18, totalBoxes);
 
                     SetBox(boxes, ModuleKind.TwoD, ModuleShortcutAction.Undo, "Ctrl+U");
                     SetBox(boxes, ModuleKind.TwoD, ModuleShortcutAction.Save, "Ctrl+Alt+S");
-                    SetBox(boxes, ModuleKind.ThreeD, ModuleShortcutAction.Redo, "Ctrl+Shift+Y");
                     SetBox(boxes, ModuleKind.Pdf, ModuleShortcutAction.SaveAs, "Ctrl+Alt+Shift+S");
                     SetBox(boxes, ModuleKind.Pic, ModuleShortcutAction.Undo, "Ctrl+Alt+U");
                     SetBox(boxes, ModuleKind.Pic, ModuleShortcutAction.Save, "Ctrl+Alt+S");
@@ -87,7 +85,6 @@ public sealed class ModuleShortcutSettingsTests
                     Assert.Equal("Ctrl+Alt+S", saved[ModuleKind.TwoD][ModuleShortcutAction.Save].Format());
                     Assert.Equal("Ctrl+Y", saved[ModuleKind.TwoD][ModuleShortcutAction.Redo].Format());
                     Assert.Equal("Ctrl+Shift+S", saved[ModuleKind.TwoD][ModuleShortcutAction.SaveAs].Format());
-                    Assert.Equal("Ctrl+Shift+Y", saved[ModuleKind.ThreeD][ModuleShortcutAction.Redo].Format());
                     Assert.Equal("Ctrl+Alt+Shift+S", saved[ModuleKind.Pdf][ModuleShortcutAction.SaveAs].Format());
                     Assert.Equal("Ctrl+Alt+U", saved[ModuleKind.Pic][ModuleShortcutAction.Undo].Format());
                     Assert.Equal("Ctrl+Alt+S", saved[ModuleKind.Pic][ModuleShortcutAction.Save].Format());
@@ -109,14 +106,12 @@ public sealed class ModuleShortcutSettingsTests
                     var boxes = (Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>>)boxesField.GetValue(dialog)!;
                     Assert.Equal("Ctrl+U", boxes[ModuleKind.TwoD][ModuleShortcutAction.Undo].Gesture.Format());
                     Assert.Equal("Ctrl+Alt+S", boxes[ModuleKind.TwoD][ModuleShortcutAction.Save].Gesture.Format());
-                    Assert.Equal("Ctrl+Shift+Y", boxes[ModuleKind.ThreeD][ModuleShortcutAction.Redo].Gesture.Format());
                     Assert.Equal("Ctrl+Alt+U", boxes[ModuleKind.Erp][ModuleShortcutAction.Undo].Gesture.Format());
 
                     foreach (var (module, action, label) in new[]
                              {
                                  (ModuleKind.TwoD, ModuleShortcutAction.Undo, "Ctrl+U"),
                                  (ModuleKind.TwoD, ModuleShortcutAction.Save, "Ctrl+Alt+S"),
-                                 (ModuleKind.ThreeD, ModuleShortcutAction.Redo, "Ctrl+Shift+Y"),
                                  (ModuleKind.Pdf, ModuleShortcutAction.SaveAs, "Ctrl+Alt+Shift+S"),
                                  (ModuleKind.Pic, ModuleShortcutAction.Undo, "Ctrl+Alt+U"),
                                  (ModuleKind.Pic, ModuleShortcutAction.Save, "Ctrl+Alt+S"),
@@ -263,7 +258,7 @@ public sealed class ModuleShortcutSettingsTests
     }
 
     [Fact]
-    public void MainFormAppliesConfiguredShortcutsAndThreeDCommandsFollowThem()
+    public void MainFormAppliesConfiguredShortcutsAndSavesFollowThem()
     {
         RunMainForm(form =>
         {
@@ -273,10 +268,6 @@ public sealed class ModuleShortcutSettingsTests
             custom[ModuleKind.TwoD][ModuleShortcutAction.Save] = Parse("Ctrl+Alt+S");
             custom[ModuleKind.TwoD][ModuleShortcutAction.SaveAs] = Parse("Ctrl+Alt+Shift+S");
             custom[ModuleKind.Pic][ModuleShortcutAction.Undo] = Parse("Ctrl+Alt+U");
-            custom[ModuleKind.ThreeD][ModuleShortcutAction.Undo] = Parse("Ctrl+Alt+U");
-            custom[ModuleKind.ThreeD][ModuleShortcutAction.Redo] = Parse("Ctrl+Shift+Y");
-            custom[ModuleKind.ThreeD][ModuleShortcutAction.Save] = Parse("Ctrl+Alt+S");
-            custom[ModuleKind.ThreeD][ModuleShortcutAction.SaveAs] = Parse("Ctrl+Alt+Shift+S");
 
             typeof(MainForm).GetMethod("ApplyModuleShortcuts", AnyInstance)!
                 .Invoke(form, new object[] { custom });
@@ -314,48 +305,14 @@ public sealed class ModuleShortcutSettingsTests
             Assert.False(paint.CanUndo);
             Assert.True(paint.CanRedo);
 
-            // 3D commands follow the configured gestures, including the legacy redo rule.
-            form.SetThreeDMode(true);
-            var threeD = (BkCad.App.ThreeD.ThreeDWorkspace)typeof(MainForm).GetField("_threeD", AnyInstance)!.GetValue(form)!;
-            WaitUntil(() => threeD.Ready, "3D workspace did not activate", 15);
-            typeof(MainForm).GetMethod("ApplyModuleShortcuts", AnyInstance)!
-                .Invoke(form, new object[] { custom });
-            var commands = threeD.Commands;
-            Assert.Equal("Ctrl+Alt+U", commands.Get("undo")!.Shortcut);
-            Assert.Equal("Ctrl+Shift+Y", commands.Get("redo")!.Shortcut);
-            Assert.Equal("Ctrl+Alt+S", commands.Get("save")!.Shortcut);
-            Assert.Equal("Ctrl+Alt+Shift+S", commands.Get("saveAs")!.Shortcut);
-            Assert.Null(commands.Get("redo2")!.Shortcut);
-            Assert.Equal("undo", commands.Match(Keys.Control | Keys.Alt | Keys.U)?.Id);
-            Assert.Null(commands.Match(Keys.Control | Keys.Z));
-            Assert.Equal("redo", commands.Match(Keys.Control | Keys.Shift | Keys.Y)?.Id);
-            Assert.Equal("saveAs", commands.Match(Keys.Control | Keys.Alt | Keys.Shift | Keys.S)?.Id);
-
-            // A configured shortcut that collides with the legacy redo retires that alias.
-            var conflict = ModuleShortcuts.CreateDefaults()[ModuleKind.ThreeD];
-            conflict[ModuleShortcutAction.Save] = Parse("Ctrl+Shift+Z");
-            threeD.ApplyShortcuts(conflict);
-            Assert.Null(commands.Get("redo2")!.Shortcut);
-            Assert.Equal("save", commands.Match(Keys.Control | Keys.Shift | Keys.Z)?.Id);
-
-            // Restoring the defaults brings back Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z.
-            threeD.ApplyShortcuts(ModuleShortcuts.CreateDefaults()[ModuleKind.ThreeD]);
-            Assert.Equal("Ctrl+Z", commands.Get("undo")!.Shortcut);
-            Assert.Equal("Ctrl+Y", commands.Get("redo")!.Shortcut);
-            Assert.Equal("Ctrl+S", commands.Get("save")!.Shortcut);
-            Assert.Equal("Ctrl+Shift+S", commands.Get("saveAs")!.Shortcut);
-            Assert.Equal("Ctrl+Shift+Z", commands.Get("redo2")!.Shortcut);
-            Assert.Equal("undo", commands.Match(Keys.Control | Keys.Z)?.Id);
-            Assert.Equal("redo", commands.Match(Keys.Control | Keys.Y)?.Id);
-            Assert.Equal("redo2", commands.Match(Keys.Control | Keys.Shift | Keys.Z)?.Id);
-
             // Saving from the Options callback updates the running shell too.
             var toSave = ModuleShortcuts.CreateDefaults();
-            toSave[ModuleKind.ThreeD][ModuleShortcutAction.Undo] = Parse("Ctrl+Alt+Z");
+            toSave[ModuleKind.TwoD][ModuleShortcutAction.Undo] = Parse("Ctrl+Alt+Z");
             Assert.True((bool)typeof(MainForm).GetMethod("SaveModuleShortcutSettings", AnyInstance)!
                 .Invoke(form, new object[] { toSave })!);
-            Assert.Equal("Ctrl+Alt+Z", commands.Get("undo")!.Shortcut);
-            Assert.Equal("undo", commands.Match(Keys.Control | Keys.Alt | Keys.Z)?.Id);
+            var savedNow = (Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>)typeof(MainForm)
+                .GetField("_shortcuts", AnyInstance)!.GetValue(form)!;
+            Assert.Equal("Ctrl+Alt+Z", savedNow[ModuleKind.TwoD][ModuleShortcutAction.Undo].Format());
         });
     }
 
@@ -498,17 +455,6 @@ public sealed class ModuleShortcutSettingsTests
         {
             Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
-
-    private static void WaitUntil(Func<bool> condition, string message, int seconds)
-    {
-        var end = DateTime.UtcNow.AddSeconds(seconds);
-        while (!condition())
-        {
-            if (DateTime.UtcNow >= end) throw new TimeoutException(message);
-            Application.DoEvents();
-            Thread.Sleep(15);
         }
     }
 

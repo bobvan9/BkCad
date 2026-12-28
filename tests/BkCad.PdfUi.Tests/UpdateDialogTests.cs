@@ -1,6 +1,5 @@
 using System.Reflection;
 using BkCad.App.Chrome;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Update;
 
@@ -21,7 +20,7 @@ public sealed class UpdateDialogTests
                 Loc.Set(Lang.Zh);
                 var release = new ReleaseInfo("1.2.3.4", "v1.2.3.4", "BkCad 1.2.3.4", "Notes", "https://example.test/");
                 using var dialog = UpdateDialog.Available(release);
-                var foot = (Array)typeof(ThreeDFormDialog).GetField("_foot", AnyInstance)!.GetValue(dialog)!;
+                var foot = (Array)typeof(AppFormDialog).GetField("_foot", AnyInstance)!.GetValue(dialog)!;
                 var entries = foot.Cast<object>().Select(f => (
                     Label: (string)f.GetType().GetProperty("Label")!.GetValue(f)!,
                     Value: (string)f.GetType().GetProperty("Value")!.GetValue(f)!,

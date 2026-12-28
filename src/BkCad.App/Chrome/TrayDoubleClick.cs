@@ -10,7 +10,7 @@ internal static class TrayDoubleClick
 {
     private static readonly ModuleKind[] Order =
     {
-        ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
+        ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
         ModuleKind.Remote,
     };
 
@@ -70,6 +70,11 @@ internal static class TrayDoubleClick
         {
             if (!string.Equals(Key(candidate), key, StringComparison.OrdinalIgnoreCase)) continue;
             kind = candidate;
+            return true;
+        }
+        if (string.Equals(key, "3d", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = ModuleKind.ThreeD;
             return true;
         }
         kind = default;

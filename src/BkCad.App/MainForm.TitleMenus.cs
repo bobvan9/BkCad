@@ -1,12 +1,10 @@
 // Title bar menus, quick access buttons and document state for the workspaces
-// that share the parametric title bar layout (2D drafting, PDF, PIC). The 3D
-// workspace supplies its own through ThreeDWorkspace.
+// that share the parametric title bar layout (2D drafting, PDF, PIC).
 
 using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.App.Paint;
 using BkCad.App.Roam;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Editor.Commands;
 using SkiaSharp;
@@ -16,8 +14,6 @@ namespace BkCad.App;
 
 public sealed partial class MainForm
 {
-    private bool ShowingThreeD => _threeDMode && _threeD is { Ready: true };
-
     (string Label, Func<List<MenuItem>> Items)[] ITitleHost.TitleMenus()
     {
         if (_pdfMode) return PdfTitleMenus();
@@ -25,7 +21,6 @@ public sealed partial class MainForm
         if (_mailMode) return MailTitleMenus();
         if (_erpMode) return ErpTitleMenus();
         if (_remoteMode) return RemoteTitleMenus();
-        if (ShowingThreeD) return _threeD!.TitleMenus();
         return CadTitleMenus();
     }
 
@@ -36,7 +31,6 @@ public sealed partial class MainForm
         if (_mailMode) return MailTitleQuick(width);
         if (_erpMode) return ErpTitleQuick(width);
         if (_remoteMode) return RemoteTitleQuick(width);
-        if (ShowingThreeD) return ThreeDTitleQuick(width);
         return CadTitleQuick(width);
     }
 
@@ -49,7 +43,6 @@ public sealed partial class MainForm
             if (_mailMode) return "";
             if (_erpMode) return "";
             if (_remoteMode) return "";
-            if (ShowingThreeD) return _threeD!.Dirty ? "Edited" : _threeD.HasLocation ? "Saved" : "";
             if (_doc == null) return "";
             return _doc.Drawing.Modified ? "Edited" : _doc.Ed.File != null ? "Saved" : "";
         }
@@ -386,33 +379,6 @@ public sealed partial class MainForm
         var def = _editor.Find(cmd);
         var on = enabled && def != null && (!def.NeedsDoc || _doc != null);
         return new TitleQuick(cmd, icon, label, keys, on, () => RunNamedCommand(cmd));
-    }
-
-    // 3D ---------------------------------------------------------------------
-
-    private List<TitleQuick> ThreeDTitleQuick(float width)
-    {
-        var cmds = _threeD!.Commands;
-        var items = new List<TitleQuick>();
-        void Add(string id)
-        {
-            var c = cmds.Get(id);
-            if (c == null) return;
-            var keys = c.Shortcut == null ? null : ThreeDCommandRegistry.FormatShortcut(c.Shortcut);
-            var enabled = cmds.IsEnabled(id);
-            var pressed = enabled && c.Checked != null && cmds.IsChecked(id);
-            items.Add(new TitleQuick(id, c.Icon ?? ThreeDWorkspace.ThreeDIcon("settings"), c.Label, keys, enabled,
-                () => { if (cmds.IsEnabled(id)) cmds.Run(id); }, pressed, c.Description));
-        }
-        Add("open");
-        Add("closePart");
-        Add("save");
-        items.Add(TitleQuick.Sep());
-        Add("undo");
-        Add("redo");
-        items.Add(TitleQuick.Sep());
-        Add("rebuild");
-        return items;
     }
 
     // PDF --------------------------------------------------------------------

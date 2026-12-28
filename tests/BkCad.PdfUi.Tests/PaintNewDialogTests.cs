@@ -6,8 +6,8 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using BkCad.App.Chrome;
 using BkCad.App.Paint;
-using BkCad.App.ThreeD;
 using SkiaSharp;
 using Point = System.Windows.Point;
 
@@ -101,7 +101,7 @@ public sealed class PaintNewDialogTests
                 PumpIdle();
                 Assert.Equal("600", hBox.Text);
 
-                var onAction = typeof(ThreeDFormDialog).GetMethod("OnAction", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var onAction = typeof(AppFormDialog).GetMethod("OnAction", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 Assert.Equal(true, onAction.Invoke(dialog, new object[] { "ok" }));
                 Assert.NotNull(dialog.Result);
                 Assert.Equal(800, dialog.Result!.Value.Width);
@@ -136,7 +136,7 @@ public sealed class PaintNewDialogTests
                     var i = (y * w + x) * 4;
                     return (px[i + 2], px[i + 1], px[i]);
                 }
-                var headH = (float)typeof(ThreeDFormDialog)
+                var headH = (float)typeof(AppFormDialog)
                     .GetField("_headH", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
                 foreach (var name in new[] { "_wRect", "_hRect" })
                 {

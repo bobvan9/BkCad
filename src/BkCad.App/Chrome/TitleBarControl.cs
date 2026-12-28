@@ -1,12 +1,11 @@
 // Title bar: the application icon and workspace name, the menubar (File, Edit,
 // View, Tools, Help), quick access tools, the centered document name with its
-// state, command search, theme, help and the PDF | 2D | 3D | PIC switch. Every
+// state, command search, theme, help and the mode switch. Every
 // workspace uses the parametric workspace's layout.
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
 // (AGPL-3.0-only); the three-menu layout from the parametric app's shell.ts.
 
 using BkCad.App.Remote;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -21,9 +20,6 @@ internal interface ITitleHost
     void ShowHelp();
     void ShowOptions();
     void Toast(string text);
-    bool ThreeDMode { get; }
-    void SetThreeDMode(bool threeD);
-    ThreeDWorkspace ThreeD { get; }
     bool PdfMode { get; }
     void SetPdfMode(bool pdf);
     bool PaintMode { get; }
@@ -102,7 +98,7 @@ internal sealed partial class TitleBarControl : Control
     }
 
     // Only the modules that keep no per-window documents detach as a whole; PDF,
-    // PIC, 3D and 2D keep their document tabs in the current window.
+    // PIC and 2D keep their document tabs in the current window.
     private static bool CanDetachModule(ModuleKind kind) =>
         kind is ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote;
 
@@ -118,7 +114,6 @@ internal sealed partial class TitleBarControl : Control
     {
         base.OnDpiChangedAfterParent(e);
         Height = (int)Math.Ceiling(H * ChromeStyle.Scale(this));
-        if (_searchBox != null) PlaceSearchBox();
         Invalidate();
     }
 
@@ -138,7 +133,6 @@ internal sealed partial class TitleBarControl : Control
         if (AppModules.IsEnabled(AppModule.Pdf)) labels.Add("PDF");
         if (AppModules.IsEnabled(AppModule.Pic)) labels.Add("PIC");
         labels.Add("2D");
-        if (AppModules.IsEnabled(AppModule.ThreeD)) labels.Add("3D");
         if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) labels.Add("REMOTE");
         return labels;
     }
@@ -161,7 +155,6 @@ internal sealed partial class TitleBarControl : Control
         : _host.MailMode ? ModuleKind.Mail
         : _host.ErpMode ? ModuleKind.Erp
         : _host.RemoteMode ? ModuleKind.Remote
-        : _host.ThreeDMode ? ModuleKind.ThreeD
         : ModuleKind.TwoD);
 
     private float ModeSwitchWidthForPaint(UiGraphics? g) => _standalone ? 0f : ModeSwitchWidth(g);
@@ -171,7 +164,6 @@ internal sealed partial class TitleBarControl : Control
         var font = ChromeStyle.Ui(11, bold: true);
         float SegW(string label) => ChromeStyle.Measure(g, label, font).Width + 18;
         var pdfMode = _host.PdfMode;
-        var threeD = _host.ThreeDMode;
         var pic = _host.PaintMode;
         var mail = _host.MailMode;
         var erp = _host.ErpMode;
@@ -185,18 +177,15 @@ internal sealed partial class TitleBarControl : Control
             segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true), ModuleKind.Pdf));
         if (AppModules.IsEnabled(AppModule.Pic))
             segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true), ModuleKind.Pic));
-        segs.Add(("2D", !pdfMode && !threeD && !pic && !mail && !erp && !remote, "mode:2d", "Switch to 2D",
+        segs.Add(("2D", !pdfMode && !pic && !mail && !erp && !remote, "mode:2d", "Switch to 2D",
             () =>
             {
                 if (pdfMode) _host.SetPdfMode(false);
                 else if (pic) _host.SetPaintMode(false);
-                else if (threeD) _host.SetThreeDMode(false);
                 else if (mail) _host.SetMailMode(false);
                 else if (erp) _host.SetErpMode(false);
                 else if (remote) _host.SetRemoteMode(false);
             }, ModuleKind.TwoD));
-        if (AppModules.IsEnabled(AppModule.ThreeD))
-            segs.Add(("3D", threeD, "mode:3d", "Switch to 3D", () => _host.SetThreeDMode(true), ModuleKind.ThreeD));
         if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled)
             segs.Add(("REMOTE", remote, "mode:remote", "Switch to REMOTE", () => _host.SetRemoteMode(true), ModuleKind.Remote));
         var widths = segs.Select(s => SegW(s.Label)).ToArray();
@@ -252,7 +241,7 @@ internal sealed partial class TitleBarControl : Control
         var x = reg != null ? (int)(reg.Rect.Right * s) : Width - 40;
         var p = PointToScreen(new Point(x, (int)(36 * s)));
         MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0), alignRight: true,
-            theme: ThreeDTheme.Ui());
+            theme: AppTheme.Ui());
     }
 
     // Input -----------------------------------------------------------------
@@ -361,6 +350,6 @@ internal sealed partial class TitleBarControl : Control
         };
         MenuPopup.ShowMenu(_host.HostForm, items,
             new Rectangle(p.X, p.Y, (int)(region.Rect.Width * s), (int)(region.Rect.Height * s)),
-            theme: ThreeDTheme.Ui());
+            theme: AppTheme.Ui());
     }
 }

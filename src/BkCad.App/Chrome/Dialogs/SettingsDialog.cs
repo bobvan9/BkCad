@@ -1,5 +1,5 @@
 // Options dialog shared by every workspace: a navigation rail on the left and
-// General, Modules, Theme, Translate, 2D, 3D, PDF, PIC, Email and ERP pages on the right.
+// General, Modules, Theme, Translate, 2D, PDF, PIC, Email and ERP pages on the right.
 
 using System.Globalization;
 using BkCad.App.Erp;
@@ -8,7 +8,6 @@ using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
-using BkCad.ThreeD.Model;
 using ThreeDSettings = BkCad.ThreeD.App.Settings;
 
 namespace BkCad.App.Chrome;
@@ -21,7 +20,7 @@ internal enum SettingsDialogOutcome
     UploadCloud,
 }
 
-/// <summary>The shell callbacks and 3D/mail snapshots the Options dialog edits.</summary>
+/// <summary>The shell callbacks and settings snapshots the Options dialog edits.</summary>
 internal sealed record SettingsDialogActions(
     Action<string, object> SetSetting,
     Action<ThemeMode> SetTheme,
@@ -88,8 +87,6 @@ internal sealed class SettingsDialog : ShellDialog
     private Action<string>? _translateNotice;
     private readonly CheckBox? _trackpad, _selPrev, _ucs, _cmd;
     private readonly TextBox? _grip;
-    private readonly ComboBox? _units, _quality;
-    private readonly CheckBox? _zoom;
     private readonly MailAccountsPanel _mailPanel;
     private readonly MailPreferencesPanel _mailPrefsPanel;
     private readonly CheckBox _erpFollow;
@@ -423,27 +420,6 @@ internal sealed class SettingsDialog : ShellDialog
             ModuleShortcutsCard(ModuleKind.TwoD, savedShortcuts),
             IdleTabsCard(ModuleKind.TwoD));
 
-        // 3D: default units, image quality and zoom direction.
-        var threeD = actions.GetThreeD();
-        _units = Dlg.Combo(
-            Units.UNIT_SYSTEMS.Values.Select(u => new ComboOption(u.Id.ToString(), u.Label)),
-            threeD.DefaultUnits);
-        _quality = Dlg.Combo(new[]
-        {
-            new ComboOption(0, "Fast (coarse tessellation)"),
-            new ComboOption(1, "Normal"),
-            new ComboOption(2, "Fine (smooth curves)"),
-        }, threeD.Quality);
-        _zoom = Dlg.Check("Reverse mouse wheel zoom direction", threeD.InvertZoom);
-        var page3D = SettingsUi.Page(
-            SettingsUi.PageHeader("3D", "Default units, image quality and zoom direction."),
-            SettingsUi.Card("Display",
-                SettingsUi.Field("Default units", _units, null, out _),
-                SettingsUi.Field("Image quality", _quality, null, out _),
-                _zoom),
-            ModuleShortcutsCard(ModuleKind.ThreeD, savedShortcuts),
-            IdleTabsCard(ModuleKind.ThreeD));
-
         // PDF: save folder for documents without a local file, plus tab lifetime.
         _pdfSaveDirectory = Dlg.Input(AppStore.LoadPdfSaveDirectory());
         var browsePdfFolder = Dlg.SmallButton("Browse...");
@@ -539,8 +515,6 @@ internal sealed class SettingsDialog : ShellDialog
         _frame.AddPage("Translate", "languages", pageTranslate);
         _moduleTabIndex[ModuleKind.TwoD] = _frame.TabCount;
         _frame.AddPage("2D", "ruler", page2D);
-        _moduleTabIndex[ModuleKind.ThreeD] = _frame.TabCount;
-        _frame.AddPage("3D", "layers", page3D);
         _pdfTabIndex = _frame.TabCount;
         _moduleTabIndex[ModuleKind.Pdf] = _pdfTabIndex;
         _frame.AddPage("PDF", "file-text", pagePdf);
@@ -1153,18 +1127,6 @@ internal sealed class SettingsDialog : ShellDialog
             shortcuts[module] = moduleShortcuts;
         }
 
-        ThreeDSettings? threeD = null;
-        if (_units != null && _quality != null && _zoom != null)
-        {
-            var current = _actions.GetThreeD();
-            threeD = current with
-            {
-                DefaultUnits = Dlg.SelectedValue<string>(_units) ?? current.DefaultUnits,
-                Quality = _quality.SelectedItem is ComboOption q && q.Value is int quality ? quality : current.Quality,
-                InvertZoom = _zoom.Checked,
-            };
-        }
-
         MailAccountsDialogResult? mail = null;
         {
             var result = _mailPanel.TryRead(out var error);
@@ -1372,7 +1334,6 @@ internal sealed class SettingsDialog : ShellDialog
             var grip = double.TryParse(_grip.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v != 0 ? v : 5;
             _actions.SetSetting("gripSize", Math.Max(3, Math.Min(12, grip)));
         }
-        if (threeD != null) _actions.SetThreeD(threeD);
         if (mailPrefs != null) _actions.ApplyMailPreferences(mailPrefs);
         if (mail != null) _actions.ApplyMail(mail);
         if (_startupApplyNow.Checked && (startupWindow != _startupInitial || _startupApplyChoiceChanged))

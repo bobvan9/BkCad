@@ -1,4 +1,3 @@
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Update;
 
@@ -10,7 +9,7 @@ namespace BkCad.App.Chrome;
 /// version was released, that BkCad will exit and be reinstalled, and that it
 /// starts again automatically when the installation finishes.
 /// </summary>
-internal sealed class UpdateNoticeDialog : ThreeDFormDialog
+internal sealed class UpdateNoticeDialog : AppFormDialog
 {
     private readonly string _heading;
     private readonly string _sub;
@@ -27,8 +26,8 @@ internal sealed class UpdateNoticeDialog : ThreeDFormDialog
         _heading = Loc.F("BkCad {0} is available", version);
         _sub = Loc.F("You have version {0}", AppInfo.VersionText);
         _message = Loc.T("A new version of BkCad has been released. BkCad will exit, reinstall the new version, and start again automatically after installation.");
-        ThreeDTheme.SyncChoice(ThemeManager.Mode);
-        BackColor = ThreeDTheme.Color("--panel");
+        AppTheme.SyncChoice(ThemeManager.Mode);
+        BackColor = AppTheme.Color("--panel");
         Icon = AppIcon.Small;
         Topmost = true;
         ShowInTaskbar = true;
@@ -113,19 +112,19 @@ internal sealed class UpdateNoticeDialog : ThreeDFormDialog
     protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_iconRect));
-        ChromeStyle.Text(g, _heading, ChromeStyle.Ui(15, bold: true), ThreeDTheme.Color("--text"),
+        ChromeStyle.Text(g, _heading, ChromeStyle.Ui(15, bold: true), AppTheme.Color("--text"),
             ViewRect(_headingRect), StringAlignment.Near, ellipsis: false);
-        ChromeStyle.Text(g, _sub, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"),
+        ChromeStyle.Text(g, _sub, ChromeStyle.Ui(12), AppTheme.Color("--text-2"),
             ViewRect(_subRect), StringAlignment.Near, ellipsis: false);
         var font = ChromeStyle.Ui(13);
         foreach (var (text, rect) in _paras)
         {
             var r = ViewRect(rect);
-            ChromeStyle.Text(g, text, font, ThreeDTheme.Color("--text-2"),
+            ChromeStyle.Text(g, text, font, AppTheme.Color("--text-2"),
                 new RectangleF(r.X, r.Y, r.Width, r.Height + 6), StringAlignment.Near, wrap: true, ellipsis: false);
         }
         var cr = ViewRect(_countdownRect);
-        ChromeStyle.Text(g, CountdownText(), ChromeStyle.Ui(13, bold: true), ThreeDTheme.Color("--accent"),
+        ChromeStyle.Text(g, CountdownText(), ChromeStyle.Ui(13, bold: true), AppTheme.Color("--accent"),
             new RectangleF(cr.X, cr.Y, cr.Width, cr.Height + 6), StringAlignment.Near, wrap: true, ellipsis: false);
     }
 }

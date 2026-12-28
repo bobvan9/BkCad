@@ -17,19 +17,16 @@ public static partial class TranslationsZh
         m["Create a drawing or a picture, or open an existing file."] = "新建图形或图片，或打开已有文件。";
         m["Create a drawing, or open an existing file."] = "新建图形，或打开已有文件。";
         m["Supported: {0}."] = "支持：{0}。";
-        m["3D models: STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON."] = "3D 模型：STEP/STP、IGES/IGS、STL、SLDPRT、X_T、BK3D、JSON。";
         m["Supported files ({0})|{0}"] = "支持的文件 ({0})|{0}";
         m["PDF documents (*.pdf)|*.pdf"] = "PDF 文档 (*.pdf)|*.pdf";
         m["Dimension files (*.bk2d)|*.bk2d"] = "尺寸文件 (*.bk2d)|*.bk2d";
         m["Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad"] = "图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad";
-        m["3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl"] =
-            "3D 零件与模型 (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl";
         m["Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp"] =
             "图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp";
         m["Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|WebP (*.webp)|*.webp|All files (*.*)|*.*"] =
             "图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|WebP (*.webp)|*.webp|所有文件 (*.*)|*.*";
-        m["Supported files (*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF documents (*.pdf)|*.pdf|Dimension files (*.bk2d)|*.bk2d|Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|All files (*.*)|*.*"] =
-            "支持的文件 (*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF 文档 (*.pdf)|*.pdf|尺寸文件 (*.bk2d)|*.bk2d|图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D 零件与模型 (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|所有文件 (*.*)|*.*";
+        m["Supported files (*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF documents (*.pdf)|*.pdf|Dimension files (*.bk2d)|*.bk2d|Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|All files (*.*)|*.*"] =
+            "支持的文件 (*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.pdf;*.bk2d;*.dwg;*.dxf;*.cad;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|PDF 文档 (*.pdf)|*.pdf|尺寸文件 (*.bk2d)|*.bk2d|图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|所有文件 (*.*)|*.*";
 
         // Toolbar.
         m["Paint tools"] = "画图工具";
@@ -39,6 +36,7 @@ public static partial class TranslationsZh
         m["Copy to clipboard"] = "复制到剪贴板";
         m["Save picture"] = "保存图片";
         m["Save picture as..."] = "图片另存为...";
+        m["Save As..."] = "另存为...";
         m["Rotate left 90°"] = "向左旋转 90°";
         m["Rotate right 90°"] = "向右旋转 90°";
         m["Rotate by angle..."] = "按角度旋转...";

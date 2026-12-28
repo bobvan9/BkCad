@@ -99,10 +99,7 @@ public static partial class TranslationsZh
         m["New PDF"] = "新建 PDF";
         m["New DWG"] = "新建 DWG";
         m["Open File"] = "打开文件";
-        m["Open 3D file"] = "打开 3D 文件";
         m["This file type is not supported by BkCad."] = "不支持打开该类型的文件。";
-        m["Supported files (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json|PDF documents (*.pdf)|*.pdf|Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D parts and models (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] =
-            "支持的文件 (*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json)|*.pdf;*.dwg;*.dxf;*.cad;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl;*.bk3d;*.json|PDF 文档 (*.pdf)|*.pdf|图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad|3D 零件与模型 (*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl)|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
 
         // PDF workspace.
         m["Switch to PDF"] = "切换到 PDF";
@@ -206,8 +203,8 @@ public static partial class TranslationsZh
         m["Version {0}"] = "版本 {0}";
         m["Check for updates..."] = "检查更新...";
         m["About BkCad"] = "关于 BkCad";
-        m["BkCad is an open-source CAD workspace for 2D drafting, 3D part viewing and PDF editing."] =
-            "BkCad 是一款开源 CAD 工作区，集 2D 绘图、3D 零件查看与 PDF 编辑于一体。";
+        m["BkCad is an open-source CAD workspace for 2D drafting and PDF editing."] =
+            "BkCad 是一款开源 CAD 工作区，集 2D 绘图与 PDF 编辑于一体。";
         m["Software Update"] = "软件更新";
         m["What's New"] = "更新内容";
         m["BkCad {0} is available"] = "发现新版本 {0}";
@@ -249,6 +246,7 @@ public static partial class TranslationsZh
         m["Close all tabs"] = "关闭所有标签";
         m["Open windows"] = "已打开的窗口";
         m["Workspaces"] = "工作区";
+        m["Tools"] = "工具";
         m["New window"] = "新建窗口";
         m["New window..."] = "新建窗口...";
         m["Screenshot"] = "截图";
@@ -384,6 +382,10 @@ public static partial class TranslationsZh
             "没有找到需要翻译的文字：可能已经是目标语言，或者选区太小。";
 
         // Message box buttons.
+        m["Apply"] = "应用";
+        m["Options"] = "选项";
+        m["Third-party notices"] = "第三方声明";
+        m["Save As"] = "另存为";
         m["Retry"] = "重试";
         m["Abort"] = "中止";
         m["Ignore"] = "忽略";

@@ -1,11 +1,9 @@
 // Unified title bar paint: brand + workspace name, menubar, quick access,
-// document title and state, command search with its results popup, the
-// PDF | 2D | 3D | PIC switch and the narrow-window menu button. Ported from
-// app/shell.ts (buildShell) and app/app.ts (bindShell command search and
-// syncChrome) — AGPL-3.0-only. The other workspaces feed their menus and
+// document title and state, command search placeholder, the workspace switch
+// and the narrow-window menu button. Ported from app/shell.ts (buildShell) and
+// app/app.ts (syncChrome) — AGPL-3.0-only. The workspaces feed their menus and
 // quick access items through ITitleHost.
 
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -15,77 +13,13 @@ internal sealed partial class TitleBarControl
     private const float TbPadX = 8f;
     private const float TbGap = 6f;
 
-    private TextBox? _searchBox;
-    private ThreeDSearchPopup? _searchPopup;
-    private List<ThreeDCommand> _searchItems = new();
-    private int _searchActive;
-    private System.Windows.Forms.Timer? _searchBlurTimer;
     private System.Windows.Forms.Timer? _menuHoverTimer;
     private MenuPopup? _menuPopup;
     private int _menuIndex = -1;
     private int _menuClosedIndex = -1;
     private long _menuClosedTick;
 
-    internal ThreeDWorkspace ThreeD => _host.ThreeD;
-
-    private bool ShowingThreeD => _host.ThreeDMode && _host.ThreeD.Ready;
-
-    internal bool SearchFocused => _searchBox != null && _searchBox.Focused;
-
-    private string ModeName() => _modeName ?? (_host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : _host.ThreeDMode ? "3D" : "2D");
-
-    /// <summary>Keeps the 3D command search box and menus in step with the workspace.</summary>
-    internal void RefreshThreeD()
-    {
-        var on = _host.ThreeDMode && _host.ThreeD.Ready;
-        if (!on)
-        {
-            _menuHoverTimer?.Stop();
-            if (_menuPopup != null) MenuPopup.CloseAllMenus();
-            _searchPopup?.HidePopup();
-            if (_searchBox != null)
-            {
-                _searchBox.Visible = false;
-                if (_searchBox.Text.Length > 0) _searchBox.Text = "";
-            }
-            Invalidate();
-            return;
-        }
-        EnsureSearchControls();
-        PlaceSearchBox();
-        Invalidate();
-    }
-
-    private void EnsureSearchControls()
-    {
-        if (_searchBox != null) return;
-        _searchBlurTimer = new System.Windows.Forms.Timer { Interval = 120 };
-        _searchBlurTimer.Tick += (_, _) =>
-        {
-            _searchBlurTimer!.Stop();
-            HideSearchResults();
-        };
-        _menuHoverTimer = new System.Windows.Forms.Timer { Interval = 60 };
-        _menuHoverTimer.Tick += (_, _) => OnMenuHoverTick();
-        _searchBox = new TextBox
-        {
-            BorderStyle = BorderStyle.None,
-            AutoSize = false,
-            Font = ChromeStyle.Ui(12),
-            Visible = false,
-            TabStop = true,
-        };
-        _searchBox.TextChanged += (_, _) => OnSearchChanged();
-        _searchBox.KeyDown += (_, e) => OnSearchKeyDown(e);
-        _searchBox.Enter += (_, _) => Invalidate();
-        _searchBox.Leave += (_, _) =>
-        {
-            _searchBlurTimer?.Stop();
-            _searchBlurTimer?.Start();
-            Invalidate();
-        };
-        Controls.Add(_searchBox);
-    }
+    private string ModeName() => _modeName ?? (_host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : "2D");
 
     private static float SearchWidth(float w) => w > 1180 ? 190f : 130f;
 
@@ -103,45 +37,6 @@ internal sealed partial class TitleBarControl
         return new RectangleF(right - sw, 6, sw, 28);
     }
 
-    private static float SearchBadgeReserve() =>
-        ChromeStyle.Measure(null, "Ctrl K", ChromeStyle.Ui(11, mono: true)).Width + 12 + 6;
-
-    private void PlaceSearchBox()
-    {
-        if (_searchBox == null) return;
-        var on = _host.ThreeDMode && _host.ThreeD.Ready;
-        var s = ChromeStyle.Scale(this);
-        var w = Width / s;
-        _searchBox.Visible = on && w > 0;
-        if (!_searchBox.Visible) return;
-        var box = SearchInputRect(w);
-        var bh = 22f;
-        _searchBox.SetBounds(
-            (int)Math.Round((box.X + 28) * s),
-            (int)Math.Round((box.Y + (box.Height - bh) / 2) * s),
-            (int)Math.Round(Math.Max(10, box.Width - 28 - SearchBadgeReserve()) * s),
-            (int)Math.Round(bh * s));
-        _searchBox.BackColor = ThreeDTheme.Color("--panel");
-        _searchBox.ForeColor = ThreeDTheme.Color("--text");
-        var ph = Loc.T(w > 1180 ? "Search commands" : "Search");
-        if (_searchBox.PlaceholderText != ph) _searchBox.PlaceholderText = ph;
-    }
-
-    /// <summary>Moves keyboard focus to the command search box (Ctrl+K in the 3D workspace).</summary>
-    internal void FocusThreeDSearch()
-    {
-        if (!_host.ThreeDMode || !_host.ThreeD.Ready) return;
-        EnsureSearchControls();
-        PlaceSearchBox();
-        FocusSearch();
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        if (_searchBox != null) PlaceSearchBox();
-    }
-
     // ---- paint ----
 
     private void PaintBar(UiGraphics g, float w)
@@ -150,16 +45,15 @@ internal sealed partial class TitleBarControl
         var kind = ActiveModule();
         var uiTheme = ThemeManager.Active;
         var dark = uiTheme.IsDark;
-        var fg = ThreeDTheme.Color("--text");
-        var fg2 = ThreeDTheme.Color("--text-2");
-        var fg3 = ThreeDTheme.Color("--text-3");
-        var hover = ModuleTheme.Mix(ThreeDTheme.Color("--hover"), ModuleTheme.Soft(kind, dark), 0.28f);
-        var accent = ThreeDTheme.Color("--accent");
-        var accentWeak = ThreeDTheme.Color("--accent-weak");
-        var accentBorder = ThreeDTheme.Color("--accent-border");
-        var border = ModuleTheme.Mix(ThreeDTheme.Color("--border"), ModuleTheme.Soft(kind, dark), 0.30f);
-        var chrome = ModuleTheme.Surface(ThreeDTheme.Color("--chrome"), kind, dark, chrome: true);
-        var showingThreeD = ShowingThreeD;
+        var fg = AppTheme.Color("--text");
+        var fg2 = AppTheme.Color("--text-2");
+        var fg3 = AppTheme.Color("--text-3");
+        var hover = ModuleTheme.Mix(AppTheme.Color("--hover"), ModuleTheme.Soft(kind, dark), 0.28f);
+        var accent = AppTheme.Color("--accent");
+        var accentWeak = AppTheme.Color("--accent-weak");
+        var accentBorder = AppTheme.Color("--accent-border");
+        var border = ModuleTheme.Mix(AppTheme.Color("--border"), ModuleTheme.Soft(kind, dark), 0.30f);
+        var chrome = ModuleTheme.Surface(AppTheme.Color("--chrome"), kind, dark, chrome: true);
 
         using (var bg = new SolidBrush(chrome)) g.FillRectangle(bg, 0, 0, w, H);
         using (var pen = new Pen(border)) g.DrawLine(pen, 0, H - 0.5f, w, H - 0.5f);
@@ -171,7 +65,7 @@ internal sealed partial class TitleBarControl
         {
             var mr = new RectangleF(x, 6, 28, 28);
             if (_hot == "mobile") ChromeStyle.Fill(g, mr, 3, hover);
-            ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("menu"), new RectangleF(mr.X + 4, mr.Y + 4, 20, 20),
+            ChromeStyle.Icon(g, "3d:menu", new RectangleF(mr.X + 4, mr.Y + 4, 20, 20),
                 _hot == "mobile" ? fg : fg2);
             var mrect = mr;
             _regions.Add(new Region
@@ -300,12 +194,7 @@ internal sealed partial class TitleBarControl
                 if (_hot == "doctitle") ChromeStyle.Stroke(g, titleRect, 3, border);
                 ChromeStyle.Text(g, docName, titleFont, fg, titleText, StringAlignment.Center);
             }
-            _regions.Add(new Region
-            {
-                Rect = titleRect, Tag = "doctitle",
-                Tip = showingThreeD ? new TipSpec(Loc.F("Rename {0}", docName)) : null,
-                Click = showingThreeD ? () => ThreeD.Commands.Run("rename") : null,
-            });
+            _regions.Add(new Region { Rect = titleRect, Tag = "doctitle" });
             if (showState)
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
@@ -343,26 +232,22 @@ internal sealed partial class TitleBarControl
             Click = ShowThemeMenu,
         });
 
-        // Command search box: the 3D workspace types into a TextBox child that
-        // sits on top of the box; the other workspaces open the command palette.
-        var searchFocused = showingThreeD && _searchBox?.Focused == true;
-        ChromeStyle.Box(g, searchRect, 5, ThreeDTheme.Color("--panel"),
-            searchFocused ? ThreeDTheme.Color("--focus") : border, searchFocused ? 2f : 1f);
-        ChromeStyle.Icon(g, ThreeDWorkspace.ThreeDIcon("search"),
+        // Command search box: opens the command palette.
+        ChromeStyle.Box(g, searchRect, 5, AppTheme.Color("--panel"), border, 1f);
+        ChromeStyle.Icon(g, "3d:search",
             new RectangleF(searchRect.X + 8, searchRect.Y + 7, 14, 14), fg3);
         var kbd = "Ctrl K";
         var kw = ChromeStyle.Measure(g, kbd, ChromeStyle.Ui(11, mono: true)).Width + 12;
         var kr = new RectangleF(searchRect.Right - 6 - kw, searchRect.Y + 5, kw, 18);
-        if (!showingThreeD)
-            ChromeStyle.Text(g, w > 1180 ? "Search commands" : "Search", ChromeStyle.Ui(12), fg3,
-                new RectangleF(searchRect.X + 28, searchRect.Y, Math.Max(10f, kr.X - 4 - searchRect.X - 28),
-                    searchRect.Height));
-        ChromeStyle.Box(g, kr, 4, ThreeDTheme.Color("--panel-2"), border);
+        ChromeStyle.Text(g, w > 1180 ? "Search commands" : "Search", ChromeStyle.Ui(12), fg3,
+            new RectangleF(searchRect.X + 28, searchRect.Y, Math.Max(10f, kr.X - 4 - searchRect.X - 28),
+                searchRect.Height));
+        ChromeStyle.Box(g, kr, 4, AppTheme.Color("--panel-2"), border);
         ChromeStyle.Text(g, kbd, ChromeStyle.Ui(11, mono: true), fg3, kr, StringAlignment.Center);
         _regions.Add(new Region
         {
             Rect = searchRect, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
-            Click = showingThreeD ? FocusSearch : () => _host.OpenSearch(),
+            Click = _host.OpenSearch,
         });
     }
 
@@ -394,7 +279,7 @@ internal sealed partial class TitleBarControl
         var anchor = RectangleToScreen(new Rectangle(
             (int)Math.Round(r.Value.X * s), (int)Math.Round(r.Value.Bottom * s), 0, 0));
         Tooltips.Hide();
-        var popup = MenuPopup.ShowMenu(_host.HostForm, menus[index].Items(), anchor, theme: ThreeDTheme.Ui(),
+        var popup = MenuPopup.ShowMenu(_host.HostForm, menus[index].Items(), anchor, theme: AppTheme.Ui(),
             onNavigate: dir => OpenTitleMenu(index + dir, MenuRectCss(index + dir)));
         if (popup == null) return;
         _menuPopup = popup;
@@ -412,8 +297,16 @@ internal sealed partial class TitleBarControl
             _menuHoverTimer?.Stop();
             Invalidate();
         };
+        EnsureMenuHoverTimer();
         _menuHoverTimer?.Start();
         Invalidate();
+    }
+
+    private void EnsureMenuHoverTimer()
+    {
+        if (_menuHoverTimer != null) return;
+        _menuHoverTimer = new System.Windows.Forms.Timer { Interval = 60 };
+        _menuHoverTimer.Tick += (_, _) => OnMenuHoverTick();
     }
 
     private void OnMenuHoverTick()
@@ -442,95 +335,6 @@ internal sealed partial class TitleBarControl
         var anchor = RectangleToScreen(new Rectangle(
             (int)Math.Round(cssRect.X * s), (int)Math.Round(cssRect.Bottom * s), 0, 0));
         Tooltips.Hide();
-        MenuPopup.ShowMenu(_host.HostForm, items, anchor, theme: ThreeDTheme.Ui());
+        MenuPopup.ShowMenu(_host.HostForm, items, anchor, theme: AppTheme.Ui());
     }
-
-    // ---- command search ----
-
-    private void FocusSearch()
-    {
-        if (_searchBox == null) return;
-        _searchBox.Focus();
-        _searchBox.SelectAll();
-    }
-
-    private void OnSearchChanged()
-    {
-        var cmds = ThreeD.Commands;
-        _searchItems = cmds.Search(_searchBox?.Text ?? "");
-        _searchActive = 0;
-        if (_searchItems.Count == 0)
-        {
-            HideSearchResults();
-            return;
-        }
-        ShowSearchResults();
-    }
-
-    private void ShowSearchResults()
-    {
-        if (_searchBox == null || _searchItems.Count == 0) return;
-        _searchPopup ??= new ThreeDSearchPopup();
-        var cmds = ThreeD.Commands;
-        var s = ChromeStyle.Scale(this);
-        var box = SearchInputRect(Width / s);
-        var inputScreen = RectangleToScreen(new Rectangle(
-            (int)Math.Round(box.X * s), (int)Math.Round(box.Y * s),
-            (int)Math.Round(box.Width * s), (int)Math.Round(box.Height * s)));
-        _searchPopup.SetItems(_host.HostForm, _searchItems, id => cmds.IsEnabled(id), _searchActive, RunSearchResult,
-            inputScreen, s);
-    }
-
-    private void HideSearchResults() => _searchPopup?.HidePopup();
-
-    private void OnSearchKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
-        {
-            e.Handled = e.SuppressKeyPress = true;
-            if (_searchItems.Count == 0) return;
-            if (_searchPopup == null || !_searchPopup.Visible)
-            {
-                _searchActive = 0;
-                ShowSearchResults();
-                return;
-            }
-            var n = Math.Max(1, _searchItems.Count);
-            _searchActive = (_searchActive + (e.KeyCode == Keys.Down ? 1 : -1) + n) % n;
-            _searchPopup.UpdateActive(_searchActive);
-        }
-        else if (e.KeyCode == Keys.Enter)
-        {
-            e.Handled = e.SuppressKeyPress = true;
-            var list = ThreeD.Commands.Search(_searchBox?.Text ?? "");
-            if (_searchActive >= 0 && _searchActive < list.Count) RunSearchResult(_searchActive);
-        }
-        else if (e.KeyCode == Keys.Escape)
-        {
-            e.Handled = e.SuppressKeyPress = true;
-            if (_searchBox != null) _searchBox.Text = "";
-            HideSearchResults();
-            LeaveSearch();
-        }
-    }
-
-    private void RunSearchResult(int index)
-    {
-        var cmds = ThreeD.Commands;
-        var list = cmds.Search(_searchBox?.Text ?? "");
-        if (index < 0 || index >= list.Count || index >= _searchItems.Count) return;
-        var id = list[index].Id;
-        if (!cmds.IsEnabled(id))
-        {
-            // A disabled result keeps the list open and the status bar says why nothing ran.
-            ThreeD.SetStatus(Loc.F("{0} is not available right now.", Loc.T(cmds.Label(id))), true);
-            return;
-        }
-        if (_searchBox != null) _searchBox.Text = "";
-        HideSearchResults();
-        LeaveSearch();
-        cmds.Run(id);
-    }
-
-    private void LeaveSearch() => ThreeD.ReturnFocusFromSearch();
 }

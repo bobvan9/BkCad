@@ -30,9 +30,9 @@ internal static partial class SvgIcons
     private const string ThreeDPrefix = "3d:";
 
     public static bool Has(string name) => name.StartsWith(ThreeDPrefix, StringComparison.Ordinal)
-        ? ThreeD.ThreeDIcons.TryGet(name[ThreeDPrefix.Length..], out _)
+        ? AppIcons.TryGet(name[ThreeDPrefix.Length..], out _)
         : IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
-            || ThreeD.ThreeDIcons.TryGet(name, out _);
+            || AppIcons.TryGet(name, out _);
 
     public static void Draw(UiGraphics g, string name, RectangleF box, Color color)
     {
@@ -93,7 +93,7 @@ internal static partial class SvgIcons
             // Relation glyphs (RELATION_GLYPHS) draw on a 16px grid with 1.4px strokes.
             viewBox = 16f;
             width = 1.4f;
-            if (!ThreeD.ThreeDIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
+            if (!AppIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
         }
         else if (name.StartsWith(ThreeDPrefix, StringComparison.Ordinal))
         {
@@ -102,7 +102,7 @@ internal static partial class SvgIcons
             // chrome icons once the ribbon scales them to 30px, so they use the
             // same 2px weight.
             width = 2f;
-            if (!ThreeD.ThreeDIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
+            if (!AppIcons.TryGet(inner, out markup)) markup = "M12 7v10M7 12h10";
         }
         else if (!IconsData.Lucide.TryGetValue(name, out markup))
         {
@@ -111,7 +111,7 @@ internal static partial class SvgIcons
             {
                 // CAD glyphs draw at 24px with 1.6px strokes.
             }
-            else if (ThreeD.ThreeDIcons.TryGet(name, out markup))
+            else if (AppIcons.TryGet(name, out markup))
             {
                 width = 2f;
             }

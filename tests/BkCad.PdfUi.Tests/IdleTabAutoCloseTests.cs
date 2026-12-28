@@ -125,13 +125,12 @@ public sealed class IdleTabAutoCloseTests
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var boxes = IdleBoxes(dialog);
-                    Assert.Equal(new[] { ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Pdf, ModuleKind.Pic }, boxes.Keys);
+                    Assert.Equal(new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic }, boxes.Keys);
                     Assert.All(boxes.Values, box => Assert.Equal("30", box.Text));
-                    Assert.Equal(4, dialog.Controls.SelectMany(Descendants).OfType<Label>()
+                    Assert.Equal(3, dialog.Controls.SelectMany(Descendants).OfType<Label>()
                         .Count(label => label.Text == "Auto-close inactive tabs (minutes)"));
 
                     boxes[ModuleKind.TwoD].Text = "15";
-                    boxes[ModuleKind.ThreeD].Text = "0";
                     boxes[ModuleKind.Pdf].Text = "45";
                     boxes[ModuleKind.Pic].Text = "999999";
                     ClickOk(dialog);
@@ -139,11 +138,9 @@ public sealed class IdleTabAutoCloseTests
 
                 Assert.NotNull(saved);
                 Assert.Equal(15, saved![ModuleKind.TwoD]);
-                Assert.Equal(0, saved[ModuleKind.ThreeD]);
                 Assert.Equal(45, saved[ModuleKind.Pdf]);
                 Assert.Equal(AppStore.MaxIdleTabMinutes, saved[ModuleKind.Pic]);
                 Assert.Equal(15, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));
-                Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
                 Assert.Equal(45, AppStore.LoadIdleTabMinutes(ModuleKind.Pdf));
                 Assert.Equal(AppStore.MaxIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
 
@@ -154,19 +151,16 @@ public sealed class IdleTabAutoCloseTests
                 {
                     var boxes = IdleBoxes(dialog);
                     Assert.Equal("15", boxes[ModuleKind.TwoD].Text);
-                    Assert.Equal("0", boxes[ModuleKind.ThreeD].Text);
                     Assert.Equal("45", boxes[ModuleKind.Pdf].Text);
                     Assert.Equal(AppStore.MaxIdleTabMinutes.ToString(CultureInfo.InvariantCulture), boxes[ModuleKind.Pic].Text);
 
                     boxes[ModuleKind.TwoD].Text = "abc";
-                    boxes[ModuleKind.ThreeD].Text = "777777";
                     boxes[ModuleKind.Pdf].Text = "-5";
                     boxes[ModuleKind.Pic].Text = "60";
                     ClickOk(dialog);
                 }
 
                 Assert.Equal(30, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));
-                Assert.Equal(AppStore.MaxIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
                 Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.Pdf));
                 Assert.Equal(60, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
                 Assert.Equal("自动关闭未激活标签页（分钟）", TranslationsZh.Map["Auto-close inactive tabs (minutes)"]);
@@ -190,7 +184,7 @@ public sealed class IdleTabAutoCloseTests
         Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
         try
         {
-            foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.ThreeD })
+            foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic })
                 Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(module));
 
             var saved = new Dictionary<ModuleKind, int>
@@ -198,17 +192,16 @@ public sealed class IdleTabAutoCloseTests
                 [ModuleKind.TwoD] = 15,
                 [ModuleKind.Pdf] = 0,
                 [ModuleKind.Pic] = AppStore.MaxIdleTabMinutes + 50,
-                [ModuleKind.ThreeD] = -7,
             };
             Assert.True(AppStore.SaveIdleTabMinutes(saved));
             Assert.Equal(15, AppStore.LoadIdleTabMinutes(ModuleKind.TwoD));
             Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.Pdf));
             Assert.Equal(AppStore.MaxIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.Pic));
-            Assert.Equal(0, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
+            Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(ModuleKind.ThreeD));
 
             var file = Path.Combine(dataDir, "idle-tabs.json");
             File.WriteAllText(file, "{ broken");
-            foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.ThreeD })
+            foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic })
                 Assert.Equal(AppStore.DefaultIdleTabMinutes, AppStore.LoadIdleTabMinutes(module));
 
             File.WriteAllText(file, "{\"2d\":\"bad\",\"pdf\":12.6,\"pic\":null,\"3d\":-2}");
@@ -243,7 +236,6 @@ public sealed class IdleTabAutoCloseTests
                 [ModuleKind.TwoD] = 1,
                 [ModuleKind.Pdf] = 1,
                 [ModuleKind.Pic] = 1,
-                [ModuleKind.ThreeD] = 1,
             }));
 
             UiHost.Run(() =>

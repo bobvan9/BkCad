@@ -40,6 +40,8 @@ public static partial class TranslationsZh
         m["My hosts ({0})"] = "我的主机（{0}）";
         m["Other users' hosts ({0})"] = "其他用户的主机（{0}）";
         m["Connect"] = "连接";
+        m["Show"] = "显示";
+        m["Hide"] = "隐藏";
         m["Edit host"] = "编辑主机";
         m["Rename, annotate or turn remote control on or off."] = "重命名、添加备注或开关远程控制。";
         m["Load the host list again."] = "重新加载主机列表。";

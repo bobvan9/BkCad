@@ -90,8 +90,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private bool _clean;
     private bool _panning;
     private bool _cmdlineDown;
-    private bool _threeDMode;
-    private ThreeDWorkspace? _threeD;
     private bool _pdfMode;
     private PdfWindows _pdfs = null!;
     private PdfWorkspace _pdf => _pdfs.Active;
@@ -158,7 +156,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Loc.Set(AppStore.LoadLanguage());
         _themePref = AppStore.LoadTheme();
         ThemeManager.Set(_themePref);
-        ThreeDTheme.SyncChoice(_themePref);
 
         Text = "BkCad";
         Icon = AppIcon.Small;
@@ -420,12 +417,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             SetPdfMode(true);
             return true;
         }
-        if (kind == StartupKind.Open3D)
-        {
-            if (_threeD == null || !_threeD.ActivatePath(path)) return false;
-            SetThreeDMode(true);
-            return true;
-        }
         if (kind != StartupKind.Open2D) return false;
         var doc = _docs.FirstOrDefault(d => SamePath(d.Ed.File, path));
         if (doc == null) return false;
@@ -438,7 +429,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     {
         if (_pdfMode) SetPdfMode(false);
         if (_paintMode) SetPaintMode(false);
-        if (_threeDMode) SetThreeDMode(false);
         if (_mailMode) SetMailMode(false);
         if (_erpMode) SetErpMode(false);
         if (_remoteMode) SetRemoteMode(false);
@@ -450,7 +440,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         : _mailMode ? ModuleKind.Mail
         : _erpMode ? ModuleKind.Erp
         : _remoteMode ? ModuleKind.Remote
-        : _threeDMode ? ModuleKind.ThreeD
         : ModuleKind.TwoD;
 
     internal void EnterWorkspace(ModuleKind kind)
@@ -460,7 +449,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             case ModuleKind.TwoD: LeaveOtherModes(); break;
             case ModuleKind.Pdf: SetPdfMode(true); break;
             case ModuleKind.Pic: SetPaintMode(true); break;
-            case ModuleKind.ThreeD: SetThreeDMode(true); break;
             case ModuleKind.Mail: SetMailMode(true); break;
             case ModuleKind.Erp: SetErpMode(true); break;
             case ModuleKind.Remote: SetRemoteMode(true); break;
@@ -485,7 +473,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (IsDisposed) return;
         if (_pdfMode && !AppModules.IsEnabled(AppModule.Pdf)) SetPdfMode(false);
         if (_paintMode && !AppModules.IsEnabled(AppModule.Pic)) SetPaintMode(false);
-        if (!AppModules.IsEnabled(AppModule.ThreeD)) ReleaseThreeD();
         if (_mailMode && !AppModules.IsEnabled(AppModule.Mail)) SetMailMode(false);
         if (_erpMode && !AppModules.IsEnabled(AppModule.Erp)) SetErpMode(false);
         if (_remoteMode && (!AppModules.IsEnabled(AppModule.Remote) || !RemoteComponent.IsInstalled)) SetRemoteMode(false);
@@ -495,7 +482,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>
     /// Opens a file handed in from outside the app (a desktop double-click, a
     /// second launch or a drop) in this window's workspace: drawings join the
-    /// drawing tabs and PDFs, pictures and 3D files join their workspace's window
+    /// drawing tabs and PDFs and pictures join their workspace's window
     /// tabs instead of opening another main window.
     /// </summary>
     internal bool OpenFromShell(StartupChoice startup)
@@ -520,11 +507,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
                 if (!RequireModule(AppModule.Pic)) return false;
                 SetPaintMode(true);
                 _paint.OpenPath(path);
-                return true;
-            case StartupKind.Open3D:
-                if (!RequireModule(AppModule.ThreeD)) return false;
-                SetThreeDMode(true);
-                _ = EnsureThreeD().OpenFileAsync(path);
                 return true;
             default:
                 return false;
@@ -554,12 +536,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             LeaveOtherModes();
             OpenPath(drawingPath);
-        }
-        else if (startup.Kind == StartupKind.Open3D && startup.Path is { Length: > 0 } modelPath)
-        {
-            if (!RequireModule(AppModule.ThreeD)) return;
-            SetThreeDMode(true);
-            _ = EnsureThreeD().OpenFileAsync(modelPath);
         }
         else if (startup.Kind == StartupKind.NewPdf)
         {
@@ -691,9 +667,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _session.LastActive = this;
     }
 
-    // The reference's beforeunload: ask about each unsaved document (3D has nothing to
-    // save and never prompts), then write pending recovery copies now. The copies are
-    // written synchronously here, so nothing can still be pending after.
+    // The reference's beforeunload: ask about each unsaved document, then write
+    // pending recovery copies now. The copies are written synchronously here, so
+    // nothing can still be pending after.
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         // Closing the last window puts it away to the tray icon instead of exiting, so the
@@ -1212,11 +1188,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Text = "REMOTE - BkCad";
             return;
         }
-        if (_threeDMode)
-        {
-            _threeD?.SyncChrome();
-            return;
-        }
         var name = _doc?.Name ?? "";
         var modified = _doc?.Drawing.Modified ?? false;
         _title.SetTitle(name.Length > 0 ? name : "BkCad", modified);
@@ -1231,13 +1202,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         UpdateTitle();
         _title.Invalidate();
     }
-    internal void SetThreeDTitle(string name, bool modified)
-    {
-        _title.SetTitle(name, modified);
-        Text = (modified ? "* " : "") + name + " - 3D";
-        _title.RefreshThreeD();
-    }
-
     internal void RefreshTitleChrome() => _title.Invalidate();
 
     private void SetPaintTitle(string name, bool modified)
@@ -1257,8 +1221,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _title.Invalidate();
     }
 
-    public bool ThreeDMode => _threeDMode;
-    ThreeDWorkspace ITitleHost.ThreeD => EnsureThreeD();
     public bool PdfMode => _pdfMode;
     public bool PaintMode => _paintMode;
     public bool MailMode => _mailMode;
@@ -1268,39 +1230,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     bool ITitleHost.ShowWindowColor => AppWindows.Current is { WindowCount: > 1 };
     int ITitleHost.WindowColorIndex => WindowColorIndex;
 
-    // The 3D workspace owns a render thread and a GPU device, so a window
-    // builds it only when it first shows 3D.
-    private ThreeDWorkspace EnsureThreeD()
-    {
-        if (_threeD == null)
-        {
-            _threeD = new ThreeDWorkspace(this) { Visible = false };
-            Controls.Add(_threeD);
-        }
-        return _threeD;
-    }
-
-    /// <summary>Drops the 3D workspace and its renderer, GPU buffers and open documents when the module is turned off.</summary>
-    private void ReleaseThreeD()
-    {
-        if (_threeDMode) SetThreeDMode(false);
-        if (_threeD is not { } workspace) return;
-        _threeD = null;
-        Controls.Remove(workspace);
-        try
-        {
-            workspace.Dispose();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("3D workspace could not be released.", ex);
-        }
-        if (IsDisposed) return;
-        UpdateTitle();
-        _title.Invalidate();
-    }
-
-    internal ThreeDWorkspace ThreeDWorkspace => EnsureThreeD();
     internal PdfWindows PdfWindows => _pdfs;
     internal PaintWorkspace PaintWorkspace => _paint;
 
@@ -1313,44 +1242,13 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Close();
     }
 
-    public void SetThreeDMode(bool threeD)
-    {
-        if (threeD && !RequireModule(AppModule.ThreeD)) return;
-        if (threeD)
-        {
-            _pdfMode = false;
-            _paintMode = false;
-            _mailMode = false;
-            _erpMode = false;
-            _remoteMode = false;
-        }
-        if (_threeDMode == threeD) return;
-        _threeDMode = threeD;
-        ArrangeChrome();
-        if (threeD)
-        {
-            var workspace = EnsureThreeD();
-            workspace.Activate();
-            workspace.FocusViewport();
-            AppLog.Info("Workspace: 3D");
-        }
-        else
-        {
-            UpdateTitle();
-            _canvas.Focus();
-            _title.Invalidate();
-        }
-        _title.RefreshThreeD();
-    }
-
-    public void SetPdfMode(bool pdf)
+        public void SetPdfMode(bool pdf)
     {
         if (pdf && !RequireModule(AppModule.Pdf)) return;
         if (_pdfMode == pdf) return;
         _pdfMode = pdf;
         if (pdf)
         {
-            _threeDMode = false;
             _paintMode = false;
             _mailMode = false;
             _erpMode = false;
@@ -1369,7 +1267,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshThreeD();
     }
 
     public void SetPaintMode(bool paint)
@@ -1380,7 +1277,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (paint)
         {
             _pdfMode = false;
-            _threeDMode = false;
             _mailMode = false;
             _erpMode = false;
             _remoteMode = false;
@@ -1398,7 +1294,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshThreeD();
     }
 
     public void SetMailMode(bool mail)
@@ -1409,7 +1304,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (mail)
         {
             _pdfMode = false;
-            _threeDMode = false;
             _paintMode = false;
             _erpMode = false;
             _remoteMode = false;
@@ -1427,7 +1321,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshThreeD();
     }
 
     public void SetErpMode(bool erp)
@@ -1438,7 +1331,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (erp)
         {
             _pdfMode = false;
-            _threeDMode = false;
             _paintMode = false;
             _mailMode = false;
             _remoteMode = false;
@@ -1456,7 +1348,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshThreeD();
     }
 
     public void SetRemoteMode(bool remote)
@@ -1472,7 +1363,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (remote)
         {
             _pdfMode = false;
-            _threeDMode = false;
             _paintMode = false;
             _mailMode = false;
             _erpMode = false;
@@ -1490,7 +1380,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-        _title.RefreshThreeD();
     }
 
     internal void RefreshRemoteWorkspace()
@@ -1540,7 +1429,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         return true;
     }
 
-    /// <summary>Closes every document tab of this window (2D, PDF, PIC and 3D); false when the user cancels.</summary>
+    /// <summary>Closes every document tab of this window (2D, PDF and PIC); false when the user cancels.</summary>
     internal async Task<bool> CloseAllTabsAsync()
     {
         if (IsDisposed) return true;
@@ -1548,7 +1437,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (!await CloseAllDocsAsync()) return false;
         if (!await _pdfs.CloseAllAsync()) return false;
         if (!_paint.CloseAllWindows()) return false;
-        _threeD?.CloseAllWindows();
         if (!IsDisposed) UpdateTitle();
         return true;
     }
@@ -2116,7 +2004,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         DimensionWindow.ApplyShortcutsAll(shortcuts[ModuleKind.Pdf]);
         _mail.ApplyShortcutsFromDialog(shortcuts[ModuleKind.Mail]);
         _erp.ApplyShortcuts(shortcuts[ModuleKind.Erp]);
-        _threeD?.ApplyShortcuts(shortcuts[ModuleKind.ThreeD]);
         _title?.Invalidate();
     }
 
@@ -2128,7 +2015,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             case ModuleKind.TwoD: _idleDocMinutes = minutes; break;
             case ModuleKind.Pdf: _pdfs.SetIdleTabMinutes(minutes); break;
             case ModuleKind.Pic: _paint.SetIdleTabMinutes(minutes); break;
-            case ModuleKind.ThreeD: _threeD?.SetIdleTabMinutes(minutes); break;
         }
     }
 
@@ -2137,26 +2023,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _idleDocs.Check(now);
         _pdfs.CheckIdleTabs(now);
         _paint.CheckIdleTabs(now);
-        _threeD?.CheckIdleTabs(now);
     }
 
-    private ThreeDSettings GetThreeDSettings()
-    {
-        if (_threeD is { Ready: true } workspace) return workspace.SettingsSnapshot;
-        ThreeDDesktop.Install();
-        return ThreeDWorkspace.LoadStoredSettings();
-    }
+    private ThreeDSettings GetThreeDSettings() => ThreeDDesktop.LoadThreeDSettings();
 
-    private void ApplyThreeDSettings(ThreeDSettings next)
-    {
-        if (_threeD is { Ready: true } workspace)
-        {
-            workspace.ApplyDialogSettings(next);
-            return;
-        }
-        ThreeDDesktop.Install();
-        ThreeDWorkspace.SaveStoredSettings(next);
-    }
+    private void ApplyThreeDSettings(ThreeDSettings next) => ThreeDDesktop.SaveThreeDSettings(next);
 
     public void ToggleSetting(string key)
     {
@@ -2232,13 +2103,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
-        _threeD?.Invalidate();
         _pdfs?.OnLanguageChanged();
         _paint?.OnLanguageChanged();
         _mail?.OnLanguageChanged();
         _erp?.OnLanguageChanged();
         _remote?.OnLanguageChanged();
-        _title.RefreshThreeD();
         _canvas.Invalidate();
     }
 
@@ -2250,7 +2119,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     private void ApplyTheme()
     {
-        ThreeDTheme.SyncChoice(ThemeManager.Mode);
         var theme = ThemeManager.Active;
         if (IsHandleCreated) NativeTheme.TitleBar(Handle, theme.IsDark);
         BackColor = theme.BgApp;
@@ -2265,13 +2133,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _status.RefreshState();
         _nav.Invalidate();
         _dock.Invalidate();
-        _threeD?.OnAppThemeChanged();
         _pdfs?.ApplyTheme(_themePref);
         _paint?.OnAppThemeChanged();
         _mail?.ApplyTheme(_themePref);
         _erp?.ApplyTheme(_themePref);
         _remote?.ApplyTheme(_themePref);
-        _title.RefreshThreeD();
         _canvas.Invalidate();
     }
 
@@ -2319,7 +2185,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD?.Visible = false;
             _paint.Visible = false;
             _mail.Visible = false;
             _erp.Visible = false;
@@ -2339,7 +2204,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD?.Visible = false;
             _mail.Visible = false;
             _erp.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
@@ -2358,7 +2222,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD?.Visible = false;
             _erp.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _mail.Visible = true;
@@ -2376,7 +2239,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD?.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _erp.Visible = true;
             _erp.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -2393,7 +2255,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _docBar.Visible = false;
             _status.Visible = false;
             _workspace.Visible = false;
-            _threeD?.Visible = false;
             _title.SetBounds(0, 0, w, titleH);
             _remote.Visible = true;
             _remote.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
@@ -2401,22 +2262,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         }
 
-        if (_threeDMode)
-        {
-            var titleH = (int)Math.Ceiling(40 * s);
-            _title.Visible = true;
-            _ribbon.Visible = false;
-            _docBar.Visible = false;
-            _status.Visible = false;
-            _workspace.Visible = false;
-            _title.SetBounds(0, 0, w, titleH);
-            var workspace = EnsureThreeD();
-            workspace.Visible = true;
-            workspace.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            workspace.BringToFront();
-            return;
-        }
-        _threeD?.Visible = false;
         _status.Visible = true;
         _workspace.Visible = true;
 
@@ -2775,12 +2620,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
-        if (_threeDMode)
-        {
-            if (_title.SearchFocused) return base.ProcessCmdKey(ref msg, keyData);
-            if (_threeD!.HandleKey(keyData)) return true;
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
         var key = keyData & Keys.KeyCode;
         var ctrl = (keyData & Keys.Control) != 0;
         var shift = (keyData & Keys.Shift) != 0;
@@ -3118,8 +2957,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ApplySettings();
         }
         if (applied.Mail) _mail.ReloadAccountsFromStore();
-        if (applied.ThreeDSettings && _threeD is { Ready: true } workspace)
-            workspace.ApplyDialogSettings(ThreeDDesktop.LoadThreeDSettings());
         if (applied.ModuleShortcuts) ApplyModuleShortcuts(AppStore.LoadModuleShortcuts());
     }
 
@@ -3245,15 +3082,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             action?.Invoke();
             return;
         }
-        if (ShowingThreeD)
-        {
-            _threeD!.Commands.Run("shortcuts");
-            return;
-        }
         RunNamedCommand("HELP");
     }
-
-    internal void FocusThreeDSearch() => _title.FocusThreeDSearch();
 
     public void PromptTextHeight()
     {

@@ -42,9 +42,9 @@ public sealed class SettingsDialogTests
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var targets = CheckMap(dialog, targetsField);
-                    Assert.Equal(new[] { "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "ThreeD", "Remote" },
+                    Assert.Equal(new[] { "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "Remote" },
                         targets.Keys);
-                    Assert.Equal(new[] { "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE" },
+                    Assert.Equal(new[] { "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE" },
                         targets.Values.Select(c => c.Text));
                     Assert.True(targets["MainWindow"].Checked);
                     Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
@@ -96,7 +96,7 @@ public sealed class SettingsDialogTests
                 {
                     var targets = CheckMap(dialog, targetsField);
                     Assert.False(targets.ContainsKey("Remote"));
-                    Assert.Equal(7, targets.Count);
+                    Assert.Equal(6, targets.Count);
                 }
             }
             finally
@@ -141,11 +141,11 @@ public sealed class SettingsDialogTests
                     var targets = CheckMap(dialog, targetsField);
                     Assert.Equal(new[]
                     {
-                        "RecentWindow", "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "ThreeD", "Remote",
+                        "RecentWindow", "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "Remote",
                     }, targets.Keys);
                     Assert.Equal(new[]
                     {
-                        "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE",
+                        "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE",
                     }, targets.Values.Select(c => c.Text));
                     Assert.True(targets["RecentWindow"].Checked);
                     Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
@@ -199,7 +199,7 @@ public sealed class SettingsDialogTests
                 {
                     var targets = CheckMap(dialog, targetsField);
                     Assert.False(targets.ContainsKey("Remote"));
-                    Assert.Equal(8, targets.Count);
+                    Assert.Equal(7, targets.Count);
                 }
 
                 // A stored workspace whose module is off starts on the recent-window fallback.
@@ -259,7 +259,7 @@ public sealed class SettingsDialogTests
                 PumpIdle();
 
                 var frame = Field<SettingsFrame>(dialog, "_frame");
-                Assert.Equal(10, frame.TabCount);
+                Assert.Equal(9, frame.TabCount);
                 var moduleTabs = Field<Dictionary<ModuleKind, int>>(dialog, "_moduleTabIndex");
                 var modules = CheckMap(dialog, typeof(SettingsDialog).GetField("_modules", AnyInstance)!);
                 var trayTools = Field<Dictionary<TrayTool, CheckBox>>(dialog, "_trayTools").Values.ToList();
@@ -605,7 +605,7 @@ public sealed class SettingsDialogTests
                     var modules = CheckMap(dialog, modulesField);
                     Assert.True(modules.TryGetValue("Remote", out var remoteCheck));
                     Assert.True(remoteCheck!.Checked);
-                    Assert.Equal(7, modules.Count);
+                    Assert.Equal(6, modules.Count);
 
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
                     ok.PerformClick();
@@ -616,7 +616,7 @@ public sealed class SettingsDialogTests
                 {
                     var modules = CheckMap(dialog, modulesField);
                     Assert.False(modules.ContainsKey("Remote"));
-                    Assert.Equal(6, modules.Count);
+                    Assert.Equal(5, modules.Count);
 
                     var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
                     ok.PerformClick();

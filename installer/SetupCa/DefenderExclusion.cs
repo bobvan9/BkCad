@@ -6,8 +6,8 @@ using WixToolset.Dtf.WindowsInstaller;
 namespace BkCad.SetupCa;
 
 // Adds the install folder to Microsoft Defender's exclusions during install and removes it on
-// full uninstall, so the first 3D open after a fresh install or update does not pay for
-// real-time scanning of the OpenCascade native libraries. Only Defender can be configured this
+// full uninstall, so the first launch after a fresh install or update does not pay for
+// real-time scanning of the bundled native libraries. Only Defender can be configured this
 // way; when a third-party antivirus is active or a policy/tamper protection blocks local
 // exclusions, the failure is logged and ignored so the installation itself never fails.
 public static class DefenderExclusion

@@ -62,7 +62,7 @@ public sealed class ModuleTests
         {
             var all = new[]
             {
-                AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote,
+                AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote,
                 AppModule.Translate,
             };
             Assert.Equal(all, AppModules.All);
@@ -72,7 +72,7 @@ public sealed class ModuleTests
             Assert.Equal(1, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
             Assert.False(AppModules.IsEnabled(AppModule.Translate));
-            Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
+            Assert.True(AppModules.IsEnabled(AppModule.Remote));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
             Assert.True(AppModules.IsEnabled(AppModule.Erp));
@@ -90,7 +90,7 @@ public sealed class ModuleTests
             Assert.Equal(3, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
             Assert.False(AppModules.IsEnabled(AppModule.Translate));
-            Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
+            Assert.True(AppModules.IsEnabled(AppModule.Remote));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
             Assert.True(AppModules.IsEnabled(AppModule.Erp));
@@ -110,7 +110,7 @@ public sealed class ModuleTests
         Assert.False(AppModules.IsEnabled(AppModule.Pdf));
         Assert.False(AppModules.IsEnabled(AppModule.Pic));
         Assert.True(AppModules.IsEnabled(AppModule.Translate));
-        Assert.True(AppModules.IsEnabled(AppModule.ThreeD));
+        Assert.False(AppModules.IsEnabled(AppModule.ThreeD));
         Assert.True(AppModules.IsEnabled(AppModule.Mail));
         Assert.True(AppModules.IsEnabled(AppModule.Erp));
         Assert.Equal(new[] { "pdf", "pic" }, AppModules.Normalize(new[] { "pic", "nope", "PDF", "pdf" }));
@@ -255,7 +255,7 @@ public sealed class ModuleTests
         var method = typeof(TitleBarControl).GetMethod("VisibleModeLabels",
             BindingFlags.Static | BindingFlags.NonPublic)!;
         var labels = (List<string>)method.Invoke(null, null)!;
-        Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "3D", "REMOTE" }, labels);
+        Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "REMOTE" }, labels);
     }
 
     [Fact]
@@ -264,11 +264,11 @@ public sealed class ModuleTests
         using var scope = new ModuleScope();
         var all = new[]
         {
-            ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
+            ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
             ModuleKind.Remote,
         };
         Assert.Equal(all, TrayDoubleClick.All);
-        Assert.Equal(new[] { "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE" },
+        Assert.Equal(new[] { "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE" },
             TrayDoubleClick.All.Select(TrayDoubleClick.Label));
         Assert.Null(TrayDoubleClick.Target);
         Assert.Null(TrayDoubleClick.ResolveTarget());
@@ -277,23 +277,26 @@ public sealed class ModuleTests
         Assert.Equal("3d", TrayDoubleClick.NormalizeKey("3D"));
         Assert.Null(TrayDoubleClick.NormalizeKey("nope"));
         Assert.Null(TrayDoubleClick.NormalizeKey(null));
+        Assert.True(TrayDoubleClick.TryParse("3d", out var retired));
+        Assert.Equal(ModuleKind.ThreeD, retired);
+        Assert.False(TrayDoubleClick.IsAvailable(ModuleKind.ThreeD));
 
         var file = Path.Combine(scope.Dir, "tray-double-click.txt");
-        TrayDoubleClick.Save(ModuleKind.ThreeD);
-        Assert.Equal("3d", File.ReadAllText(file));
-        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.ResolveTarget());
+        TrayDoubleClick.Save(ModuleKind.Pdf);
+        Assert.Equal("pdf", File.ReadAllText(file));
+        Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.ResolveTarget());
 
         // A fresh process reads the target back.
         TrayDoubleClick.SetForTests(null);
         Assert.Null(TrayDoubleClick.Target);
         TrayDoubleClick.Load();
-        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.Target);
+        Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.Target);
 
         // A turned-off module (or a missing Remote component) makes double-click fall back.
-        AppModules.Save(new[] { AppModule.ThreeD });
+        AppModules.Save(new[] { AppModule.Pdf });
         Assert.Null(TrayDoubleClick.ResolveTarget());
         AppModules.Save(Array.Empty<AppModule>());
-        Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.ResolveTarget());
+        Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.ResolveTarget());
 
         TrayDoubleClick.Save(ModuleKind.Remote);
         RemoteComponent.SetInstalledForTests(false);
@@ -328,13 +331,13 @@ public sealed class ModuleTests
         {
             TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
             TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
-            TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD,
+            TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD,
             TraySingleClickTarget.Remote,
         };
         Assert.Equal(all, TraySingleClick.All);
         Assert.Equal(new[]
         {
-            "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "3D", "REMOTE",
+            "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE",
         }, TraySingleClick.All.Select(TraySingleClick.Label));
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
@@ -350,6 +353,9 @@ public sealed class ModuleTests
         Assert.Equal("recent", TraySingleClick.NormalizeKey("nope"));
         Assert.Equal("main", TraySingleClick.NormalizeKey("MAIN"));
         Assert.Equal("3d", TraySingleClick.NormalizeKey("3D"));
+        Assert.True(TraySingleClick.TryParse("3d", out var retired));
+        Assert.Equal(TraySingleClickTarget.ThreeD, retired);
+        Assert.False(TraySingleClick.IsAvailable(TraySingleClickTarget.ThreeD));
 
         var file = Path.Combine(scope.Dir, "tray-single-click.txt");
         TraySingleClick.Save(TraySingleClickTarget.MainWindow);
@@ -368,11 +374,11 @@ public sealed class ModuleTests
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
 
         // A turned-off module (or a missing Remote component) falls back to the recent window.
-        TraySingleClick.Save(TraySingleClickTarget.ThreeD);
-        AppModules.Save(new[] { AppModule.ThreeD });
+        TraySingleClick.Save(TraySingleClickTarget.Pdf);
+        AppModules.Save(new[] { AppModule.Pdf });
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
         AppModules.Save(Array.Empty<AppModule>());
-        Assert.Equal(TraySingleClickTarget.ThreeD, TraySingleClick.ResolveTarget());
+        Assert.Equal(TraySingleClickTarget.Pdf, TraySingleClick.ResolveTarget());
 
         TraySingleClick.Save(TraySingleClickTarget.Remote);
         RemoteComponent.SetInstalledForTests(false);
@@ -529,17 +535,17 @@ public sealed class ModuleTests
             var modules = menu.Where(i => i.Module != null).ToList();
             Assert.Equal(new ModuleKind?[]
             {
-                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
                 ModuleKind.Remote,
             }, modules.Select(i => i.Module));
-            Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "3D", "REMOTE" }, modules.Select(i => i.Label));
-            Assert.Equal(new[] { "monitor", "mail", "file-text", "image", "pencil", "layers", "app-window" }, modules.Select(i => i.Icon?.Name));
-            Assert.Equal(new[] { false, false, true, false, false, false, false }, modules.Select(i => i.Checked));
+            Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "REMOTE" }, modules.Select(i => i.Label));
+            Assert.Equal(new[] { "monitor", "mail", "file-text", "image", "pencil", "app-window" }, modules.Select(i => i.Icon?.Name));
+            Assert.Equal(new[] { false, false, true, false, false, false }, modules.Select(i => i.Checked));
 
             foreach (var item in modules) item.Action!();
             Assert.Equal(new[]
             {
-                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
                 ModuleKind.Remote,
             }, fired);
 
@@ -564,14 +570,14 @@ public sealed class ModuleTests
             static List<ModuleKind?> Kinds() => TrayIcon.WorkspaceItems(_ => { }).Select(i => i.Module).ToList();
             Assert.Equal(new ModuleKind?[]
             {
-                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.ThreeD,
+                ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
                 ModuleKind.Remote,
             }, Kinds());
 
-            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.ThreeD, AppModule.Mail, AppModule.Translate });
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Mail, AppModule.Translate });
             Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.Remote }, Kinds());
 
-            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.ThreeD, AppModule.Mail, AppModule.Remote, AppModule.Translate });
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Remote, AppModule.Translate });
             Assert.Equal(new ModuleKind?[] { ModuleKind.TwoD }, Kinds());
 
             TrayTools.Save(TrayTools.All);
@@ -692,9 +698,9 @@ public sealed class ModuleTests
 
             var minimal = new JsonObject { ["schema"] = 1 };
             Assert.False(RoamPayload.Apply(minimal).TraySingleClick);
-            TraySingleClick.SetForTests(TraySingleClickTarget.ThreeD);
+            TraySingleClick.SetForTests(TraySingleClickTarget.Pdf);
             Assert.False(RoamPayload.Apply(minimal).TraySingleClick);
-            Assert.Equal(TraySingleClickTarget.ThreeD, TraySingleClick.Target);
+            Assert.Equal(TraySingleClickTarget.Pdf, TraySingleClick.Target);
         }
         finally
         {
@@ -707,9 +713,9 @@ public sealed class ModuleTests
     public void RoamPayloadCarriesTrayDoubleClickBothWays()
     {
         using var scope = new ModuleScope();
-        TrayDoubleClick.Save(ModuleKind.ThreeD);
+        TrayDoubleClick.Save(ModuleKind.Pdf);
         var payload = RoamPayload.Build();
-        Assert.Equal("3d", (string?)payload["trayDoubleClick"]);
+        Assert.Equal("pdf", (string?)payload["trayDoubleClick"]);
         var hash = RoamPayload.Hash(payload);
 
         var other = Path.Combine(Path.GetTempPath(), "bkcad_module_tests", Guid.NewGuid().ToString("N"));
@@ -723,12 +729,12 @@ public sealed class ModuleTests
             Assert.True(result.TrayDoubleClick);
             Assert.True(result.Any);
             TrayDoubleClick.Load();
-            Assert.Equal(ModuleKind.ThreeD, TrayDoubleClick.Target);
+            Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.Target);
             Assert.Equal(hash, RoamPayload.Hash(RoamPayload.Build()));
 
-            var upper = new JsonObject { ["schema"] = 1, ["trayDoubleClick"] = "3D" };
+            var upper = new JsonObject { ["schema"] = 1, ["trayDoubleClick"] = "PDF" };
             Assert.True(RoamPayload.Apply(upper).TrayDoubleClick);
-            Assert.Equal("3d", File.ReadAllText(Path.Combine(other, "tray-double-click.txt")));
+            Assert.Equal("pdf", File.ReadAllText(Path.Combine(other, "tray-double-click.txt")));
 
             var junk = new JsonObject { ["schema"] = 1, ["trayDoubleClick"] = "nope" };
             Assert.True(RoamPayload.Apply(junk).TrayDoubleClick);
@@ -749,7 +755,6 @@ public sealed class ModuleTests
     [Fact]
     public void LaunchKindsMapToTheirModules()
     {
-        Assert.Equal((AppModule?)AppModule.ThreeD, Program.ModuleOf(StartupKind.Open3D));
         Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.NewPdf));
         Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.OpenPdf));
         Assert.Equal((AppModule?)AppModule.Pdf, Program.ModuleOf(StartupKind.OpenDimension));
@@ -819,7 +824,7 @@ public sealed class ModuleTests
         Assert.Equal(new[] { 1 }, cols[1]);
         Assert.Equal(new[] { 4, 6, 7 }, cols[2]);
 
-        AppModules.Save(new[] { AppModule.ThreeD });
+        AppModules.Save(Array.Empty<AppModule>());
         cols = ChooserColumns();
         Assert.Equal(new[] { 3, 12, 9, 8, 11 }, cols[0]);
         Assert.Equal(new[] { 0, 1, 2 }, cols[1]);
@@ -899,7 +904,8 @@ public sealed class ModuleTests
             var all = ChooserOpenFilter();
             Assert.Contains("PDF documents (*.pdf)|*.pdf", all);
             Assert.Contains("Dimension files (*.bk2d)|*.bk2d", all);
-            Assert.Contains("3D parts and models", all);
+            Assert.DoesNotContain("3D parts and models", all);
+            Assert.DoesNotContain("*.step", all);
             Assert.Contains("Pictures (*.png;*.jpg", all);
             Assert.Contains("Drawings (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad", all);
             Assert.Contains("All files (*.*)|*.*", all);
@@ -912,29 +918,27 @@ public sealed class ModuleTests
             Assert.DoesNotContain("Dimension files", noPdfPic);
             Assert.DoesNotContain("*.png", noPdfPic);
             Assert.DoesNotContain("Pictures", noPdfPic);
-            Assert.Contains("3D parts and models", noPdfPic);
+            Assert.DoesNotContain("3D parts and models", noPdfPic);
             Assert.Contains("*.dwg;*.dxf;*.cad", noPdfPic);
             Assert.Contains("All files (*.*)|*.*", noPdfPic);
 
-            AppModules.Save(new[] { AppModule.ThreeD });
-            var no3D = ChooserOpenFilter();
-            Assert.DoesNotContain("3D parts", no3D);
-            Assert.DoesNotContain("*.step", no3D);
-            Assert.Contains("PDF documents", no3D);
-            Assert.Contains("Dimension files (*.bk2d)|*.bk2d", no3D);
-            Assert.Contains("Pictures", no3D);
-            Assert.Contains("All files (*.*)|*.*", no3D);
-
-            // In Chinese the partial filter is composed from the localized pieces.
+            // In Chinese the complete and partial filters are composed from the localized pieces.
             Loc.Set(Lang.Zh);
-            AppModules.Save(new[] { AppModule.ThreeD });
-            var zh = ChooserOpenFilter();
+            AppModules.Save(Array.Empty<AppModule>());
+            var zh = Loc.T(ChooserOpenFilter());
             Assert.Contains("PDF 文档 (*.pdf)|*.pdf", zh);
             Assert.Contains("尺寸文件 (*.bk2d)|*.bk2d", zh);
             Assert.Contains("图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp", zh);
             Assert.Contains("所有文件 (*.*)|*.*", zh);
-            AppModules.Save(Array.Empty<AppModule>());
-            Assert.Contains("支持的文件 (*.pdf;*.bk2d;*.dwg", Loc.T(ChooserOpenFilter()));
+            Assert.Contains("支持的文件 (*.pdf;*.bk2d;*.dwg", zh);
+
+            AppModules.Save(new[] { AppModule.Pdf });
+            var zhPartial = ChooserOpenFilter();
+            Assert.Contains("支持的文件 (*.dwg;*.dxf;*.cad;*.png", zhPartial);
+            Assert.Contains("图形 (*.dwg;*.dxf;*.cad)|*.dwg;*.dxf;*.cad", zhPartial);
+            Assert.Contains("图片 (*.png", zhPartial);
+            Assert.DoesNotContain("PDF", zhPartial);
+            Assert.Contains("所有文件 (*.*)|*.*", zhPartial);
         }
         finally
         {
@@ -953,66 +957,39 @@ public sealed class ModuleTests
     {
         using var scope = new ModuleScope();
         var oldLang = Loc.Current;
-        const string enModels = "3D models: STEP/STP, IGES/IGS, STL, SLDPRT, X_T, BK3D, JSON.";
-        const string zhModels = "3D 模型：STEP/STP、IGES/IGS、STL、SLDPRT、X_T、BK3D、JSON。";
         try
         {
             Loc.Set(Lang.En);
             Assert.Equal("Create PDF, a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: PDF, DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
-            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
+            Assert.Null(typeof(StartupChooserForm).GetMethod("ModelFormatsLine", BindingFlags.NonPublic | BindingFlags.Static));
 
             // Save() takes the modules that are turned off.
-            AppModules.Save(new[] { AppModule.ThreeD });
-            Assert.Equal("Create PDF, a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: PDF, DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
-            Assert.Equal("", ChooserText("ModelFormatsLine"));
-
             AppModules.Save(new[] { AppModule.Pic });
             Assert.Equal("Create PDF or a drawing, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: PDF, DWG/DXF/CAD.", ChooserText("SupportedLine"));
-            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf });
             Assert.Equal("Create a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
-            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
-
-            AppModules.Save(new[] { AppModule.Pdf, AppModule.ThreeD });
-            Assert.Equal("Create a drawing or a picture, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: DWG/DXF/CAD, PNG/JPG/BMP/GIF/WebP.", ChooserText("SupportedLine"));
-            Assert.Equal("", ChooserText("ModelFormatsLine"));
 
             AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic });
             Assert.Equal("Create a drawing, or open an existing file.", ChooserText("SubtitleLine"));
             Assert.Equal("Supported: DWG/DXF/CAD.", ChooserText("SupportedLine"));
-            Assert.Equal(enModels, ChooserText("ModelFormatsLine"));
-
-            AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic, AppModule.ThreeD });
-            Assert.Equal("Create a drawing, or open an existing file.", ChooserText("SubtitleLine"));
-            Assert.Equal("Supported: DWG/DXF/CAD.", ChooserText("SupportedLine"));
-            Assert.Equal("", ChooserText("ModelFormatsLine"));
 
             Loc.Set(Lang.Zh);
             AppModules.Save(Array.Empty<AppModule>());
             Assert.Equal("新建 PDF、图形或图片，或打开已有文件。", ChooserText("SubtitleLine"));
             Assert.Equal("支持：PDF、DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
-            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
             AppModules.Save(new[] { AppModule.Pic });
             Assert.Equal("新建 PDF 或图形，或打开已有文件。", ChooserText("SubtitleLine"));
             Assert.Equal("支持：PDF、DWG/DXF/CAD。", ChooserText("SupportedLine"));
-            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
             AppModules.Save(new[] { AppModule.Pdf });
             Assert.Equal("新建图形或图片，或打开已有文件。", ChooserText("SubtitleLine"));
             Assert.Equal("支持：DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
-            Assert.Equal(zhModels, ChooserText("ModelFormatsLine"));
-            AppModules.Save(new[] { AppModule.Pdf, AppModule.ThreeD });
-            Assert.Equal("支持：DWG/DXF/CAD、PNG/JPG/BMP/GIF/WebP。", ChooserText("SupportedLine"));
-            Assert.Equal("", ChooserText("ModelFormatsLine"));
-            AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic, AppModule.ThreeD });
+            AppModules.Save(new[] { AppModule.Pdf, AppModule.Pic });
             Assert.Equal("新建图形，或打开已有文件。", ChooserText("SubtitleLine"));
             Assert.Equal("支持：DWG/DXF/CAD。", ChooserText("SupportedLine"));
-            Assert.Equal("", ChooserText("ModelFormatsLine"));
         }
         finally
         {

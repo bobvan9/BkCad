@@ -1,9 +1,8 @@
 // Paint workspace modal dialogs: new picture, resize, rotate by angle, text,
-// export/compress and merge. Styled like the parametric dialogs (ThreeDFormDialog).
+// export/compress and merge. Styled like the parametric dialogs (AppFormDialog).
 
 using System.Globalization;
 using BkCad.App.Chrome;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Imaging;
 using SkiaSharp;
@@ -14,7 +13,7 @@ internal sealed record ExportOptions(ImageFormat Format, int Quality, int MaxLon
 
 internal sealed record MergeRequest(List<string> Files, bool IncludeCurrent, MergeOptions Options);
 
-internal abstract class PaintDialogBase : ThreeDFormDialog
+internal abstract class PaintDialogBase : AppFormDialog
 {
     protected PaintDialogBase(string title, bool wide, params FootSpec[] foot) : base(title, wide, foot) { }
 
@@ -27,14 +26,14 @@ internal abstract class PaintDialogBase : ThreeDFormDialog
     }
 
     protected void PaintLabel(UiGraphics g, string text, RectangleF contentRect) =>
-        ChromeStyle.Text(g, text, ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"), ViewRect(contentRect), StringAlignment.Near);
+        ChromeStyle.Text(g, text, ChromeStyle.Ui(12), AppTheme.Color("--text-2"), ViewRect(contentRect), StringAlignment.Near);
 
     protected void PaintCheck(UiGraphics g, RectangleF contentRect, bool on)
     {
         var r = ViewRect(contentRect);
         var box = new RectangleF(r.X + 1, r.Y + (r.Height - 16) / 2, 16, 16);
-        ChromeStyle.Box(g, box, 3, ThreeDTheme.Color(on ? "--accent" : "--panel"), ThreeDTheme.Color(on ? "--accent" : "--border-strong"));
-        if (on) ChromeStyle.Icon(g, "check", new RectangleF(box.X + 2.5f, box.Y + 2.5f, 11, 11), ThreeDTheme.Color("--accent-text"));
+        ChromeStyle.Box(g, box, 3, AppTheme.Color(on ? "--accent" : "--panel"), AppTheme.Color(on ? "--accent" : "--border-strong"));
+        if (on) ChromeStyle.Icon(g, "check", new RectangleF(box.X + 2.5f, box.Y + 2.5f, 11, 11), AppTheme.Color("--accent-text"));
     }
 
     protected static bool TryDimension(string wText, string hText, out int width, out int height)
@@ -248,7 +247,7 @@ internal sealed class PaintResizeDialog : PaintDialogBase
         PaintInputBox(g, _wRect, _wBox);
         PaintInputBox(g, _hRect, _hBox);
         PaintCheck(g, new RectangleF(0, 76, 28, 28), _lockAspect);
-        ChromeStyle.Text(g, AspectLabel, ChromeStyle.Ui(12.5f), ThreeDTheme.Color("--text"), ViewRect(new RectangleF(28, 76, ContentW - 28, 28)));
+        ChromeStyle.Text(g, AspectLabel, ChromeStyle.Ui(12.5f), AppTheme.Color("--text"), ViewRect(new RectangleF(28, 76, ContentW - 28, 28)));
         if (_errH > 0) PaintWrapped(g, _errorText, 12, "--danger", _errRect);
         PaintWrapped(g, Hint, 12, "--text-2", _hintRect);
     }
@@ -402,7 +401,7 @@ internal sealed class PaintTextDialog : PaintDialogBase
         PaintLabel(g, SizeLabel, _sizeLabelRect);
         PaintInputBox(g, _sizeRect, _size);
         PaintCheck(g, new RectangleF(_boldRect.X, _boldRect.Y, 28, 28), _bold);
-        ChromeStyle.Text(g, BoldLabel, ChromeStyle.Ui(12.5f), ThreeDTheme.Color("--text"),
+        ChromeStyle.Text(g, BoldLabel, ChromeStyle.Ui(12.5f), AppTheme.Color("--text"),
             ViewRect(new RectangleF(_boldRect.X + 28, _boldRect.Y, _boldRect.Width - 28, 28)));
         if (_errH > 0) PaintWrapped(g, _errorText, 12, "--danger", _errRect);
     }
@@ -814,13 +813,13 @@ internal sealed class PaintMergeDialog : PaintDialogBase
     private void PaintListButton(UiGraphics g, RectangleF contentRect, string iconName, string label)
     {
         var r = ViewRect(contentRect);
-        ChromeStyle.Box(g, r, 5, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
+        ChromeStyle.Box(g, r, 5, AppTheme.Color("--panel"), AppTheme.Color("--border-strong"));
         var font = ChromeStyle.Ui(12);
         var tw = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
         const float iconSz = 14, gap = 6;
         var x = r.X + (r.Width - (iconSz + gap + tw)) / 2;
-        ChromeStyle.Icon(g, iconName, new RectangleF(x, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz), ThreeDTheme.Color("--text"));
-        ChromeStyle.Text(g, label, font, ThreeDTheme.Color("--text"), new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
+        ChromeStyle.Icon(g, iconName, new RectangleF(x, r.Y + (r.Height - iconSz) / 2, iconSz, iconSz), AppTheme.Color("--text"));
+        ChromeStyle.Text(g, label, font, AppTheme.Color("--text"), new RectangleF(x + iconSz + gap, r.Y, tw + 2, r.Height), StringAlignment.Near, ellipsis: false);
     }
 
     protected override void PaintBody(UiGraphics g)
@@ -829,11 +828,11 @@ internal sealed class PaintMergeDialog : PaintDialogBase
         {
             PaintCheck(g, new RectangleF(0, 0, 28, 28), _includeCurrent);
             ChromeStyle.Text(g, Loc.F("Include the current picture ({0} × {1} px)", _curW, _curH), ChromeStyle.Ui(12.5f),
-                ThreeDTheme.Color("--text"), ViewRect(new RectangleF(28, 0, ContentW - 28, 28)));
+                AppTheme.Color("--text"), ViewRect(new RectangleF(28, 0, ContentW - 28, 28)));
         }
         PaintLabel(g, "Pictures to merge", _listLabelRect);
         var listR = ViewRect(_listRect);
-        ChromeStyle.Box(g, listR, 3, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
+        ChromeStyle.Box(g, listR, 3, AppTheme.Color("--panel"), AppTheme.Color("--border-strong"));
         var inner = new RectangleF(_listRect.X + 10, _listRect.Y + 8, _listRect.Width - 20, _listRect.Height - 16);
         if (_files.Count == 0)
             PaintWrapped(g, "No pictures added yet.", 12, "--text-2", inner);

@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using Microsoft.Web.WebView2.Core;
@@ -615,9 +614,6 @@ internal sealed class DimensionWindow : Form, ITitleHost
     void ITitleHost.ShowHelp() => ShowCommandPalette();
     void ITitleHost.ShowOptions() => ShowOptions();
     void ITitleHost.Toast(string text) => ShowOwnerToast(text);
-    bool ITitleHost.ThreeDMode => false;
-    void ITitleHost.SetThreeDMode(bool threeD) { }
-    ThreeDWorkspace ITitleHost.ThreeD => null!;
     bool ITitleHost.PdfMode => false;
     void ITitleHost.SetPdfMode(bool pdf) { }
     bool ITitleHost.PaintMode => false;

@@ -10,14 +10,6 @@ public sealed class StartupLaunchTests
     [InlineData("drawing.dwg", "Open2D")]
     [InlineData("drawing.dxf", "Open2D")]
     [InlineData("drawing.cad", "Open2D")]
-    [InlineData("model.step", "Open3D")]
-    [InlineData("model.stp", "Open3D")]
-    [InlineData("model.igs", "Open3D")]
-    [InlineData("model.iges", "Open3D")]
-    [InlineData("part.sldprt", "Open3D")]
-    [InlineData("part.x_t", "Open3D")]
-    [InlineData("part.stl", "Open3D")]
-    [InlineData("part.bk3d", "Open3D")]
     [InlineData("image.png", "OpenPaint")]
     [InlineData("image.jpg", "OpenPaint")]
     [InlineData("image.jpeg", "OpenPaint")]
@@ -40,16 +32,6 @@ public sealed class StartupLaunchTests
         var choice = Program.ResolveStartup([$"\"{path}\""]);
         Assert.NotNull(choice);
         Assert.Equal(StartupKind.Open2D, choice.Kind);
-        Assert.Equal(path, choice.Path);
-    }
-
-    [Fact]
-    public void ResolvesPartJsonAs3D()
-    {
-        var path = Path.Combine(@"C:\Design Files", "model.json");
-        var choice = Program.ResolveStartup([path]);
-        Assert.NotNull(choice);
-        Assert.Equal(StartupKind.Open3D, choice.Kind);
         Assert.Equal(path, choice.Path);
     }
 

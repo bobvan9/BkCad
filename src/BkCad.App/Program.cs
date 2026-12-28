@@ -91,7 +91,6 @@ static class Program
             ".pdf" => StartupKind.OpenPdf,
             ".bk2d" => StartupKind.OpenDimension,
             ".dwg" or ".dxf" or ".cad" => StartupKind.Open2D,
-            ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" or ".json" => StartupKind.Open3D,
             ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" => StartupKind.OpenPaint,
             _ => null,
         };
@@ -99,7 +98,6 @@ static class Program
     /// <summary>The feature module a launch choice belongs to; null for 2D and the shell tools.</summary>
     internal static AppModule? ModuleOf(StartupKind kind) => kind switch
     {
-        StartupKind.Open3D => AppModule.ThreeD,
         StartupKind.NewPdf or StartupKind.OpenPdf or StartupKind.OpenDimension => AppModule.Pdf,
         StartupKind.NewPaint or StartupKind.OpenPaint => AppModule.Pic,
         StartupKind.Mail => AppModule.Mail,

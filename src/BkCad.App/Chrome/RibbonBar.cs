@@ -1,5 +1,5 @@
 // A ribbon in the desktop chrome's style, shared by the workspaces that are not the 2D
-// drawing window (Paint, 3D). Tabs across the top switch between pages of commands laid out
+// drawing window (Paint, Mail, Remote and the BK2D editor). Tabs across the top switch between pages of commands laid out
 // in titled panels of large and small buttons. Measures, colours and states (hover, pressed,
 // disabled, compact, collapsed flyout, scroll arrows) follow RibbonControl so every module
 // looks the same; callers hand in the tabs as plain definitions.

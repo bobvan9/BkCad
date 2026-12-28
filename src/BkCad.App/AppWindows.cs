@@ -1,7 +1,7 @@
 // The process-wide window manager: one BkCad process owns its main windows
 // and the single tray icon. Files opened from outside a window (the launch
 // chooser, a file association, a second launch, drag and drop) open as tabs in
-// an existing window's workspace (2D drawings, PDF, PIC and 3D each keep their
+// an existing window's workspace (2D drawings, PDF and PIC each keep their
 // own multi-window tabs), or bring forward the window already showing the file.
 // Only an explicit new window creates another main window.
 
@@ -229,11 +229,10 @@ internal sealed class AppWindows : IDisposable
     {
         var preferred = kind switch
         {
-            StartupKind.Open3D => _forms.LastOrDefault(f => f.ThreeDMode),
             StartupKind.OpenPdf or StartupKind.OpenDimension => _forms.LastOrDefault(f => f.PdfMode),
             StartupKind.OpenPaint => _forms.LastOrDefault(f => f.PaintMode),
             StartupKind.Open2D => _forms.LastOrDefault(f =>
-                !f.PdfMode && !f.ThreeDMode && !f.PaintMode && !f.MailMode && !f.ErpMode && !f.RemoteMode),
+                !f.PdfMode && !f.PaintMode && !f.MailMode && !f.ErpMode && !f.RemoteMode),
             _ => null,
         };
         return preferred ?? _lastActive ?? _forms.LastOrDefault();
@@ -449,7 +448,7 @@ internal sealed class AppWindows : IDisposable
         return !ReferenceEquals(main, recent);
     }
 
-    /// <summary>Closes every document tab of every window (2D, PDF, PIC and 3D), prompting for unsaved changes.</summary>
+    /// <summary>Closes every document tab of every window (2D, PDF and PIC), prompting for unsaved changes.</summary>
     private async void CloseAllTabs()
     {
         if (_closingTabs) return;
@@ -514,7 +513,6 @@ internal sealed class AppWindows : IDisposable
         ModuleKind.Erp => AppModule.Erp,
         ModuleKind.Pdf => AppModule.Pdf,
         ModuleKind.Pic => AppModule.Pic,
-        ModuleKind.ThreeD => AppModule.ThreeD,
         ModuleKind.Mail => AppModule.Mail,
         ModuleKind.Remote => AppModule.Remote,
         _ => null,

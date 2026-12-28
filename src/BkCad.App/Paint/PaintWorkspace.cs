@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using BkCad.App.Chrome;
-using BkCad.App.ThreeD;
 using BkCad.App.Translate;
 using BkCad.Editor;
 using BkCad.Imaging;
@@ -186,9 +185,9 @@ internal sealed partial class PaintWorkspace : Panel
 
     private void NotifyTitle() => TitleChanged?.Invoke(_title, Dirty);
 
-    private DialogResult RunDialog(ThreeDFormDialog dialog)
+    private DialogResult RunDialog(AppFormDialog dialog)
     {
-        ThreeDTheme.SyncChoice(ThemeManager.Mode);
+        AppTheme.SyncChoice(ThemeManager.Mode);
         return dialog.ShowDialog(FindForm());
     }
 

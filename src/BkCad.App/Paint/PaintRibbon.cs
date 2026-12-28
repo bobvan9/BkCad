@@ -1,5 +1,5 @@
 // The Paint module's ribbon pages: the picture commands, the tools, the stroke
-// width and colours, on a shared RibbonBar like the 2D and 3D workspaces.
+// width and colours, on a shared RibbonBar.
 
 using System.Globalization;
 using BkCad.App.Chrome;

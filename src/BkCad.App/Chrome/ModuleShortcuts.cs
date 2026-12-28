@@ -18,7 +18,7 @@ internal static class ModuleShortcuts
 {
     public static readonly ModuleKind[] ConfigurableModules =
     {
-        ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.Mail, ModuleKind.Erp,
+        ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.Mail, ModuleKind.Erp,
     };
 
     private static readonly ModuleShortcutAction[] AllActions =

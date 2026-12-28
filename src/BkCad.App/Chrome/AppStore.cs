@@ -490,7 +490,7 @@ internal static class AppStore
     public static bool SaveIdleTabMinutes(IReadOnlyDictionary<ModuleKind, int> minutes)
     {
         var saved = new JsonObject();
-        foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.ThreeD })
+        foreach (var module in new[] { ModuleKind.TwoD, ModuleKind.Pdf, ModuleKind.Pic })
             if (minutes.TryGetValue(module, out var value))
                 saved[IdleTabKey(module)] = NormalizeIdleTabMinutes(value);
         return Write("idle-tabs.json", saved.ToJsonString());

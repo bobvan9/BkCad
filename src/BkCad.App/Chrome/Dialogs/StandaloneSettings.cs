@@ -113,14 +113,12 @@ internal static class StandaloneSettings
 
         ThreeDSettings GetThreeD()
         {
-            ThreeDDesktop.Install();
-            return ThreeDWorkspace.LoadStoredSettings();
+            return ThreeDDesktop.LoadThreeDSettings();
         }
 
         void SetThreeD(ThreeDSettings next)
         {
-            ThreeDDesktop.Install();
-            ThreeDWorkspace.SaveStoredSettings(next);
+            ThreeDDesktop.SaveThreeDSettings(next);
         }
 
         void OpenDrafting(IWin32Window dialogOwner) => DraftingDialog.Show(dialogOwner, settings, ApplySetting);

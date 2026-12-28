@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text.Json.Nodes;
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 using BkCad.Update;
 

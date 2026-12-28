@@ -17,7 +17,6 @@ public static partial class TranslationsZh
         AddEditor(m);
         AddApp(m);
         AddHelp(m);
-        AddThreeD(m);
         AddPaint(m);
         AddMail(m);
         AddRoam(m);
@@ -241,7 +240,19 @@ public static partial class TranslationsZh
     {
         // Title bar / application menu.
         m["Application menu"] = "应用程序菜单";
+        m["File"] = "文件";
+        m["Edit"] = "编辑";
+        m["Menu"] = "菜单";
         m["Edited"] = "已修改";
+        m["Saved"] = "已保存";
+        m["Search"] = "搜索";
+        m["Switch to 2D"] = "切换到 2D";
+        m["Options..."] = "选项...";
+        m["Undo {0}"] = "放弃 {0}";
+        m["Redo {0}"] = "重做 {0}";
+        m["Close Others"] = "关闭其他窗口";
+        m["More commands to the left"] = "更多命令（向左滚动）";
+        m["More commands to the right"] = "更多命令（向右滚动）";
         m["Search commands"] = "搜索命令";
         m["Source code on GitHub"] = "GitHub 上的源代码";
         m["System"] = "系统";

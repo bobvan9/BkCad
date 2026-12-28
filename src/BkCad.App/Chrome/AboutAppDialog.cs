@@ -1,11 +1,10 @@
-using BkCad.App.ThreeD;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
 
-internal sealed class AboutAppDialog : ThreeDFormDialog
+internal sealed class AboutAppDialog : AppFormDialog
 {
-    private const string Desc = "BkCad is an open-source CAD workspace for 2D drafting, 3D part viewing and PDF editing.";
+    private const string Desc = "BkCad is an open-source CAD workspace for 2D drafting and PDF editing.";
     private const string GitHub = "Source code on GitHub";
     private const string Notices = "Third-party notices";
     private const float LineH = 18.2f;
@@ -16,8 +15,8 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
         new FootSpec(Loc.IsZh ? "打开日志文件夹" : "Open Log Folder", "logs"),
         new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
-        ThreeDTheme.SyncChoice(ThemeManager.Mode);
-        BackColor = ThreeDTheme.Color("--panel");
+        AppTheme.SyncChoice(ThemeManager.Mode);
+        BackColor = AppTheme.Color("--panel");
     }
 
     protected override bool OnAction(string value)
@@ -54,11 +53,11 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
     protected override void PaintBody(UiGraphics g)
     {
         AppIcon.Draw(g, ViewRect(_logoRect));
-        ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(16, bold: true), ThreeDTheme.Color("--text"), ViewRect(_nameRect));
-        ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(12), ThreeDTheme.Color("--text-2"), ViewRect(_verRect));
+        ChromeStyle.Text(g, "BkCad", ChromeStyle.Ui(16, bold: true), AppTheme.Color("--text"), ViewRect(_nameRect));
+        ChromeStyle.Text(g, Loc.F("Version {0}", AppInfo.VersionText), ChromeStyle.Ui(12), AppTheme.Color("--text-2"), ViewRect(_verRect));
         PaintWrapped(g, Desc, 13, "--text-2", _descRect);
         var font = ChromeStyle.Ui(13);
-        var link = ThreeDTheme.Ui().AccentText;
+        var link = AppTheme.Ui().AccentText;
         PaintLink(g, GitHub, font, link, _gitRect, "link:github");
         PaintLink(g, Notices, font, link, _noticesRect, "link:notices");
     }
@@ -67,7 +66,7 @@ internal sealed class AboutAppDialog : ThreeDFormDialog
     {
         var r = ViewRect(contentRect);
         var hover = IsHover(id);
-        ChromeStyle.Text(g, text, font, hover ? ThreeDTheme.Color("--text") : color, r, StringAlignment.Near, ellipsis: false);
+        ChromeStyle.Text(g, text, font, hover ? AppTheme.Color("--text") : color, r, StringAlignment.Near, ellipsis: false);
         if (!hover)
         {
             using var pen = new Pen(color);

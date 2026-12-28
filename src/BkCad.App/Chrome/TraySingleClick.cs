@@ -24,7 +24,7 @@ internal static class TraySingleClick
     {
         TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
         TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
-        TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD, TraySingleClickTarget.ThreeD,
+        TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD,
         TraySingleClickTarget.Remote,
     };
 
@@ -72,6 +72,11 @@ internal static class TraySingleClick
 
     public static bool TryParse(string? key, out TraySingleClickTarget target)
     {
+        if (string.Equals(key, "3d", StringComparison.OrdinalIgnoreCase))
+        {
+            target = TraySingleClickTarget.ThreeD;
+            return true;
+        }
         foreach (var candidate in Order)
         {
             if (!string.Equals(Key(candidate), key, StringComparison.OrdinalIgnoreCase)) continue;

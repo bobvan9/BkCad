@@ -20,7 +20,7 @@ internal static class AppModules
 {
     private static readonly AppModule[] Order =
     {
-        AppModule.ThreeD, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote, AppModule.Translate,
+        AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote, AppModule.Translate,
     };
 
     private static HashSet<AppModule> _disabled = new();
@@ -52,7 +52,7 @@ internal static class AppModules
         _ => "Screen translate",
     };
 
-    public static bool IsEnabled(AppModule module) => !_disabled.Contains(module);
+    public static bool IsEnabled(AppModule module) => module != AppModule.ThreeD && !_disabled.Contains(module);
 
     public static bool TryParse(string key, out AppModule module)
     {
