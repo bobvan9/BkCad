@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.45":
+                return Loc.IsZh ? Zh_1_0_6_45 : En_1_0_6_45;
             case "1.0.6.44":
                 return Loc.IsZh ? Zh_1_0_6_44 : En_1_0_6_44;
             case "1.0.6.43":
@@ -175,6 +177,12 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_45 =
+        "• PDF 编辑器工具栏图标升级为细线描边与语义配色：保存、打印、编辑、批注等命令图标改用更细的线条，并按浅色 / 深色主题使用蓝、青、橙、紫、玫红、绿等语义色，与桌面端工具栏保持一致，禁用状态自动淡化。";
+
+    private const string En_1_0_6_45 =
+        "• PDF editor toolbar icons now use lighter strokes and a semantic palette (blue, teal, amber, violet, rose and green) for commands such as Save, Print, Edit and Comment, matching the desktop toolbars in light and dark themes with automatic dimming when disabled.";
 
     private const string Zh_1_0_6_44 =
         "• 全工作区工具栏图标升级为细线描边与语义配色：2D、画图、PDF 尺寸编辑、邮件和远程协助的功能区命令图标采用更细的线条，并根据浅色 / 深色主题使用蓝、青、橙、紫、玫红、绿等语义色，禁用状态自动淡化。";
