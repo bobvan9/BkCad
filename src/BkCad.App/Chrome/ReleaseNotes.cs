@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.41":
+                return Loc.IsZh ? Zh_1_0_6_41 : En_1_0_6_41;
             case "1.0.6.40":
                 return Loc.IsZh ? Zh_1_0_6_40 : En_1_0_6_40;
             case "1.0.6.39":
@@ -167,6 +169,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_41 =
+        "• 后台服务日志统一保存到 `%ProgramData%\\BkCad\\logs`，文件名带本地日期，服务启动和跨天时自动清理 30 天前的旧日志；安装或升级时清理旧组件日志目录，完整卸载时一并删除共享日志。\n" +
+        "• “选项 → 常规 → 日志”和“关于 BkCad”新增打开应用日志与服务日志文件夹的入口；服务日志文件夹普通用户可直接只读打开，无需管理员授权。\n" +
+        "• 修复内置 WireGuard 隧道服务配置更新异常。\n" +
+        "• 优化尺寸识别标注：编号圆圈和字号更小，箭头与编号间距更大，箭头指向尺寸数值的首位数字。";
+
+    private const string En_1_0_6_41 =
+        "• Background service logs now share `%ProgramData%\\BkCad\\logs` with local-date file names; logs older than 30 days are cleaned up on service start and date rollover, legacy component log folders are removed during install or upgrade, and shared logs are removed on full uninstall.\n" +
+        "• Options → General → Logs and About BkCad now provide buttons to open the app log folder and the service log folder; standard users can open the shared service log folder read-only without administrator approval.\n" +
+        "• Fixed updates to built-in WireGuard tunnel service configuration.\n" +
+        "• Refined dimension recognition markers: smaller number circles and font, a larger gap between the arrow and circle, and arrows pointing at the first digit of the dimension value.";
 
     private const string Zh_1_0_6_40 =
         "• 尺寸识别标注改为圆圈编号、细引线和小箭头，不再显示方框和缩放手柄；编号圆圈与箭头目标可分别拖动调整位置，手工新增编号时箭头与编号自动错开。\n" +
