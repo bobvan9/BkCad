@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.43":
+                return Loc.IsZh ? Zh_1_0_6_43 : En_1_0_6_43;
             case "1.0.6.42":
                 return Loc.IsZh ? Zh_1_0_6_42 : En_1_0_6_42;
             case "1.0.6.41":
@@ -171,6 +173,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_43 =
+        "• 尺寸识别支持材料型号和后处理分类；编号顺序调整为材料型号、后处理、表面粗糙度、形位公差、孔相关、轴相关、长度及其他尺寸，各分类内保持大模型返回顺序。\n" +
+        "• 自动编号新增起始编号（1–999，默认 2）和递增（1–10，默认 1）设置，可在识别结果侧栏或独立窗口菜单中修改，并随 `.bk2d` 文件保存；手工编号补号时同样遵循起始编号和递增。\n" +
+        "• 尺寸识别编号箭头停在尺寸文字范围外侧，避免覆盖尺寸文字。";
+
+    private const string En_1_0_6_43 =
+        "• Dimension recognition now supports material model and post-processing categories; numbering order is material, post-processing, surface roughness, geometric tolerances, holes, shafts, lengths and other dimensions, preserving the model's returned order within each category.\n" +
+        "• Automatic numbering now supports a start number (1–999, default 2) and increment (1–10, default 1), configurable in the results sidebar or detached window menu and saved in `.bk2d` files; manual numbering repairs follow the same start and increment.\n" +
+        "• Dimension recognition number arrows now stop outside the dimension text box so they do not cover dimension text.";
 
     private const string Zh_1_0_6_42 =
         "• 修复独立窗口启动尺寸：拖出标签或新建独立窗口时同样遵循“选项 → 通用 → 启动窗口”的尺寸设置。\n" +
