@@ -488,6 +488,34 @@ function valueAnchorOf(box, item = null) {
   return { u: box.u0 + progress * width, v: (box.vBottom + box.vTop) / 2 };
 }
 
+function boxExitPoint(box, anchor, badgeU, badgeV, clearance) {
+  const uMin = box.u0 - clearance;
+  const uMax = box.u1 + clearance;
+  const vMin = box.vBottom - clearance;
+  const vMax = box.vTop + clearance;
+  if (badgeU >= uMin && badgeU <= uMax && badgeV >= vMin && badgeV <= vMax) return null;
+  const dx = badgeU - anchor.u;
+  const dy = badgeV - anchor.v;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return null;
+  let t = Infinity;
+  if (dx > 1e-9) t = Math.min(t, (uMax - anchor.u) / dx);
+  else if (dx < -1e-9) t = Math.min(t, (uMin - anchor.u) / dx);
+  if (dy > 1e-9) t = Math.min(t, (vMax - anchor.v) / dy);
+  else if (dy < -1e-9) t = Math.min(t, (vMin - anchor.v) / dy);
+  if (!Number.isFinite(t) || t < 0 || t > 1) return null;
+  return { u: anchor.u + dx * t, v: anchor.v + dy * t };
+}
+
+/** Stop the arrow outside the text box; only an arrow inside the text itself may overlap it. */
+function arrowTargetOf(box, anchor, badgeU, badgeV, radius) {
+  const clearance = Math.max(1, radius * 0.3);
+  const outside =
+    boxExitPoint(box, anchor, badgeU, badgeV, clearance) ??
+    boxExitPoint(box, anchor, badgeU, badgeV, 0);
+  if (outside) return { targetU: outside.u, targetV: outside.v };
+  return { targetU: anchor.u, targetV: anchor.v };
+}
+
 /**
  * Occupancy map sampled from a rendered page image (top-left origin, matching the preview).
  * Any visible ink pixel marks its cell; an integral image keeps blank-area queries O(1).
@@ -626,13 +654,13 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null, ta
         v: clamp(target.v, box.vBottom, box.vTop),
       }
     : null;
+  const focusOf = (candidate) =>
+    anchor ?? {
+      u: clamp(candidate.u, box.u0, box.u1),
+      v: clamp(candidate.v, box.vBottom, box.vTop),
+    };
   const targetOf = (candidate) =>
-    anchor
-      ? { targetU: anchor.u, targetV: anchor.v }
-      : {
-          targetU: clamp(candidate.u, box.u0, box.u1),
-          targetV: clamp(candidate.v, box.vBottom, box.vTop),
-        };
+    arrowTargetOf(box, focusOf(candidate), candidate.u, candidate.v, radius);
   const overlapOf = (candidate) =>
     occupiedCells(
       occupancy,
@@ -642,8 +670,8 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null, ta
       candidate.v + radius + clearance,
     );
   const distanceOf = (candidate) => {
-    const target = targetOf(candidate);
-    return Math.hypot(candidate.u - target.targetU, candidate.v - target.targetV);
+    const focus = focusOf(candidate);
+    return Math.hypot(candidate.u - focus.u, candidate.v - focus.v);
   };
   const finish = (candidate) => ({
     u: candidate.u,
@@ -750,12 +778,14 @@ export function manualBadgeSpot(box, radius, frame, badgeU, badgeV, target = nul
         u: clamp(target.u, box.u0, box.u1),
         v: clamp(target.v, box.vBottom, box.vTop),
       }
-    : null;
+    : {
+        u: clamp(u, box.u0, box.u1),
+        v: clamp(v, box.vBottom, box.vTop),
+      };
   return {
     u,
     v,
-    targetU: anchor ? anchor.u : clamp(u, box.u0, box.u1),
-    targetV: anchor ? anchor.v : clamp(v, box.vBottom, box.vTop),
+    ...arrowTargetOf(box, anchor, u, v, radius),
   };
 }
 

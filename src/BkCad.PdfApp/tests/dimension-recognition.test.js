@@ -616,14 +616,14 @@ describe('multi-page recognition', () => {
 });
 
 describe('manual badge placement', () => {
-  it('clamps a dragged badge inside the page and points at the nearest box edge', () => {
+  it('clamps a dragged badge inside the page and stops the arrow just outside the nearest corner', () => {
     const frame = { width: 1000, height: 500 };
     const box = { u0: 100, u1: 200, vBottom: 275, vTop: 300 };
     const spot = manualBadgeSpot(box, 12, frame, 2000, -50);
     expect(spot.u).toBeCloseTo(986, 6);
     expect(spot.v).toBeCloseTo(14, 6);
-    expect(spot.targetU).toBeCloseTo(200, 6);
-    expect(spot.targetV).toBeCloseTo(275, 6);
+    expect(spot.targetU - box.u1).toBeCloseTo(3.6, 6);
+    expect(box.vBottom - spot.targetV).toBeCloseTo(1.1954, 4);
   });
 
   it('keeps a dragged badge position in the shared layout used by the numbered PDF', () => {
@@ -643,11 +643,11 @@ describe('manual badge placement', () => {
     const [marker] = layoutBadges(items, frame);
     expect(marker.u).toBeCloseTo(500, 6);
     expect(marker.v).toBeCloseTo(250, 6);
-    expect(marker.targetU).toBeCloseTo(108.3333, 3);
-    expect(marker.targetV).toBeCloseTo(287.5, 6);
+    expect(marker.targetU - marker.box.u1).toBeCloseTo(1.725, 6);
+    expect(marker.targetV).toBeCloseTo(278.558245, 5);
   });
 
-  it('aims the arrow at the first digit of a horizontal value', () => {
+  it('keeps the arrow aiming at the first digit from outside a horizontal value', () => {
     const frame = { width: 1000, height: 500 };
     const items = [
       item({
@@ -661,14 +661,22 @@ describe('manual badge placement', () => {
       }),
     ];
     const [marker] = layoutBadges(items, frame);
-    expect(marker.targetU).toBeCloseTo(113.2353, 3);
-    expect(marker.targetV).toBeCloseTo(292.5, 6);
-    expect(marker.targetU - marker.box.u0).toBeLessThan(
-      (marker.box.u1 - marker.box.u0) * 0.1,
+    const { box, radius, targetU, targetV, u, v } = marker;
+    const anchorU = 100 + (1.5 / 17) * 150;
+    const anchorV = 292.5;
+    const left = Math.max(box.u0 - targetU, targetU - box.u1);
+    const vertical = Math.max(box.vBottom - targetV, targetV - box.vTop);
+    expect(Math.max(left, vertical)).toBeCloseTo(Math.max(1, radius * 0.3), 6);
+    expect(left > 0 || vertical > 0).toBe(true);
+    const cross =
+      (u - anchorU) * (targetV - anchorV) - (v - anchorV) * (targetU - anchorU);
+    expect(Math.abs(cross)).toBeLessThan(1e-6);
+    expect(Math.hypot(targetU - anchorU, targetV - anchorV)).toBeLessThan(
+      Math.hypot(u - anchorU, v - anchorV),
     );
   });
 
-  it('aims the arrow at the first digit of a vertical value', () => {
+  it('keeps the arrow aiming at the first digit from outside a vertical value', () => {
     const frame = { width: 1000, height: 1000 };
     const items = [
       item({
@@ -682,9 +690,20 @@ describe('manual badge placement', () => {
       }),
     ];
     const [marker] = layoutBadges(items, frame);
-    expect(marker.targetU).toBeCloseTo(125, 6);
-    expect(marker.targetV).toBeCloseTo(625, 6);
-    expect(marker.targetV).toBeLessThan((marker.box.vBottom + marker.box.vTop) / 2);
+    const { box, radius, targetU, targetV, u, v } = marker;
+    const anchorU = 125;
+    const anchorV = 625;
+    const left = Math.max(box.u0 - targetU, targetU - box.u1);
+    const vertical = Math.max(box.vBottom - targetV, targetV - box.vTop);
+    expect(Math.max(left, vertical)).toBeCloseTo(Math.max(1, radius * 0.3), 6);
+    expect(left > 0 || vertical > 0).toBe(true);
+    const cross =
+      (u - anchorU) * (targetV - anchorV) - (v - anchorV) * (targetU - anchorU);
+    expect(Math.abs(cross)).toBeLessThan(1e-6);
+    expect(Math.hypot(targetU - anchorU, targetV - anchorV)).toBeLessThan(
+      Math.hypot(u - anchorU, v - anchorV),
+    );
+    expect(targetV).toBeLessThan((box.vBottom + box.vTop) / 2);
   });
 
   it('sizes badges, labels and arrowheads compactly with a clear arrow gap', () => {
@@ -705,14 +724,26 @@ describe('manual badge placement', () => {
     expect(distance - arrowLength - radius).toBeGreaterThan(3);
   });
 
-  it('prefers the side of the box nearest the value start', () => {
+  it('prefers the side of the box nearest the value start and stops outside the text', () => {
     const frame = { width: 600, height: 800 };
     const box = { u0: 100, u1: 200, vBottom: 600, vTop: 630 };
     const target = { u: 106, v: 615 };
     const spot = placeBadge(box, 10, frame, [], null, target);
-    expect(spot.targetU).toBeCloseTo(106, 6);
-    expect(spot.targetV).toBeCloseTo(615, 6);
+    expect(box.u0 - spot.targetU).toBeCloseTo(3, 6);
+    expect(spot.targetV).toBeGreaterThan(box.vBottom);
+    expect(spot.targetV).toBeLessThan(box.vTop);
     expect(spot.u).toBeLessThan(box.u0);
+  });
+
+  it('falls back to pointing inside the text only when the badge itself is dragged inside it', () => {
+    const frame = { width: 600, height: 800 };
+    const box = { u0: 100, u1: 200, vBottom: 600, vTop: 650 };
+    const target = { u: 120, v: 620 };
+    const spot = manualBadgeSpot(box, 10, frame, (150 / 600) * 1000, (640 / 800) * 1000, target);
+    expect(spot.u).toBeCloseTo(150, 6);
+    expect(spot.v).toBeCloseTo(640, 6);
+    expect(spot.targetU).toBe(120);
+    expect(spot.targetV).toBe(620);
   });
 
   it('lays out badges against each page frame', () => {
@@ -833,10 +864,20 @@ describe('badge layout and numbered copy', () => {
     const box = { u0: 100, u1: 200, vBottom: 600, vTop: 650 };
     const first = placeBadge(box, 10, frame, []);
     expect(first.u + 10 <= box.u0 || first.u - 10 >= box.u1 || first.v + 10 <= box.vBottom || first.v - 10 >= box.vTop).toBe(true);
-    expect(first.targetU).toBeGreaterThanOrEqual(box.u0);
-    expect(first.targetU).toBeLessThanOrEqual(box.u1);
-    expect(first.targetV).toBeGreaterThanOrEqual(box.vBottom);
-    expect(first.targetV).toBeLessThanOrEqual(box.vTop);
+    const outsideBox =
+      first.targetU <= box.u0 ||
+      first.targetU >= box.u1 ||
+      first.targetV <= box.vBottom ||
+      first.targetV >= box.vTop;
+    expect(outsideBox).toBe(true);
+    expect(
+      Math.max(
+        box.u0 - first.targetU,
+        first.targetU - box.u1,
+        box.vBottom - first.targetV,
+        first.targetV - box.vTop,
+      ),
+    ).toBeGreaterThan(0);
 
     const second = placeBadge(box, 10, frame, [{ u: first.u, v: first.v }]);
     expect(Math.hypot(second.u - first.u, second.v - first.v)).toBeGreaterThanOrEqual(21);
@@ -872,7 +913,7 @@ describe('badge layout and numbered copy', () => {
     expect(spot.v + 10).toBeLessThanOrEqual(box.vBottom);
     expect(spot.u - 10).toBeGreaterThanOrEqual(box.u0);
     expect(spot.u + 10).toBeLessThanOrEqual(box.u1);
-    expect(spot.targetV).toBe(box.vBottom);
+    expect(spot.targetV).toBeCloseTo(box.vBottom - 3, 6);
   });
 
   it('keeps badges inside the page near an edge', () => {
