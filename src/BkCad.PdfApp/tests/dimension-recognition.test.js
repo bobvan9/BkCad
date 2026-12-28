@@ -683,6 +683,80 @@ describe('manual badge placement', () => {
 });
 
 describe('badge layout and numbered copy', () => {
+  it('estimates gray paper background instead of treating it as ink', () => {
+    const frame = { width: 595, height: 841 };
+    const cols = 100;
+    const rows = 100;
+    const data = new Uint8ClampedArray(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = (y * cols + x) * 4;
+        let value = 236;
+        if (x >= 10 && x < 20 && y >= 10 && y < 20) value = 40;
+        else if (x >= 40 && x < 60 && y >= 40 && y < 60) value = 222;
+        data[i] = value;
+        data[i + 1] = value;
+        data[i + 2] = value;
+        data[i + 3] = 255;
+      }
+    }
+
+    const map = buildContentMap({ data, width: cols, height: rows }, frame);
+
+    expect(map).not.toBeNull();
+    expect(map.sums[map.sums.length - 1]).toBe(100);
+  });
+
+  it('ignores an occupancy map when too much of the page looks occupied', () => {
+    const frame = { width: 595, height: 841 };
+    const cols = 100;
+    const rows = 100;
+    const data = new Uint8ClampedArray(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = (y * cols + x) * 4;
+        const value = x < 70 ? 0 : 255;
+        data[i] = value;
+        data[i + 1] = value;
+        data[i + 2] = value;
+        data[i + 3] = 255;
+      }
+    }
+
+    expect(buildContentMap({ data, width: cols, height: rows }, frame)).toBeNull();
+  });
+
+  it('keeps fallback badges near the box when no whitespace is available', () => {
+    const frame = { width: 600, height: 800 };
+    const box = { u0: 200, u1: 300, vBottom: 350, vTop: 400 };
+    const cols = 60;
+    const rows = 80;
+    const data = new Uint8ClampedArray(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = (y * cols + x) * 4;
+        const u = ((x + 0.5) / cols) * frame.width;
+        const v = frame.height - ((y + 0.5) / rows) * frame.height;
+        const lattice = x % 2 === 0 && y % 2 === 0;
+        const nearBox = u >= 150 && u <= 350 && v >= 300 && v <= 450;
+        const value = lattice || nearBox ? 30 : 255;
+        data[i] = value;
+        data[i + 1] = value;
+        data[i + 2] = value;
+        data[i + 3] = 255;
+      }
+    }
+    const map = buildContentMap({ data, width: cols, height: rows }, frame);
+
+    const spot = placeBadge(box, 10, frame, [], map);
+
+    expect(map).not.toBeNull();
+    expect(spot.u).toBeGreaterThan(box.u0 - 40);
+    expect(spot.u).toBeLessThan(box.u1 + 40);
+    expect(spot.v).toBeGreaterThan(box.vBottom - 40);
+    expect(spot.v).toBeLessThan(box.vTop + 40);
+  });
+
   it('places a badge outside the dimension box and avoids other badges', () => {
     const frame = { width: 600, height: 800 };
     const box = { u0: 100, u1: 200, vBottom: 600, vTop: 650 };
@@ -708,8 +782,11 @@ describe('badge layout and numbered copy', () => {
         const i = (y * cols + x) * 4;
         const u = ((x + 0.5) / cols) * frame.width;
         const v = frame.height - ((y + 0.5) / rows) * frame.height;
-        const blank = u >= box.u0 && u <= box.u1 && v < box.vBottom;
-        const value = blank ? 255 : 0;
+        const dark =
+          (u >= 60 && u <= 240 && v >= 652 && v <= 680) ||
+          (u >= 60 && u < box.u0 && v >= 550 && v <= 680) ||
+          (u > box.u1 && u <= 240 && v >= 550 && v <= 680);
+        const value = dark ? 0 : 255;
         data[i] = value;
         data[i + 1] = value;
         data[i + 2] = value;
@@ -718,6 +795,7 @@ describe('badge layout and numbered copy', () => {
     }
     const map = buildContentMap({ data, width: cols, height: rows }, frame);
 
+    expect(map).not.toBeNull();
     const spot = placeBadge(box, 10, frame, [], map);
 
     expect(spot.v + 10).toBeLessThanOrEqual(box.vBottom);

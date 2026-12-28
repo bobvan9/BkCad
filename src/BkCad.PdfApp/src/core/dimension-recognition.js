@@ -456,13 +456,58 @@ export function badgeRadius(frame) {
 
 /**
  * Occupancy map sampled from a rendered page image (top-left origin, matching the preview).
- * Any visible non-white pixel marks its cell; an integral image keeps blank-area queries O(1).
+ * Any visible ink pixel marks its cell; an integral image keeps blank-area queries O(1).
+ * The paper background is estimated from the bright end of the luminance histogram so gray
+ * scans do not turn the whole page into content; pass `threshold` to force a fixed cutoff.
+ * Returns null when too much of the page is marked to be a useful whitespace guide.
  */
-export function buildContentMap(imageData, frame, { threshold = 245 } = {}) {
+const CONTENT_BACKGROUND_PERCENTILE = 0.95;
+const CONTENT_MIN_CONTRAST = 24;
+export const MAX_CONTENT_MAP_OCCUPANCY = 0.6;
+
+export function buildContentMap(
+  imageData,
+  frame,
+  {
+    threshold = null,
+    minContrast = CONTENT_MIN_CONTRAST,
+    maxOccupancy = MAX_CONTENT_MAP_OCCUPANCY,
+  } = {},
+) {
   const data = imageData?.data;
   const cols = Math.floor(imageData?.width ?? 0);
   const rows = Math.floor(imageData?.height ?? 0);
   if (!data || cols <= 0 || rows <= 0) throw new Error('Missing page image pixels.');
+  const histogram = new Uint32Array(256);
+  let opaquePixels = 0;
+  for (let i = 0; i < cols * rows * 4; i += 4) {
+    const alpha = data[i + 3] ?? 255;
+    if (alpha <= 16) continue;
+    const luminance = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+    histogram[clamp(Math.round(luminance), 0, 255)]++;
+    opaquePixels++;
+  }
+  let inkThreshold = threshold != null && Number.isFinite(Number(threshold))
+    ? Number(threshold)
+    : null;
+  if (inkThreshold == null) {
+    let background = 255;
+    if (opaquePixels > 0) {
+      const target = Math.max(1, Math.ceil(opaquePixels * CONTENT_BACKGROUND_PERCENTILE));
+      let cumulative = 0;
+      for (let value = 0; value < 256; value++) {
+        cumulative += histogram[value];
+        if (cumulative >= target) {
+          background = value;
+          break;
+        }
+      }
+    }
+    const contrast = Number.isFinite(Number(minContrast))
+      ? Math.max(0, Number(minContrast))
+      : CONTENT_MIN_CONTRAST;
+    inkThreshold = Math.max(0, background - contrast);
+  }
   const stride = cols + 1;
   const sums = new Uint32Array(stride * (rows + 1));
   for (let y = 0; y < rows; y++) {
@@ -474,10 +519,15 @@ export function buildContentMap(imageData, frame, { threshold = 245 } = {}) {
       const alpha = data[i + 3] ?? 255;
       const luminance =
         data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-      if (alpha > 16 && luminance < threshold) rowOccupied++;
+      if (alpha > 16 && luminance < inkThreshold) rowOccupied++;
       sums[rowBase + x + 1] = sums[previousBase + x + 1] + rowOccupied;
     }
   }
+  const occupied = sums[sums.length - 1];
+  const occupancyLimit = Number.isFinite(Number(maxOccupancy))
+    ? Number(maxOccupancy)
+    : MAX_CONTENT_MAP_OCCUPANCY;
+  if (occupied / (cols * rows) > occupancyLimit) return null;
   return { cols, rows, frame: { width: frame.width, height: frame.height }, sums };
 }
 
@@ -603,12 +653,32 @@ export function placeBadge(box, radius, frame, placed = [], occupancy = null) {
     for (const v of vertical) ring.push({ u: left, v }, { u: right, v });
     const chosen = pickBlank(ring);
     if (chosen) return finish(chosen);
+    if (fallback) continue;
+    let ringFallback = null;
+    let ringOverlap = Infinity;
+    let ringDistance = Infinity;
     for (const raw of ring) {
       const candidate = clampSpot(raw.u, raw.v);
-      if (besideBox(candidate) && clear(candidate)) considerFallback(candidate);
+      if (!besideBox(candidate) || !clear(candidate)) continue;
+      const overlap = overlapOf(candidate);
+      const distance = distanceOf(candidate);
+      if (
+        overlap < ringOverlap ||
+        (overlap === ringOverlap && distance < ringDistance - 1e-9)
+      ) {
+        ringFallback = candidate;
+        ringOverlap = overlap;
+        ringDistance = distance;
+      }
+    }
+    if (ringFallback) {
+      fallback = ringFallback;
+      fallbackOverlap = ringOverlap;
+      fallbackDistance = ringDistance;
     }
   }
 
+  if (fallback) return finish(fallback);
   const base = [
     [box.u0 - radius - gap, box.vTop + radius + gap],
     [box.u1 + radius + gap, box.vTop + radius + gap],
