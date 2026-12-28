@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.42":
+                return Loc.IsZh ? Zh_1_0_6_42 : En_1_0_6_42;
             case "1.0.6.41":
                 return Loc.IsZh ? Zh_1_0_6_41 : En_1_0_6_41;
             case "1.0.6.40":
@@ -169,6 +171,18 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_42 =
+        "• 修复独立窗口启动尺寸：拖出标签或新建独立窗口时同样遵循“选项 → 通用 → 启动窗口”的尺寸设置。\n" +
+        "• 将 ERP / MAIL / REMOTE 模块拖出为新窗口时保留当前页面，其中 ERP 新窗口继续显示拖出前的页面地址。\n" +
+        "• 图片新建直接创建 1200×800 白色画布，不再弹出尺寸与背景设置对话框。\n" +
+        "• 邮件写信时收件人与抄送人始终全部显示，移除“另有 N 位”的折叠隐藏功能。";
+
+    private const string En_1_0_6_42 =
+        "• Fixed startup sizing for detached windows: dragging a tab out or opening a new window now follows Options → General → Startup window size settings.\n" +
+        "• Dragging ERP / MAIL / REMOTE into a new window now keeps its current page, including the current ERP page address.\n" +
+        "• New pictures are created directly as a 1200×800 white canvas without the size and background dialog.\n" +
+        "• Compose now always shows every To and Cc recipient instead of collapsing them behind a “+N more” count.";
 
     private const string Zh_1_0_6_41 =
         "• 后台服务日志统一保存到 `%ProgramData%\\BkCad\\logs`，文件名带本地日期，服务启动和跨天时自动清理 30 天前的旧日志；安装或升级时清理旧组件日志目录，完整卸载时一并删除共享日志。\n" +
