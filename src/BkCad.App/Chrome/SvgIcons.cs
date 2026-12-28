@@ -20,6 +20,28 @@ internal sealed class SvgShape
     public float[]? Dash;
 }
 
+internal sealed record SvgIconPalette(Color Blue, Color Teal, Color Amber, Color Violet, Color Rose, Color Green)
+{
+    public Color? Resolve(char tone) => tone switch
+    {
+        'b' => Blue,
+        't' => Teal,
+        'a' => Amber,
+        'v' => Violet,
+        'r' => Rose,
+        'g' => Green,
+        _ => null,
+    };
+
+    public SvgIconPalette Dim(Color bg, float amount) => new(
+        ChromeStyle.Mixed(Blue, bg, amount),
+        ChromeStyle.Mixed(Teal, bg, amount),
+        ChromeStyle.Mixed(Amber, bg, amount),
+        ChromeStyle.Mixed(Violet, bg, amount),
+        ChromeStyle.Mixed(Rose, bg, amount),
+        ChromeStyle.Mixed(Green, bg, amount));
+}
+
 internal static partial class SvgIcons
 {
     private static readonly Dictionary<string, (List<SvgShape> Shapes, float Width, float ViewBox)> Cache = new();
@@ -31,25 +53,30 @@ internal static partial class SvgIcons
         IconsData.Lucide.ContainsKey(name) || IconsData.Cad.ContainsKey(name)
             || AppIcons.TryGet(name, out _);
 
-    public static void Draw(UiGraphics g, string name, RectangleF box, Color color)
+    public static void Draw(UiGraphics g, string name, RectangleF box, Color color,
+        SvgIconPalette? palette = null, string? tones = null, float strokeScale = 1f)
     {
         var (shapes, width, viewBox) = Get(name);
         if (shapes.Count == 0) return;
         var state = g.Save();
         g.TranslateTransform(box.X, box.Y);
         g.ScaleTransform(box.Width / viewBox, box.Height / viewBox);
-        foreach (var s in shapes)
+        for (var i = 0; i < shapes.Count; i++)
         {
+            var s = shapes[i];
+            var ink = color;
+            if (palette != null && tones != null && i < tones.Length && palette.Resolve(tones[i]) is { } tone)
+                ink = tone;
             var opacity = s.Opacity;
             if (s.Fill && s.FillOpacity > 0)
             {
-                using var brush = new SolidBrush(WithAlpha(color, opacity * s.FillOpacity));
+                using var brush = new SolidBrush(WithAlpha(ink, opacity * s.FillOpacity));
                 g.FillPath(brush, s.Path);
             }
             if (s.Stroke && s.StrokeOpacity > 0)
             {
-                var sw = s.StrokeWidth ?? width;
-                using var pen = new Pen(WithAlpha(color, opacity * s.StrokeOpacity), sw)
+                var sw = (s.StrokeWidth ?? width) * strokeScale;
+                using var pen = new Pen(WithAlpha(ink, opacity * s.StrokeOpacity), sw)
                 {
                     LineJoin = LineJoin.Round,
                     StartCap = LineCap.Round,

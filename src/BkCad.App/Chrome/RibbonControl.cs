@@ -698,6 +698,8 @@ internal sealed class RibbonControl : Control
         var def = _host.FindCommand(cur.Cmd);
         var label = cur.Label ?? def?.Label ?? cur.Cmd;
         var icon = cur.Icon ?? def?.Icon;
+        var tones = RibbonIconStyle.TonesFor(icon);
+        var palette = icon != null ? RibbonIconStyle.PaletteFor(theme) : null;
         var region = CmdRegion(cmd, new RectangleF(x, y, b.Width, b.Height), cmd.Size == "lg");
         var hot = _hover != null && Equals(_hover.Tag, region.Tag) && _hover.Rect == region.Rect;
         if (cmd.Size == "lg")
@@ -705,7 +707,8 @@ internal sealed class RibbonControl : Control
             var body = region.HasArrow ? new RectangleF(x, y, b.Width, b.Height - 16) : new RectangleF(x, y, b.Width, b.Height);
             if (hot && !region.HasArrow) ChromeStyle.Fill(g, body, 6, theme.BgHover);
             else if (hot) ChromeStyle.Box(g, new RectangleF(x, y, b.Width, b.Height), 6, theme.BgHover, theme.Border);
-            if (icon != null) ChromeStyle.Icon(g, icon, new RectangleF(body.X + (body.Width - 30) / 2, body.Y + 5, 30, 30), theme.Fg);
+            if (icon != null) ChromeStyle.Icon(g, icon, new RectangleF(body.X + (body.Width - 30) / 2, body.Y + 5, 30, 30), theme.Fg,
+                palette, tones, RibbonIconStyle.RibbonLargeStrokeScale);
             var font = ChromeStyle.Ui(11);
             var lines = WrapLines(g, label, font, Math.Max(30, b.Width - 10));
             var ly = body.Y + 5 + 30 + 3;
@@ -725,7 +728,7 @@ internal sealed class RibbonControl : Control
         {
             if (hot) ChromeStyle.Box(g, new RectangleF(x, y, b.Width, b.Height), 4, theme.BgHover, theme.Border);
             var ix = x + 4;
-            if (icon != null) ChromeStyle.Icon(g, icon, new RectangleF(ix, y + 3, 16, 16), theme.Fg);
+            if (icon != null) ChromeStyle.Icon(g, icon, new RectangleF(ix, y + 3, 16, 16), theme.Fg, palette, tones);
             if (_compact || cmd.IconOnly)
             {
                 // compact: icon only
@@ -747,7 +750,9 @@ internal sealed class RibbonControl : Control
         var tip = new TipSpec(t.Label);
         if (on) ChromeStyle.Fill(g, rect, 4, theme.AccentSoft);
         if (_hover?.Tag as string == "toggle:" + t.Setting + "@" + x + "," + y) ChromeStyle.Box(g, rect, 4, on ? theme.AccentSoft : theme.BgHover, theme.Border);
-        ChromeStyle.Icon(g, t.Icon, new RectangleF(x + 4, y + 3, 16, 16), on ? theme.AccentText : theme.Fg);
+        var tones = RibbonIconStyle.TonesFor(t.Icon);
+        var palette = t.Icon != null ? RibbonIconStyle.PaletteFor(theme) : null;
+        ChromeStyle.Icon(g, t.Icon, new RectangleF(x + 4, y + 3, 16, 16), on ? theme.AccentText : theme.Fg, palette, tones);
         if (!_compact)
             ChromeStyle.Text(g, t.Label, ChromeStyle.Ui(12), on ? theme.AccentText : theme.Fg, new RectangleF(x + 26, y, w - 32, 22));
         _regions.Add(new Region
@@ -785,7 +790,9 @@ internal sealed class RibbonControl : Control
                 using var pen = new Pen(theme.BorderStrong);
                 g.DrawLine(pen, cx, r.Y + 1, cx, r.Bottom - 1);
             }
-            ChromeStyle.Icon(g, icon, new RectangleF(seg.X + 10, seg.Y + 6, 16, 16), on ? theme.AccentText : theme.FgMuted);
+            var tones = RibbonIconStyle.TonesFor(icon);
+            var palette = RibbonIconStyle.PaletteFor(theme);
+            ChromeStyle.Icon(g, icon, new RectangleF(seg.X + 10, seg.Y + 6, 16, 16), on ? theme.AccentText : theme.FgMuted, palette, tones);
             ChromeStyle.Text(g, label, font, on ? theme.AccentText : theme.FgMuted, new RectangleF(seg.X + 32, seg.Y, seg.Width - 34, 28));
             var mode1 = mode;
             _regions.Add(new Region
@@ -1235,7 +1242,10 @@ internal sealed class RibbonControl : Control
                 var r = new RectangleF(bx, py + 4, 66, 70);
                 var tag = "hatch:" + label;
                 if (_hover?.Tag as string == tag) ChromeStyle.Fill(g, r, 6, theme.BgHover);
-                ChromeStyle.Icon(g, icon, new RectangleF(r.X + (r.Width - 30) / 2, r.Y + 5, 30, 30), theme.Fg);
+                var tones = RibbonIconStyle.TonesFor(icon);
+                var palette = RibbonIconStyle.PaletteFor(theme);
+                ChromeStyle.Icon(g, icon, new RectangleF(r.X + (r.Width - 30) / 2, r.Y + 5, 30, 30), theme.Fg,
+                    palette, tones, RibbonIconStyle.RibbonLargeStrokeScale);
                 ChromeStyle.Text(g, label, ChromeStyle.Ui(11), theme.Fg, new RectangleF(r.X + 2, r.Y + 38, r.Width - 4, 14), StringAlignment.Center);
                 _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec(label), Click = act });
                 bx += 68;
@@ -1361,7 +1371,8 @@ internal sealed class RibbonControl : Control
             var r = new RectangleF(px + 4, py + 4, 74, 70);
             var tag = "hatch:Close Hatch";
             if (_hover?.Tag as string == tag) ChromeStyle.Fill(gg, r, 6, theme.BgHover);
-            ChromeStyle.Icon(gg, "check", new RectangleF(r.X + (r.Width - 30) / 2, r.Y + 5, 30, 30), theme.Fg);
+            ChromeStyle.Icon(gg, "check", new RectangleF(r.X + (r.Width - 30) / 2, r.Y + 5, 30, 30), theme.Fg,
+                RibbonIconStyle.PaletteFor(theme), RibbonIconStyle.TonesFor("check"), RibbonIconStyle.RibbonLargeStrokeScale);
             ChromeStyle.Text(gg, "Close Hatch", ChromeStyle.Ui(11), theme.Fg, new RectangleF(r.X + 2, r.Y + 38, r.Width - 4, 14), StringAlignment.Center);
             _regions.Add(new Region { Rect = r, Tag = tag, Tip = new TipSpec("Close Hatch"), Click = () => _host.SubmitLine("") });
         });

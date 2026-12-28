@@ -673,6 +673,9 @@ internal sealed class RibbonBar : Control
         var arrowHot = hot && _hoverArrow;
         var icon = item.IconOf != null ? item.IconOf() : item.Icon;
         var swatch = item.Swatch?.Invoke();
+        var tones = RibbonIconStyle.TonesFor(icon);
+        var palette = icon != null ? RibbonIconStyle.PaletteFor(theme) : null;
+        if (palette != null && disabled) palette = palette.Dim(theme.BgChrome, 0.58f);
 
         if (big)
         {
@@ -693,7 +696,8 @@ internal sealed class RibbonBar : Control
             }
             else if (icon != null)
             {
-                ChromeStyle.Icon(g, icon, new RectangleF(body.X + (body.Width - 30) / 2, body.Y + 5, 30, 30), fg);
+                ChromeStyle.Icon(g, icon, new RectangleF(body.X + (body.Width - 30) / 2, body.Y + 5, 30, 30), fg,
+                    palette, tones, RibbonIconStyle.RibbonLargeStrokeScale);
             }
             var font = ChromeStyle.Ui(11);
             var lines = WrapLines(g, label, font, Math.Max(30, b.W - 10));
@@ -724,7 +728,7 @@ internal sealed class RibbonBar : Control
         }
         else if (icon != null)
         {
-            ChromeStyle.Icon(g, icon, new RectangleF(ix, y + 3, 16, 16), fg);
+            ChromeStyle.Icon(g, icon, new RectangleF(ix, y + 3, 16, 16), fg, palette, tones);
         }
         if (showLabel && !compact && !item.IconOnly)
         {

@@ -140,8 +140,9 @@ internal static class ChromeStyle
         Stroke(g, r, radius, border, width);
     }
 
-    public static void Icon(UiGraphics g, string name, RectangleF box, Color color) =>
-        SvgIcons.Draw(g, name, box, color);
+    public static void Icon(UiGraphics g, string name, RectangleF box, Color color,
+        SvgIconPalette? palette = null, string? tones = null, float strokeScale = 1f) =>
+        SvgIcons.Draw(g, name, box, color, palette, tones, strokeScale);
 
     /// <summary>The vector colour chip used by the layer and property panels.</summary>
     public static void Swatch(UiGraphics g, RectangleF r, Color fill)
