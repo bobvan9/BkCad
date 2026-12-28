@@ -1,5 +1,4 @@
-// Paint workspace modal dialogs: new picture, resize, rotate by angle, text,
-// export/compress and merge. Styled like the shared dialogs (AppFormDialog).
+// Paint workspace modal dialogs: resize, rotate by angle, text, export/compress and merge. Styled like the shared dialogs (AppFormDialog).
 
 using System.Globalization;
 using BkCad.App.Chrome;
@@ -55,92 +54,6 @@ internal abstract class PaintDialogBase : AppFormDialog
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return -1;
         if (!double.IsFinite(v) || Math.Floor(v) != v || v < min || v > max) return -1;
         return (int)v;
-    }
-}
-
-internal sealed class PaintNewDialog : PaintDialogBase
-{
-    private static readonly string[] Labels = { "Width (px)", "Height (px)", "Background" };
-    private static readonly SKColor[] Backgrounds = { SKColors.White, SKColors.Black, SKColors.Transparent };
-
-    private readonly TextBox _wBox, _hBox;
-    private int _bg;
-    private string _errorText = "";
-    private readonly RectangleF[] _labelRects = new RectangleF[3];
-    private RectangleF _wRect, _hRect, _bgRect, _errRect;
-    private float _errH;
-
-    public (int Width, int Height, SKColor Background)? Result { get; private set; }
-
-    public PaintNewDialog() : base("New picture", false,
-        new FootSpec("Cancel", "cancel"), new FootSpec("Create", "ok", primary: true))
-    {
-        _wBox = AddInput("1024");
-        _wBox.AccessibleName = Loc.T(Labels[0]);
-        _hBox = AddInput("768");
-        _hBox.AccessibleName = Loc.T(Labels[1]);
-    }
-
-    protected override void OnHit(string id)
-    {
-        if (id != "bg") return;
-        var options = new[] { ("0", "White"), ("1", "Black"), ("2", "Transparent") };
-        OpenSelect(_bgRect, options, _bg.ToString(CultureInfo.InvariantCulture), value =>
-        {
-            _bg = int.Parse(value, CultureInfo.InvariantCulture);
-            Relayout();
-        });
-    }
-
-    protected override bool OnAction(string value)
-    {
-        if (value != "ok") return true;
-        SetInputInvalid(_wBox, false);
-        SetInputInvalid(_hBox, false);
-        if (!TryDimension(_wBox.Text, _hBox.Text, out var w, out var h))
-        {
-            var wBad = ParseInt(_wBox.Text, 1, 20000) < 0;
-            var hBad = ParseInt(_hBox.Text, 1, 20000) < 0;
-            SetInputInvalid(_wBox, true);
-            SetInputInvalid(_hBox, true);
-            _errorText = wBad || hBad
-                ? "Enter a width and height from 1 to 20000 pixels."
-                : "The picture is too large.";
-            Relayout();
-            return false;
-        }
-        _errorText = "";
-        Result = (w, h, Backgrounds[_bg]);
-        return true;
-    }
-
-    protected override void OnDialogShown() => FocusInput(_wBox);
-
-    protected override void LayoutBody(UiGraphics g, float contentW)
-    {
-        var labelW = LabelWidth(g, Labels);
-        var gridX = labelW + 12;
-        var gridW = Math.Max(20, contentW - gridX);
-        for (var i = 0; i < 3; i++) _labelRects[i] = new RectangleF(0, i * 36, labelW, 28);
-        _wRect = new RectangleF(gridX, 0, gridW, 28);
-        _hRect = new RectangleF(gridX, 36, gridW, 28);
-        _bgRect = new RectangleF(gridX, 72, gridW, 28);
-        PlaceInput(_wBox, _wRect);
-        PlaceInput(_hBox, _hRect);
-        AddHit("bg", _bgRect);
-        var y = 112f;
-        _errH = _errorText.Length > 0 ? WrappedTextH(g, _errorText, 12, contentW) : 0;
-        _errRect = new RectangleF(0, y, contentW, _errH);
-        ContentH = y + _errH;
-    }
-
-    protected override void PaintBody(UiGraphics g)
-    {
-        for (var i = 0; i < 3; i++) PaintLabel(g, Labels[i], _labelRects[i]);
-        PaintInputBox(g, _wRect, _wBox);
-        PaintInputBox(g, _hRect, _hBox);
-        PaintSelectBox(g, _bgRect, _bg == 0 ? "White" : _bg == 1 ? "Black" : "Transparent");
-        if (_errH > 0) PaintWrapped(g, _errorText, 12, "--danger", _errRect);
     }
 }
 

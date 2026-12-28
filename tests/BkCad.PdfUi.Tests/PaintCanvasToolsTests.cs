@@ -150,6 +150,24 @@ public sealed class PaintCanvasToolsTests
     }
 
     [Fact]
+    public void PicNewPicture_CreatesDefault1200x800WithoutDialog()
+    {
+        RunWithPaint((form, paint, canvas, _) =>
+        {
+            paint.NewPicture();
+            Pump();
+
+            var state = (PaintState)Get(paint, "State")!;
+            Assert.Equal(1200, state.Width);
+            Assert.Equal(800, state.Height);
+            Assert.Equal(SKColors.White, state.Base.GetPixel(0, 0));
+            Assert.Equal(1, WindowCount(paint));
+            Assert.False((bool)Get(paint, "Viewing")!);
+            Assert.Equal("未命名.png", (string)Get(paint, "Title")!);
+        });
+    }
+
+    [Fact]
     public void PicContextMenu_OffersCommands_AndRightClickOpensIt()
     {
         RunWithPaint((form, paint, canvas, fileDir) =>
