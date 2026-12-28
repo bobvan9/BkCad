@@ -372,7 +372,7 @@ internal static class TranslateWindowHotkey
 
     internal static readonly HotkeySlot Slot = new(
         HotkeyId,
-        new HotkeyGesture(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, 0x54), // Ctrl+Alt+T
+        new HotkeyGesture(HotkeyGesture.ModAlt, 0x45), // Alt+E
         AppStore.LoadWindowHotkey,
         text => AppStore.SaveWindowHotkey(text),
         "Translate window hotkey");
@@ -384,7 +384,7 @@ internal static class TranslateWindowHotkey
     /// <summary>False when registering the current shortcut was refused (another application owns it).</summary>
     public static bool CurrentAvailable => Slot.CurrentAvailable;
 
-    /// <summary>Reads the saved shortcut (default Ctrl+Alt+T when missing or damaged).</summary>
+    /// <summary>Reads the saved shortcut (default Alt+E when missing or damaged).</summary>
     public static void Load() => Slot.Load();
 
     /// <summary>Re-reads the saved shortcut and switch state after a roamed configuration arrived.</summary>

@@ -342,7 +342,7 @@ public sealed class RoamTests
 
         Assert.True(result.TranslateSettings && result.WindowHotkey);
         Assert.False(result.Failed);
-        Assert.Equal(new TranslateSettings("", "auto", 72), AppStore.LoadTranslateSettings());
+        Assert.Equal(new TranslateSettings("xfyun", "auto", 72), AppStore.LoadTranslateSettings());
         Assert.Equal("Ctrl+Shift+W", AppStore.LoadWindowHotkey());
 
         var blankHotkey = new JsonObject

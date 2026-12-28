@@ -1352,7 +1352,7 @@ public sealed class TranslateWindowTests
                     var engine = Field<ComboBox>(dialog, "_translateEngine");
                     Assert.False(translateOn.Checked);
                     Assert.False(onlineOn.Checked);
-                    Assert.Equal(Loc.T("Automatic (first enabled engine)"), engine.Items[0]!.ToString());
+                    Assert.Equal(Loc.T("Xfyun Translate (new)"), engine.Items[0]!.ToString());
 
                     translateOn.Checked = true;
                     Assert.Single(handler.Calls);

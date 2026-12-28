@@ -102,12 +102,14 @@ internal sealed record TranslateSettings(string Engine, string Target, int MinFo
     public const int MinFontPtLimit = 6;
     public const int MaxFontPtLimit = 72;
 
-    /// <summary>An empty engine means "let the server decide" until the engine catalog is fetched.</summary>
+    public const string DefaultEngine = "xfyun";
+
+    /// <summary>Unset engines fall back to Xfyun until the server catalog resolves a usable engine.</summary>
     public static TranslateSettings Default { get; } =
-        new("", TranslateProtocol.AutoTarget, DefaultMinFontPt);
+        new(DefaultEngine, TranslateProtocol.AutoTarget, DefaultMinFontPt);
 
     public TranslateSettings Normalized() => new(
-        string.IsNullOrWhiteSpace(Engine) ? "" : Engine.Trim().ToLowerInvariant(),
+        string.IsNullOrWhiteSpace(Engine) ? DefaultEngine : Engine.Trim().ToLowerInvariant(),
         TranslateProtocol.NormalizeTarget(Target),
         Math.Clamp(MinFontPt <= 0 ? DefaultMinFontPt : MinFontPt, MinFontPtLimit, MaxFontPtLimit));
 

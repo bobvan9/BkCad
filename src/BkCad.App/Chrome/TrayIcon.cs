@@ -318,7 +318,7 @@ internal sealed class TrayIcon : IDisposable
         };
         // The shell broadcasts TaskbarCreated after an Explorer restart; add the icon again.
         _window.TaskbarCreated = () => AddIcon();
-        // The user-configurable shortcuts (default Alt+D / Ctrl+Alt+T) start the
+        // The user-configurable shortcuts (default Alt+D / Alt+E) start the
         // translators from anywhere; the Options dialog can change them.
         ScreenTranslator.Load();
         ScreenTranslateHotkey.Attach(_window.Handle);

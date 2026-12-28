@@ -392,9 +392,9 @@ public sealed class TranslateCoreTests
     [Fact]
     public void TranslateSettings_DefaultsNormalizeAndCompare()
     {
-        Assert.Equal(new TranslateSettings("", "auto", 10), TranslateSettings.Default);
+        Assert.Equal(new TranslateSettings("xfyun", "auto", 10), TranslateSettings.Default);
 
-        Assert.Equal(new TranslateSettings("", "auto", 10),
+        Assert.Equal(new TranslateSettings("xfyun", "auto", 10),
             new TranslateSettings("   ", "xx", 0).Normalized());
         Assert.Equal(new TranslateSettings("bing", "ja", 72),
             new TranslateSettings(" BING ", "JA", 999).Normalized());
@@ -652,11 +652,11 @@ public sealed class TranslateCoreTests
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"),
             """{"engine":"","target":"zz","minFontPt":2}""");
-        Assert.Equal(new TranslateSettings("", "auto", 6), AppStore.LoadTranslateSettings());
+        Assert.Equal(new TranslateSettings("xfyun", "auto", 6), AppStore.LoadTranslateSettings());
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"),
             """{"engine":5,"target":null,"minFontPt":12.6}""");
-        Assert.Equal(new TranslateSettings("", "auto", 13), AppStore.LoadTranslateSettings());
+        Assert.Equal(new TranslateSettings("xfyun", "auto", 13), AppStore.LoadTranslateSettings());
 
         File.WriteAllText(Path.Combine(scope.Dir, "translate-settings.json"), "[1,2]");
         Assert.Equal(TranslateSettings.Default, AppStore.LoadTranslateSettings());
@@ -747,9 +747,9 @@ public sealed class TranslateCoreTests
         Assert.True(screenshotDefault.IsValid);
 
         var windowDefault = TranslateWindowHotkey.Slot.Default;
-        Assert.Equal(HotkeyGesture.ModControl | HotkeyGesture.ModAlt, windowDefault.Modifiers);
-        Assert.Equal(0x54u, windowDefault.Key);
-        Assert.Equal("Ctrl+Alt+T", windowDefault.Format());
+        Assert.Equal(HotkeyGesture.ModAlt, windowDefault.Modifiers);
+        Assert.Equal(0x45u, windowDefault.Key);
+        Assert.Equal("Alt+E", windowDefault.Format());
         Assert.True(windowDefault.IsValid);
         Assert.NotEqual(ScreenTranslateHotkey.Slot.Default, windowDefault);
         Assert.NotEqual(screenshotDefault, windowDefault);
