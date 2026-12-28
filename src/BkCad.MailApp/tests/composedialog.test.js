@@ -997,65 +997,35 @@ describe('recipient fields', () => {
     modal.close(true);
   });
 
-  it('holds a long list to a couple of rows, and says how many are behind it', () => {
+  it('shows every recipient in a long list, with no count standing in for any of them', () => {
     const modal = open();
-    const input = modal.panel.querySelector('#compose-to');
 
-    for (let n = 1; n <= 9; n++) typeInto(input, `p${n}@example.com`, 'Enter');
-    // Writing the message is when the names are in the way, so leaving the
-    // field is what puts them away.
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    for (const field of ['to', 'cc']) {
+      const input = modal.panel.querySelector(`#compose-${field}`);
+      for (let n = 1; n <= 9; n++) typeInto(input, `${field}${n}@example.com`, 'Enter');
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
 
-    expect(chipsOf(modal, 'to')).toEqual(
-      ['p1@example.com', 'p2@example.com', 'p3@example.com', 'p4@example.com']);
-    const more = modal.panel.querySelector('.recipient-more');
-    expect(more.hidden).toBe(false);
-    expect(more.textContent).toBe('+5 more');
+      expect(chipsOf(modal, field)).toEqual(
+        Array.from({ length: 9 }, (_, index) => `${field}${index + 1}@example.com`));
+    }
+    expect(modal.panel.querySelector('.recipient-more')).toBeNull();
     modal.close(true);
   });
 
-  it('opens the whole list again the moment the field is used', () => {
-    const modal = open();
-    const input = modal.panel.querySelector('#compose-to');
-
-    for (let n = 1; n <= 9; n++) typeInto(input, `p${n}@example.com`, 'Enter');
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-    expect(chipsOf(modal, 'to')).toHaveLength(4);
-
-    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-
-    expect(chipsOf(modal, 'to')).toHaveLength(9);
-    expect(modal.panel.querySelector('.recipient-more').hidden).toBe(true);
-    modal.close(true);
-  });
-
-  it('opens the whole list on the count itself, for a pointer that never focuses', () => {
-    const modal = open();
-    const input = modal.panel.querySelector('#compose-to');
-
-    for (let n = 1; n <= 9; n++) typeInto(input, `p${n}@example.com`, 'Enter');
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-
-    modal.panel.querySelector('.recipient-more').click();
-
-    expect(chipsOf(modal, 'to')).toHaveLength(9);
-    modal.close(true);
-  });
-
-  it('never hides an address that is not one behind the count', () => {
+  it('keeps an invalid address visible alongside the rest', () => {
     const modal = open();
     const input = modal.panel.querySelector('#compose-to');
 
     for (let n = 1; n <= 5; n++) typeInto(input, `p${n}@example.com`, 'Enter');
     typeInto(input, 'not-an-address', 'Enter');
     for (let n = 6; n <= 9; n++) typeInto(input, `p${n}@example.com`, 'Enter');
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
 
-    // The list opens as far as the mark, because a mark nobody can see is not
-    // one -- and no further.
-    expect(chipsOf(modal, 'to')).toHaveLength(6);
-    expect(chipsOf(modal, 'to')).toContain('not-an-address');
-    expect(modal.panel.querySelector('.recipient-more').textContent).toBe('+4 more');
+    expect(chipsOf(modal, 'to')).toEqual([
+      'p1@example.com', 'p2@example.com', 'p3@example.com', 'p4@example.com',
+      'p5@example.com', 'not-an-address', 'p6@example.com', 'p7@example.com',
+      'p8@example.com', 'p9@example.com',
+    ]);
+    expect(modal.panel.querySelector('.recipient-more')).toBeNull();
     modal.close(true);
   });
 
@@ -1063,11 +1033,9 @@ describe('recipient fields', () => {
     const modal = open();
     const input = modal.panel.querySelector('#compose-to');
 
-    for (let n = 1; n <= 9; n++) typeInto(input, `p${n}@example.com`, 'Enter');
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-
+    typeInto(input, 'ana@example.com', 'Enter');
     const first = modal.panel.querySelector('.recipient-chip');
-    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    typeInto(input, 'bo@example.com', 'Enter');
 
     // The same node, not a replacement standing in the same place.
     expect(modal.panel.querySelector('.recipient-chip')).toBe(first);

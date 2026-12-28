@@ -191,14 +191,6 @@ const midAddress = (text) =>
   (text.match(/"/g)?.length ?? 0) % 2 === 1
   || text.lastIndexOf('<') > text.lastIndexOf('>');
 
-/**
- * How many recipients a field shows before the rest go behind a count. Four
- * is about two rows of chips in this dialog -- enough that most messages are
- * never collapsed at all, and short enough that the twenty-name ones stop
- * pushing the message off the bottom of the screen.
- */
-const COLLAPSE_OVER = 4;
-
 const requestMailWrite = (mailPath) => {
   const permission = `fs:${mailPath}:write`;
   return puter.perms?.request
@@ -512,32 +504,6 @@ export function openCompose({
     input.spellcheck = false;
 
     /**
-     * The rest of a long list, behind a count.
-     *
-     * A field that grows a row for every second recipient is a field that
-     * pushes the subject, the message being written and the Send button under
-     * it off the bottom of the dialog -- eighteen names and the writer cannot
-     * see the message at all. So a list longer than a couple of rows is shown
-     * as its first few and a count of the others, and opens again the moment
-     * the field is being used: addressing a message is when the names matter,
-     * and writing one is when they are in the way.
-     */
-    let expanded = false;
-    const more = el('button.recipient-more', {
-      type: 'button',
-      hidden: true,
-      // Same reason as the remove buttons: a press inside this field must not
-      // blur the input, because the button it landed on is about to be
-      // replaced by the chips it stands for.
-      onmousedown: (event) => event.preventDefault(),
-      onclick: () => {
-        expanded = true;
-        render();
-        input.focus();
-      },
-    });
-
-    /**
      * What just happened to the list, for someone who cannot see it happen.
      *
      * A line of its own rather than a live region wrapped around the field:
@@ -561,21 +527,7 @@ export function openCompose({
         event.preventDefault();
         input.focus();
       },
-      // Using the field is what opens a collapsed list, and leaving it is what
-      // closes it again -- focusin and focusout rather than the input's own
-      // focus and blur, because a chip's remove button is inside the field too
-      // and reaching for one is not leaving it.
-      onfocusin: () => {
-        if (expanded) return;
-        expanded = true;
-        render();
-      },
-      onfocusout: (event) => {
-        if (!expanded || box.contains(event.relatedTarget)) return;
-        expanded = false;
-        render();
-      },
-    }, more, input, list);
+    }, input, list);
 
     const drop = (address) => {
       const at = recipients.indexOf(address);
@@ -659,25 +611,7 @@ export function openCompose({
       );
     };
 
-    /**
-     * How many chips to draw. Always a prefix of the list, which is what lets
-     * a rebuild leave the chips it keeps untouched -- and what keeps the count
-     * honest, since everything behind it really is the tail.
-     *
-     * An address that is not one is never hidden behind the count: the field's
-     * whole answer to a mistyped address is to mark it where it was entered,
-     * and a mark nobody can see is not one. So the list opens as far as the
-     * last bad address, however far down it is.
-     */
-    const shownCount = () => {
-      if (expanded || recipients.length <= COLLAPSE_OVER) return recipients.length;
-      const lastBad = recipients.reduce(
-        (last, address, index) => (ADDRESS_RE.test(address) ? last : index), -1);
-      return Math.max(COLLAPSE_OVER, lastBad + 1);
-    };
-
     const render = () => {
-      const shown = shownCount();
       const chips = [...box.querySelectorAll('.recipient-chip')];
 
       // A chip already standing for the right address is left exactly as it
@@ -685,19 +619,13 @@ export function openCompose({
       // keyboard user has on its remove button, and take the click a pointer
       // user has already started on it.
       let index = 0;
-      for (; index < shown; index++) {
+      for (; index < recipients.length; index++) {
         if (chips[index]?.dataset.address === recipients[index]) continue;
         const fresh = chipFor(recipients[index]);
         if (chips[index]) chips[index].replaceWith(fresh);
-        else box.insertBefore(fresh, more);
+        else box.insertBefore(fresh, input);
       }
       for (const extra of chips.slice(index)) extra.remove();
-
-      const hidden = recipients.length - shown;
-      more.hidden = hidden === 0;
-      more.textContent = tf('+{x} more', hidden);
-      more.setAttribute('aria-label',
-        tf(hidden === 1 ? 'Show {x} more recipient' : 'Show {x} more recipients', hidden));
 
       // The placeholder is an example of what to put here, so it goes once
       // there are examples on the row already.
