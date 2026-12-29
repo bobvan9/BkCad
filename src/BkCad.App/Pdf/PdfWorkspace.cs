@@ -809,6 +809,20 @@ internal sealed class PdfWorkspace : Panel
                 case "rename-file":
                     ReplyOk(idRaw, RenameFile(ReadString(p, "path"), ReadString(p, "name")));
                     break;
+                case "clipboard-write":
+                {
+                    await Task.Yield();
+                    AppClipboard.WritePayload(ReadString(p, "data"), ReadString(p, "text"));
+                    ReplyOk(idRaw, true);
+                    break;
+                }
+                case "clipboard-read":
+                {
+                    await Task.Yield();
+                    var (data, text) = AppClipboard.Read();
+                    ReplyOk(idRaw, new Dictionary<string, object> { ["data"] = data, ["text"] = text });
+                    break;
+                }
                 case "open-notices":
                     await Task.Yield();
                     OpenNotices();

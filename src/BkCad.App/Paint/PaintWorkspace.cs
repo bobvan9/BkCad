@@ -665,9 +665,20 @@ internal sealed partial class PaintWorkspace : Panel
         {
             return;
         }
+        string payload;
         try
         {
-            PaintClipboard.SetImage(cut);
+            payload = PaintClipboardContent.SerializeRegion(cut, state.Width, state.Height, rect);
+        }
+        catch
+        {
+            cut.Dispose();
+            next.Base.Dispose();
+            throw;
+        }
+        try
+        {
+            PaintClipboard.SetImage(cut, payload);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
@@ -703,9 +714,19 @@ internal sealed partial class PaintWorkspace : Panel
         {
             return;
         }
+        string payload;
         try
         {
-            PaintClipboard.SetImage(copy);
+            payload = PaintClipboardContent.SerializeRegion(copy, state.Width, state.Height, rect);
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
+        try
+        {
+            PaintClipboard.SetImage(copy, payload);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
         {
@@ -720,6 +741,48 @@ internal sealed partial class PaintWorkspace : Panel
         }
         copy.Dispose();
         AppLog.Info($"Copied picture region: {rect.Width}x{rect.Height}");
+    }
+
+    /// <summary>Copies the topmost annotation under a point as an editable record.</summary>
+    public void CommitCopyAnnotationAt(SKPoint point)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        var annotation = AnnotationGeometry.HitTest(state, point);
+        if (annotation == null) return;
+        if (!TryWriteAnnotationClipboard(state, annotation)) return;
+        AppLog.Info($"Copied picture annotation: {annotation.GetType().Name}");
+    }
+
+    /// <summary>Cuts the topmost annotation under a point into the clipboard.</summary>
+    public void CommitCutAnnotationAt(SKPoint point)
+    {
+        var state = State;
+        if (state == null || _viewing) return;
+        var annotation = AnnotationGeometry.HitTest(state, point);
+        if (annotation == null) return;
+        if (!TryWriteAnnotationClipboard(state, annotation)) return;
+        if (_active.ActivePasteId is { } id && annotation is ImageAnnotation image && image.Id == id)
+            _active.ActivePasteId = null;
+        var next = PaintOps.RemoveAnnotation(state, annotation);
+        if (ReferenceEquals(next, state)) return;
+        PushState(next);
+        AppLog.Info($"Cut picture annotation: {annotation.GetType().Name}");
+    }
+
+    private static bool TryWriteAnnotationClipboard(PaintState state, Annotation annotation)
+    {
+        try
+        {
+            var payload = PaintClipboardContent.SerializeAnnotations(new[] { annotation }, state.Width, state.Height);
+            PaintClipboard.SetPayload(payload, PaintClipboardContent.PlainText(annotation));
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
+        {
+            AppLog.Warn("PIC: clipboard copy failed; the clipboard may be busy.", ex);
+            return false;
+        }
     }
 
     /// <summary>Frames the picture in a new canvas; <paramref name="bounds"/> is in old image pixels.</summary>
@@ -943,6 +1006,12 @@ internal sealed partial class PaintWorkspace : Panel
     {
         try
         {
+            var content = PaintClipboardContent.Parse(PaintClipboard.ReadPayload());
+            if (content != null)
+            {
+                PasteContent(content);
+                return;
+            }
             var pasted = PaintClipboard.ReadBitmap();
             if (pasted != null)
             {
@@ -968,6 +1037,103 @@ internal sealed partial class PaintWorkspace : Panel
         {
             AppLog.Warn("PIC: clipboard paste failed; the clipboard may be busy.", ex);
         }
+    }
+
+    private void PasteContent(PaintClipboardContent content)
+    {
+        if (content.Type == PaintClipboardContentType.Region)
+        {
+            PasteRegion(content);
+            return;
+        }
+        if (content.Annotations.Count == 0) return;
+        if (_history != null && !_viewing)
+        {
+            var state = State!;
+            var bounds = AnnotationGeometry.Bounds(content.Annotations);
+            var delta = AnnotationGeometry.PlacementDelta(bounds, state.Width, state.Height);
+            var next = state;
+            foreach (var annotation in content.Annotations)
+                next = PaintOps.AddAnnotation(next, AnnotationGeometry.Translate(annotation, delta.X, delta.Y));
+            PushState(next);
+            AppLog.Info($"Pasted picture annotations: {content.Annotations.Count}");
+            return;
+        }
+        var bitmap = new SKBitmap(new SKImageInfo(content.SourceWidth, content.SourceHeight,
+            SKColorType.Rgba8888, SKAlphaType.Premul));
+        try
+        {
+            using var canvas = new SKCanvas(bitmap);
+            canvas.Clear(SKColors.White);
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+        if (_history != null) AddWindow();
+        LoadDocument(new PaintState(bitmap, content.Annotations), Loc.T("Pasted picture"), null, null, dirty: true);
+        AppLog.Info($"Pasted picture annotations: {content.Annotations.Count}");
+    }
+
+    private void PasteRegion(PaintClipboardContent content)
+    {
+        var region = content.Bitmap;
+        if (region == null) return;
+        var transferred = false;
+        try
+        {
+            if (_history != null && !_viewing)
+            {
+                var state = State!;
+                var bounds = new SKRect(content.Region.Left, content.Region.Top,
+                    content.Region.Left + region.Width, content.Region.Top + region.Height);
+                var delta = AnnotationGeometry.PlacementDelta(bounds, state.Width, state.Height);
+                var rect = new SKRect(bounds.Left + delta.X, bounds.Top + delta.Y,
+                    bounds.Right + delta.X, bounds.Bottom + delta.Y);
+                var placed = new ImageAnnotation(rect, region, Guid.NewGuid());
+                var next = PaintOps.AddAnnotation(state, placed);
+                _active.ActivePasteId = placed.Id;
+                PushState(next);
+                transferred = true;
+                AppLog.Info($"Pasted picture region at {rect.Left:0},{rect.Top:0}: {region.Width}x{region.Height}");
+                return;
+            }
+            if (_history != null) AddWindow();
+            LoadDocument(new PaintState(region), Loc.T("Pasted picture"), null, null, dirty: true);
+            transferred = true;
+            AppLog.Info($"Pasted picture from clipboard: {region.Width}x{region.Height}");
+        }
+        finally
+        {
+            if (!transferred) region.Dispose();
+        }
+    }
+
+    private bool CutActiveBlock()
+    {
+        var state = State;
+        var block = ActiveBlock;
+        if (state == null || _viewing || block == null) return false;
+        var x = (int)MathF.Round(block.Rect.Left);
+        var y = (int)MathF.Round(block.Rect.Top);
+        var rect = new SKRectI(x, y, x + block.Image.Width, y + block.Image.Height);
+        try
+        {
+            var payload = PaintClipboardContent.SerializeRegion(block.Image, state.Width, state.Height, rect);
+            PaintClipboard.SetImage(block.Image, payload);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or ThreadStateException)
+        {
+            AppLog.Warn("PIC: clipboard cut failed; the clipboard may be busy.", ex);
+            return false;
+        }
+        _active.ActivePasteId = null;
+        var next = PaintOps.RemoveAnnotation(state, block);
+        if (ReferenceEquals(next, state)) return false;
+        PushState(next);
+        AppLog.Info($"Cut pasted picture block: {block.Image.Width}x{block.Image.Height}");
+        return true;
     }
 
     private void AppendPastedBitmap(SKBitmap pasted)
@@ -1051,6 +1217,12 @@ internal sealed partial class PaintWorkspace : Panel
             if (key == Keys.C)
             {
                 if (HasDocument) CopyToClipboard();
+                return true;
+            }
+            if (key == Keys.X)
+            {
+                if (HasDocument && !_viewing && !CutActiveBlock())
+                    SetTool(PaintTool.Cut);
                 return true;
             }
             if (key == Keys.V)

@@ -22,7 +22,21 @@ internal static class PaintClipboard
 
     public static void SetImage(SKBitmap bitmap) => SetImage(ToBitmapSource(bitmap));
 
-    public static void SetImage(BitmapSource source)
+    public static void SetImage(SKBitmap bitmap, string payload) => WriteImage(ToBitmapSource(bitmap), payload);
+
+    public static void SetImage(BitmapSource source) => WriteImage(source, null);
+
+    public static void SetPayload(string payload, string? text = null)
+    {
+        var data = new System.Windows.DataObject();
+        data.SetData(AppClipboard.PayloadFormat, payload, false);
+        if (!string.IsNullOrEmpty(text)) data.SetText(text);
+        AppClipboard.WriteDataObject(data);
+    }
+
+    public static string ReadPayload() => AppClipboard.ReadPayload();
+
+    private static void WriteImage(BitmapSource source, string? payload)
     {
         var data = new System.Windows.DataObject();
         data.SetData(System.Windows.DataFormats.Bitmap, source, true);
@@ -32,9 +46,11 @@ internal static class PaintClipboard
         encoder.Save(png);
         png.Position = 0;
         data.SetData("PNG", png, false);
+        if (!string.IsNullOrEmpty(payload))
+            data.SetData(AppClipboard.PayloadFormat, payload, false);
         try
         {
-            Clipboard.SetDataObject(data, true);
+            AppClipboard.WriteDataObject(data);
         }
         catch
         {

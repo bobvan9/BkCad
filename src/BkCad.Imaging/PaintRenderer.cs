@@ -43,6 +43,8 @@ public static class PaintOps
 
     public static PaintState AddAnnotation(PaintState state, Annotation annotation) => state.WithAnnotation(annotation);
 
+    public static PaintState RemoveAnnotation(PaintState state, Annotation annotation) => state.WithoutAnnotation(annotation);
+
     /// <summary>Frames the flattened picture in a new canvas whose origin is <paramref name="bounds"/> in old coordinates.</summary>
     public static PaintState ResizeCanvas(PaintState state, SKRectI bounds)
     {

@@ -242,6 +242,55 @@ export function hostRenameFile(path, name) {
   return request('rename-file', { path, name });
 }
 
+const CLIPBOARD_KEY = 'pdf-editor:clipboard-payload';
+
+/**
+ * Put a PDF clipboard payload on the desktop clipboard, with optional plain text for other
+ * programs. A browser tab has no shared OS clipboard format, so it keeps the payload locally
+ * and publishes the plain text through the web clipboard.
+ */
+export async function hostClipboardWrite(data, text = '') {
+  if (hostAvailable()) {
+    await request('clipboard-write', { data: String(data || ''), text: String(text || '') });
+    return true;
+  }
+  try {
+    if (text) await navigator.clipboard?.writeText(String(text));
+  } catch {
+    // The Web Clipboard needs permission and a secure context; the local copy still works.
+  }
+  try {
+    localStorage.setItem(CLIPBOARD_KEY, String(data || ''));
+  } catch {
+    // Storage can be unavailable in private contexts.
+  }
+  return true;
+}
+
+/** Read the shared PDF clipboard payload and plain text, resolving `{ data, text }`. */
+export async function hostClipboardRead() {
+  if (hostAvailable()) {
+    const result = await request('clipboard-read');
+    return {
+      data: typeof result?.data === 'string' ? result.data : '',
+      text: typeof result?.text === 'string' ? result.text : '',
+    };
+  }
+  let data = '';
+  let text = '';
+  try {
+    data = localStorage.getItem(CLIPBOARD_KEY) || '';
+  } catch {
+    // Storage can be unavailable in private contexts.
+  }
+  try {
+    text = (await navigator.clipboard?.readText?.()) || '';
+  } catch {
+    // Reading the Web Clipboard needs permission; the local payload is still available.
+  }
+  return { data, text };
+}
+
 /** Rejects with the reason when the signed-in account may not use dimension recognition. */
 export function hostRecognizeAccess() {
   return request('recognize-access');

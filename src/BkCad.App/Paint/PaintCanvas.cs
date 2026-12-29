@@ -24,6 +24,7 @@ internal sealed class PaintCanvas : Control
     private const float HandleHitRadius = 9f;
     private const float MoveIconSize = 24f;
     private const float MoveIconInset = 5f;
+    private const float ClickSlopCss = 4f;
 
     private static readonly ResizeHandle[] Handles =
     {
@@ -41,6 +42,7 @@ internal sealed class PaintCanvas : Control
 
     private DragKind _drag = DragKind.None;
     private SKPoint _dragStart;
+    private PointF _dragStartCss;
     private SKPoint _dragCur;
     private PointF _panLastCss;
     private List<SKPoint>? _stroke;
@@ -782,6 +784,7 @@ internal sealed class PaintCanvas : Control
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        _dragStartCss = css;
         var p = ToImage(css);
         _dragStart = p;
         _dragCur = p;
@@ -1107,6 +1110,11 @@ internal sealed class PaintCanvas : Control
                 _dragCur = up;
                 _drag = DragKind.None;
                 Invalidate();
+                if (Dist(css, _dragStartCss) < ClickSlopCss)
+                {
+                    _ws.CommitCutAnnotationAt(up);
+                    break;
+                }
                 var r = ShapeRect(_dragStart, _dragCur, false);
                 var left = (int)MathF.Floor(Math.Max(0, r.Left));
                 var top = (int)MathF.Floor(Math.Max(0, r.Top));
@@ -1121,6 +1129,11 @@ internal sealed class PaintCanvas : Control
                 _dragCur = up;
                 _drag = DragKind.None;
                 Invalidate();
+                if (Dist(css, _dragStartCss) < ClickSlopCss)
+                {
+                    _ws.CommitCopyAnnotationAt(up);
+                    break;
+                }
                 var r = ShapeRect(_dragStart, _dragCur, false);
                 var left = (int)MathF.Floor(Math.Max(0, r.Left));
                 var top = (int)MathF.Floor(Math.Max(0, r.Top));

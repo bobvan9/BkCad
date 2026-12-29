@@ -89,6 +89,14 @@ import {
   REVIEW_STATES,
 } from './core/annotations.js';
 import { COMMENT_KINDS } from './core/comments.js';
+import {
+  canCopyAnnotationEntry,
+  captureAnnotation,
+  captureText,
+  parsePdfClipboard,
+  pastePdfClipboard,
+  serializePdfClipboard,
+} from './core/clipboard.js';
 import { ensureStyledFontFaces, cjkDraftFace, fallbackDraftFace } from './text-fonts.js';
 import {
   documentAccess,
@@ -149,6 +157,8 @@ import {
   hostAvailable,
   hostSaveFile,
   hostRenameFile,
+  hostClipboardWrite,
+  hostClipboardRead,
   hostRecognizeAccess,
   hostRecognizeDimensions,
   hostOpenDimensionWindow,
@@ -1251,7 +1261,11 @@ export function createEditor({
   let annotationChoice = null;
   const annotationLayer = createAnnotationLayer({
     onSelect: (entry, { refresh = false } = {}) => {
-      if (!entry || refresh) return showAnnotationProperties(entry);
+      if (!entry || refresh) {
+        showAnnotationProperties(entry);
+        ribbon.refresh();
+        return;
+      }
       // Choosing a comment finishes drafts and lets go of a picture, shape, or markup, as
       // choosing any other object does. A draft that cannot be saved keeps the selection.
       const keep = keepChosenInView(() =>
@@ -1273,6 +1287,7 @@ export function createEditor({
           }
           const chosen = annotationLayer.selected;
           if (chosen) showAnnotationProperties(chosen);
+          ribbon.refresh();
         }),
       )().then(keep);
     },
@@ -2413,6 +2428,38 @@ export function createEditor({
                     icon: 'export',
                     menuWidth: 260,
                     menu: () => permissionMenu(exportItems()),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            title: 'Clipboard',
+            items: [
+              {
+                id: 'clipboard-paste',
+                label: 'Paste',
+                icon: 'ClipboardPaste',
+                disabled: () =>
+                  busy || viewing() || !pdf || (!access().edit && !access().annotate),
+                run: () => safe(() => pasteFromClipboard({ feedback: true }))(),
+              },
+              {
+                col: [
+                  {
+                    id: 'clipboard-copy',
+                    label: 'Copy',
+                    icon: 'Copy',
+                    disabled: () =>
+                      busy || viewing() || !pdf || !access().copy || !clipboardCanCopy(),
+                    run: () => safe(() => copySelectionToClipboard({ cut: false }))(),
+                  },
+                  {
+                    id: 'clipboard-cut',
+                    label: 'Cut',
+                    icon: 'Scissors',
+                    disabled: () => busy || viewing() || !pdf || !clipboardCanCut(),
+                    run: () => safe(() => copySelectionToClipboard({ cut: true }))(),
                   },
                 ],
               },
@@ -5160,6 +5207,159 @@ export function createEditor({
     } finally {
       busy = false;
       updateStatus();
+    }
+  }
+  async function currentEditDocument() {
+    if (!editDocument)
+      editDocument = await loadPdfDocument(session.bytes, { updateMetadata: false });
+    return editDocument;
+  }
+  /** The selected native text object or comment that Copy and Cut act on, if any. */
+  function clipboardSelection() {
+    if (viewing() || destroyed) return null;
+    const annotation = annotationLayer.selected;
+    if (annotation) return { type: 'annotation', entry: annotation };
+    const edit = textEdit;
+    if (edit && !edit.editing && edit.run) return { type: 'text', edit };
+    return null;
+  }
+  function clipboardCanCopy() {
+    const selection = clipboardSelection();
+    if (!selection) return false;
+    if (selection.type === 'annotation') return canCopyAnnotationEntry(selection.entry);
+    return true;
+  }
+  function clipboardCanCut() {
+    const selection = clipboardSelection();
+    if (!selection || !access().copy) return false;
+    if (selection.type === 'annotation')
+      return (
+        access().annotate &&
+        canCopyAnnotationEntry(selection.entry) &&
+        !selection.entry.locked &&
+        !selection.entry.readOnly
+      );
+    return access().edit;
+  }
+  async function writePdfClipboard(data) {
+    const plain =
+      data.type === 'text'
+        ? data.items.map((item) => item.text || '').join('\n')
+        : data.items
+            .map((item) => item.contents || '')
+            .filter(Boolean)
+            .join('\n');
+    await hostClipboardWrite(serializePdfClipboard(data), plain);
+  }
+  async function copySelectionToClipboard({ cut = false, feedback = true } = {}) {
+    if (destroyed || busy || viewing() || !pdf) return false;
+    const selection = clipboardSelection();
+    if (!selection) {
+      if (feedback)
+        toast(cut ? 'Select text or a comment to cut.' : 'Select text or a comment to copy.', {
+          error: true,
+        });
+      return false;
+    }
+    try {
+      requireAccess('copy');
+      if (cut) requireAccess(selection.type === 'annotation' ? 'annotate' : 'edit');
+      if (selection.type === 'annotation') {
+        if (cut && (!canCopyAnnotationEntry(selection.entry) || selection.entry.locked || selection.entry.readOnly))
+          throw new Error('This comment can’t be cut.');
+        // Save a pending nudge or comment text first so the copy has what the page shows.
+        await annotationLayer.finish();
+        await annotationTextDraft?.();
+        if (destroyed || busy || viewing() || !pdf) return false;
+        const entry = annotationLayer.selected;
+        if (!entry) return false;
+        if (cut && (entry.locked || entry.readOnly || !canCopyAnnotationEntry(entry)))
+          throw new Error('This comment can’t be cut.');
+        const doc = await currentEditDocument();
+        const data = captureAnnotation(doc, pageIndex, entry);
+        if (!data)
+          throw new Error(
+            cut ? 'This comment can’t be cut.' : 'This comment can’t be copied.',
+          );
+        await writePdfClipboard(data);
+        if (destroyed) return true;
+        if (cut) {
+          annotationLayer.clear();
+          const id = entry.id;
+          await mutate((doc) => deleteAnnotation(doc, pageIndex, id), null, 'annotate');
+        }
+        if (feedback && !cut) toast('Copied to clipboard.');
+        return true;
+      }
+      let edit = selection.edit;
+      if (pendingTextEdit()) {
+        await checkpointText(edit);
+        if (destroyed || busy) return false;
+        const restored = clipboardSelection();
+        if (!restored || restored.type !== 'text')
+          throw new Error(cut ? 'This text can’t be cut.' : 'This text can’t be copied.');
+        edit = restored.edit;
+      }
+      const run = edit.run;
+      const page = edit.page;
+      const doc = await currentEditDocument();
+      const data = captureText(doc, page, run);
+      if (!data)
+        throw new Error(cut ? 'This text can’t be cut.' : 'This text can’t be copied.');
+      await writePdfClipboard(data);
+      if (destroyed) return true;
+      if (cut) {
+        cancelTextSelection();
+        await finishTextEdit(false);
+        await mutate((doc) => replaceTextGroup(doc, page, run, ''), null, 'edit');
+      }
+      if (feedback && !cut) toast('Copied to clipboard.');
+      return true;
+    } catch (error) {
+      toast(error.message || 'This content could not be copied.', { error: true });
+      return true;
+    }
+  }
+  async function pasteFromClipboard({ feedback = true } = {}) {
+    if (destroyed || busy || viewing() || !pdf) return false;
+    let clipboard;
+    try {
+      clipboard = await hostClipboardRead();
+    } catch (error) {
+      if (feedback) toast(error.message || 'The clipboard could not be read.', { error: true });
+      return false;
+    }
+    const payload = parsePdfClipboard(clipboard?.data);
+    if (!payload) {
+      if (feedback)
+        toast('The clipboard has no copied PDF text or comments.', { error: true });
+      return false;
+    }
+    if (destroyed || busy || viewing() || !pdf) return false;
+    try {
+      const permission = payload.type === 'text' ? 'edit' : 'annotate';
+      requireAccess(permission);
+      cancelTextSelection();
+      await finishDrafts();
+      if (destroyed || busy || viewing() || !pdf) return false;
+      annotationLayer.clear();
+      pageImages.close();
+      const page = pageIndex;
+      let result = { count: 0, dx: 0, dy: 0 };
+      await mutate(
+        async (doc) => {
+          result = await pastePdfClipboard(doc, page, payload);
+          return result.count > 0 ? undefined : false;
+        },
+        null,
+        permission,
+      );
+      if (!destroyed && result.count === 0 && feedback)
+        toast('The copied item could not be pasted on this page.', { error: true });
+      return result.count > 0;
+    } catch (error) {
+      toast(error.message || 'The copied item could not be pasted.', { error: true });
+      return true;
     }
   }
   /** Keep a dialog edit local until it succeeds; closing the dialog abandons pending work. */
@@ -15272,9 +15472,33 @@ export function createEditor({
       delete node.dataset.searchHits;
     }
   }
+  function handleClipboardShortcut(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
+    const key = String(e.key || '').toLowerCase();
+    if (key !== 'c' && key !== 'x' && key !== 'v') return false;
+    // Typing fields and comment editors keep their own clipboard; a selected text object's
+    // read-only textarea is our selection, not a field the user is typing in.
+    const selectedTextField = textEdit && !textEdit.editing && e.target === textEdit.input;
+    if (isEditableTarget(e.target) && !selectedTextField) return false;
+    // In the pure viewing page the browser's own text selection stays copyable.
+    if (viewing() || destroyed) return false;
+    if (!pdf) return false;
+    if (key === 'v') {
+      if (busy) return false;
+      e.preventDefault();
+      safe(() => pasteFromClipboard({ feedback: false }))();
+      return true;
+    }
+    if (!clipboardSelection()) return false;
+    if (busy) return false;
+    e.preventDefault();
+    safe(() => copySelectionToClipboard({ cut: key === 'x', feedback: false }))();
+    return true;
+  }
   function onKey(e) {
     // Native dialogs own the keyboard while open, including Escape.
     if (e.isComposing || document.querySelector('dialog[open]')) return;
+    if (handleClipboardShortcut(e)) return;
     if (handleShortcut(e)) return;
     if (e.key === 'Escape' && closeOverlaidPanel(e.target)) {
       e.preventDefault();

@@ -25,6 +25,7 @@ export const RIBBON_ICON_TONES = {
   Check: 'g',
   ChevronDown: 'v',
   Circle: 'b',
+  ClipboardPaste: 'btaba',
   Copy: 'bt',
   Download: 'aba',
   Droplets: 'tt',

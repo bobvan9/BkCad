@@ -44,4 +44,20 @@ public sealed class PaintState
         }
         return replaced ? new PaintState(Base, list) : this;
     }
+
+    public PaintState WithoutAnnotation(Annotation annotation)
+    {
+        var list = new List<Annotation>(Math.Max(0, Annotations.Count - 1));
+        var removed = false;
+        foreach (var item in Annotations)
+        {
+            if (!removed && (ReferenceEquals(item, annotation) || item == annotation))
+            {
+                removed = true;
+                continue;
+            }
+            list.Add(item);
+        }
+        return removed ? new PaintState(Base, list) : this;
+    }
 }
