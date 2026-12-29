@@ -1787,6 +1787,12 @@ const STRINGS = {
   "not specified": "未注明",
   "{n} items": "{x} 项",
   "Elapsed {x}": "已等待 {x}",
+  "Adding metric drawing pages…": "正在生成并追加公制图纸…",
+  "Metric drawing page added.": "已追加 1 页公制图纸。",
+  "Added {x} metric drawing pages.": "已追加 {x} 页公制图纸。",
+  "Metric drawing pages were not added: {x}": "未能追加公制图纸：{x}",
+  "Metric drawing pages were not added: this PDF does not allow changing pages.":
+    "未能追加公制图纸：此 PDF 不允许更改页面。",
   "Opening dimension window…": "正在打开尺寸确认窗口…",
   "Loading drawing preview…": "正在加载图纸预览…",
   "Loading dimension file…": "正在加载尺寸文件…",

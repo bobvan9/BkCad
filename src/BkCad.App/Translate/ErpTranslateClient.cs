@@ -67,7 +67,7 @@ internal sealed record DimensionDefaultToleranceInfo(
 
 internal sealed record DimensionRecognitionResult(
     IReadOnlyList<RecognizedDimension> Dimensions, bool Truncated, long ElapsedMs,
-    DimensionDefaultToleranceInfo? DefaultTolerance = null);
+    DimensionDefaultToleranceInfo? DefaultTolerance = null, string Unit = "metric");
 
 internal sealed record DimensionRecognitionSectionProgress(string Key, int Count, bool Done);
 
@@ -621,7 +621,8 @@ internal sealed class ErpTranslateClient
         var truncated = Bool(root, "truncated");
         var elapsedMs = (long)Number(root, "elapsedMs");
         var defaultTolerance = ParseDefaultTolerance(root["defaultTolerance"] as JsonObject);
-        return new DimensionRecognitionResult(dimensions, truncated, elapsedMs, defaultTolerance);
+        var unit = Text(root, "unit").Trim().ToLowerInvariant() == "inch" ? "inch" : "metric";
+        return new DimensionRecognitionResult(dimensions, truncated, elapsedMs, defaultTolerance, unit);
     }
 
     private static DimensionRecognitionProgress ParseDimensionProgress(JsonObject root)

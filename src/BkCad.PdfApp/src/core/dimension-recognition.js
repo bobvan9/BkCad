@@ -8,6 +8,15 @@ import { loadPdfDocument, savePdf } from './version.js';
 import { uprightFrame } from './page-marks.js';
 
 export const MAX_DIMENSION_IMAGE_BYTES = 24 * 1024 * 1024;
+export const DIMENSION_UNIT_METRIC = 'metric';
+export const DIMENSION_UNIT_INCH = 'inch';
+
+/** The drawing unit reported by the server: only an explicit inch is imperial, anything else metric. */
+export function normalizeDimensionUnit(unit) {
+  return String(unit ?? '').trim().toLowerCase() === DIMENSION_UNIT_INCH
+    ? DIMENSION_UNIT_INCH
+    : DIMENSION_UNIT_METRIC;
+}
 
 export const DIMENSION_TYPE_NAMES = Object.freeze([
   '材料型号',
@@ -398,9 +407,16 @@ export function combineRecognizedDimensions(
   let truncated = false;
   let elapsedMs = 0;
   const tolerances = [];
+  const pageUnits = [];
+  const imperialPages = [];
   for (const { page, result } of Array.isArray(pages) ? pages : []) {
+    const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
+    const unit = normalizeDimensionUnit(result?.unit);
+    pageUnits.push({ page: pageNumber, unit });
+    if (unit === DIMENSION_UNIT_INCH && !imperialPages.includes(pageNumber))
+      imperialPages.push(pageNumber);
     const normalized = normalizeRecognizedDimensions(result?.dimensions, {
-      page,
+      page: pageNumber,
       startNumber: start,
       increment: step,
     });
@@ -424,6 +440,8 @@ export function combineRecognizedDimensions(
     defaultTolerance: combineDefaultTolerances(tolerances),
     startNumber: start,
     increment: step,
+    pageUnits,
+    imperialPages,
   };
 }
 

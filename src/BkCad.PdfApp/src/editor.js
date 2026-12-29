@@ -61,6 +61,7 @@ import {
   combineRecognizedDimensions,
   formatElapsedTime,
 } from './core/dimension-recognition.js';
+import { appendMetricDrawingPages } from './core/dimension-metric-page.js';
 import { createFormDesigner, fieldTypeLabel } from './form-designer.js';
 import {
   createAnnotationLayer,
@@ -12503,6 +12504,9 @@ export function createEditor({
     busy = readingOnly = true;
     updateStatus();
     let failure = null;
+    let metricFailure = null;
+    let metricAdded = 0;
+    let metricSkipped = false;
     try {
       const frames = [];
       const previews = [];
@@ -12542,8 +12546,15 @@ export function createEditor({
         controller.signal.throwIfAborted();
         results.push({ page: pageNumber, result });
       }
-      const { items, truncated, elapsedMs, defaultTolerance, startNumber, increment } =
-        combineRecognizedDimensions(results);
+      const {
+        items,
+        truncated,
+        elapsedMs,
+        defaultTolerance,
+        startNumber,
+        increment,
+        imperialPages,
+      } = combineRecognizedDimensions(results);
       if (!items.length)
         throw new Error(
           totalPages > 1
@@ -12566,6 +12577,56 @@ export function createEditor({
         increment,
       };
       controller.signal.throwIfAborted();
+      if (imperialPages.length) {
+        if (access().assemble) {
+          const entries = imperialPages.map((page) => ({
+            page,
+            items: items.filter((item) => item.page === page),
+          }));
+          const current = pageIndex;
+          const revision = session.revision;
+          const sourceIndices = imperialPages.map((page) => page - 1);
+          progress.textContent = t('Adding metric drawing pages…');
+          busy = readingOnly = false;
+          let insertedCount = 0;
+          try {
+            await mutate(
+              async (doc) => {
+                const inserted = await appendMetricDrawingPages(doc, entries);
+                pageIndex = current + sourceIndices.filter((index) => index < current).length;
+                insertedCount = inserted.length;
+              },
+              null,
+              'assemble',
+              { signal: controller.signal },
+            );
+            if (!controller.signal.aborted && session.revision !== revision)
+              metricAdded = insertedCount;
+          } catch (error) {
+            if (
+              !controller.signal.aborted &&
+              !['AbortError', 'RenderingCancelledException'].includes(error?.name)
+            )
+              metricFailure = error;
+            pageIndex = current;
+          } finally {
+            if (!destroyed && session.revision !== revision) {
+              selectedPages = new Set([pageIndex]);
+              selectedAnchor = pageIndex;
+              selectionRevision = session.revision;
+              updateThumbnailSelection();
+            }
+            if (!destroyed) {
+              busy = readingOnly = true;
+              updateStatus();
+            }
+          }
+          controller.signal.throwIfAborted();
+        } else {
+          metricSkipped = true;
+        }
+      }
+      if (destroyed) return;
       progress.textContent = t('Opening dimension window…');
       await hostOpenDimensionWindow(snapshot, previews, {
         signal: controller.signal,
@@ -12583,8 +12644,27 @@ export function createEditor({
       busy = readingOnly = false;
       if (!destroyed) updateStatus();
     }
-    if (destroyed || pdf !== thisPdf) return;
-    if (failure) toast(failure.message || 'Dimension recognition failed.', { error: true });
+    if (destroyed) return;
+    if (failure) {
+      toast(failure.message || 'Dimension recognition failed.', { error: true });
+      return;
+    }
+    if (metricFailure) {
+      toast(
+        `Metric drawing pages were not added: ${t(metricFailure.message || 'the change failed')}`,
+        { error: true },
+      );
+    } else if (metricSkipped) {
+      toast('Metric drawing pages were not added: this PDF does not allow changing pages.', {
+        error: true,
+      });
+    } else if (metricAdded > 0) {
+      toast(
+        metricAdded === 1
+          ? 'Metric drawing page added.'
+          : `Added ${metricAdded} metric drawing pages.`,
+      );
+    }
   }
 
   /* ---------- Comments drawn as annotations ---------- */

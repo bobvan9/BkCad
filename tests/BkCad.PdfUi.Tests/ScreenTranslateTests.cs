@@ -319,7 +319,7 @@ public sealed class ScreenTranslateTests
                    "inspectTool":101,"importance":2,"isActive":true,"remarks":"重点","changeLog":"","rawText":"Ø25.4"},
                   {"left":5,"top":6,"right":7,"bottom":8,"type":1,"isNumeric":false,"nominalText":"Ra3.2","rawText":"Ra3.2"},
                   "junk"
-                ],"truncated":true,"elapsedMs":1234,
+                ],"truncated":true,"elapsedMs":1234,"unit":"inch",
                  "defaultTolerance":{"kind":"ISO2768F","source":"drawing","rawText":"未注公差按 ISO 2768-f",
                    "appliedCount":3,"ranges":[
                      {"minSize":0,"maxSize":6,"upperTolerance":0.05,"lowerTolerance":0.05},
@@ -344,6 +344,7 @@ public sealed class ScreenTranslateTests
 
         Assert.True(result.Truncated);
         Assert.Equal(1234, result.ElapsedMs);
+        Assert.Equal("inch", result.Unit);
         Assert.Equal(2, result.Dimensions.Count);
         var first = result.Dimensions[0];
         Assert.Equal(10, first.Left);
@@ -421,6 +422,7 @@ public sealed class ScreenTranslateTests
         Assert.Equal(10m, result.Dimensions[0].NominalValue);
         Assert.Equal("Ra3.2", result.Dimensions[1].NominalText);
         Assert.Equal(510, result.ElapsedMs);
+        Assert.Equal("metric", result.Unit);
         Assert.Equal("ISO2768M", result.DefaultTolerance!.Kind);
     }
 
