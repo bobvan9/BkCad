@@ -348,8 +348,8 @@ public static partial class TranslationsZh
         m["Hindi"] = "印地语";
         m["Chinese (Traditional)"] = "中文（繁体）";
         m["Ctrl + Enter to translate · Esc to close"] = "Ctrl + Enter 翻译 · Esc 关闭";
-        m["Select engines above and click Translate to compare translations side by side"] =
-            "勾选上方引擎并点击「翻译」，并排对照译文";
+        m["Type text to translate automatically, or click Translate to compare translations side by side"] =
+            "输入文字停顿后自动翻译，也可点击「翻译」并排对照";
         m["Enter or paste text to translate..."] = "输入或粘贴要翻译的文字…";
         m["Translation appears here"] = "译文将显示在这里";
         m["{0} chars"] = "{0} 字符";

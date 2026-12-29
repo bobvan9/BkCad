@@ -521,6 +521,74 @@ public sealed class TranslateWindowTests
     }
 
     [Fact]
+    public async Task TypingPause_AutoTranslatesDefaultEngineAndKeepsTranslateButton()
+    {
+        using var scope = new DataDirScope();
+        var previousLang = Loc.Current;
+        Loc.Set(Lang.En);
+        OnlineTranslateWindow? win = null;
+        try
+        {
+            AppStore.SaveTranslateSettings(new TranslateSettings("bing", "auto", 10));
+            var handler = new RecordingHandler
+            {
+                Respond = (call, _) =>
+                {
+                    if (call.Path == "/Translate/Get/Engines") return Json(HttpStatusCode.OK, MetadataAllOk);
+                    if (call.Path == "/Translate/Post/Translate")
+                    {
+                        var body = JsonNode.Parse(call.Body)!.AsObject();
+                        return Json(HttpStatusCode.OK, new JsonObject
+                        {
+                            ["translation"] = "T:" + (string?)body["text"],
+                            ["target"] = "en",
+                            ["engine"] = (string?)body["engine"],
+                            ["engineName"] = (string?)body["engine"],
+                        }.ToJsonString());
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                },
+            };
+
+            await UiHost.RunAsync(async () =>
+            {
+                try
+                {
+                    win = CreateWindow(Client(handler));
+                    ShowWindow(win);
+                    await WaitForMetadataAsync(win);
+                    var bing = Entry(win, "bing");
+                    var custom = Entry(win, "custom");
+                    Assert.True(CheckOf(bing).Checked);
+                    Assert.False(CheckOf(custom).Checked);
+
+                    Field<TextBox>(win, "_input").Text = "Hello";
+                    await WaitUntilAsync(() => BoxOf(bing).Text == "T:Hello", "auto translation after typing pause");
+
+                    Assert.Single(handler.Calls, c => c.Path == "/Translate/Post/Translate");
+                    Assert.True(Field<RoundedButton>(win, "_go").Enabled);
+                    Assert.Equal(Loc.T("Translate"), Field<RoundedButton>(win, "_go").Text);
+
+                    CheckOf(custom).Checked = true;
+                    await WaitUntilAsync(() => BoxOf(custom).Text == "T:Hello", "auto translation on second engine check");
+                    var posts = handler.Calls.Where(c => c.Path == "/Translate/Post/Translate").ToList();
+                    Assert.Equal(2, posts.Count);
+                    Assert.Contains(posts, c => (string?)JsonNode.Parse(c.Body)!["engine"] == "bing");
+                    Assert.Contains(posts, c => (string?)JsonNode.Parse(c.Body)!["engine"] == "custom");
+                }
+                finally
+                {
+                    CloseWindow(win);
+                }
+            }, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            Loc.Set(previousLang);
+        }
+    }
+
+    [Fact]
     public async Task TranslateAll_RequiresTextAndAtLeastOneEngine()
     {
         using var scope = new DataDirScope();

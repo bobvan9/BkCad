@@ -18,6 +18,7 @@ internal sealed class OnlineTranslateWindow : Form
     private const int ResizeBorder = 7;
     private const int ResultGap = 8;
     private const int MinResultCardWidth = 220;
+    private const int AutoTranslateDelay = 700;
     private const int WmNcHitTest = 0x0084;
     private const int HtClient = 1;
     private const int HtLeft = 10;
@@ -69,6 +70,7 @@ internal sealed class OnlineTranslateWindow : Form
     private TranslateSettings _settings;
     private bool _suppressToggle;
     private int _metadataRequest;
+    private readonly System.Windows.Forms.Timer _autoTranslateTimer = new() { Interval = AutoTranslateDelay };
 
     internal OnlineTranslateWindow(ErpTranslateClient? client = null)
     {
@@ -158,7 +160,7 @@ internal sealed class OnlineTranslateWindow : Form
 
         _resultsHint = new Label
         {
-            Text = Loc.T("Select engines above and click Translate to compare translations side by side"),
+            Text = Loc.T("Type text to translate automatically, or click Translate to compare translations side by side"),
             AutoSize = false,
             TextAlign = ContentAlignment.MiddleCenter,
             Font = _bodyFont,
@@ -255,10 +257,12 @@ internal sealed class OnlineTranslateWindow : Form
 
         _go.Click += (_, _) => _ = TranslateAllAsync();
         _close.Click += (_, _) => Close();
+        _autoTranslateTimer.Tick += (_, _) => RunAutoTranslate();
         _input.TextChanged += (_, _) =>
         {
             _inputMeta.Text = Loc.F("{0} chars", _input.TextLength);
             UpdateInputHint();
+            ScheduleAutoTranslate();
         };
         _input.Enter += (_, _) => UpdateInputHint();
         _input.Leave += (_, _) => UpdateInputHint();
@@ -312,6 +316,7 @@ internal sealed class OnlineTranslateWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        _autoTranslateTimer.Stop();
         foreach (var entry in _entries)
         {
             var pending = entry.Pending;
@@ -361,6 +366,11 @@ internal sealed class OnlineTranslateWindow : Form
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+        {
+            _autoTranslateTimer.Stop();
+            _autoTranslateTimer.Dispose();
+        }
         base.Dispose(disposing);
         if (!disposing) return;
         foreach (var entry in _entries)
@@ -631,6 +641,22 @@ internal sealed class OnlineTranslateWindow : Form
     private void UpdateInputHint() =>
         _inputHint.Visible = _input.TextLength == 0 && !_input.Focused;
 
+    private void ScheduleAutoTranslate()
+    {
+        _autoTranslateTimer.Stop();
+        if (IsDisposed || _input.Text.Trim().Length == 0) return;
+        _autoTranslateTimer.Start();
+    }
+
+    private void RunAutoTranslate()
+    {
+        _autoTranslateTimer.Stop();
+        if (IsDisposed) return;
+        if (_input.Text.Trim().Length == 0) return;
+        if (!_entries.Any(e => e.Check.Checked)) return;
+        _ = TranslateAllAsync();
+    }
+
     private int HitTestResize(Point pt)
     {
         var left = pt.X <= ResizeBorder;
@@ -744,6 +770,7 @@ internal sealed class OnlineTranslateWindow : Form
 
     private void ApplyEngineMetadata(TranslateEnginesPayload payload)
     {
+        var firstLoad = _entries.Count == 0;
         var offered = new List<TranslateEngineInfo>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var info in payload.Engines)
@@ -803,6 +830,8 @@ internal sealed class OnlineTranslateWindow : Form
 
         LayoutResults();
         RefreshOverallStatus();
+        if (firstLoad && _input.Text.Trim().Length > 0 && _entries.Any(e => e.Check.Checked))
+            ScheduleAutoTranslate();
     }
 
     private void ApplySettings()
@@ -867,7 +896,12 @@ internal sealed class OnlineTranslateWindow : Form
             var text = _input.Text.Trim();
             if (text.Length > 0)
             {
-                _ = TranslateEntryAsync(entry, text, _target.SelectedCode);
+                var hadPendingAuto = _autoTranslateTimer.Enabled;
+                _autoTranslateTimer.Stop();
+                if (hadPendingAuto)
+                    _ = TranslateAllAsync();
+                else
+                    _ = TranslateEntryAsync(entry, text, _target.SelectedCode);
             }
             else
             {
@@ -984,6 +1018,7 @@ internal sealed class OnlineTranslateWindow : Form
 
     private async Task TranslateAllAsync()
     {
+        _autoTranslateTimer.Stop();
         var text = _input.Text.Trim();
         if (text.Length == 0)
         {
