@@ -42,14 +42,17 @@ internal sealed class PaintRibbon
         (PaintTool.Rect, "square", "Rectangle"),
         (PaintTool.Ellipse, "ring", "Ellipse"),
         (PaintTool.Text, "type", "Text"),
+        (PaintTool.Copy, "copy", "Copy"),
+        (PaintTool.Cut, "cut", "Cut"),
         (PaintTool.Highlight, "highlighter", "Highlight"),
         (PaintTool.Number, "hash", "Number"),
         (PaintTool.Mosaic, "grid-3x3", "Mosaic"),
         (PaintTool.Blur, "droplet", "Blur"),
-        (PaintTool.Copy, "copy", "Copy"),
-        (PaintTool.Cut, "cut", "Cut"),
         (PaintTool.Crop, "crop", "Crop"),
     };
+
+    private static bool IsSmallTool(PaintTool tool) =>
+        tool is PaintTool.Highlight or PaintTool.Number or PaintTool.Mosaic or PaintTool.Blur or PaintTool.Crop;
 
     private static readonly int[] Widths = { 1, 2, 3, 4, 6, 8, 12, 16, 24, 32 };
 
@@ -112,7 +115,7 @@ internal sealed class PaintRibbon
                 Id = "tool:" + tool,
                 Icon = t.Icon,
                 Label = t.Label,
-                Small = i >= 9,
+                Small = IsSmallTool(tool),
                 Click = () => _ws.SetTool(tool),
                 Checked = () => _ws.Tool == tool,
             });

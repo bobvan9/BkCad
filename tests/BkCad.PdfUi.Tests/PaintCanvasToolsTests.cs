@@ -267,6 +267,24 @@ public sealed class PaintCanvasToolsTests
         });
     }
 
+    [Fact]
+    public void PicRibbon_CopyAndCutToolsUseLargeButtons()
+    {
+        RunWithPaint((form, paint, canvas, _) =>
+        {
+            var tools = PaintRibbon.Build(paint).Single().Panels.Single(p => p.Title == "Tools");
+            Assert.False(tools.Items.Single(i => i.Id == "tool:Copy").Small);
+            Assert.False(tools.Items.Single(i => i.Id == "tool:Cut").Small);
+            foreach (var tool in new[] { PaintTool.Highlight, PaintTool.Number, PaintTool.Mosaic, PaintTool.Blur, PaintTool.Crop })
+                Assert.True(tools.Items.Single(i => i.Id == "tool:" + tool).Small, tool.ToString());
+
+            var firstSmall = tools.Items.FindIndex(i => i.Small);
+            Assert.True(firstSmall > 0);
+            Assert.All(tools.Items.Take(firstSmall), i => Assert.False(i.Small));
+            Assert.All(tools.Items.Skip(firstSmall), i => Assert.True(i.Small));
+        });
+    }
+
     private static SKBitmap MakeBitmap(int width, int height, SKColor color)
     {
         var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
