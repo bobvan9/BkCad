@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.47":
+                return Loc.IsZh ? Zh_1_0_6_47 : En_1_0_6_47;
             case "1.0.6.46":
                 return Loc.IsZh ? Zh_1_0_6_46 : En_1_0_6_46;
             case "1.0.6.45":
@@ -179,6 +181,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_47 =
+        "• PDF 与图片编辑器支持跨文件剪贴板：可复制或剪切文字、图片区域和批注，并粘贴到另一个 PDF 或图片，保持原位置；目标页面或图片较小、原坐标不可用时自动放到最接近的有效位置。\n" +
+        "• 图片编辑器的“复制”和“剪切”工具改为大按钮，与画笔等绘图工具并列。";
+
+    private const string En_1_0_6_47 =
+        "• The PDF and picture editors now support cross-file clipboard: copy or cut text, picture regions and annotations, then paste them into another PDF or picture at the original position, automatically clamping to the nearest valid spot when the target page or picture is smaller.\n" +
+        "• The picture editor's Copy and Cut tools are now large buttons alongside the other drawing tools.";
 
     private const string Zh_1_0_6_46 =
         "• 翻译窗口在输入停顿约 0.7 秒后自动翻译，无需再点击翻译按钮；翻译按钮保留，可随时立即翻译。\n" +
