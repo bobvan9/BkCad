@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.46":
+                return Loc.IsZh ? Zh_1_0_6_46 : En_1_0_6_46;
             case "1.0.6.45":
                 return Loc.IsZh ? Zh_1_0_6_45 : En_1_0_6_45;
             case "1.0.6.44":
@@ -177,6 +179,16 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_46 =
+        "• 翻译窗口在输入停顿约 0.7 秒后自动翻译，无需再点击翻译按钮；翻译按钮保留，可随时立即翻译。\n" +
+        "• 尺寸识别新增“数量”类型：数值型，默认公差 ±0、默认且只能选择“目视检查”检具，支持在尺寸编辑器中修改并随 `.bk2d` 保存。\n" +
+        "• 尺寸识别结果自动过滤近重复和整页异常识别框。";
+
+    private const string En_1_0_6_46 =
+        "• The translation window now translates automatically after a brief pause (~0.7 s) in typing; the Translate button remains available for immediate translation.\n" +
+        "• Dimension recognition adds a Quantity type: numeric, with zero tolerance and Visual Inspection as the default and only selectable tool, editable in the dimension editor and saved with `.bk2d` files.\n" +
+        "• Dimension recognition now filters near-duplicate and page-sized stray boxes from results.";
 
     private const string Zh_1_0_6_45 =
         "• PDF 编辑器工具栏图标升级为细线描边与语义配色：保存、打印、编辑、批注等命令图标改用更细的线条，并按浅色 / 深色主题使用蓝、青、橙、紫、玫红、绿等语义色，与桌面端工具栏保持一致，禁用状态自动淡化。";
