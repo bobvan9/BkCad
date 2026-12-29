@@ -19,8 +19,11 @@ import {
   DEFAULT_START_NUMBER,
   DIMENSION_TYPE_NAMES,
   INSPECT_TOOL_NAMES,
+  QUANTITY_INSPECT_TOOL,
   defaultInspectTool,
+  dimensionTypeName,
   isNumericDimensionType,
+  isQuantityDimensionType,
   isValidIncrement,
   isValidStartNumber,
   normalizeManualDimensionNumbers,
@@ -221,8 +224,16 @@ function serializeItem(item, index, pageNumbers) {
   const right = readBox(item.right);
   const bottom = readBox(item.bottom);
   if (right <= left || bottom <= top) throw writeFailed();
-  const isNumeric =
-    typeof item.isNumeric === 'boolean' ? item.isNumeric : isNumericDimensionType(item.type);
+  const quantity = isQuantityDimensionType(item.type);
+  const isNumeric = quantity
+    ? true
+    : typeof item.isNumeric === 'boolean'
+      ? item.isNumeric
+      : isNumericDimensionType(item.type);
+  const nominalText = serializeText(item.nominalText);
+  const nominalValue = serializeText(item.nominalValue ?? '0');
+  const upperTolerance = serializeText(item.upperTolerance ?? '0');
+  const lowerTolerance = serializeText(item.lowerTolerance ?? '0');
   const record = {
     id: index + 1,
     page: item.page,
@@ -232,12 +243,13 @@ function serializeItem(item, index, pageNumbers) {
     bottom,
     type: item.type,
     isNumeric,
-    nominalText: serializeText(item.nominalText),
-    nominalValue: serializeText(item.nominalValue ?? '0'),
-    upperTolerance: serializeText(item.upperTolerance ?? '0'),
-    lowerTolerance: serializeText(item.lowerTolerance ?? '0'),
-    inspectTool:
-      Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
+    nominalText: quantity ? dimensionTypeName(item.type) : nominalText,
+    nominalValue,
+    upperTolerance: quantity ? '0' : upperTolerance,
+    lowerTolerance: quantity ? '0' : lowerTolerance,
+    inspectTool: quantity
+      ? QUANTITY_INSPECT_TOOL
+      : Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
         ? item.inspectTool
         : defaultInspectTool(item.type, isNumeric),
     importance: [0, 1, 2].includes(item.importance) ? item.importance : 0,
@@ -270,11 +282,19 @@ function parseItem(raw, index, pageNumbers) {
   const bottom = readBox(raw.bottom);
   if (right <= left || bottom <= top) throw invalidFile();
   if (raw.isNumeric != null && typeof raw.isNumeric !== 'boolean') throw invalidFile();
-  const isNumeric =
-    typeof raw.isNumeric === 'boolean' ? raw.isNumeric : isNumericDimensionType(raw.type);
+  const quantity = isQuantityDimensionType(raw.type);
+  const isNumeric = quantity
+    ? true
+    : typeof raw.isNumeric === 'boolean'
+      ? raw.isNumeric
+      : isNumericDimensionType(raw.type);
   if (raw.included != null && typeof raw.included !== 'boolean') throw invalidFile();
   if (raw.isActive != null && typeof raw.isActive !== 'boolean') throw invalidFile();
   const importance = [0, 1, 2].includes(raw.importance) ? raw.importance : 0;
+  const nominalText = parseText(raw.nominalText);
+  const nominalValue = parseText(raw.nominalValue, '0');
+  const upperTolerance = parseText(raw.upperTolerance, '0');
+  const lowerTolerance = parseText(raw.lowerTolerance, '0');
   const item = {
     id: index + 1,
     page: raw.page,
@@ -284,12 +304,13 @@ function parseItem(raw, index, pageNumbers) {
     bottom,
     type: raw.type,
     isNumeric,
-    nominalText: parseText(raw.nominalText),
-    nominalValue: parseText(raw.nominalValue, '0'),
-    upperTolerance: parseText(raw.upperTolerance, '0'),
-    lowerTolerance: parseText(raw.lowerTolerance, '0'),
-    inspectTool:
-      Number.isInteger(raw.inspectTool) && INSPECT_TOOL_NAMES[raw.inspectTool]
+    nominalText: quantity ? dimensionTypeName(raw.type) : nominalText,
+    nominalValue,
+    upperTolerance: quantity ? '0' : upperTolerance,
+    lowerTolerance: quantity ? '0' : lowerTolerance,
+    inspectTool: quantity
+      ? QUANTITY_INSPECT_TOOL
+      : Number.isInteger(raw.inspectTool) && INSPECT_TOOL_NAMES[raw.inspectTool]
         ? raw.inspectTool
         : defaultInspectTool(raw.type, isNumeric),
     importance,

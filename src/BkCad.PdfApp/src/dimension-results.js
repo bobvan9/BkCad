@@ -18,7 +18,10 @@ import {
   INSPECT_TOOL_NAMES,
   MAX_INCREMENT,
   MAX_START_NUMBER,
+  QUANTITY_INSPECT_TOOL,
   appendDimensionChangeLog,
+  applyDimensionType,
+  applyQuantityDimensionDefaults,
   badgeArrowShape,
   badgeLabelFontSize,
   buildContentMap,
@@ -27,6 +30,7 @@ import {
   dimensionTypeName,
   formatDecimal,
   isNumericDimensionType,
+  isQuantityDimensionType,
   isValidIncrement,
   isValidStartNumber,
   layoutBadges,
@@ -154,15 +158,23 @@ function drawingToleranceDeclaration(value) {
 export function buildToleranceRecalcRequest(items, defaultTolerance = null) {
   const dimensions = (Array.isArray(items) ? items : []).map((item, index) => {
     const type = Number.isInteger(item?.type) ? item.type : Number(item?.type) || 0;
-    const isNumeric =
-      typeof item?.isNumeric === 'boolean' ? item.isNumeric : isNumericDimensionType(type);
+    const quantity = isQuantityDimensionType(type);
+    const isNumeric = quantity
+      ? true
+      : typeof item?.isNumeric === 'boolean'
+        ? item.isNumeric
+        : isNumericDimensionType(type);
     return {
       index,
       type,
       isNumeric,
       nominalValue: parseDecimalInput(item?.nominalValue) ?? 0,
-      upperTolerance: Math.abs(parseDecimalInput(item?.upperTolerance) ?? 0),
-      lowerTolerance: Math.abs(parseDecimalInput(item?.lowerTolerance) ?? 0),
+      upperTolerance: quantity
+        ? 0
+        : Math.abs(parseDecimalInput(item?.upperTolerance) ?? 0),
+      lowerTolerance: quantity
+        ? 0
+        : Math.abs(parseDecimalInput(item?.lowerTolerance) ?? 0),
     };
   });
   const request = { dimensions };
@@ -198,14 +210,24 @@ export function applyRecalculatedTolerances(items, result, user = '', now = new 
     if (!Number.isInteger(index) || index < 0 || index >= items.length) continue;
     const item = items[index];
     if (!item || typeof item !== 'object') continue;
+    const quantity = isQuantityDimensionType(Number(item.type));
     const isNumeric =
-      typeof item.isNumeric === 'boolean'
+      quantity ||
+      (typeof item.isNumeric === 'boolean'
         ? item.isNumeric
-        : isNumericDimensionType(Number(item.type));
+        : isNumericDimensionType(Number(item.type)));
     if (!isNumeric) continue;
     const upperValue = Number(row.upperTolerance);
     const lowerValue = Number(row.lowerTolerance);
     if (!Number.isFinite(upperValue) || !Number.isFinite(lowerValue)) continue;
+    if (quantity) {
+      if (item.upperTolerance === '0' && item.lowerTolerance === '0') continue;
+      item.upperTolerance = '0';
+      item.lowerTolerance = '0';
+      appendDimensionChangeLog(item, user, now);
+      changedCount += 1;
+      continue;
+    }
     if (upperValue === 0 && lowerValue === 0) continue;
     const currentUpper = Math.abs(parseDecimalInput(item.upperTolerance) ?? 0);
     const currentLower = Math.abs(parseDecimalInput(item.lowerTolerance) ?? 0);
@@ -327,6 +349,7 @@ export function openDimensionResultsDialog({
       item.changeLog = String(item.changeLog ?? '');
       if (!Number.isInteger(item.inspectTool) || !INSPECT_TOOL_NAMES[item.inspectTool])
         item.inspectTool = defaultInspectTool(item.type, item.isNumeric);
+      if (isQuantityDimensionType(item.type)) applyQuantityDimensionDefaults(item);
       return item;
     });
   if (autoNumber) renumberDimensions(items, startNumber, increment);
@@ -1176,7 +1199,12 @@ export function openDimensionResultsDialog({
     syncItemChangeLog(item);
   }
 
-  function textInput(item, field, label, { decimal = false, maxlength = null } = {}) {
+  function textInput(
+    item,
+    field,
+    label,
+    { decimal = false, maxlength = null, disabled = false } = {},
+  ) {
     const input = el('input', {
       type: 'text',
       class: 'input',
@@ -1188,6 +1216,7 @@ export function openDimensionResultsDialog({
       value: item[field] ?? '',
     });
     if (decimal) input.setAttribute('inputmode', 'decimal');
+    if (disabled) input.disabled = true;
     const key = `${item.id}:${field}`;
     input.addEventListener('input', () => {
       const previous = String(item[field] ?? '');
@@ -1605,11 +1634,7 @@ export function openDimensionResultsDialog({
       if (type !== item.type) {
         recordHistory();
         markItemEdited(item);
-        const previousTypeName = dimensionTypeName(item.type);
-        const currentText = String(item.nominalText ?? '').trim();
-        item.type = type;
-        if (!currentText || currentText === previousTypeName)
-          item.nominalText = dimensionTypeName(type);
+        applyDimensionType(item, type);
         if (autoNumber) renumberDimensions(items, startNumber, increment);
         markDirty();
         renderList();
@@ -1860,6 +1885,7 @@ export function openDimensionResultsDialog({
   }
 
   function dimensionRow(item) {
+    const quantity = isQuantityDimensionType(item.type);
     const include = el('input', {
       type: 'checkbox',
       class: 'dimension-include',
@@ -2021,8 +2047,13 @@ export function openDimensionResultsDialog({
       'data-field': 'isNumeric',
       'aria-label': t('Numeric'),
     });
-    numericBox.checked = !!item.isNumeric;
+    numericBox.checked = quantity || !!item.isNumeric;
+    if (quantity) numericBox.disabled = true;
     numericBox.addEventListener('change', () => {
+      if (quantity) {
+        numericBox.checked = true;
+        return;
+      }
       const previous = !!item.isNumeric;
       const next = numericBox.checked;
       if (previous === next) return;
@@ -2052,18 +2083,26 @@ export function openDimensionResultsDialog({
       activeBox.closest('.dimension-row')?.classList.toggle('inactive', !next);
     });
 
-    const currentTool =
-      Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
+    const currentTool = quantity
+      ? QUANTITY_INSPECT_TOOL
+      : Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
         ? item.inspectTool
         : defaultInspectTool(item.type, item.isNumeric);
     const inspectTool = selectInput(
       `dimension-inspect-tool-${item.id}`,
-      Object.entries(INSPECT_TOOL_NAMES),
+      quantity
+        ? [[String(QUANTITY_INSPECT_TOOL), INSPECT_TOOL_NAMES[QUANTITY_INSPECT_TOOL]]]
+        : Object.entries(INSPECT_TOOL_NAMES),
       String(currentTool),
     );
     inspectTool.setAttribute('aria-label', t('Inspect tool'));
     inspectTool.dataset.field = 'inspectTool';
+    if (quantity) inspectTool.disabled = true;
     inspectTool.addEventListener('change', () => {
+      if (quantity) {
+        inspectTool.value = String(QUANTITY_INSPECT_TOOL);
+        return;
+      }
       const previous =
         Number.isInteger(item.inspectTool) && INSPECT_TOOL_NAMES[item.inspectTool]
           ? item.inspectTool
@@ -2136,11 +2175,17 @@ export function openDimensionResultsDialog({
         ),
         fieldWrap(
           'Upper tolerance',
-          textInput(item, 'upperTolerance', 'Upper tolerance', { decimal: true }),
+          textInput(item, 'upperTolerance', 'Upper tolerance', {
+            decimal: true,
+            disabled: quantity,
+          }),
         ),
         fieldWrap(
           'Lower tolerance',
-          textInput(item, 'lowerTolerance', 'Lower tolerance', { decimal: true }),
+          textInput(item, 'lowerTolerance', 'Lower tolerance', {
+            decimal: true,
+            disabled: quantity,
+          }),
         ),
       );
     } else {

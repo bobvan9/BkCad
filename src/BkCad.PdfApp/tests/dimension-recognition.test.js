@@ -93,14 +93,15 @@ const item = (overrides = {}) => ({
 });
 
 describe('dimension types and normalization', () => {
-  it('lists all 45 BKERP dimension types', () => {
-    expect(DIMENSION_TYPE_NAMES).toHaveLength(45);
+  it('lists all 46 BKERP dimension types', () => {
+    expect(DIMENSION_TYPE_NAMES).toHaveLength(46);
     expect(dimensionTypeName(0)).toBe('材料型号');
     expect(dimensionTypeName(9)).toBe('直径');
     expect(dimensionTypeName(44)).toBe('镀层厚度');
-    expect(dimensionTypeName(45)).toBe('');
+    expect(dimensionTypeName(45)).toBe('数量');
+    expect(dimensionTypeName(46)).toBe('');
     expect([0, 1, 40, 42, 43].every(isNumericDimensionType)).toBe(false);
-    expect([2, 9, 44].every(isNumericDimensionType)).toBe(true);
+    expect([2, 9, 44, 45].every(isNumericDimensionType)).toBe(true);
   });
 
   it('derives the same default inspection tool as the server', () => {
@@ -109,6 +110,8 @@ describe('dimension types and normalization', () => {
     expect(defaultInspectTool(44, true)).toBe(505);
     expect(defaultInspectTool(9, true)).toBe(101);
     expect(defaultInspectTool(40, false)).toBe(601);
+    expect(defaultInspectTool(45, true)).toBe(601);
+    expect(defaultInspectTool(45, false)).toBe(601);
   });
 
   it('creates a manual dimension targeting the clicked point with an offset badge', () => {
@@ -348,6 +351,116 @@ describe('dimension types and normalization', () => {
     applyDimensionType(numeric, 10);
     expect(numeric.nominalText).toBe('半径');
     expect(numeric.inspectTool).toBe(101);
+
+    const quantity = item({
+      nominalValue: '4',
+      upperTolerance: '0.2',
+      lowerTolerance: '0.1',
+      inspectTool: 101,
+    });
+    applyDimensionType(quantity, 45);
+    expect(quantity).toMatchObject({
+      type: 45,
+      isNumeric: true,
+      nominalText: '数量',
+      nominalValue: '4',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      inspectTool: 601,
+    });
+    applyDimensionType(quantity, 2);
+    expect(quantity).toMatchObject({
+      type: 2,
+      isNumeric: true,
+      nominalText: '长度',
+      inspectTool: 101,
+    });
+  });
+
+  it('forces quantity rows to numeric, visual inspection and zero tolerance', () => {
+    const [normalized] = normalizeRecognizedDimensions([
+      {
+        left: 10,
+        top: 10,
+        right: 60,
+        bottom: 30,
+        type: 45,
+        isNumeric: false,
+        nominalValue: 4,
+        upperTolerance: 0.2,
+        lowerTolerance: 0.1,
+        inspectTool: 101,
+        nominalText: '4X',
+        rawText: '4X',
+      },
+    ]);
+    expect(normalized).toMatchObject({
+      type: 45,
+      isNumeric: true,
+      nominalText: '数量',
+      nominalValue: '4',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      inspectTool: 601,
+    });
+
+    const [row] = buildPartQcDimensions([
+      {
+        ...normalized,
+        isNumeric: false,
+        inspectTool: 101,
+        upperTolerance: '0.3',
+        lowerTolerance: '0.2',
+        seqNo: 2,
+      },
+    ]);
+    expect(row).toMatchObject({
+      type: 45,
+      isNumeric: true,
+      nominalText: '数量',
+      nominalValue: 4,
+      upperTolerance: 0,
+      lowerTolerance: 0,
+      inspectTool: 601,
+    });
+    expect(
+      dimensionIssues([
+        item({
+          type: 45,
+          isNumeric: false,
+          nominalValue: '4',
+          upperTolerance: 'x',
+          lowerTolerance: 'x',
+        }),
+      ]),
+    ).toEqual([]);
+    expect(dimensionIssues([item({ type: 45, nominalValue: '' })])).toEqual([
+      { id: 1, field: 'nominalValue' },
+    ]);
+  });
+
+  it('drops near-duplicate and page-sized recognition boxes', () => {
+    const base = rawDimension({
+      type: 9,
+      nominalValue: 8,
+      rawText: 'Ø8',
+      left: 100,
+      top: 100,
+      right: 180,
+      bottom: 120,
+    });
+    const items = normalizeRecognizedDimensions([
+      base,
+      { ...base, left: 101, top: 101, right: 181, bottom: 121 },
+      rawDimension({ type: 2, left: 0, top: 0, right: 1000, bottom: 1000, nominalValue: 10 }),
+      rawDimension({ left: 300, top: 300, right: 380, bottom: 320, nominalValue: 12, rawText: 'Ø12' }),
+      rawDimension({ type: 45, left: 100, top: 100, right: 180, bottom: 120, nominalValue: 4, rawText: '4X' }),
+    ]);
+    expect(items.map((entry) => [entry.type, entry.nominalValue])).toEqual([
+      [9, '8'],
+      [9, '12'],
+      [45, '4'],
+    ]);
   });
 
   it('parses decimal input strictly', () => {

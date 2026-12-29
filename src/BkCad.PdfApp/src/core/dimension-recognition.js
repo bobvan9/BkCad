@@ -55,7 +55,11 @@ export const DIMENSION_TYPE_NAMES = Object.freeze([
   '表面硬度',
   '表面处理',
   '镀层厚度',
+  '数量',
 ]);
+
+export const QUANTITY_DIMENSION_TYPE = 45;
+export const QUANTITY_INSPECT_TOOL = 601;
 
 /** Types whose target is text rather than a measured number, matching the server's prompt. */
 export const NON_NUMERIC_DIMENSION_TYPES = new Set([0, 1, 40, 42, 43]);
@@ -132,6 +136,20 @@ export const inspectToolName = (tool) => INSPECT_TOOL_NAMES[tool] ?? INSPECT_TOO
 
 export const isNumericDimensionType = (type) => !NON_NUMERIC_DIMENSION_TYPES.has(type);
 
+export const isQuantityDimensionType = (type) => type === QUANTITY_DIMENSION_TYPE;
+
+/** Quantity rows are always numeric, visually inspected, and carry zero tolerance. */
+export function applyQuantityDimensionDefaults(item) {
+  if (!item || typeof item !== 'object') return item;
+  item.isNumeric = true;
+  item.nominalText = dimensionTypeName(QUANTITY_DIMENSION_TYPE);
+  item.inspectTool = QUANTITY_INSPECT_TOOL;
+  item.upperTolerance = '0';
+  item.lowerTolerance = '0';
+  if (item.nominalValue === '' || item.nominalValue == null) item.nominalValue = '0';
+  return item;
+}
+
 /** Format a local timestamp the same way BKERP C dimension change logs do. */
 export function formatChangeLogTime(now = new Date()) {
   const date = now instanceof Date ? now : new Date(now);
@@ -161,6 +179,7 @@ export function appendDimensionChangeLog(item, user = '', now = new Date()) {
 
 /** Inspection tool implied by the type, as the server resolves it when recognizing. */
 export function defaultInspectTool(type, isNumeric) {
+  if (type === QUANTITY_DIMENSION_TYPE) return QUANTITY_INSPECT_TOOL;
   if (type === 1) return 502;
   if (type === 42) return 501;
   if (type === 44) return 505;
@@ -168,6 +187,20 @@ export function defaultInspectTool(type, isNumeric) {
 }
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+const DUPLICATE_BOX_IOU = 0.8;
+const OVERSIZED_BOX_SIDE = 350;
+const OVERSIZED_BOX_AREA = 500000;
+
+function boxIntersectionOverUnion(a, b) {
+  const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  if (width <= 0 || height <= 0) return 0;
+  const intersection = width * height;
+  const areaA = (a.right - a.left) * (a.bottom - a.top);
+  const areaB = (b.right - b.left) * (b.bottom - b.top);
+  return intersection / Math.max(1, areaA + areaB - intersection);
+}
 
 export function formatDecimal(value) {
   const num = Number(value ?? 0);
@@ -192,6 +225,7 @@ export function parseDecimalInput(text) {
 export function applyDimensionType(item, type) {
   const previous = item.type;
   item.type = type;
+  if (isQuantityDimensionType(type)) return applyQuantityDimensionDefaults(item);
   item.isNumeric = isNumericDimensionType(type);
   item.inspectTool = defaultInspectTool(type, item.isNumeric);
   if (item.isNumeric) {
@@ -271,23 +305,53 @@ export function normalizeRecognizedDimensions(
   const items = [];
   for (const raw of Array.isArray(list) ? list : []) {
     if (!raw || typeof raw !== 'object') continue;
-    const box = ['left', 'top', 'right', 'bottom'].map((key) => Math.round(Number(raw[key])));
-    if (!box.every(Number.isFinite)) continue;
-    const [left, top, right, bottom] = box.map((value) => clamp(value, 0, 1000));
+    const coords = ['left', 'top', 'right', 'bottom'].map((key) => Math.round(Number(raw[key])));
+    if (!coords.every(Number.isFinite)) continue;
+    const [left, top, right, bottom] = coords.map((value) => clamp(value, 0, 1000));
     if (right <= left || bottom <= top) continue;
+    const width = right - left;
+    const height = bottom - top;
+    if (width > OVERSIZED_BOX_SIDE && height > OVERSIZED_BOX_SIDE && width * height > OVERSIZED_BOX_AREA)
+      continue;
 
     const type = Number.isInteger(raw.type) && DIMENSION_TYPE_NAMES[raw.type] ? raw.type : 2;
+    const quantity = isQuantityDimensionType(type);
     const isNumeric =
-      (raw.isNumeric == null ? isNumericDimensionType(type) : raw.isNumeric === true) &&
-      isNumericDimensionType(type);
+      quantity ||
+      ((raw.isNumeric == null ? isNumericDimensionType(type) : raw.isNumeric === true) &&
+        isNumericDimensionType(type));
     const rawText = String(raw.rawText ?? '').trim();
     const nominalText = isNumeric
       ? dimensionTypeName(type)
       : String(raw.nominalText ?? '').trim() || rawText;
     const importance = Number.isInteger(raw.importance) ? clamp(raw.importance, 0, 2) : 0;
-    const inspectTool = Number.isInteger(raw.inspectTool) && raw.inspectTool > 0
-      ? raw.inspectTool
-      : defaultInspectTool(type, isNumeric);
+    const inspectTool = quantity
+      ? QUANTITY_INSPECT_TOOL
+      : Number.isInteger(raw.inspectTool) && raw.inspectTool > 0
+        ? raw.inspectTool
+        : defaultInspectTool(type, isNumeric);
+    const nominalValue = isNumeric ? formatDecimal(raw.nominalValue) : '0';
+    const upperTolerance = quantity
+      ? '0'
+      : isNumeric
+        ? formatDecimal(Math.abs(Number(raw.upperTolerance) || 0))
+        : '0';
+    const lowerTolerance = quantity
+      ? '0'
+      : isNumeric
+        ? formatDecimal(Math.abs(Number(raw.lowerTolerance) || 0))
+        : '0';
+    const candidateBox = { left, top, right, bottom };
+    if (
+      items.some(
+        (entry) =>
+          entry.type === type &&
+          entry.nominalValue === nominalValue &&
+          entry.nominalText === nominalText &&
+          boxIntersectionOverUnion(entry, candidateBox) >= DUPLICATE_BOX_IOU,
+      )
+    )
+      continue;
 
     items.push({
       id: items.length + 1,
@@ -299,13 +363,9 @@ export function normalizeRecognizedDimensions(
       type,
       isNumeric,
       nominalText,
-      nominalValue: isNumeric ? formatDecimal(raw.nominalValue) : '0',
-      upperTolerance: isNumeric
-        ? formatDecimal(Math.abs(Number(raw.upperTolerance) || 0))
-        : '0',
-      lowerTolerance: isNumeric
-        ? formatDecimal(Math.abs(Number(raw.lowerTolerance) || 0))
-        : '0',
+      nominalValue,
+      upperTolerance,
+      lowerTolerance,
       inspectTool,
       importance,
       isActive: true,
@@ -473,6 +533,11 @@ export function dimensionIssues(items) {
   if (!ordered.length) return [{ id: null, field: 'selection' }];
   const issues = [];
   for (const item of ordered) {
+    if (isQuantityDimensionType(item.type)) {
+      if (parseDecimalInput(item.nominalValue) === null)
+        issues.push({ id: item.id, field: 'nominalValue' });
+      continue;
+    }
     if (!item.isNumeric) {
       if (!String(item.nominalText ?? '').trim())
         issues.push({ id: item.id, field: 'nominalText' });
@@ -498,10 +563,13 @@ export function buildPartQcDimensions(
   const start = resolveStartNumber(startNumber);
   const step = resolveIncrement(increment);
   return orderedDimensions(items).map((item, index) => {
-    const isNumeric = !!item.isNumeric;
+    const quantity = isQuantityDimensionType(item.type);
+    const isNumeric = quantity || !!item.isNumeric;
     const nominalValue = isNumeric ? parseDecimalInput(item.nominalValue) : 0;
-    const upperTolerance = isNumeric ? Math.abs(parseDecimalInput(item.upperTolerance)) : 0;
-    const lowerTolerance = isNumeric ? Math.abs(parseDecimalInput(item.lowerTolerance)) : 0;
+    const upperTolerance =
+      isNumeric && !quantity ? Math.abs(parseDecimalInput(item.upperTolerance)) : 0;
+    const lowerTolerance =
+      isNumeric && !quantity ? Math.abs(parseDecimalInput(item.lowerTolerance)) : 0;
     return {
       id: 0,
       seqNo:
@@ -514,7 +582,9 @@ export function buildPartQcDimensions(
       nominalValue,
       upperTolerance,
       lowerTolerance,
-      inspectTool: item.inspectTool || defaultInspectTool(item.type, isNumeric),
+      inspectTool: quantity
+        ? QUANTITY_INSPECT_TOOL
+        : item.inspectTool || defaultInspectTool(item.type, isNumeric),
       importance: item.importance,
       isActive: item.isActive !== false,
       remarks: String(item.remarks ?? '').trim(),

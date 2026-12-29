@@ -405,6 +405,81 @@ describe('bk2d dimension file', () => {
     });
   });
 
+  it('forces quantity fields when writing and reading dimension files', async () => {
+    const roundTrip = await parseDimensionFile(
+      await sampleFile({
+        items: [
+          {
+            ...baseItem,
+            type: 45,
+            isNumeric: false,
+            nominalText: '4X',
+            nominalValue: '4',
+            upperTolerance: '0.5',
+            lowerTolerance: '0.2',
+            inspectTool: 101,
+            rawText: '4X',
+          },
+        ],
+      }),
+    );
+    expect(roundTrip.items[0]).toMatchObject({
+      type: 45,
+      isNumeric: true,
+      nominalText: '数量',
+      nominalValue: '4',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      inspectTool: 601,
+    });
+
+    const manifest = {
+      format: 'bk2d',
+      version: BK2D_VERSION,
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 100 }, image: 'pages/1.png' }],
+      items: [
+        {
+          page: 1,
+          left: 10,
+          top: 10,
+          right: 50,
+          bottom: 20,
+          type: 45,
+          isNumeric: false,
+          nominalText: '4X',
+          nominalValue: '4',
+          upperTolerance: '0.5',
+          lowerTolerance: '0.2',
+          inspectTool: 101,
+          included: true,
+          seqNo: 2,
+        },
+      ],
+    };
+    const parsed = await parseDimensionFile(
+      await encryptDimensionArchive(
+        await zipPackage([
+          { name: 'manifest.json', data: JSON.stringify(manifest), store: false },
+          {
+            name: 'log.json',
+            data: JSON.stringify({ format: 'bk2d-log', version: 1, events: [] }),
+            store: false,
+          },
+          { name: 'pages/1.png', data: png([1]), store: true },
+        ]),
+      ),
+    );
+    expect(parsed.items[0]).toMatchObject({
+      type: 45,
+      isNumeric: true,
+      nominalText: '数量',
+      nominalValue: '4',
+      upperTolerance: '0',
+      lowerTolerance: '0',
+      inspectTool: 601,
+    });
+  });
+
   it('rejects files that are not valid bk2d archives', async () => {
     await expect(parseDimensionFile(Uint8Array.of(1, 2, 3))).rejects.toThrow(
       'This is not a valid BkCad dimension file.',

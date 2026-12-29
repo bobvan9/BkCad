@@ -163,6 +163,81 @@ describe('tolerance recalculation helpers', () => {
     expect(buildToleranceRecalcRequest(items, config).drawingDefaultTolerance).toBeUndefined();
   });
 
+  it('forces quantity recalc requests to numeric with zero tolerance', () => {
+    const request = buildToleranceRecalcRequest([
+      {
+        type: 45,
+        isNumeric: false,
+        nominalValue: '4',
+        upperTolerance: '0.5',
+        lowerTolerance: '0.2',
+      },
+    ]);
+    expect(request).toEqual({
+      dimensions: [
+        {
+          index: 0,
+          type: 45,
+          isNumeric: true,
+          nominalValue: 4,
+          upperTolerance: 0,
+          lowerTolerance: 0,
+        },
+      ],
+    });
+  });
+
+  it('resets quantity tolerances to zero even when the server returns zero tolerance', () => {
+    const items = [
+      {
+        seqNo: 1,
+        type: 45,
+        isNumeric: true,
+        upperTolerance: '0.5',
+        lowerTolerance: '0.2',
+        changeLog: '',
+      },
+      {
+        seqNo: 2,
+        type: 45,
+        isNumeric: true,
+        upperTolerance: '0',
+        lowerTolerance: '0',
+        changeLog: '',
+      },
+      {
+        seqNo: 3,
+        type: 2,
+        isNumeric: true,
+        upperTolerance: '0.3',
+        lowerTolerance: '0.3',
+        changeLog: '',
+      },
+    ];
+    const changed = applyRecalculatedTolerances(
+      items,
+      {
+        tolerances: [
+          { index: 0, upperTolerance: 0, lowerTolerance: 0 },
+          { index: 1, upperTolerance: 0, lowerTolerance: 0 },
+          { index: 2, upperTolerance: 0, lowerTolerance: 0 },
+        ],
+      },
+      'alice',
+      new Date(2026, 0, 2, 3, 4, 5),
+    );
+
+    expect(changed).toBe(1);
+    expect(items[0]).toMatchObject({ upperTolerance: '0', lowerTolerance: '0' });
+    expect(items[0].changeLog).toBe('2026-01-02 03:04:05 alice 编辑尺寸1');
+    expect(items[1].changeLog).toBe('');
+    expect(items[2]).toMatchObject({
+      upperTolerance: '0.3',
+      lowerTolerance: '0.3',
+      changeLog: '',
+    });
+  });
+
   it('applies only changed numeric tolerances and logs one edit per changed dimension', () => {
     const items = [
       {
