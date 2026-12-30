@@ -367,7 +367,9 @@ internal sealed class MailWorkspace : Panel
         ["undoSend"] = p.UndoSendSeconds,
         ["signature"] = p.Signature,
         ["remindRecipient"] = p.RemindRecipient,
+        ["remindSendersEnabled"] = p.RemindSendersEnabled ?? (p.RemindSenders.Length > 0),
         ["remindSenders"] = p.RemindSenders,
+        ["remindKeywordsEnabled"] = p.RemindKeywordsEnabled ?? (p.RemindKeywords.Length > 0),
         ["remindKeywords"] = p.RemindKeywords,
         ["remindEndMode"] = p.RemindEndMode,
         ["remindReadSeconds"] = p.RemindReadSeconds,
@@ -392,8 +394,24 @@ internal sealed class MailWorkspace : Panel
         if (ReadStringOrNull(p, "density") is { } density) next.Density = density;
         if (ReadIntOrNull(p, "undoSend") is { } undo) next.UndoSendSeconds = undo;
         if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
-        if (ReadStringOrNull(p, "remindSenders") is { } remindSenders) next.RemindSenders = remindSenders;
-        if (ReadStringOrNull(p, "remindKeywords") is { } remindKeywords) next.RemindKeywords = remindKeywords;
+        var remindSenders = ReadStringOrNull(p, "remindSenders");
+        if (remindSenders != null)
+        {
+            next.RemindSenders = remindSenders;
+            next.RemindSendersEnabled = null;
+        }
+        if (p.TryGetProperty("remindSendersEnabled", out var remindSendersEnabled) &&
+            remindSendersEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.RemindSendersEnabled = remindSendersEnabled.GetBoolean();
+        var remindKeywords = ReadStringOrNull(p, "remindKeywords");
+        if (remindKeywords != null)
+        {
+            next.RemindKeywords = remindKeywords;
+            next.RemindKeywordsEnabled = null;
+        }
+        if (p.TryGetProperty("remindKeywordsEnabled", out var remindKeywordsEnabled) &&
+            remindKeywordsEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.RemindKeywordsEnabled = remindKeywordsEnabled.GetBoolean();
         if (ReadStringOrNull(p, "remindEndMode") is { } remindEndMode) next.RemindEndMode = remindEndMode;
         if (ReadIntOrNull(p, "remindReadSeconds") is { } remindReadSeconds)
             next.RemindReadSeconds = remindReadSeconds;

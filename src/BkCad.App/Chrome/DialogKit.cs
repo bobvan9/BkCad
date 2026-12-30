@@ -136,7 +136,8 @@ internal static class Dlg
         Field(label, ctl, hint, out _);
 
     /// <summary>Same row, also handing back the hint label so callers can update it.</summary>
-    public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel)
+    public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel,
+        CheckBox? toggle = null)
     {
         hintLabel = null;
         var row = new TableLayoutPanel
@@ -151,10 +152,23 @@ internal static class Dlg
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var lab = Label(label, muted: true);
-        lab.Anchor = AnchorStyles.Left;
-        lab.Margin = new Padding(0, 6, 8, 0);
-        row.Controls.Add(lab, 0, 0);
+        Control caption;
+        if (toggle != null)
+        {
+            toggle.AutoSize = true;
+            toggle.MaximumSize = new Size(160, 0);
+            toggle.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            toggle.Margin = new Padding(0, 4, 8, 0);
+            caption = toggle;
+        }
+        else
+        {
+            var lab = Label(label, muted: true);
+            lab.Anchor = AnchorStyles.Left;
+            lab.Margin = new Padding(0, 6, 8, 0);
+            caption = lab;
+        }
+        row.Controls.Add(caption, 0, 0);
         var col = new TableLayoutPanel
         {
             ColumnCount = 1,

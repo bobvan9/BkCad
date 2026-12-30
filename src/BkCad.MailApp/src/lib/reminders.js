@@ -40,6 +40,10 @@ export function normalizeReminderReadSeconds(value) {
     : DEFAULT_REMINDER_READ_SECONDS;
 }
 
+export function reminderRuleEnabled(flag, value) {
+  return typeof flag === 'boolean' ? flag : parseReminderList(value).length > 0;
+}
+
 export function reminderRules(settings) {
   const read = (name, fallback) => {
     if (typeof settings?.get === 'function') return settings.get(name, fallback);
@@ -49,12 +53,14 @@ export function reminderRules(settings) {
     return value;
   };
   const recipient = read('remindRecipient', false) === true;
-  const senders = parseReminderList(read('remindSenders', ''))
-    .map((item) => normalizeSearchText(item))
-    .filter(Boolean);
-  const keywords = parseReminderList(read('remindKeywords', ''))
-    .map((item) => normalizeSearchText(item))
-    .filter(Boolean);
+  const rawSenders = read('remindSenders', '');
+  const senders = reminderRuleEnabled(read('remindSendersEnabled', undefined), rawSenders)
+    ? parseReminderList(rawSenders).map((item) => normalizeSearchText(item)).filter(Boolean)
+    : [];
+  const rawKeywords = read('remindKeywords', '');
+  const keywords = reminderRuleEnabled(read('remindKeywordsEnabled', undefined), rawKeywords)
+    ? parseReminderList(rawKeywords).map((item) => normalizeSearchText(item)).filter(Boolean)
+    : [];
   const endMode = normalizeReminderEndMode(read('remindEndMode', DEFAULT_REMINDER_END_MODE));
   const readSeconds = normalizeReminderReadSeconds(
     read('remindReadSeconds', DEFAULT_REMINDER_READ_SECONDS));

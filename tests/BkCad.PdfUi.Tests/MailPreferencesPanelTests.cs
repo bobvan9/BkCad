@@ -63,13 +63,21 @@ public sealed class MailPreferencesPanelTests
                 Loc.Set(Lang.En);
                 var panel = new MailPreferencesPanel(new MailPreferences());
                 var recipient = Field<WinForms.CheckBox>(panel, "_remindRecipient");
+                var sendersEnabled = Field<WinForms.CheckBox>(panel, "_remindSendersEnabled");
                 var senders = Field<WinForms.TextBox>(panel, "_remindSenders");
+                var keywordsEnabled = Field<WinForms.CheckBox>(panel, "_remindKeywordsEnabled");
                 var keywords = Field<WinForms.TextBox>(panel, "_remindKeywords");
                 var endReply = Field<WinForms.RadioButton>(panel, "_remindEndReply");
                 var endRead = Field<WinForms.RadioButton>(panel, "_remindEndRead");
                 var readSeconds = Field<WinForms.TextBox>(panel, "_remindReadSeconds");
                 Assert.False(recipient.Checked);
+                Assert.False(sendersEnabled.Checked);
+                Assert.False(senders.Enabled);
+                Assert.True(sendersEnabled.Text == "Senders");
                 Assert.Equal("", senders.Text);
+                Assert.False(keywordsEnabled.Checked);
+                Assert.False(keywords.Enabled);
+                Assert.True(keywordsEnabled.Text == "Keywords");
                 Assert.Equal("", keywords.Text);
                 Assert.Equal("name@example.com, other@example.com", senders.PlaceholderText);
                 Assert.Equal("invoice, urgent", keywords.PlaceholderText);
@@ -82,11 +90,17 @@ public sealed class MailPreferencesPanelTests
                 Assert.NotNull(initial);
                 Assert.Equal("", initialError);
                 Assert.False(initial!.RemindRecipient);
+                Assert.False(initial.RemindSendersEnabled);
+                Assert.False(initial.RemindKeywordsEnabled);
                 Assert.Equal("reply", initial.RemindEndMode);
                 Assert.Equal(10, initial.RemindReadSeconds);
                 Assert.False(panel.HasChanges(initial));
 
                 recipient.Checked = true;
+                sendersEnabled.Checked = true;
+                Assert.True(senders.Enabled);
+                keywordsEnabled.Checked = true;
+                Assert.True(keywords.Enabled);
                 senders.Text = " Alice@Example.com，bob@example.com; alice@example.com ";
                 keywords.Text = " Invoice\nURGENT, invoice ";
                 endRead.Checked = true;
@@ -97,11 +111,29 @@ public sealed class MailPreferencesPanelTests
                 Assert.NotNull(next);
                 Assert.Equal("", error);
                 Assert.True(next!.RemindRecipient);
+                Assert.True(next.RemindSendersEnabled);
                 Assert.Equal("Alice@Example.com, bob@example.com", next.RemindSenders);
+                Assert.True(next.RemindKeywordsEnabled);
                 Assert.Equal("Invoice, URGENT", next.RemindKeywords);
                 Assert.Equal("read", next.RemindEndMode);
                 Assert.Equal(25, next.RemindReadSeconds);
                 Assert.True(panel.HasChanges(next));
+
+                sendersEnabled.Checked = false;
+                keywordsEnabled.Checked = false;
+                Assert.False(senders.Enabled);
+                Assert.False(keywords.Enabled);
+                var disabled = panel.TryRead(out var disabledError);
+                Assert.NotNull(disabled);
+                Assert.Equal("", disabledError);
+                Assert.True(disabled!.RemindRecipient);
+                Assert.False(disabled.RemindSendersEnabled);
+                Assert.Equal("Alice@Example.com, bob@example.com", disabled.RemindSenders);
+                Assert.False(disabled.RemindKeywordsEnabled);
+                Assert.Equal("Invoice, URGENT", disabled.RemindKeywords);
+                Assert.True(panel.HasChanges(disabled));
+                sendersEnabled.Checked = true;
+                keywordsEnabled.Checked = true;
 
                 readSeconds.Text = "0";
                 Assert.Null(panel.TryRead(out var delayError));
@@ -132,9 +164,17 @@ public sealed class MailPreferencesPanelTests
                     RemindEndMode = "read",
                     RemindReadSeconds = 25,
                 });
+                var existingSendersEnabled = Field<WinForms.CheckBox>(existing, "_remindSendersEnabled");
+                var existingSenders = Field<WinForms.TextBox>(existing, "_remindSenders");
+                var existingKeywordsEnabled = Field<WinForms.CheckBox>(existing, "_remindKeywordsEnabled");
+                var existingKeywords = Field<WinForms.TextBox>(existing, "_remindKeywords");
                 var existingEndReply = Field<WinForms.RadioButton>(existing, "_remindEndReply");
                 var existingEndRead = Field<WinForms.RadioButton>(existing, "_remindEndRead");
                 var existingSeconds = Field<WinForms.TextBox>(existing, "_remindReadSeconds");
+                Assert.True(existingSendersEnabled.Checked);
+                Assert.True(existingSenders.Enabled);
+                Assert.True(existingKeywordsEnabled.Checked);
+                Assert.True(existingKeywords.Enabled);
                 Assert.False(existingEndReply.Checked);
                 Assert.True(existingEndRead.Checked);
                 Assert.Equal("25", existingSeconds.Text);
@@ -143,11 +183,37 @@ public sealed class MailPreferencesPanelTests
                 Assert.NotNull(unchanged);
                 Assert.Equal("", existingError);
                 Assert.True(unchanged!.RemindRecipient);
+                Assert.True(unchanged.RemindSendersEnabled);
                 Assert.Equal("a@example.com, b@example.com", unchanged.RemindSenders);
+                Assert.True(unchanged.RemindKeywordsEnabled);
                 Assert.Equal("invoice", unchanged.RemindKeywords);
                 Assert.Equal("read", unchanged.RemindEndMode);
                 Assert.Equal(25, unchanged.RemindReadSeconds);
                 Assert.False(existing.HasChanges(unchanged));
+
+                var existingDisabled = new MailPreferencesPanel(new MailPreferences
+                {
+                    RemindSendersEnabled = false,
+                    RemindSenders = "kept@example.com",
+                    RemindKeywordsEnabled = false,
+                    RemindKeywords = "kept keyword",
+                });
+                var disabledSendersEnabled = Field<WinForms.CheckBox>(existingDisabled, "_remindSendersEnabled");
+                var disabledSenders = Field<WinForms.TextBox>(existingDisabled, "_remindSenders");
+                var disabledKeywordsEnabled = Field<WinForms.CheckBox>(existingDisabled, "_remindKeywordsEnabled");
+                var disabledKeywords = Field<WinForms.TextBox>(existingDisabled, "_remindKeywords");
+                Assert.False(disabledSendersEnabled.Checked);
+                Assert.False(disabledSenders.Enabled);
+                Assert.Equal("kept@example.com", disabledSenders.Text);
+                Assert.False(disabledKeywordsEnabled.Checked);
+                Assert.False(disabledKeywords.Enabled);
+                Assert.Equal("kept keyword", disabledKeywords.Text);
+                var stillDisabled = existingDisabled.TryRead(out var disabledReadError);
+                Assert.NotNull(stillDisabled);
+                Assert.Equal("", disabledReadError);
+                Assert.False(stillDisabled!.RemindSendersEnabled);
+                Assert.False(stillDisabled.RemindKeywordsEnabled);
+                Assert.False(existingDisabled.HasChanges(stillDisabled));
 
                 Assert.Equal("重点提醒", TranslationsZh.Map["Priority reminders"]);
                 Assert.Equal("本人是收件人", TranslationsZh.Map["When I am a recipient"]);

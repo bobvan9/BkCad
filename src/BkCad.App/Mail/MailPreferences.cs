@@ -56,7 +56,9 @@ public sealed class MailPreferences
 
     /// <summary>Priority reminders: messages matching the rules stay in a banner above the mailbox.</summary>
     public bool RemindRecipient { get; set; }
+    public bool? RemindSendersEnabled { get; set; }
     public string RemindSenders { get; set; } = "";
+    public bool? RemindKeywordsEnabled { get; set; }
     public string RemindKeywords { get; set; } = "";
     public string RemindEndMode { get; set; } = "reply";
     public int RemindReadSeconds { get; set; } = DefaultRemindReadSeconds;
@@ -75,7 +77,9 @@ public sealed class MailPreferences
         SignatureLogoData = SignatureLogoData,
         AttachmentFolder = AttachmentFolder,
         RemindRecipient = RemindRecipient,
+        RemindSendersEnabled = RemindSendersEnabled,
         RemindSenders = RemindSenders,
+        RemindKeywordsEnabled = RemindKeywordsEnabled,
         RemindKeywords = RemindKeywords,
         RemindEndMode = RemindEndMode,
         RemindReadSeconds = RemindReadSeconds,
@@ -86,6 +90,8 @@ public sealed class MailPreferences
         var font = (SignatureFontFamily ?? "").Trim();
         var color = (SignatureColor ?? "").Trim().ToLowerInvariant();
         var (logoName, logoType, logoData) = NormalizeLogo(SignatureLogoName, SignatureLogoData);
+        var remindSenders = NormalizeReminderList(RemindSenders);
+        var remindKeywords = NormalizeReminderList(RemindKeywords);
         return new()
         {
             Density = Densities.Contains(Density) ? Density : "default",
@@ -100,8 +106,10 @@ public sealed class MailPreferences
             SignatureLogoData = logoData,
             AttachmentFolder = (AttachmentFolder ?? "").Trim(),
             RemindRecipient = RemindRecipient,
-            RemindSenders = NormalizeReminderList(RemindSenders),
-            RemindKeywords = NormalizeReminderList(RemindKeywords),
+            RemindSendersEnabled = RemindSendersEnabled ?? (remindSenders.Length > 0),
+            RemindSenders = remindSenders,
+            RemindKeywordsEnabled = RemindKeywordsEnabled ?? (remindKeywords.Length > 0),
+            RemindKeywords = remindKeywords,
             RemindEndMode = RemindEndModes.Contains(RemindEndMode) ? RemindEndMode : "reply",
             RemindReadSeconds = RemindReadSeconds is >= MinRemindReadSeconds and <= MaxRemindReadSeconds
                 ? RemindReadSeconds
@@ -125,7 +133,9 @@ public sealed class MailPreferences
                a.SignatureLogoData == b.SignatureLogoData &&
                string.Equals(a.AttachmentFolder, b.AttachmentFolder, StringComparison.OrdinalIgnoreCase) &&
                a.RemindRecipient == b.RemindRecipient &&
+               a.RemindSendersEnabled == b.RemindSendersEnabled &&
                string.Equals(a.RemindSenders, b.RemindSenders, StringComparison.OrdinalIgnoreCase) &&
+               a.RemindKeywordsEnabled == b.RemindKeywordsEnabled &&
                string.Equals(a.RemindKeywords, b.RemindKeywords, StringComparison.OrdinalIgnoreCase) &&
                string.Equals(a.RemindEndMode, b.RemindEndMode, StringComparison.Ordinal) &&
                a.RemindReadSeconds == b.RemindReadSeconds;

@@ -239,9 +239,13 @@ internal static class RoamPayload
                     ? prefs["remindRecipient"] is JsonValue remindValue &&
                       remindValue.TryGetValue<bool>(out var remind) && remind
                     : localPreferences.RemindRecipient,
+                RemindSendersEnabled = ReadBoolOrNull(prefs, "remindSendersEnabled")
+                    ?? (prefs.ContainsKey("remindSenders") ? null : localPreferences.RemindSendersEnabled),
                 RemindSenders = prefs.ContainsKey("remindSenders")
                     ? ReadString(prefs, "remindSenders") ?? ""
                     : localPreferences.RemindSenders,
+                RemindKeywordsEnabled = ReadBoolOrNull(prefs, "remindKeywordsEnabled")
+                    ?? (prefs.ContainsKey("remindKeywords") ? null : localPreferences.RemindKeywordsEnabled),
                 RemindKeywords = prefs.ContainsKey("remindKeywords")
                     ? ReadString(prefs, "remindKeywords") ?? ""
                     : localPreferences.RemindKeywords,
@@ -452,7 +456,9 @@ internal static class RoamPayload
                 ["signature"] = prefs.Signature,
                 ["attachmentFolder"] = prefs.AttachmentFolder,
                 ["remindRecipient"] = prefs.RemindRecipient,
+                ["remindSendersEnabled"] = prefs.RemindSendersEnabled == true,
                 ["remindSenders"] = prefs.RemindSenders,
+                ["remindKeywordsEnabled"] = prefs.RemindKeywordsEnabled == true,
                 ["remindKeywords"] = prefs.RemindKeywords,
                 ["remindEndMode"] = prefs.RemindEndMode,
                 ["remindReadSeconds"] = prefs.RemindReadSeconds,
@@ -485,6 +491,9 @@ internal static class RoamPayload
 
     private static string? ReadString(JsonObject o, string name) =>
         o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static bool? ReadBoolOrNull(JsonObject o, string name) =>
+        o[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 
     private static string? NormalizeHotkey(string? text) =>
         HotkeyGesture.TryParse(text, out var gesture) ? gesture.Format() : null;

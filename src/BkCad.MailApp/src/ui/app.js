@@ -64,7 +64,7 @@ import {
 } from '../lib/message.js';
 import {
   reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
-  normalizeReminderEndMode, normalizeReminderReadSeconds,
+  normalizeReminderEndMode, normalizeReminderReadSeconds, reminderRuleEnabled,
 } from '../lib/reminders.js';
 import {
   draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
@@ -735,30 +735,40 @@ export function renderApp(root, ctx) {
     {
       label: 'Priority reminders…',
       icon: 'alert',
-      onSelect: () => openReminderDialog({
-        value: {
-          recipient: settings.get('remindRecipient', false) === true,
-          senders: settings.get('remindSenders', ''),
-          keywords: settings.get('remindKeywords', ''),
-          endMode: normalizeReminderEndMode(settings.get('remindEndMode', 'reply')),
-          readSeconds: normalizeReminderReadSeconds(settings.get('remindReadSeconds', 10)),
-        },
-        onSave: (next) => {
-          const savedRecipient = settings.set('remindRecipient', next.recipient);
-          const savedSenders = settings.set('remindSenders', next.senders);
-          const savedKeywords = settings.set('remindKeywords', next.keywords);
-          const savedEndMode = settings.set('remindEndMode', next.endMode);
-          const savedReadSeconds = settings.set('remindReadSeconds', next.readSeconds);
-          const ok = savedRecipient && savedSenders && savedKeywords
-            && savedEndMode && savedReadSeconds;
-          refreshReminders();
-          toast(
-            ok ? 'Priority reminder settings saved.'
-              : 'The priority reminder settings could not be saved on this device.',
-            { iconName: 'alert' },
-          );
-        },
-      }),
+      onSelect: () => {
+        const senders = settings.get('remindSenders', '');
+        const keywords = settings.get('remindKeywords', '');
+        openReminderDialog({
+          value: {
+            recipient: settings.get('remindRecipient', false) === true,
+            sendersEnabled: reminderRuleEnabled(
+              settings.get('remindSendersEnabled', undefined), senders),
+            senders,
+            keywordsEnabled: reminderRuleEnabled(
+              settings.get('remindKeywordsEnabled', undefined), keywords),
+            keywords,
+            endMode: normalizeReminderEndMode(settings.get('remindEndMode', 'reply')),
+            readSeconds: normalizeReminderReadSeconds(settings.get('remindReadSeconds', 10)),
+          },
+          onSave: (next) => {
+            const savedRecipient = settings.set('remindRecipient', next.recipient);
+            const savedSendersEnabled = settings.set('remindSendersEnabled', next.sendersEnabled);
+            const savedSenders = settings.set('remindSenders', next.senders);
+            const savedKeywordsEnabled = settings.set('remindKeywordsEnabled', next.keywordsEnabled);
+            const savedKeywords = settings.set('remindKeywords', next.keywords);
+            const savedEndMode = settings.set('remindEndMode', next.endMode);
+            const savedReadSeconds = settings.set('remindReadSeconds', next.readSeconds);
+            const ok = savedRecipient && savedSendersEnabled && savedSenders
+              && savedKeywordsEnabled && savedKeywords && savedEndMode && savedReadSeconds;
+            refreshReminders();
+            toast(
+              ok ? 'Priority reminder settings saved.'
+                : 'The priority reminder settings could not be saved on this device.',
+              { iconName: 'alert' },
+            );
+          },
+        });
+      },
     },
     // Writing only exists where sending does.
     canSend && { separator: true },

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  parseReminderList, reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
+  parseReminderList, reminderRuleEnabled, reminderRules, reminderRulesKey,
+  hasReminderRules, rulesNeedBody, matchesReminder,
   normalizeReminderEndMode, normalizeReminderReadSeconds,
 } from '../src/lib/reminders.js';
 import { createSearchIndex } from '../src/lib/search.js';
@@ -42,6 +43,36 @@ describe('reminder rules', () => {
     settings.set('remindRecipient', true);
     settings.set('remindSenders', 'Alice <Alice@Example.com>, BOB@example.com, alice <alice@example.com>');
     settings.set('remindKeywords', 'Invoice，URGENT\ninvoice');
+    expect(reminderRules(settings)).toEqual({
+      recipient: true,
+      senders: ['alice <alice@example.com>', 'bob@example.com'],
+      keywords: ['invoice', 'urgent'],
+      endMode: 'reply',
+      readSeconds: 10,
+    });
+    expect(reminderRuleEnabled(undefined, 'a@example.com')).toBe(true);
+    expect(reminderRuleEnabled(false, 'a@example.com')).toBe(false);
+    expect(reminderRuleEnabled(true, '')).toBe(true);
+    expect(reminderRuleEnabled('yes', 'a@example.com')).toBe(true);
+    expect(reminderRuleEnabled(undefined, ' ')).toBe(false);
+    expect(reminderRules({ remindSenders: 'alpha', remindSendersEnabled: false }))
+      .toMatchObject({ senders: [] });
+    expect(reminderRules({ remindSenders: '', remindSendersEnabled: true }))
+      .toMatchObject({ senders: [] });
+    expect(reminderRules({ remindKeywords: 'Zephyr', remindKeywordsEnabled: false }))
+      .toMatchObject({ keywords: [] });
+    expect(reminderRules({ remindKeywords: '', remindKeywordsEnabled: true }))
+      .toMatchObject({ keywords: [] });
+    settings.set('remindSendersEnabled', false);
+    expect(reminderRules(settings)).toMatchObject({
+      recipient: true, senders: [], keywords: ['invoice', 'urgent'],
+    });
+    settings.set('remindSendersEnabled', true);
+    settings.set('remindKeywordsEnabled', false);
+    expect(reminderRules(settings)).toMatchObject({
+      recipient: true, senders: ['alice <alice@example.com>', 'bob@example.com'], keywords: [],
+    });
+    settings.set('remindKeywordsEnabled', true);
     expect(reminderRules(settings)).toEqual({
       recipient: true,
       senders: ['alice <alice@example.com>', 'bob@example.com'],
@@ -114,6 +145,16 @@ describe('reminder rules', () => {
       remindSenders: 'OTHER PERSON, nobody@example.com',
     }))).toBe(true);
     expect(matchesReminder(message, reminderRules({
+      remindSenders: 'OTHER PERSON', remindSendersEnabled: false,
+    }))).toBe(false);
+    expect(matchesReminder(message, reminderRules({
+      remindRecipient: false,
+      remindSenders: 'other@example.com',
+      remindSendersEnabled: true,
+      remindKeywords: 'absent',
+      remindKeywordsEnabled: false,
+    }))).toBe(true);
+    expect(matchesReminder(message, reminderRules({
       remindSenders: 'Other Person <other@example.com>',
     }))).toBe(true);
     expect(matchesReminder(message, reminderRules({
@@ -127,6 +168,9 @@ describe('reminder rules', () => {
     }, reminderRules({ remindSenders: 'other@example.com' }))).toBe(false);
 
     expect(matchesReminder(message, reminderRules({ remindKeywords: 'CHECK-IN' }))).toBe(true);
+    expect(matchesReminder(message, reminderRules({
+      remindKeywords: 'CHECK-IN', remindKeywordsEnabled: false,
+    }))).toBe(false);
     expect(matchesReminder(message, reminderRules({ remindKeywords: 'short preview' }))).toBe(true);
     expect(matchesReminder(message, reminderRules({ remindKeywords: 'full message' }))).toBe(true);
     expect(matchesReminder(message, reminderRules({ remindKeywords: 'someone@else.example' }))).toBe(false);
@@ -342,6 +386,36 @@ describe('priority reminder banner', () => {
     await app.applyPreferences({ remindRecipient: false, remindSenders: '', remindKeywords: '' });
     expect(banner().hidden).toBe(true);
     expect(reminderTexts()).toEqual([]);
+
+    await app.applyPreferences({
+      remindRecipient: false,
+      remindSenders: 'beta bot, alice@alpha.example',
+      remindSendersEnabled: true,
+      remindKeywords: 'zephyr',
+      remindKeywordsEnabled: false,
+    });
+    await waitFor(() => reminderTexts().length === 2);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    await app.applyPreferences({
+      remindRecipient: false,
+      remindSenders: 'beta bot, alice@alpha.example',
+      remindSendersEnabled: false,
+      remindKeywords: 'zephyr',
+      remindKeywordsEnabled: true,
+    });
+    await waitFor(() => reminderTexts().length === 1);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+
+    await app.applyPreferences({
+      remindRecipient: false,
+      remindSenders: 'beta bot, alice@alpha.example',
+      remindSendersEnabled: false,
+      remindKeywords: 'zephyr',
+      remindKeywordsEnabled: false,
+    });
+    await waitFor(() => banner().hidden);
+    expect(reminderTexts()).toEqual([]);
   });
 
   it('keeps each reminder until that message is replied to', async () => {
@@ -497,10 +571,22 @@ describe('priority reminder banner', () => {
     const panel = document.querySelector('.reminder-panel');
     expect(panel).not.toBeNull();
     const recipient = panel.querySelector('#reminder-recipient');
+    const sendersEnabled = panel.querySelector('#reminder-senders-enabled');
     const senders = panel.querySelector('#reminder-senders');
+    const keywordsEnabled = panel.querySelector('#reminder-keywords-enabled');
     const keywords = panel.querySelector('#reminder-keywords');
     expect(recipient.checked).toBe(false);
+    expect(sendersEnabled.checked).toBe(false);
+    expect(senders.disabled).toBe(true);
+    expect(keywordsEnabled.checked).toBe(false);
+    expect(keywords.disabled).toBe(true);
     recipient.checked = true;
+    sendersEnabled.checked = true;
+    sendersEnabled.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(senders.disabled).toBe(false);
+    keywordsEnabled.checked = true;
+    keywordsEnabled.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(keywords.disabled).toBe(false);
     senders.value = ' Alpha@Example.com， beta@example.com ; alpha@example.com\n';
     keywords.value = 'zephyr；invoice';
 
@@ -509,7 +595,9 @@ describe('priority reminder banner', () => {
 
     expect(document.querySelector('.reminder-panel')).toBeNull();
     expect(settings.get('remindRecipient', false)).toBe(true);
+    expect(settings.get('remindSendersEnabled', false)).toBe(true);
     expect(settings.get('remindSenders', '')).toBe('Alpha@Example.com, beta@example.com');
+    expect(settings.get('remindKeywordsEnabled', false)).toBe(true);
     expect(settings.get('remindKeywords', '')).toBe('zephyr, invoice');
     expect([...document.querySelectorAll('.toast')].map((node) => node.textContent).join(' '))
       .toContain('Priority reminder settings saved.');
@@ -522,7 +610,11 @@ describe('priority reminder banner', () => {
       .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
     const reopened = document.querySelector('.reminder-panel');
     expect(reopened.querySelector('#reminder-recipient').checked).toBe(true);
+    expect(reopened.querySelector('#reminder-senders-enabled').checked).toBe(true);
+    expect(reopened.querySelector('#reminder-senders').disabled).toBe(false);
     expect(reopened.querySelector('#reminder-senders').value).toBe('Alpha@Example.com, beta@example.com');
+    expect(reopened.querySelector('#reminder-keywords-enabled').checked).toBe(true);
+    expect(reopened.querySelector('#reminder-keywords').disabled).toBe(false);
     expect(reopened.querySelector('#reminder-keywords').value).toBe('zephyr, invoice');
     expect(reopened.querySelector('#reminder-end-reply').checked).toBe(true);
     expect(reopened.querySelector('#reminder-end-read').checked).toBe(false);
@@ -531,5 +623,65 @@ describe('priority reminder banner', () => {
     await settle(30);
     expect(document.querySelector('.reminder-panel')).toBeNull();
     expect(reminderTexts()).toEqual(['Invoice 42', 'Cc only notice', 'Urgent renewal']);
+  });
+
+  it('keeps disabled rule text and infers legacy lists in the standalone dialog', async () => {
+    const legacySettings = createSettings('reminder-dialog-legacy', memoryStorage());
+    legacySettings.set('remindSenders', 'alice@alpha.example');
+    legacySettings.set('remindKeywords', 'zephyr');
+    await mount({ settings: legacySettings });
+    await waitFor(() => reminderTexts().length === 2);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    root.querySelector('[aria-label="Settings"]').click();
+    await settle(30);
+    [...document.querySelectorAll('.menu .menu-item')]
+      .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
+    const legacyPanel = document.querySelector('.reminder-panel');
+    expect(legacyPanel.querySelector('#reminder-senders-enabled').checked).toBe(true);
+    expect(legacyPanel.querySelector('#reminder-senders').disabled).toBe(false);
+    expect(legacyPanel.querySelector('#reminder-keywords-enabled').checked).toBe(true);
+    expect(legacyPanel.querySelector('#reminder-keywords').disabled).toBe(false);
+    [...legacyPanel.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel').click();
+    await settle(30);
+    root.remove();
+
+    const settings = createSettings('reminder-dialog-disabled', memoryStorage());
+    settings.set('remindSendersEnabled', false);
+    settings.set('remindSenders', 'alice@alpha.example');
+    settings.set('remindKeywordsEnabled', false);
+    settings.set('remindKeywords', 'zephyr');
+    await mount({ settings });
+    await settle();
+    expect(banner().hidden).toBe(true);
+
+    root.querySelector('[aria-label="Settings"]').click();
+    await settle(30);
+    [...document.querySelectorAll('.menu .menu-item')]
+      .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
+    const panel = document.querySelector('.reminder-panel');
+    const sendersEnabled = panel.querySelector('#reminder-senders-enabled');
+    const senders = panel.querySelector('#reminder-senders');
+    const keywordsEnabled = panel.querySelector('#reminder-keywords-enabled');
+    const keywords = panel.querySelector('#reminder-keywords');
+    expect(sendersEnabled.checked).toBe(false);
+    expect(senders.disabled).toBe(true);
+    expect(senders.value).toBe('alice@alpha.example');
+    expect(keywordsEnabled.checked).toBe(false);
+    expect(keywords.disabled).toBe(true);
+    expect(keywords.value).toBe('zephyr');
+
+    sendersEnabled.checked = true;
+    sendersEnabled.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(senders.disabled).toBe(false);
+    panel.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(50);
+    expect(document.querySelector('.reminder-panel')).toBeNull();
+    expect(settings.get('remindSendersEnabled', false)).toBe(true);
+    expect(settings.get('remindKeywordsEnabled', false)).toBe(false);
+    expect(settings.get('remindSenders', '')).toBe('alice@alpha.example');
+    expect(settings.get('remindKeywords', '')).toBe('zephyr');
+    await waitFor(() => reminderTexts().length === 1);
+    expect(reminderTexts()).toEqual(['Urgent renewal']);
   });
 });

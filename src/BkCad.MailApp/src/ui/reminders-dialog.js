@@ -2,6 +2,7 @@ import { el } from './dom.js';
 import { openModal } from './modal.js';
 import {
   parseReminderList,
+  reminderRuleEnabled,
   normalizeReminderEndMode,
   normalizeReminderReadSeconds,
   MIN_REMINDER_READ_SECONDS,
@@ -18,7 +19,9 @@ export function openReminderDialog({ value = {}, onSave }) {
   let modal;
   const initial = {
     recipient: value.recipient === true,
+    sendersEnabled: reminderRuleEnabled(value.sendersEnabled, value.senders ?? ''),
     senders: normalizeList(value.senders ?? ''),
+    keywordsEnabled: reminderRuleEnabled(value.keywordsEnabled, value.keywords ?? ''),
     keywords: normalizeList(value.keywords ?? ''),
     endMode: normalizeReminderEndMode(value.endMode),
     readSeconds: normalizeReminderReadSeconds(value.readSeconds),
@@ -26,6 +29,8 @@ export function openReminderDialog({ value = {}, onSave }) {
 
   const recipient = el('input', { type: 'checkbox', id: 'reminder-recipient' });
   recipient.checked = initial.recipient;
+  const sendersEnabled = el('input', { type: 'checkbox', id: 'reminder-senders-enabled' });
+  sendersEnabled.checked = initial.sendersEnabled;
   const senders = el('input.reminder-input', {
     type: 'text',
     id: 'reminder-senders',
@@ -33,6 +38,8 @@ export function openReminderDialog({ value = {}, onSave }) {
     autocomplete: 'off',
   });
   senders.value = initial.senders;
+  const keywordsEnabled = el('input', { type: 'checkbox', id: 'reminder-keywords-enabled' });
+  keywordsEnabled.checked = initial.keywordsEnabled;
   const keywords = el('input.reminder-input', {
     type: 'text',
     id: 'reminder-keywords',
@@ -40,6 +47,12 @@ export function openReminderDialog({ value = {}, onSave }) {
     autocomplete: 'off',
   });
   keywords.value = initial.keywords;
+  const syncRuleInputs = () => {
+    senders.disabled = !sendersEnabled.checked;
+    keywords.disabled = !keywordsEnabled.checked;
+  };
+  sendersEnabled.addEventListener('change', syncRuleInputs);
+  keywordsEnabled.addEventListener('change', syncRuleInputs);
 
   const endReply = el('input', {
     type: 'radio',
@@ -99,13 +112,17 @@ export function openReminderDialog({ value = {}, onSave }) {
     }
     const next = {
       recipient: recipient.checked,
+      sendersEnabled: sendersEnabled.checked,
       senders: normalizeList(senders.value),
+      keywordsEnabled: keywordsEnabled.checked,
       keywords: normalizeList(keywords.value),
       endMode,
       readSeconds: seconds,
     };
     if (next.recipient !== initial.recipient
+      || next.sendersEnabled !== initial.sendersEnabled
       || next.senders !== initial.senders
+      || next.keywordsEnabled !== initial.keywordsEnabled
       || next.keywords !== initial.keywords
       || next.endMode !== initial.endMode
       || next.readSeconds !== initial.readSeconds) {
@@ -125,10 +142,14 @@ export function openReminderDialog({ value = {}, onSave }) {
     el('label.reminder-check', { htmlFor: 'reminder-recipient' },
       recipient,
       el('span', {}, 'When I am a recipient')),
-    el('label.reminder-label', { htmlFor: 'reminder-senders' }, 'Senders'),
+    el('label.reminder-check.reminder-rule-check', { htmlFor: 'reminder-senders-enabled' },
+      sendersEnabled,
+      el('span', {}, 'Senders')),
     senders,
     el('p.reminder-hint', {}, 'Separate multiple senders with commas.'),
-    el('label.reminder-label', { htmlFor: 'reminder-keywords' }, 'Keywords'),
+    el('label.reminder-check.reminder-rule-check', { htmlFor: 'reminder-keywords-enabled' },
+      keywordsEnabled,
+      el('span', {}, 'Keywords')),
     keywords,
     el('p.reminder-hint', {}, 'Separate multiple keywords with commas. Matches the subject and message text.'),
     el('div.reminder-end-mode', {},
@@ -151,6 +172,7 @@ export function openReminderDialog({ value = {}, onSave }) {
       el('button.btn.btn-primary', { type: 'submit' }, 'Save'),
     ),
   );
+  syncRuleInputs();
   syncEndMode();
 
   modal = openModal({ title: 'Priority reminders', content: form });

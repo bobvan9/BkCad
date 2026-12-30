@@ -28,7 +28,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     };
 
     private readonly ComboBox _density, _undoSend, _signatureFont, _signatureSize, _signatureColor;
-    private readonly CheckBox _signatureBold, _remindRecipient;
+    private readonly CheckBox _signatureBold, _remindRecipient, _remindSendersEnabled, _remindKeywordsEnabled;
     private readonly RadioButton _remindEndReply, _remindEndRead;
     private readonly TextBox _signature, _attachmentFolder, _remindSenders, _remindKeywords, _remindReadSeconds;
     private readonly Label _message, _logoNameLabel;
@@ -55,10 +55,11 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         TableLayoutPanel Group(string title, params Control[] children) =>
             cards ? SettingsUi.Card(title, children) : Dlg.Section(title, children);
 
-        TableLayoutPanel MakeField(string label, Control ctl, string? hint, out Label? hintLabel, bool fill = true) =>
+        TableLayoutPanel MakeField(string label, Control ctl, string? hint, out Label? hintLabel,
+            bool fill = true, CheckBox? toggle = null) =>
             cards
-                ? SettingsUi.Field(label, ctl, hint, out hintLabel, fill: fill)
-                : Dlg.Field(label, ctl, hint, out hintLabel);
+                ? SettingsUi.Field(label, ctl, hint, out hintLabel, fill: fill, toggle: toggle)
+                : Dlg.Field(label, ctl, hint, out hintLabel, toggle: toggle);
 
         var comboWidth = cards ? 220 : 180;
         _density = Dlg.Combo(new[]
@@ -72,10 +73,16 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
 
         _remindRecipient = Dlg.Check("When I am a recipient", _initial.RemindRecipient);
         _remindRecipient.Margin = new Padding(0, 4, 0, 8);
+        _remindSendersEnabled = Dlg.Check("Senders", _initial.RemindSendersEnabled == true);
         _remindSenders = Dlg.Input(_initial.RemindSenders);
         _remindSenders.PlaceholderText = "name@example.com, other@example.com";
+        _remindSenders.Enabled = _remindSendersEnabled.Checked;
+        _remindSendersEnabled.CheckedChanged += (_, _) => _remindSenders.Enabled = _remindSendersEnabled.Checked;
+        _remindKeywordsEnabled = Dlg.Check("Keywords", _initial.RemindKeywordsEnabled == true);
         _remindKeywords = Dlg.Input(_initial.RemindKeywords);
         _remindKeywords.PlaceholderText = "invoice, urgent";
+        _remindKeywords.Enabled = _remindKeywordsEnabled.Checked;
+        _remindKeywordsEnabled.CheckedChanged += (_, _) => _remindKeywords.Enabled = _remindKeywordsEnabled.Checked;
         _remindEndReply = Dlg.Radio("Must reply to end the reminder", _initial.RemindEndMode == "reply");
         _remindEndRead = Dlg.Radio("Delayed reading", _initial.RemindEndMode == "read");
         var remindEndRow = new FlowLayoutPanel
@@ -104,10 +111,10 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             _remindRecipient,
             MakeField("Senders", _remindSenders,
                 "Separate multiple senders with commas.",
-                out var sendersHint),
+                out var sendersHint, toggle: _remindSendersEnabled),
             MakeField("Keywords", _remindKeywords,
                 "Separate multiple keywords with commas. Matches the subject and message text.",
-                out var keywordsHint),
+                out var keywordsHint, toggle: _remindKeywordsEnabled),
             remindHint,
             SettingsUi.Divider(4, 4),
             MakeField("End reminder", remindEndRow, null, out _),
@@ -370,7 +377,9 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             SignatureLogoData = _logoData,
             AttachmentFolder = folder,
             RemindRecipient = _remindRecipient.Checked,
+            RemindSendersEnabled = _remindSendersEnabled.Checked,
             RemindSenders = _remindSenders.Text,
+            RemindKeywordsEnabled = _remindKeywordsEnabled.Checked,
             RemindKeywords = _remindKeywords.Text,
             RemindEndMode = readMode ? "read" : "reply",
             RemindReadSeconds = secondsValid ? readSeconds : MailPreferences.DefaultRemindReadSeconds,

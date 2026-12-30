@@ -88,7 +88,7 @@ internal static class SettingsUi
         new(title, children, new Padding(CardPadX, 14, CardPadX, 16));
 
     public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel,
-        int hintWidth = FieldHintWidth, bool fill = true)
+        int hintWidth = FieldHintWidth, bool fill = true, CheckBox? toggle = null)
     {
         var t = ThemeManager.Active;
         var row = new TableLayoutPanel
@@ -104,14 +104,26 @@ internal static class SettingsUi
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var caption = new Label
+        Control caption;
+        if (toggle != null)
         {
-            Text = Loc.T(label),
-            AutoSize = true,
-            MaximumSize = new Size(FieldLabelWidth - 8, 0),
-            ForeColor = t.FgMuted,
-            Margin = new Padding(0, 6, 8, 0),
-        };
+            toggle.AutoSize = true;
+            toggle.MaximumSize = new Size(FieldLabelWidth - 8, 0);
+            toggle.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            toggle.Margin = new Padding(0, 4, 8, 0);
+            caption = toggle;
+        }
+        else
+        {
+            caption = new Label
+            {
+                Text = Loc.T(label),
+                AutoSize = true,
+                MaximumSize = new Size(FieldLabelWidth - 8, 0),
+                ForeColor = t.FgMuted,
+                Margin = new Padding(0, 6, 8, 0),
+            };
+        }
         var column = new TableLayoutPanel
         {
             ColumnCount = 1,

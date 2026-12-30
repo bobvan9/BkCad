@@ -82,6 +82,9 @@ public sealed class MailPreferencesTests
         Assert.Equal("", defaults.RemindKeywords);
         Assert.Equal("reply", defaults.RemindEndMode);
         Assert.Equal(10, defaults.RemindReadSeconds);
+        var normalizedDefaults = defaults.Normalized();
+        Assert.False(normalizedDefaults.RemindSendersEnabled);
+        Assert.False(normalizedDefaults.RemindKeywordsEnabled);
         Assert.Equal("", MailPreferences.NormalizeReminderList(null));
         Assert.Equal("", MailPreferences.NormalizeReminderList("  ，; \r\n "));
         Assert.Equal("a@x.com, b@x.com",
@@ -97,7 +100,9 @@ public sealed class MailPreferencesTests
         }, path);
         var loaded = MailPreferencesStore.Load(path);
         Assert.True(loaded.RemindRecipient);
+        Assert.True(loaded.RemindSendersEnabled);
         Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
+        Assert.True(loaded.RemindKeywordsEnabled);
         Assert.Equal("Invoice, URGENT", loaded.RemindKeywords);
         Assert.Equal("read", loaded.RemindEndMode);
         Assert.Equal(25, loaded.RemindReadSeconds);
@@ -106,6 +111,15 @@ public sealed class MailPreferencesTests
             RemindRecipient = true,
             RemindSenders = "alice@example.com, BOB@EXAMPLE.COM",
             RemindKeywords = "invoice, urgent",
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSendersEnabled = false,
+            RemindSenders = loaded.RemindSenders,
+            RemindKeywords = loaded.RemindKeywords,
             RemindEndMode = "read",
             RemindReadSeconds = 25,
         }));
@@ -150,12 +164,34 @@ public sealed class MailPreferencesTests
             RemindReadSeconds = 30,
         }));
 
+        // Explicit checkbox states persist even when list text is kept.
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindSendersEnabled = false,
+            RemindSenders = "kept@example.com",
+            RemindKeywordsEnabled = true,
+            RemindKeywords = "",
+        }, path);
+        var explicitFlags = MailPreferencesStore.Load(path);
+        Assert.False(explicitFlags.RemindSendersEnabled);
+        Assert.Equal("kept@example.com", explicitFlags.RemindSenders);
+        Assert.True(explicitFlags.RemindKeywordsEnabled);
+        Assert.Equal("", explicitFlags.RemindKeywords);
+        Assert.False(explicitFlags.SameAs(new MailPreferences
+        {
+            RemindSenders = "kept@example.com",
+        }));
+
         var clone = loaded.Clone();
         Assert.True(loaded.SameAs(clone));
+        clone.RemindSendersEnabled = false;
         clone.RemindSenders = "changed@example.com";
+        clone.RemindKeywordsEnabled = false;
         clone.RemindEndMode = "reply";
         clone.RemindReadSeconds = 99;
+        Assert.True(loaded.RemindSendersEnabled);
         Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
+        Assert.True(loaded.RemindKeywordsEnabled);
         Assert.Equal("read", loaded.RemindEndMode);
         Assert.Equal(25, loaded.RemindReadSeconds);
 
@@ -174,10 +210,21 @@ public sealed class MailPreferencesTests
         File.WriteAllText(path, "{\"Density\":\"compact\"}");
         var older = MailPreferencesStore.Load(path);
         Assert.False(older.RemindRecipient);
+        Assert.False(older.RemindSendersEnabled);
         Assert.Equal("", older.RemindSenders);
+        Assert.False(older.RemindKeywordsEnabled);
         Assert.Equal("", older.RemindKeywords);
         Assert.Equal("reply", older.RemindEndMode);
         Assert.Equal(10, older.RemindReadSeconds);
+
+        // Older files with no enable flags treat non-empty lists as enabled rules.
+        File.WriteAllText(path,
+            "{\"Density\":\"compact\",\"RemindSenders\":\"legacy@example.com\",\"RemindKeywords\":\"\"}");
+        var legacy = MailPreferencesStore.Load(path);
+        Assert.True(legacy.RemindSendersEnabled);
+        Assert.Equal("legacy@example.com", legacy.RemindSenders);
+        Assert.False(legacy.RemindKeywordsEnabled);
+        Assert.Equal("", legacy.RemindKeywords);
     }
 
     [Fact]

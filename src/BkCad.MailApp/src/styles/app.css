@@ -2392,6 +2392,7 @@ puter-user-menu::part(apps-panel) {
   accent-color: var(--accent);
   cursor: pointer;
 }
+.reminder-check.reminder-rule-check { margin: 14px 0 6px; }
 
 .reminder-label {
   display: block;
@@ -2416,6 +2417,10 @@ puter-user-menu::part(apps-panel) {
 .reminder-input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+.reminder-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .reminder-hint {
