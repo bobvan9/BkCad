@@ -9,6 +9,8 @@ internal static class ReleaseNotes
     {
         switch (version)
         {
+            case "1.0.6.48":
+                return Loc.IsZh ? Zh_1_0_6_48 : En_1_0_6_48;
             case "1.0.6.47":
                 return Loc.IsZh ? Zh_1_0_6_47 : En_1_0_6_47;
             case "1.0.6.46":
@@ -181,6 +183,14 @@ internal static class ReleaseNotes
                 return "";
         }
     }
+
+    private const string Zh_1_0_6_48 =
+        "• 邮件模块新增“重点提醒”：可在选项 → 邮件中设置“本人是收件人”、多个发件人或关键词；符合任一条件的未回复邮件会在邮箱搜索框右侧的红色横幅中滚动显示标题，点击标题可打开邮件处理，回复后提醒自动消失。\n" +
+        "• 写邮件粘贴图片后可调整显示尺寸，收件人补全按回车默认选中最佳匹配；修复模块在新窗口打开时显示错误模块的问题。";
+
+    private const string En_1_0_6_48 =
+        "• Mail adds Priority reminders: configure \"When I am a recipient\", multiple senders or keywords under Options → Mail; unreplied matching messages scroll in a red banner beside the search box, and clicking a subject opens the message. A reminder disappears once the message is replied to.\n" +
+        "• Pasted images in compose can be resized, Enter accepts the top recipient suggestion, and opening a module in a new window now shows the correct module.";
 
     private const string Zh_1_0_6_47 =
         "• PDF 与图片编辑器支持跨文件剪贴板：可复制或剪切文字、图片区域和批注，并粘贴到另一个 PDF 或图片，保持原位置；目标页面或图片较小、原坐标不可用时自动放到最接近的有效位置。\n" +
