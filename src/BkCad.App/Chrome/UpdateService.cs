@@ -31,13 +31,12 @@ internal sealed class UpdateState
 }
 
 /// <summary>
-/// Update checks against the company mirror and GitHub Releases plus the
-/// post-update notice. The automatic updater checks on every app start and
-/// daily at a random time in the 02:00–05:00 local window, downloading and
-/// launching a newer installer without asking; when the BKUpdateService Windows
-/// service is installed the request goes through its pipe so the MSI runs
-/// silently as LocalSystem without a UAC prompt. update.json keeps the last
-/// version that ran so a version change shows what's new on the next launch.
+/// Update checks against the company mirror and GitHub Releases. The automatic
+/// updater checks on every app start and daily at a random time in the
+/// 02:00–05:00 local window, downloading and launching a newer installer
+/// without asking; when the BKUpdateService Windows service is installed the
+/// request goes through its pipe so the MSI runs silently as LocalSystem
+/// without a UAC prompt. update.json keeps the last version that ran.
 /// </summary>
 internal static class UpdateService
 {
@@ -603,26 +602,13 @@ internal static class UpdateService
     internal static string BuildFallbackInstallArguments(string msiPath) =>
         $"/i \"{msiPath}\" /passive /norestart BKRELAUNCHAPP=1";
 
-    /// <summary>Runs once after the main window appears and shows the post-update notice.</summary>
-    public static Task OnStartupAsync(Form owner)
+    /// <summary>Runs once after the main window appears and records the running version.</summary>
+    public static void RecordStartup()
     {
-        if (_startupDone) return Task.CompletedTask;
+        if (_startupDone) return;
         _startupDone = true;
         var current = AppInfo.VersionText;
-        var (previous, latestVersion, latestNotes, upgraded) = MutateState(state =>
-        {
-            var prev = state.LastRunVersion;
-            var upg = prev.Length > 0 && IsNewer(current, prev);
-            state.LastRunVersion = current;
-            return (prev, state.LatestVersion, state.LatestNotes, upg);
-        });
-        if (upgraded)
-        {
-            var notes = ReleaseNotes.For(current);
-            if (notes.Length == 0 && SameVersion(latestVersion, current)) notes = latestNotes;
-            Show(owner, UpdateDialog.WhatsNew(current, previous, notes));
-        }
-        return Task.CompletedTask;
+        MutateState(state => state.LastRunVersion = current);
     }
 
     /// <summary>The Help / app menu "Check for updates..." action.</summary>

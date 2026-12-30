@@ -211,7 +211,6 @@ public static partial class TranslationsZh
         m["BkCad is an open-source CAD workspace for 2D drafting and PDF editing."] =
             "BkCad 是一款开源 CAD 工作区，集 2D 绘图与 PDF 编辑于一体。";
         m["Software Update"] = "软件更新";
-        m["What's New"] = "更新内容";
         m["BkCad {0} is available"] = "发现新版本 {0}";
         m["You have version {0}"] = "当前版本：{0}";
         m["Visit the release page for details."] = "请前往发布页面查看详细信息。";
@@ -219,10 +218,6 @@ public static partial class TranslationsZh
         m["Later"] = "稍后";
         m["Download"] = "前往下载";
         m["Update Now"] = "立即更新";
-        m["Updated to BkCad {0}"] = "已更新到 BkCad {0}";
-        m["Previous version: {0}"] = "之前版本：{0}";
-        m["Thanks for updating."] = "感谢更新。";
-        m["This update includes improvements and fixes."] = "本次更新包含多项改进与修复。";
         m["BkCad is up to date"] = "已是最新版本";
         m["Could not check for updates"] = "检查更新失败";
         m["The update could not be installed"] = "无法安装更新";

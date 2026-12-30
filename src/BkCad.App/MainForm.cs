@@ -295,7 +295,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             {
                 if (!IsDisposed) _mail.ResolveRoamedStorage();
             });
-            _ = UpdateService.OnStartupAsync(this);
+            UpdateService.RecordStartup();
         };
 
         EnableFileDrop(this);
