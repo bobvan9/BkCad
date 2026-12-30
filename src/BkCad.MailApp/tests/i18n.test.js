@@ -68,11 +68,11 @@ describe('with Chinese asked for', () => {
     zh();
     expect(t('Priority reminders')).toBe('重点提醒');
     expect(t('Priority reminders…')).toBe('重点提醒…');
-    expect(t('First recipient')).toBe('第一收件人');
-    expect(t('Second recipient')).toBe('第二收件人');
-    expect(t('Third or later recipient')).toBe('第三及以后收件人');
-    expect(t('Checks your address position in the To list; Cc addresses count as third or later recipients.'))
-      .toBe('按收件人顺序判断当前邮箱地址的位置；抄送地址计入第三及以后收件人。');
+    expect(t('I am the first recipient')).toBe('我是第一收件人');
+    expect(t('I am the second recipient')).toBe('我是第二收件人');
+    expect(t('I am the third or later recipient')).toBe('我是第三及以后收件人');
+    expect(t('Checks your address position in the To order; Cc addresses are not counted.'))
+      .toBe('按收件人顺序判断当前邮箱地址的位置，不计算抄送地址，所有抄送地址均不计算。');
     expect(t('Subject keywords')).toBe('标题关键词');
     expect(t('Separate multiple keywords with commas. Matches the message subject.'))
       .toBe('可填写多个关键词，用逗号分隔，匹配邮件标题。');
@@ -100,6 +100,10 @@ describe('with Chinese asked for', () => {
       .toBe('选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。');
     expect(t('The reading time must be a whole number of seconds between 1 and 600.'))
       .toBe('阅读时间必须是 1 到 600 之间的整数秒。');
+    expect(t('Reminder period')).toBe('提醒时间范围');
+    expect(t('Only remind messages from the last month')).toBe('只提醒一个月之内的邮件');
+    expect(t('Only remind messages from the last week')).toBe('只提醒一周之内的邮件');
+    expect(t('Only remind messages from the last 3 days')).toBe('只提醒三天之内的邮件');
   });
 
   it('renders the inbox chrome in Chinese', async () => {

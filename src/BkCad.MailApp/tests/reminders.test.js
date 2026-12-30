@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   parseReminderList, reminderRuleEnabled, reminderRules, reminderRulesKey,
   hasReminderRules, rulesNeedBody, rulesNeedRecipientAddresses, matchesReminder,
-  normalizeReminderEndHandling, normalizeReminderReadSeconds, reminderHandled,
+  normalizeReminderEndHandling, normalizeReminderReadSeconds, normalizeReminderWithinDays,
+  isWithinReminderPeriod, reminderHandled,
   isReminderScopePath, isReminderScopeFolder,
 } from '../src/lib/reminders.js';
 import { createSearchIndex } from '../src/lib/search.js';
@@ -73,6 +74,7 @@ describe('reminder rules', () => {
       endRead: false,
       endDeleted: true,
       readSeconds: 10,
+      withinDays: 30,
     };
     expect(reminderRules(settings)).toEqual(expected);
     expect(reminderRuleEnabled(undefined, 'a@example.com')).toBe(true);
@@ -136,6 +138,7 @@ describe('reminder rules', () => {
       endRead: false,
       endDeleted: true,
       readSeconds: 10,
+      withinDays: 30,
     });
     expect(reminderRules({
       remindSenders: 'alpha', remindSendersEnabled: false,
@@ -171,6 +174,7 @@ describe('reminder rules', () => {
       endRead: false,
       endDeleted: true,
       readSeconds: 10,
+      withinDays: 30,
     });
     expect(reminderRules({
       get: (name, fallback) => ({
@@ -192,6 +196,7 @@ describe('reminder rules', () => {
       endRead: false,
       endDeleted: true,
       readSeconds: 10,
+      withinDays: 30,
     });
     // The old single recipient flag maps to all three positions, while any
     // split field takes precedence over it.
@@ -283,6 +288,20 @@ describe('reminder rules', () => {
     })).toBe(false);
     expect(normalizeReminderReadSeconds('30')).toBe(30);
     expect(normalizeReminderReadSeconds('')).toBe(10);
+    expect(normalizeReminderWithinDays()).toBe(30);
+    expect(normalizeReminderWithinDays('')).toBe(30);
+    expect(normalizeReminderWithinDays('7')).toBe(7);
+    expect(normalizeReminderWithinDays(3)).toBe(3);
+    expect(normalizeReminderWithinDays(30)).toBe(30);
+    expect(normalizeReminderWithinDays(14)).toBe(30);
+    expect(normalizeReminderWithinDays(0)).toBe(30);
+    settings.set('remindWithinDays', 7);
+    expect(reminderRules(settings)).toMatchObject({ withinDays: 7 });
+    settings.set('remindWithinDays', '3');
+    expect(reminderRules(settings)).toMatchObject({ withinDays: 3 });
+    settings.set('remindWithinDays', 14);
+    expect(reminderRules(settings)).toMatchObject({ withinDays: 30 });
+    settings.set('remindWithinDays', 30);
 
     const rules = reminderRules(settings);
     expect(hasReminderRules(rules)).toBe(true);
@@ -304,6 +323,10 @@ describe('reminder rules', () => {
       .not.toBe(reminderRulesKey(reminderRules({ remindBodyKeywords: 'a' })));
     expect(reminderRulesKey(reminderRules({ remindSenderAddressKeywords: 'a' })))
       .not.toBe(reminderRulesKey(reminderRules({ remindRecipientAddressKeywords: 'a' })));
+    expect(reminderRulesKey(reminderRules({ remindSubjectKeywords: 'a', remindWithinDays: 30 })))
+      .not.toBe(reminderRulesKey(reminderRules({ remindSubjectKeywords: 'a', remindWithinDays: 7 })));
+    expect(reminderRulesKey(reminderRules({ remindWithinDays: 7 })))
+      .not.toBe(reminderRulesKey(reminderRules({ remindWithinDays: 3 })));
   });
 
   it('matches each independent rule and combines them with OR', () => {
@@ -322,12 +345,10 @@ describe('reminder rules', () => {
     const laterRecipient = reminderRules({ remindRecipientLater: true });
     const firstMessage = {
       ...message,
-      cc: [],
       to: [{ name: '', email: 'sample@puter.email' }],
     };
     const secondMessage = {
       ...message,
-      cc: [],
       to: [
         { name: '', email: 'other@example.com' },
         { name: '', email: 'SAMPLE@puter.email' },
@@ -335,7 +356,6 @@ describe('reminder rules', () => {
     };
     const laterMessage = {
       ...message,
-      cc: [],
       to: [
         { name: '', email: 'one@example.com' },
         { name: '', email: 'two@example.com' },
@@ -350,9 +370,11 @@ describe('reminder rules', () => {
         { name: '', email: 'second@example.com' },
       ],
     };
+    // Recipient positions only count the To list; a Cc-only mailbox never
+    // matches these rules and Cc entries never shift To positions.
     expect(matchesReminder(message, firstRecipient, { ownAddresses })).toBe(false);
     expect(matchesReminder(message, secondRecipient, { ownAddresses })).toBe(false);
-    expect(matchesReminder(message, laterRecipient, { ownAddresses })).toBe(true);
+    expect(matchesReminder(message, laterRecipient, { ownAddresses })).toBe(false);
     expect(matchesReminder(firstMessage, firstRecipient, { ownAddresses })).toBe(true);
     expect(matchesReminder(firstMessage, secondRecipient, { ownAddresses })).toBe(false);
     expect(matchesReminder(firstMessage, laterRecipient, { ownAddresses })).toBe(false);
@@ -366,7 +388,7 @@ describe('reminder rules', () => {
     expect(matchesReminder(unmatchedRecipient, secondRecipient, { ownAddresses })).toBe(false);
     expect(matchesReminder(unmatchedRecipient, laterRecipient, { ownAddresses })).toBe(false);
     const legacyRecipient = reminderRules({ remindRecipient: true });
-    expect(matchesReminder(message, legacyRecipient, { ownAddresses })).toBe(true);
+    expect(matchesReminder(message, legacyRecipient, { ownAddresses })).toBe(false);
     expect(matchesReminder(firstMessage, legacyRecipient, { ownAddresses })).toBe(true);
     expect(matchesReminder(secondMessage, legacyRecipient, { ownAddresses })).toBe(true);
     expect(matchesReminder(laterMessage, legacyRecipient, { ownAddresses })).toBe(true);
@@ -450,6 +472,95 @@ describe('reminder rules', () => {
     expect(matchesReminder(message, reminderRules({}), { ownAddresses })).toBe(false);
   });
 
+  it('limits reminders to the selected time period and defaults to one month', () => {
+    const now = new Date('2026-12-30T12:00:00Z');
+    const ownAddresses = ['sample@puter.email'];
+    const message = {
+      subject: 'Urgent renewal',
+      snippet: 'Please handle this',
+      bodyText: 'The full message body',
+      from: { name: 'Alice', email: 'alice@alpha.example' },
+      to: [{ name: '', email: 'sample@puter.email' }],
+      cc: [{ name: '', email: 'bob@other.example' }],
+      date: new Date('2026-12-20T12:00:00Z'),
+    };
+    const allRules = {
+      remindRecipientFirst: true,
+      remindSubjectKeywords: 'urgent',
+      remindBodyKeywords: 'handle',
+      remindSenderAddressKeywords: 'alice@alpha.example',
+      remindRecipientAddressKeywords: 'bob@other.example',
+    };
+
+    const defaultRules = reminderRules(allRules);
+    expect(defaultRules.withinDays).toBe(30);
+    expect(matchesReminder(message, defaultRules, { ownAddresses, now })).toBe(true);
+    expect(matchesReminder(message, reminderRules({ ...allRules, remindWithinDays: 30 }), {
+      ownAddresses, now,
+    })).toBe(true);
+    for (const key of Object.keys(allRules)) {
+      const single = (withinDays) => reminderRules({ [key]: allRules[key], remindWithinDays: withinDays });
+      expect(matchesReminder(message, single(30), { ownAddresses, now })).toBe(true);
+      expect(matchesReminder(message, single(7), { ownAddresses, now })).toBe(false);
+    }
+    for (const withinDays of [7, 3]) {
+      expect(matchesReminder(message, reminderRules({ ...allRules, remindWithinDays: withinDays }), {
+        ownAddresses, now,
+      })).toBe(false);
+    }
+    expect(matchesReminder(message, reminderRules({
+      ...allRules, remindWithinDays: 7,
+    }), { ownAddresses, now: new Date('2026-12-27T12:00:00Z') })).toBe(true);
+    expect(matchesReminder(message, reminderRules({
+      ...allRules, remindWithinDays: 3,
+    }), { ownAddresses, now: new Date('2026-12-23T12:00:00Z') })).toBe(true);
+
+    // Exact cut-off boundaries: the cut-off instant and anything newer match.
+    const atCutoff = (days, withinDays) => matchesReminder({
+      ...message,
+      date: new Date(now.getTime() - days * 86_400_000),
+    }, reminderRules({ remindSubjectKeywords: 'urgent', remindWithinDays: withinDays }), { now });
+    expect(atCutoff(30, 30)).toBe(true);
+    expect(atCutoff(30, 7)).toBe(false);
+    expect(atCutoff(7, 7)).toBe(true);
+    expect(atCutoff(7, 3)).toBe(false);
+    expect(atCutoff(3, 3)).toBe(true);
+    expect(matchesReminder({
+      ...message,
+      date: new Date(now.getTime() - 30 * 86_400_000 - 1),
+    }, reminderRules({ remindSubjectKeywords: 'urgent', remindWithinDays: 30 }), { now })).toBe(false);
+    expect(matchesReminder({
+      ...message,
+      date: new Date(now.getTime() - 3 * 86_400_000 - 1),
+    }, reminderRules({ remindSubjectKeywords: 'urgent', remindWithinDays: 3 }), { now })).toBe(false);
+
+    // Older messages also skip the recipient position and address rules.
+    const oldMessage = { ...message, date: new Date('2026-11-01T12:00:00Z') };
+    expect(matchesReminder(oldMessage, defaultRules, { ownAddresses, now })).toBe(false);
+    expect(matchesReminder({ ...message, date: new Date('2026-12-27T06:00:00Z') }, defaultRules, {
+      ownAddresses,
+      now,
+    })).toBe(true);
+
+    // Messages without a Date header fall back to the folder day.
+    const dayOnly = { ...message, date: undefined };
+    const monthRule = reminderRules({ remindSubjectKeywords: 'urgent', remindWithinDays: 30 });
+    const weekRule = reminderRules({ remindSubjectKeywords: 'urgent', remindWithinDays: 7 });
+    expect(isWithinReminderPeriod({ ...dayOnly, day: '2026-11-30' }, monthRule, now)).toBe(true);
+    expect(isWithinReminderPeriod({ ...dayOnly, day: '2026-11-29' }, monthRule, now)).toBe(false);
+    expect(isWithinReminderPeriod({ ...dayOnly, day: '2026-12-23' }, weekRule, now)).toBe(true);
+    expect(isWithinReminderPeriod({ ...dayOnly, day: '2026-12-22' }, weekRule, now)).toBe(false);
+
+    // Messages with no date information at all keep matching.
+    const { date, ...undated } = message;
+    expect(matchesReminder(undated, reminderRules({
+      remindSubjectKeywords: 'urgent', remindWithinDays: 3,
+    }), { now })).toBe(true);
+    expect(matchesReminder({ ...message, date: '2026-12-28T12:00:00Z' }, reminderRules({
+      remindSubjectKeywords: 'urgent', remindWithinDays: 7,
+    }), { now })).toBe(true);
+  });
+
   it('keeps the Cc list in the search index while reading older cache entries', () => {
     const storage = memoryStorage();
     const index = createSearchIndex('reminder-cc', storage);
@@ -479,19 +590,27 @@ describe('reminder rules', () => {
 
 // -- the banner over the mailbox ------------------------------------------------
 
-const DAY = '2026-09-14';
+const FIXTURE_DATE = new Date(Date.now() - 2 * 86_400_000);
+const DAY = FIXTURE_DATE.toISOString().slice(0, 10);
+const FIXTURE_MODIFIED = Math.floor(FIXTURE_DATE.getTime() / 1000);
+const OLD_DATE = new Date(Date.now() - 20 * 86_400_000);
+const OLD_DAY = OLD_DATE.toISOString().slice(0, 10);
+const OLD_MODIFIED = Math.floor(OLD_DATE.getTime() / 1000);
+const WEEK_DATE = new Date(Date.now() - 5 * 86_400_000);
+const WEEK_DAY = WEEK_DATE.toISOString().slice(0, 10);
+const WEEK_MODIFIED = Math.floor(WEEK_DATE.getTime() / 1000);
 const MAIL_PATH = '/sample/.mail';
 const OBJECTS_PATH = `${MAIL_PATH}/objects`;
 
 const textEncoder = new TextEncoder();
 const b64 = (text) => Buffer.from(text, 'utf8').toString('base64url');
 
-const rawMessage = ({ from, to, cc, subject, body, id, hour }) => [
+const rawMessage = ({ from, to, cc, subject, body, id, hour, day = DAY }) => [
   `From: ${from}`,
   `To: ${to}`,
   ...(cc ? [`Cc: ${cc}`] : []),
   `Subject: ${subject}`,
-  `Date: Mon, 14 Sep 2026 ${hour}:00:00 +0000`,
+  `Date: ${new Date(`${day}T${hour}:00:00Z`).toUTCString()}`,
   `Message-ID: <${id}@example.com>`,
   'Content-Type: text/plain; charset=utf-8',
   '',
@@ -536,12 +655,39 @@ const FIXTURES = [
     hour: '12',
     body: 'Please pay within thirty days.',
   },
+  {
+    id: '019965b0-0000-7000-8000-000000000008',
+    subject: 'Old notice',
+    from: 'Old Sender <old@old.example>',
+    to: 'old-reader@old.example',
+    hour: '08',
+    day: OLD_DAY,
+    modified: OLD_MODIFIED,
+    body: 'An older message outside the shorter reminder periods.',
+  },
+  {
+    id: '019965b0-0000-7000-8000-000000000009',
+    subject: 'Week notice',
+    from: 'Week Sender <week@week.example>',
+    to: 'week-reader@week.example',
+    hour: '08',
+    day: WEEK_DAY,
+    modified: WEEK_MODIFIED,
+    body: 'A message from earlier this week.',
+  },
 ];
 
 const buildFiles = (basePath, fixtures) => fixtures.map((fixture) => {
+  const day = fixture.day ?? DAY;
   const name = `${fixture.id}--${b64(fixture.subject)}`;
   const raw = textEncoder.encode(rawMessage(fixture));
-  return { name, raw, path: `${basePath}/${DAY}/${name}` };
+  return {
+    name,
+    raw,
+    day,
+    modified: fixture.modified ?? FIXTURE_MODIFIED,
+    path: `${basePath}/${day}/${name}`,
+  };
 });
 
 const FILES = buildFiles(OBJECTS_PATH, FIXTURES);
@@ -596,12 +742,21 @@ const fs = {
   async readdir(dir) {
     for (const [base, files] of filesByBase) {
       if (dir === base) {
-        return [{ name: DAY, path: `${base}/${DAY}`, is_dir: true }];
+        return [...new Set(files.map((file) => file.day))]
+          .map((day) => ({ name: day, path: `${base}/${day}`, is_dir: true }));
       }
-      if (dir === `${base}/${DAY}`) {
-        return files.map((file) => ({
-          name: file.name, path: file.path, is_dir: false, size: file.raw.length, modified: 1789376400,
-        }));
+      if (dir.startsWith(`${base}/`)) {
+        const day = dir.slice(base.length + 1);
+        const dayFiles = files.filter((file) => file.day === day);
+        if (dayFiles.length) {
+          return dayFiles.map((file) => ({
+            name: file.name,
+            path: file.path,
+            is_dir: false,
+            size: file.raw.length,
+            modified: file.modified,
+          }));
+        }
       }
     }
     throw new Error(`No such directory: ${dir}`);
@@ -706,7 +861,7 @@ describe('priority reminder banner', () => {
     expect(reminderTexts()).toEqual([]);
   });
 
-  it('shows recipient matches including Cc and opens the clicked message', async () => {
+  it('matches recipient positions from To only and ignores Cc', async () => {
     await mount({
       prefs: {
         remindRecipientFirst: true,
@@ -714,23 +869,27 @@ describe('priority reminder banner', () => {
         remindRecipientLater: true,
       },
     });
-    await waitFor(() => reminderTexts().length === 2);
+    await waitFor(() => reminderTexts().length === 1);
 
     expect(banner().hidden).toBe(false);
-    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+    expect(reminderTexts()).toEqual(['Urgent renewal']);
     expect(banner().querySelector('.priority-reminder-label').textContent)
       .toContain('Priority reminders');
-    expect(banner().querySelectorAll('.priority-reminder-group')).toHaveLength(2);
+    expect(banner().querySelectorAll('.priority-reminder-group:not(.priority-reminder-clone)'))
+      .toHaveLength(1);
+    expect(banner().querySelectorAll('.priority-reminder-group:not(.priority-reminder-clone) .priority-reminder-item'))
+      .toHaveLength(1);
     const clone = banner().querySelector('.priority-reminder-clone');
     expect(clone.getAttribute('aria-hidden')).toBe('true');
-    expect(clone.querySelectorAll('.priority-reminder-item')).toHaveLength(2);
-    expect(reminderButton('Cc only notice').getAttribute('aria-label'))
-      .toBe('Open reminder: Cc only notice');
-    expect(reminderButton('Cc only notice').title).toBe('Cc only notice');
+    expect(clone.querySelectorAll('.priority-reminder-item')).toHaveLength(1);
+    expect(reminderButton('Cc only notice')).toBeUndefined();
+    expect(reminderButton('Urgent renewal').getAttribute('aria-label'))
+      .toBe('Open reminder: Urgent renewal');
+    expect(reminderButton('Urgent renewal').title).toBe('Urgent renewal');
 
-    reminderButton('Cc only notice').click();
-    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Cc only notice');
-    expect(root.querySelector('.msg-subject').textContent).toBe('Cc only notice');
+    reminderButton('Urgent renewal').click();
+    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Urgent renewal');
+    expect(root.querySelector('.msg-subject').textContent).toBe('Urgent renewal');
     expect(banner().hidden).toBe(false);
   });
 
@@ -796,16 +955,16 @@ describe('priority reminder banner', () => {
       ...base,
       remindRecipientLater: true,
     });
-    await waitFor(() => reminderTexts().length === 1);
-    expect(reminderTexts()).toEqual(['Cc only notice']);
+    await waitFor(() => banner().hidden);
+    expect(reminderTexts()).toEqual([]);
 
     await app.applyPreferences({
       ...base,
       remindRecipientFirst: true,
       remindRecipientLater: true,
     });
-    await waitFor(() => reminderTexts().length === 2);
-    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+    await waitFor(() => reminderTexts().length === 1);
+    expect(reminderTexts()).toEqual(['Urgent renewal']);
 
     await app.applyPreferences({
       ...base,
@@ -863,6 +1022,30 @@ describe('priority reminder banner', () => {
     });
     await waitFor(() => reminderTexts().length === 1);
     expect(reminderTexts()).toEqual(['Urgent renewal']);
+
+    await app.applyPreferences({
+      ...base,
+      remindSubjectKeywords: 'notice',
+      remindWithinDays: 30,
+    });
+    await waitFor(() => reminderTexts().length === 3);
+    expect(reminderTexts().sort()).toEqual(['Cc only notice', 'Old notice', 'Week notice']);
+
+    await app.applyPreferences({
+      ...base,
+      remindSubjectKeywords: 'notice',
+      remindWithinDays: 7,
+    });
+    await waitFor(() => reminderTexts().length === 2);
+    expect(reminderTexts().sort()).toEqual(['Cc only notice', 'Week notice']);
+
+    await app.applyPreferences({
+      ...base,
+      remindSubjectKeywords: 'notice',
+      remindWithinDays: 3,
+    });
+    await waitFor(() => reminderTexts().length === 1);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
   });
 
   it('only applies reminders to Inbox and the 规则收件箱 folder tree', async () => {
@@ -945,6 +1128,7 @@ describe('priority reminder banner', () => {
         remindRecipientFirst: true,
         remindRecipientSecond: true,
         remindRecipientLater: true,
+        remindBodyKeywords: 'zephyr',
       },
     });
     await waitFor(() => reminderTexts().length === 2);
@@ -978,6 +1162,7 @@ describe('priority reminder banner', () => {
         remindRecipientFirst: true,
         remindRecipientSecond: true,
         remindRecipientLater: true,
+        remindBodyKeywords: 'zephyr',
         remindEndReply: false,
         remindEndRead: true,
         remindEndDeleted: true,
@@ -1005,6 +1190,7 @@ describe('priority reminder banner', () => {
         remindRecipientFirst: true,
         remindRecipientSecond: true,
         remindRecipientLater: true,
+        remindBodyKeywords: 'zephyr',
         remindEndReply: false,
         remindEndRead: true,
         remindEndDeleted: true,
@@ -1035,6 +1221,7 @@ describe('priority reminder banner', () => {
         remindRecipientFirst: true,
         remindRecipientSecond: true,
         remindRecipientLater: true,
+        remindBodyKeywords: 'zephyr',
         remindEndReply: false,
         remindEndRead: true,
         remindEndDeleted: true,
@@ -1049,6 +1236,7 @@ describe('priority reminder banner', () => {
       remindRecipientFirst: true,
       remindRecipientSecond: true,
       remindRecipientLater: true,
+      remindBodyKeywords: 'zephyr',
       remindEndReply: true,
       remindEndRead: false,
       remindEndDeleted: true,
@@ -1061,6 +1249,7 @@ describe('priority reminder banner', () => {
       remindRecipientFirst: true,
       remindRecipientSecond: true,
       remindRecipientLater: true,
+      remindBodyKeywords: 'zephyr',
       remindEndReply: false,
       remindEndRead: true,
       remindEndDeleted: true,
@@ -1145,6 +1334,75 @@ describe('priority reminder banner', () => {
     await settle(30);
   });
 
+  it('limits the reminder period from the standalone dialog and applies it live', async () => {
+    const settings = createSettings('reminder-period-dialog', memoryStorage());
+    settings.set('remindSubjectKeywordsEnabled', true);
+    settings.set('remindSubjectKeywords', 'notice');
+    await mount({ settings });
+    await waitFor(() => reminderTexts().length === 3);
+    expect(reminderTexts().sort()).toEqual(['Cc only notice', 'Old notice', 'Week notice']);
+
+    const openDialog = async () => {
+      root.querySelector('[aria-label="Settings"]').click();
+      await settle(30);
+      [...document.querySelectorAll('.menu .menu-item')]
+        .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
+      return document.querySelector('.reminder-panel');
+    };
+    const panel = await openDialog();
+    const period = panel.querySelector('.reminder-period');
+    const endMode = panel.querySelector('.reminder-end-mode');
+    const actions = panel.querySelector('.confirm-actions');
+    expect(period).not.toBeNull();
+    expect(endMode.nextElementSibling).toBe(period);
+    expect(period.nextElementSibling).toBe(actions);
+    expect(period.querySelector('.reminder-label').textContent).toBe('Reminder period');
+    const month = panel.querySelector('#reminder-within-month');
+    const week = panel.querySelector('#reminder-within-week');
+    const days = panel.querySelector('#reminder-within-days');
+    expect([month.type, week.type, days.type]).toEqual(['radio', 'radio', 'radio']);
+    expect([month.name, week.name, days.name]).toEqual([
+      'reminder-within', 'reminder-within', 'reminder-within',
+    ]);
+    expect(month.closest('label').textContent).toBe('Only remind messages from the last month');
+    expect(week.closest('label').textContent).toBe('Only remind messages from the last week');
+    expect(days.closest('label').textContent).toBe('Only remind messages from the last 3 days');
+    expect(month.checked).toBe(true);
+    expect(week.checked).toBe(false);
+    expect(days.checked).toBe(false);
+
+    week.click();
+    expect(month.checked).toBe(false);
+    expect(week.checked).toBe(true);
+    expect(days.checked).toBe(false);
+    panel.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(50);
+    expect(document.querySelector('.reminder-panel')).toBeNull();
+    expect(settings.get('remindWithinDays', 30)).toBe(7);
+    await waitFor(() => reminderTexts().length === 2);
+    expect(reminderTexts().sort()).toEqual(['Cc only notice', 'Week notice']);
+
+    const reopened = await openDialog();
+    expect(reopened.querySelector('#reminder-within-month').checked).toBe(false);
+    expect(reopened.querySelector('#reminder-within-week').checked).toBe(true);
+    reopened.querySelector('#reminder-within-days').click();
+    expect(reopened.querySelector('#reminder-within-week').checked).toBe(false);
+    expect(reopened.querySelector('#reminder-within-days').checked).toBe(true);
+    reopened.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(50);
+    expect(settings.get('remindWithinDays', 30)).toBe(3);
+    await waitFor(() => reminderTexts().length === 1);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+
+    const finalPanel = await openDialog();
+    expect(finalPanel.querySelector('#reminder-within-month').checked).toBe(false);
+    expect(finalPanel.querySelector('#reminder-within-week').checked).toBe(false);
+    expect(finalPanel.querySelector('#reminder-within-days').checked).toBe(true);
+    [...finalPanel.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel').click();
+    await settle(30);
+    expect(document.querySelector('.reminder-panel')).toBeNull();
+  });
+
   it('edits and saves split reminder rules from the standalone gear menu', async () => {
     const settings = createSettings('reminder-dialog', memoryStorage());
     await mount({ settings });
@@ -1162,6 +1420,13 @@ describe('priority reminder banner', () => {
     const recipientFirst = panel.querySelector('#reminder-recipient-first');
     const recipientSecond = panel.querySelector('#reminder-recipient-second');
     const recipientLater = panel.querySelector('#reminder-recipient-later');
+    const recipientRow = recipientLater.closest('label').parentElement;
+    expect(recipientFirst.closest('label').textContent).toBe('I am the first recipient');
+    expect(recipientSecond.closest('label').textContent).toBe('I am the second recipient');
+    expect(recipientLater.closest('label').textContent).toBe('I am the third or later recipient');
+    expect(recipientRow.classList.contains('reminder-recipient-row')).toBe(true);
+    expect(recipientRow.querySelector('.reminder-inline-hint').textContent)
+      .toBe('Checks your address position in the To order; Cc addresses are not counted.');
     const subjectEnabled = panel.querySelector('#reminder-subject-keywords-enabled');
     const subject = panel.querySelector('#reminder-subject-keywords');
     const bodyEnabled = panel.querySelector('#reminder-body-keywords-enabled');
@@ -1400,6 +1665,7 @@ describe('priority reminder banner', () => {
       prefs: {
         remindRecipientFirst: true,
         remindRecipientLater: true,
+        remindBodyKeywords: 'zephyr',
         remindEndReply: true,
         remindEndRead: true,
         remindEndDeleted: true,
