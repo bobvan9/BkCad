@@ -17,6 +17,7 @@ export function createPageStack({
   getRevision,
   getPageIds = () => null,
   getLayers = () => undefined,
+  getRotation = () => 0,
   currentIndex,
   canFollowScroll,
   onScrollPage,
@@ -24,7 +25,12 @@ export function createPageStack({
   let slots = [];
   let sizes = []; // natural page sizes at scale 1, rotation applied
   let sizesGeometry = null; // the document geometry those sizes were read for
+  let sizesRotation = null; // the viewing rotation those sizes were read for
   let fallback = { width: 612, height: 792 };
+  const normalizedRotation = (value) => ((Math.round(Number(value) || 0) % 360) + 360) % 360;
+  const currentRotation = () => normalizedRotation(getRotation?.());
+  const rotationFor = (page, rotation = currentRotation()) =>
+    normalizedRotation((Number(page?.rotate) || 0) + rotation);
   let continuous = true,
     twoUp = false,
     // Side by side, the first page alone on the right, as a book's cover: then 2 and 3 face.
@@ -101,23 +107,30 @@ export function createPageStack({
   async function loadSizes(pdf, geometry = null) {
     const request = ++sizeRequest;
     const count = pdf.numPages;
-    if (geometry === null || geometry !== sizesGeometry || sizes.length !== count)
-      sizes = new Array(count);
-    sizesGeometry = geometry;
+    const rotation = currentRotation();
+    const refit =
+      geometry === null ||
+      geometry !== sizesGeometry ||
+      rotation !== sizesRotation ||
+      sizes.length !== count;
+    const loaded = refit ? new Array(count) : sizes.slice();
     for (let i = 0; i < count; i += 16) {
       const batch = [];
-      let changed = false;
+      let changed = refit;
       for (let k = i; k < Math.min(count, i + 16); k++)
         batch.push(
           pdf.getPage(k + 1).then((page) => {
-            const view = page.getViewport({ scale: 1 });
-            const known = sizes[k];
+            const view = page.getViewport({ scale: 1, rotation: rotationFor(page, rotation) });
+            const known = loaded[k];
             if (known?.width !== view.width || known?.height !== view.height) changed = true;
-            sizes[k] = { width: view.width, height: view.height };
+            loaded[k] = { width: view.width, height: view.height };
           }),
         );
       await Promise.all(batch).catch(() => {});
       if (destroyed || request !== sizeRequest || getPdf() !== pdf) return;
+      sizes = loaded;
+      sizesGeometry = geometry;
+      sizesRotation = rotation;
       if (i === 0 && sizes[0]) fallback = sizes[currentIndex()] || sizes[0];
       if (changed) keepInPlace(() => layout());
     }
@@ -202,6 +215,7 @@ export function createPageStack({
         target.getContext('2d').drawImage(source, 0, 0);
         previous.dataset.revision = String(getRevision());
         previous.dataset.zoom = String(getZoom());
+        previous.dataset.rotation = String(currentRotation());
         delete previous.dataset.stale;
       }
     }
@@ -219,6 +233,7 @@ export function createPageStack({
     if (canvas) canvas.width = canvas.height = 0;
     delete slot.dataset.revision;
     delete slot.dataset.zoom;
+    delete slot.dataset.rotation;
     delete slot.dataset.stale;
   }
 
@@ -228,9 +243,11 @@ export function createPageStack({
     if (!slot || !pdf || index === currentIndex() || slot.contains(paper)) return;
     const zoom = getZoom();
     const revision = String(getRevision());
+    const rotation = currentRotation();
     if (
       slot.dataset.revision === revision &&
       Number(slot.dataset.zoom) === zoom &&
+      Number(slot.dataset.rotation) === rotation &&
       !slot.dataset.stale
     )
       return;
@@ -241,8 +258,14 @@ export function createPageStack({
     let page = null;
     try {
       page = await pdf.getPage(index + 1);
-      if (destroyed || rendering.get(index) !== marker || getPdf() !== pdf) return;
-      const viewport = page.getViewport({ scale: zoom });
+      if (
+        destroyed ||
+        rendering.get(index) !== marker ||
+        getPdf() !== pdf ||
+        currentRotation() !== rotation
+      )
+        return;
+      const viewport = page.getViewport({ scale: zoom, rotation: rotationFor(page, rotation) });
       // Within a pixel budget per picture, as for the page being edited.
       const ratio = Math.min(
         window.devicePixelRatio || 1,
@@ -259,7 +282,13 @@ export function createPageStack({
         optionalContentConfigPromise: getLayers(),
       });
       await task.promise;
-      if (destroyed || rendering.get(index) !== marker || slot.contains(paper)) return;
+      if (
+        destroyed ||
+        rendering.get(index) !== marker ||
+        slot.contains(paper) ||
+        currentRotation() !== rotation
+      )
+        return;
       const canvas = slot.querySelector('.page-image');
       canvas.width = buffer.width;
       canvas.height = buffer.height;
@@ -267,6 +296,7 @@ export function createPageStack({
       buffer.width = buffer.height = 0;
       slot.dataset.revision = revision;
       slot.dataset.zoom = String(zoom);
+      slot.dataset.rotation = String(rotation);
       delete slot.dataset.stale;
     } catch {
       /* A cancelled or failed picture leaves the blank page; the next pass retries. */

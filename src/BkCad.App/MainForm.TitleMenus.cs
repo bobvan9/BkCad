@@ -390,10 +390,12 @@ public sealed partial class MainForm
             ("File", () =>
             {
                 var items = new List<MenuItem>();
-                // A PDF just opened shows its pure viewing page: no save until Edit brings the tools.
+                // A PDF just opened shows its pure viewing page: only reading actions until Edit
+                // brings the tools.
                 if (_pdf.Viewing)
                 {
                     items.Add(PdfItem("open", "Open", "folder-open"));
+                    items.Add(PdfItem("save-as", "Save as…", "save-all"));
                     items.Add(PdfItem("dimension-recognize", "Recognize dimensions…", "search"));
                     items.Add(Sep());
                     items.Add(PdfItem("print", "Print", "printer"));
@@ -561,6 +563,12 @@ public sealed partial class MainForm
                 items.Add(PdfItem("display-two-continuous", "Two-page scrolling", "layers"));
                 items.Add(PdfItem("display-two", "Two-page", "square"));
                 items.Add(PdfItem("show-cover", "Show cover page", "file-text"));
+            }
+            else
+            {
+                items.Add(Sep());
+                items.Add(PdfItem("rotate-view-cw", "Rotate clockwise", "rotate-cw"));
+                items.Add(PdfItem("rotate-view-ccw", "Rotate counterclockwise", "rotate-ccw"));
             }
             items.Add(Sep());
             items.Add(PdfItem("fullscreen", "Full screen mode", "maximize"));

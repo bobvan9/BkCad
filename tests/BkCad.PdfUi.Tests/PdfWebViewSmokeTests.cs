@@ -175,6 +175,8 @@ public sealed class PdfWebViewSmokeTests
               };
               const editor = document.querySelector('.editor');
               const edit = document.querySelector('.viewer-edit');
+              const rotateCcw = document.querySelector('.viewer-rotate-ccw');
+              const rotateCw = document.querySelector('.viewer-rotate-cw');
               return {
                 readOnly: !!editor && editor.classList.contains('read-mode'),
                 headerVisible: visible(document.querySelector('.editor-header')),
@@ -182,6 +184,8 @@ public sealed class PdfWebViewSmokeTests
                 contextVisible: visible(document.querySelector('.contextbar')),
                 editVisible: visible(edit),
                 editText: edit ? edit.innerText.trim() : '',
+                rotateCcwVisible: visible(rotateCcw),
+                rotateCwVisible: visible(rotateCw),
                 pageControlsVisible: visible(document.querySelector('.page-controls')),
               };
             })())
@@ -195,8 +199,119 @@ public sealed class PdfWebViewSmokeTests
             Assert.False(v.GetProperty("contextVisible").GetBoolean(), viewerRaw);
             Assert.True(v.GetProperty("editVisible").GetBoolean(), viewerRaw);
             Assert.Equal("编辑", v.GetProperty("editText").GetString());
+            Assert.True(v.GetProperty("rotateCcwVisible").GetBoolean(), viewerRaw);
+            Assert.True(v.GetProperty("rotateCwVisible").GetBoolean(), viewerRaw);
             Assert.True(v.GetProperty("pageControlsVisible").GetBoolean(), viewerRaw);
         }
+
+        // The viewing page has its own right-click menu, and rotating turns the page, its
+        // slot and the fitted view while leaving the file unchanged.
+        var readerMenuRaw = await EvalTextAsync(web, """
+            JSON.stringify((() => {
+              const target = document.querySelector('.workspace .paper canvas')
+                || document.querySelector('.workspace .paper')
+                || document.querySelector('.workspace');
+              const r = target.getBoundingClientRect();
+              const event = new MouseEvent('contextmenu', {
+                bubbles: true,
+                cancelable: true,
+                clientX: r.left + r.width / 2,
+                clientY: r.top + r.height / 2,
+                button: 2,
+              });
+              target.dispatchEvent(event);
+              const menu = document.querySelector('.menu');
+              const rect = menu ? menu.getBoundingClientRect() : null;
+              return {
+                prevented: event.defaultPrevented,
+                visible: !!rect && rect.width > 0 && rect.height > 0
+                  && getComputedStyle(menu).display !== 'none',
+                items: menu
+                  ? Array.from(menu.querySelectorAll('.menu-item')).map((item) => ({
+                      label: item.querySelector('.menu-label')?.innerText.trim() ?? '',
+                      disabled: item.disabled,
+                    }))
+                  : [],
+              };
+            })())
+            """);
+        using (var menuDoc = JsonDocument.Parse(readerMenuRaw))
+        {
+            var m = menuDoc.RootElement;
+            Assert.True(m.GetProperty("prevented").GetBoolean(), readerMenuRaw);
+            Assert.True(m.GetProperty("visible").GetBoolean(), readerMenuRaw);
+            var items = m.GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(
+                new[] { "另存为…", "打印…", "编辑", "顺时针旋转", "逆时针旋转" },
+                items.Select(item => item.GetProperty("label").GetString()));
+            Assert.All(items, item => Assert.False(item.GetProperty("disabled").GetBoolean(), readerMenuRaw));
+        }
+
+        var menuRotateClicked = await EvalTextAsync(web, """
+            (() => {
+              const item = Array.from(document.querySelectorAll('.menu .menu-item'))
+                .find((b) => b.querySelector('.menu-label')?.innerText.trim() === '顺时针旋转');
+              if (!item || item.disabled) return 'missing';
+              item.click();
+              return 'clicked';
+            })()
+            """);
+        Assert.Equal("clicked", menuRotateClicked);
+
+        async Task<bool> WaitForOrientationAsync(bool portrait)
+        {
+            var raw = "";
+            for (var i = 0; i < 60; i++)
+            {
+                await Task.Delay(100);
+                raw = await EvalTextAsync(web, """
+                    JSON.stringify((() => {
+                      const paper = document.querySelector('.paper');
+                      if (!paper) return { width: 0, height: 0, slotWidth: 0, slotHeight: 0 };
+                      const p = paper.getBoundingClientRect();
+                      const slot = paper.closest('.page-slot');
+                      const s = slot ? slot.getBoundingClientRect() : null;
+                      return {
+                        width: p.width,
+                        height: p.height,
+                        slotWidth: s ? s.width : 0,
+                        slotHeight: s ? s.height : 0,
+                      };
+                    })())
+                    """);
+                using var doc = JsonDocument.Parse(raw);
+                var r = doc.RootElement;
+                var w = r.GetProperty("width").GetDouble();
+                var h = r.GetProperty("height").GetDouble();
+                var sw = r.GetProperty("slotWidth").GetDouble();
+                var sh = r.GetProperty("slotHeight").GetDouble();
+                if (portrait
+                    ? h > w && w > 0 && sh > sw && sw > 0
+                    : w > h && h > 0 && sw > sh && sh > 0)
+                    return true;
+            }
+            return false;
+        }
+
+        Assert.True(await WaitForOrientationAsync(true), "Rotating from the reading right-click menu did not turn the page");
+        Assert.Equal("clicked", await EvalTextAsync(web, """
+            (() => {
+              const btn = document.querySelector('.viewer-rotate-ccw');
+              if (!btn || btn.disabled) return 'missing';
+              btn.click();
+              return 'clicked';
+            })()
+            """));
+        Assert.True(await WaitForOrientationAsync(false), "The counterclockwise reading button did not turn the page back");
+        Assert.Equal("clicked", await EvalTextAsync(web, """
+            (() => {
+              const btn = document.querySelector('.viewer-rotate-cw');
+              if (!btn || btn.disabled) return 'missing';
+              btn.click();
+              return 'clicked';
+            })()
+            """));
+        Assert.True(await WaitForOrientationAsync(true), "The clockwise reading button did not turn the page");
 
         // Helvetica is a standard 14 font every reader substitutes itself, so the notice skips it;
         // the non-standard unembedded face still brings the notice up.
@@ -245,12 +360,15 @@ public sealed class PdfWebViewSmokeTests
                   };
                   const editor = document.querySelector('.editor');
                   const edit = document.querySelector('.viewer-edit');
+                  const paper = document.querySelector('.paper');
+                  const box = paper ? paper.getBoundingClientRect() : null;
                   return {
                     readOnly: !!editor && editor.classList.contains('read-mode'),
                     headerVisible: visible(document.querySelector('.editor-header')),
                     toolsVisible: visible(document.querySelector('button[data-tool="text"]')),
                     sidebarVisible: visible(document.querySelector('.page-sidebar')),
                     editVisible: visible(edit),
+                    landscape: !!box && box.width > box.height && box.height > 0,
                   };
                 })())
                 """);
@@ -260,7 +378,8 @@ public sealed class PdfWebViewSmokeTests
                 && e.GetProperty("headerVisible").GetBoolean()
                 && e.GetProperty("toolsVisible").GetBoolean()
                 && e.GetProperty("sidebarVisible").GetBoolean()
-                && !e.GetProperty("editVisible").GetBoolean();
+                && !e.GetProperty("editVisible").GetBoolean()
+                && e.GetProperty("landscape").GetBoolean();
         }
         Assert.True(editing, "Choosing Edit did not restore the PDF tools: " + editRaw);
         for (var i = 0; i < 40 && viewingProp.GetValue(pdf) is true; i++) await Task.Delay(100);

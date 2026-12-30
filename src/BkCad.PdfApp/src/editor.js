@@ -311,6 +311,11 @@ export function createEditor({
     zoom = 1;
   let restoringView = !!restoreView;
   let pagePixelRatio = 1;
+  let viewRotation = 0;
+  let viewRotationWork = Promise.resolve();
+  const normalizedRotation = (angle) => ((Math.round(Number(angle) || 0) % 360) + 360) % 360;
+  const totalRotation = (page) =>
+    normalizedRotation((Number(page?.rotate) || 0) + viewRotation);
   let shownTitle = null; // the document's own title, when it asks to be shown by it
   let reportedViewing = null; // last viewing state told to the host's title bar
   let pdfaClaim = null; // the PDF/A level the file claims, read when it opens or is converted
@@ -1428,6 +1433,7 @@ export function createEditor({
     getRevision: () => session.revision,
     getPageIds: (revision) => session.pagesAt(revision),
     getLayers: () => documentLayers || undefined,
+    getRotation: () => viewRotation,
     currentIndex: () => pageIndex,
     canFollowScroll: () =>
       !busy &&
@@ -3778,6 +3784,18 @@ export function createEditor({
   redoButton.addEventListener('pointerdown', (e) => {
     if (e.button === 0) holdNudges();
   });
+  const rotateLeftButton = iconButton(
+    'Rotate counterclockwise',
+    'RotateCcw',
+    safe(() => rotateView(-90)),
+    { class: 'icon-btn viewer-rotate viewer-rotate-ccw' },
+  );
+  const rotateRightButton = iconButton(
+    'Rotate clockwise',
+    'RotateCw',
+    safe(() => rotateView(90)),
+    { class: 'icon-btn viewer-rotate viewer-rotate-cw' },
+  );
   const editButton = button(
     'Edit',
     'Pencil',
@@ -3797,7 +3815,14 @@ export function createEditor({
     'btn viewer-recognize',
     { title: 'Recognize dimensions', 'aria-label': 'Recognize dimensions' },
   );
-  const viewerActions = el('div', { class: 'viewer-actions' }, recognizeButton, editButton);
+  const viewerActions = el(
+    'div',
+    { class: 'viewer-actions' },
+    rotateLeftButton,
+    rotateRightButton,
+    recognizeButton,
+    editButton,
+  );
   const editorRoot = el(
     'div',
     {
@@ -3868,8 +3893,59 @@ export function createEditor({
   document.addEventListener('cut', restrictCopy);
   document.addEventListener('dragstart', restrictCopy);
   editorRoot.addEventListener('contextmenu', (event) => {
-    if (!access().copy && event.target.matches('canvas, img')) event.preventDefault();
+    if (event.defaultPrevented) return;
+    if (!access().copy && event.target.matches?.('canvas, img')) event.preventDefault();
+    if (!viewing() || !pdf || !workspace.contains(event.target)) return;
+    if (event.target.closest?.('button, dialog, .viewer-actions, .page-controls')) return;
+    event.preventDefault();
+    showReaderMenu(event);
   });
+  function showReaderMenu(event) {
+    const target = event.target instanceof Element ? event.target : workspace;
+    openMenu({
+      anchor: workspace.contains(target) ? target : workspace,
+      items: [
+        {
+          label: 'Save as…',
+          icon: 'SaveAll',
+          disabled: saving || busy,
+          onSelect: safe(saveAs),
+        },
+        {
+          label: 'Print…',
+          icon: 'Printer',
+          permission: 'print',
+          disabled: busy || !access().print,
+          onSelect: pageDialog(printDialog),
+        },
+        {
+          label: 'Edit',
+          icon: 'Pencil',
+          onSelect: safe(async () => {
+            await setReadMode(false);
+            if (!destroyed && !viewing()) workspace.focus({ preventScroll: true });
+          }),
+        },
+        { separator: true },
+        {
+          label: 'Rotate clockwise',
+          icon: 'RotateCw',
+          disabled: busy || !pdf,
+          onSelect: safe(() => rotateView(90)),
+        },
+        {
+          label: 'Rotate counterclockwise',
+          icon: 'RotateCcw',
+          disabled: busy || !pdf,
+          onSelect: safe(() => rotateView(-90)),
+        },
+      ],
+      label: 'PDF',
+      x: event.clientX,
+      y: event.clientY,
+      minWidth: 220,
+    });
+  }
   // A draft of right-to-left text is edited in reading order; the PDF draws it in visual order.
   const drawnText = (edit, text) => (edit.direction ? reorderText(text, edit.direction) : text);
   const drawnSegments = (edit, segments) =>
@@ -3924,6 +4000,7 @@ export function createEditor({
     });
     setStepOff(zoomInButton, busy || !pdf || zoom >= ZOOM_LEVELS.at(-1) - 1e-9);
     setStepOff(zoomOutButton, busy || !pdf || zoom <= ZOOM_LEVELS[0] + 1e-9);
+    rotateLeftButton.disabled = rotateRightButton.disabled = busy || !pdf;
     recognizeButton.disabled = busy || !pdf;
     setText(nameButton.querySelector('span'), name.replace(/\.pdf$/i, ''));
     nameButton.setAttribute('aria-label', t(`Rename ${name}`));
@@ -4202,7 +4279,8 @@ export function createEditor({
       // The page left behind releases its decoded pictures (see the thumbnails).
       if (currentPage && currentPage !== page) currentPage.cleanup();
       currentPage = page;
-      const natural = page.getViewport({ scale: 1 });
+      const rotation = totalRotation(page);
+      const natural = page.getViewport({ scale: 1, rotation });
       // An object's properties dock must not refit the page when its edit redraws it.
       // Preserve the selection's scale until deselection; newer zoom/page choices still win.
       const keepScale =
@@ -4217,7 +4295,7 @@ export function createEditor({
         zoom = computeZoom(natural);
       }
       syncZoomSelect();
-      const nextViewport = page.getViewport({ scale: zoom });
+      const nextViewport = page.getViewport({ scale: zoom, rotation });
       // Match the device ratio within the pixel budget: drafts are DOM text rasterized at the
       // device ratio, so a page rendered at a lower ratio positions hinted glyphs differently.
       const ratio = Math.min(
@@ -5058,6 +5136,24 @@ export function createEditor({
   } catch {
     /* The preference is optional. */
   }
+  /** Turn the pages on screen while reading; the file itself is unchanged and Edit restores it. */
+  function rotateView(delta) {
+    const apply = async () => {
+      if (destroyed || !pdf || !viewing() || busy) return;
+      const source = pdf;
+      const next = normalizedRotation(viewRotation + delta);
+      if (next === viewRotation) return;
+      viewRotation = next;
+      await stack.loadSizes(source, session.geometry);
+      if (destroyed || pdf !== source || !viewing() || viewRotation !== next) return;
+      await renderPage();
+      if (destroyed || pdf !== source || !viewing() || viewRotation !== next) return;
+      stack.refresh();
+      updateStatus();
+    };
+    viewRotationWork = viewRotationWork.catch(() => {}).then(apply);
+    return viewRotationWork;
+  }
   /** Reading mode is the pure viewing page: only the pages, their controls and Edit. */
   let readModeWork = Promise.resolve();
   function setReadMode(on, { quiet = false } = {}) {
@@ -5097,7 +5193,17 @@ export function createEditor({
               : 'Read mode. Press Escape or choose Edit to show the tools again.',
           );
       } else {
+        const hadRotation = viewRotation !== 0;
+        viewRotation = 0;
         editorRoot.classList.toggle('read-mode', false);
+        if (hadRotation && pdf) {
+          const source = pdf;
+          await stack.loadSizes(source, session.geometry);
+          if (destroyed || pdf !== source) return;
+          await renderPage();
+          if (destroyed || pdf !== source) return;
+          stack.refresh();
+        }
         // Reopening the tools follows the current tool, bringing back its targets and layers.
         await setTool(tool);
         if (destroyed) return;
@@ -16066,6 +16172,11 @@ export function createEditor({
     runCommand: (id) => {
       if (id === 'find') {
         openSearch();
+        return true;
+      }
+      if (id === 'rotate-view-cw' || id === 'rotate-view-ccw') {
+        if (!viewing()) return false;
+        safe(() => rotateView(id === 'rotate-view-cw' ? 90 : -90))();
         return true;
       }
       return ribbon.run(id);

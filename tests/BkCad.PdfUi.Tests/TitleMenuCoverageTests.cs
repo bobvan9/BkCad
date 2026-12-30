@@ -266,9 +266,12 @@ public sealed class TitleMenuCoverageTests
                 var viewLabels = new HashSet<string>(StringComparer.Ordinal);
                 CollectLabels(viewItems, viewLabels);
                 Assert.Contains("Read mode", viewLabels);
+                Assert.Contains("Rotate clockwise", viewLabels);
+                Assert.Contains("Rotate counterclockwise", viewLabels);
                 var fileLabels = new HashSet<string>(StringComparer.Ordinal);
                 CollectLabels(viewingMenus.Single(m => m.Label == "File").Items, fileLabels);
                 Assert.Contains("Open", fileLabels);
+                Assert.Contains("Save as…", fileLabels);
                 Assert.Contains("Print", fileLabels);
                 Assert.DoesNotContain("Save", fileLabels);
             }
