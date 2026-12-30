@@ -635,7 +635,41 @@ public sealed class SettingsDialogTests
                     Assert.Equal(SettingsUi.PageWidth, card.Width);
                 }
                 Assert.Equal(3, mail.Controls.OfType<SettingsCard>().Count());
-                Assert.Equal(4, prefs.Controls.OfType<SettingsCard>().Count());
+                var prefCards = prefs.Controls.OfType<SettingsCard>().ToList();
+                Assert.Equal(4, prefCards.Count);
+                Assert.Equal(new[]
+                {
+                    SettingsCardTint.White, SettingsCardTint.Blue,
+                    SettingsCardTint.Yellow, SettingsCardTint.White,
+                }, prefCards.Select(card => card.Tint));
+                Assert.Equal("Display", prefCards[0].Controls.OfType<Label>().First().Text);
+                Assert.Equal("Priority reminders", prefCards[1].Controls.OfType<Label>().First().Text);
+                Assert.Equal("Writing", prefCards[2].Controls.OfType<Label>().First().Text);
+                Assert.Equal("Attachments", prefCards[3].Controls.OfType<Label>().First().Text);
+
+                var pageCards = new List<SettingsCard>();
+                void CollectCards(Control control)
+                {
+                    if (control is SettingsCard card)
+                    {
+                        pageCards.Add(card);
+                        return;
+                    }
+                    foreach (Control child in control.Controls) CollectCards(child);
+                }
+                foreach (Control child in page.Controls) CollectCards(child);
+                Assert.Equal(8, pageCards.Count);
+                for (var i = 0; i < pageCards.Count; i++)
+                    Assert.Equal((SettingsCardTint)(i % 3), pageCards[i].Tint);
+
+                var white = SettingsCard.CardColors(SettingsCardTint.White);
+                var blue = SettingsCard.CardColors(SettingsCardTint.Blue);
+                var yellow = SettingsCard.CardColors(SettingsCardTint.Yellow);
+                Assert.NotEqual(white.Fill, blue.Fill);
+                Assert.NotEqual(white.Fill, yellow.Fill);
+                Assert.NotEqual(blue.Fill, yellow.Fill);
+                Assert.True(blue.Fill.B > blue.Fill.R);
+                Assert.True(yellow.Fill.R > yellow.Fill.B);
                 Assert.Equal("邮箱同步", TranslationsZh.Map["Mailbox sync"]);
                 dialog.Close();
             }

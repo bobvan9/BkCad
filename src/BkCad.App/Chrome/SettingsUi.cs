@@ -81,7 +81,21 @@ internal static class SettingsUi
             page.Controls.Add(child, 0, page.RowCount);
             page.RowCount++;
         }
+        var cards = new List<SettingsCard>();
+        foreach (var child in children) CollectCards(child, cards);
+        for (var i = 0; i < cards.Count; i++)
+            cards[i].Tint = (SettingsCardTint)(i % 3);
         return page;
+    }
+
+    private static void CollectCards(Control control, List<SettingsCard> cards)
+    {
+        if (control is SettingsCard card)
+        {
+            cards.Add(card);
+            return;
+        }
+        foreach (Control child in control.Controls) CollectCards(child, cards);
     }
 
     public static SettingsCard Card(string title, params Control[] children) =>
@@ -383,8 +397,17 @@ internal sealed class SettingsNav : Control
     }
 }
 
+internal enum SettingsCardTint
+{
+    White,
+    Blue,
+    Yellow,
+}
+
 internal sealed class SettingsCard : TableLayoutPanel
 {
+    private SettingsCardTint _tint;
+
     public SettingsCard(string? title, IEnumerable<Control> children, Padding padding)
     {
         var t = ThemeManager.Active;
@@ -420,13 +443,39 @@ internal sealed class SettingsCard : TableLayoutPanel
         }
     }
 
-    protected override void OnPaint(UiGraphics g)
+    internal SettingsCardTint Tint
+    {
+        get => _tint;
+        set
+        {
+            if (_tint == value) return;
+            _tint = value;
+            Invalidate();
+        }
+    }
+
+    internal static (Color Fill, Color Border) CardColors(SettingsCardTint tint)
     {
         var t = ThemeManager.Active;
+        return tint switch
+        {
+            SettingsCardTint.Blue => (
+                ChromeStyle.Mixed(t.BgElev, t.IsDark ? t.Accent : Color.FromArgb(0x1f, 0x6f, 0xeb), t.IsDark ? 0.10f : 0.07f),
+                ChromeStyle.Mixed(t.Border, t.IsDark ? t.Accent : Color.FromArgb(0x1f, 0x6f, 0xeb), t.IsDark ? 0.22f : 0.20f)),
+            SettingsCardTint.Yellow => (
+                ChromeStyle.Mixed(t.BgElev, t.IsDark ? Color.FromArgb(0xe0, 0xa8, 0x00) : Color.FromArgb(0xf0, 0xb4, 0x29), t.IsDark ? 0.10f : 0.12f),
+                ChromeStyle.Mixed(t.Border, t.IsDark ? Color.FromArgb(0xe0, 0xa8, 0x00) : Color.FromArgb(0xf0, 0xb4, 0x29), t.IsDark ? 0.22f : 0.24f)),
+            _ => (t.BgElev, t.Border),
+        };
+    }
+
+    protected override void OnPaint(UiGraphics g)
+    {
         var w = (float)ActualWidth;
         var h = (float)ActualHeight;
         if (w <= 0 || h <= 0) return;
-        ChromeStyle.Box(g, new RectangleF(0, 0, w, h), 10f, t.BgElev, t.Border, 1f);
+        var (fill, border) = CardColors(_tint);
+        ChromeStyle.Box(g, new RectangleF(0, 0, w, h), 10f, fill, border, 1f);
     }
 }
 
