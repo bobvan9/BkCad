@@ -80,6 +80,8 @@ public sealed class MailPreferencesTests
         Assert.False(defaults.RemindRecipient);
         Assert.Equal("", defaults.RemindSenders);
         Assert.Equal("", defaults.RemindKeywords);
+        Assert.Equal("reply", defaults.RemindEndMode);
+        Assert.Equal(10, defaults.RemindReadSeconds);
         Assert.Equal("", MailPreferences.NormalizeReminderList(null));
         Assert.Equal("", MailPreferences.NormalizeReminderList("  ，; \r\n "));
         Assert.Equal("a@x.com, b@x.com",
@@ -90,40 +92,83 @@ public sealed class MailPreferencesTests
             RemindRecipient = true,
             RemindSenders = " Alice@Example.com，bob@example.com;\n alice@example.com ",
             RemindKeywords = " Invoice , URGENT\r\ninvoice ",
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
         }, path);
         var loaded = MailPreferencesStore.Load(path);
         Assert.True(loaded.RemindRecipient);
         Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
         Assert.Equal("Invoice, URGENT", loaded.RemindKeywords);
+        Assert.Equal("read", loaded.RemindEndMode);
+        Assert.Equal(25, loaded.RemindReadSeconds);
         Assert.True(loaded.SameAs(new MailPreferences
         {
             RemindRecipient = true,
             RemindSenders = "alice@example.com, BOB@EXAMPLE.COM",
             RemindKeywords = "invoice, urgent",
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {
             RemindRecipient = false,
             RemindSenders = loaded.RemindSenders,
             RemindKeywords = loaded.RemindKeywords,
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {
             RemindRecipient = true,
             RemindSenders = "alice@example.com",
             RemindKeywords = loaded.RemindKeywords,
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
         }));
         Assert.False(loaded.SameAs(new MailPreferences
         {
             RemindRecipient = true,
             RemindSenders = loaded.RemindSenders,
             RemindKeywords = "invoice",
+            RemindEndMode = "read",
+            RemindReadSeconds = 25,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = loaded.RemindSenders,
+            RemindKeywords = loaded.RemindKeywords,
+            RemindEndMode = "reply",
+            RemindReadSeconds = 25,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = loaded.RemindSenders,
+            RemindKeywords = loaded.RemindKeywords,
+            RemindEndMode = "read",
+            RemindReadSeconds = 30,
         }));
 
         var clone = loaded.Clone();
         Assert.True(loaded.SameAs(clone));
         clone.RemindSenders = "changed@example.com";
+        clone.RemindEndMode = "reply";
+        clone.RemindReadSeconds = 99;
         Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
+        Assert.Equal("read", loaded.RemindEndMode);
+        Assert.Equal(25, loaded.RemindReadSeconds);
+
+        var normalizedInvalid = new MailPreferences
+        {
+            RemindEndMode = "other", RemindReadSeconds = 0,
+        }.Normalized();
+        Assert.Equal("reply", normalizedInvalid.RemindEndMode);
+        Assert.Equal(10, normalizedInvalid.RemindReadSeconds);
+        Assert.Equal("reply", new MailPreferences { RemindEndMode = null! }.Normalized().RemindEndMode);
+        Assert.Equal(10, new MailPreferences { RemindReadSeconds = 601 }.Normalized().RemindReadSeconds);
+        foreach (var seconds in new[] { 1, 10, 30, 600 })
+            Assert.Equal(seconds, new MailPreferences { RemindReadSeconds = seconds }.Normalized().RemindReadSeconds);
 
         // Preferences files from before reminders existed keep their defaults.
         File.WriteAllText(path, "{\"Density\":\"compact\"}");
@@ -131,6 +176,8 @@ public sealed class MailPreferencesTests
         Assert.False(older.RemindRecipient);
         Assert.Equal("", older.RemindSenders);
         Assert.Equal("", older.RemindKeywords);
+        Assert.Equal("reply", older.RemindEndMode);
+        Assert.Equal(10, older.RemindReadSeconds);
     }
 
     [Fact]

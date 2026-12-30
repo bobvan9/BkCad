@@ -125,6 +125,7 @@ public static partial class TranslationsZh
         m["Keep translation shortcuts working in the background after BkCad exits."] = "BkCad 退出后，翻译快捷键仍在后台可用。";
         m["Could not change the background translation service setting."] = "无法修改后台翻译服务设置。";
         m["Startup window"] = "启动窗口";
+        m["Startup mode"] = "启动方式";
         m["Screen resolution: {0} × {1}"] = "本机分辨率：{0} × {1}";
         m["By screen percentage"] = "按屏幕百分比";
         m["Maximized"] = "最大化";

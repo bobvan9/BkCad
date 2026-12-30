@@ -2,6 +2,7 @@
 // Email page. They are stored on this PC by MailPreferencesStore and handed
 // to the bundled mail app in its boot script, replacing its gear menu.
 
+using System.Globalization;
 using BkCad.App.Chrome;
 using BkCad.Editor;
 
@@ -28,7 +29,8 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
 
     private readonly ComboBox _density, _undoSend, _signatureFont, _signatureSize, _signatureColor;
     private readonly CheckBox _signatureBold, _remindRecipient;
-    private readonly TextBox _signature, _attachmentFolder, _remindSenders, _remindKeywords;
+    private readonly RadioButton _remindEndReply, _remindEndRead;
+    private readonly TextBox _signature, _attachmentFolder, _remindSenders, _remindKeywords, _remindReadSeconds;
     private readonly Label _message, _logoNameLabel;
     private readonly PictureBox _logoPreview;
     private readonly Button _logoRemove;
@@ -49,33 +51,55 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         Margin = new Padding(0);
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+        var resolvedHintWidth = cards ? SettingsUi.FieldHintWidth : hintWidth;
         TableLayoutPanel Group(string title, params Control[] children) =>
-            cards ? SettingsUi.MailCard(title, children) : Dlg.Section(title, children);
+            cards ? SettingsUi.Card(title, children) : Dlg.Section(title, children);
 
         TableLayoutPanel MakeField(string label, Control ctl, string? hint, out Label? hintLabel, bool fill = true) =>
             cards
-                ? SettingsUi.StackedField(label, ctl, hint, out hintLabel, hintWidth, fill)
+                ? SettingsUi.Field(label, ctl, hint, out hintLabel, fill: fill)
                 : Dlg.Field(label, ctl, hint, out hintLabel);
 
+        var comboWidth = cards ? 220 : 180;
         _density = Dlg.Combo(new[]
         {
             new ComboOption("default", "Default"),
             new ComboOption("compact", "Compact"),
-        }, _initial.Density, 180);
+        }, _initial.Density, comboWidth);
         AddRow(Group("Display",
-            MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, fill: !cards)));
-        densityHint!.MaximumSize = new Size(hintWidth, 0);
+            MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, false)));
+        densityHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         _remindRecipient = Dlg.Check("When I am a recipient", _initial.RemindRecipient);
-        _remindRecipient.Margin = new Padding(0, 3, 0, 8);
+        _remindRecipient.Margin = new Padding(0, 4, 0, 8);
         _remindSenders = Dlg.Input(_initial.RemindSenders);
         _remindSenders.PlaceholderText = "name@example.com, other@example.com";
         _remindKeywords = Dlg.Input(_initial.RemindKeywords);
         _remindKeywords.PlaceholderText = "invoice, urgent";
+        _remindEndReply = Dlg.Radio("Must reply to end the reminder", _initial.RemindEndMode == "reply");
+        _remindEndRead = Dlg.Radio("Delayed reading", _initial.RemindEndMode == "read");
+        var remindEndRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        remindEndRow.Controls.Add(_remindEndReply);
+        remindEndRow.Controls.Add(_remindEndRead);
+        _remindReadSeconds = Dlg.Input(
+            _initial.RemindReadSeconds.ToString(CultureInfo.InvariantCulture), 120);
+        _remindReadSeconds.MaxLength = 4;
+        _remindReadSeconds.TextAlign = System.Windows.Forms.HorizontalAlignment.Right;
+        _remindEndReply.CheckedChanged += (_, _) => _remindReadSeconds.Enabled = _remindEndRead.Checked;
+        _remindEndRead.CheckedChanged += (_, _) => _remindReadSeconds.Enabled = _remindEndRead.Checked;
+        _remindReadSeconds.Enabled = _initial.RemindEndMode == "read";
         var remindHint = Dlg.Label(
-            "Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message.",
+            "Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.",
             muted: true);
-        remindHint.MaximumSize = new Size(hintWidth, 0);
+        remindHint.MaximumSize = new Size(resolvedHintWidth, 0);
+        remindHint.Margin = new Padding(0, 2, 0, 8);
         AddRow(Group("Priority reminders",
             _remindRecipient,
             MakeField("Senders", _remindSenders,
@@ -84,14 +108,20 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             MakeField("Keywords", _remindKeywords,
                 "Separate multiple keywords with commas. Matches the subject and message text.",
                 out var keywordsHint),
-            remindHint));
-        sendersHint!.MaximumSize = new Size(hintWidth, 0);
-        keywordsHint!.MaximumSize = new Size(hintWidth, 0);
+            remindHint,
+            SettingsUi.Divider(4, 4),
+            MakeField("End reminder", remindEndRow, null, out _),
+            MakeField("Reading time (seconds)", _remindReadSeconds,
+                "When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.",
+                out var readSecondsHint, false)));
+        sendersHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        keywordsHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        readSecondsHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         var undoOptions = new List<ComboOption> { new(0, "No undo send") };
         foreach (var seconds in MailPreferences.UndoSendChoices.Where(s => s > 0))
             undoOptions.Add(new ComboOption(seconds, Loc.F("Undo send for {0} seconds", seconds)));
-        _undoSend = Dlg.Combo(undoOptions, _initial.UndoSendSeconds, 180);
+        _undoSend = Dlg.Combo(undoOptions, _initial.UndoSendSeconds, comboWidth);
 
         _signature = Dlg.Input(_initial.Signature);
         _signature.Multiline = true;
@@ -108,13 +138,13 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         var sizeOptions = new List<ComboOption>();
         foreach (var size in MailPreferences.SignatureFontSizes)
             sizeOptions.Add(new ComboOption(size, size == 0 ? "Default" : Loc.F("{0} px", size)));
-        _signatureSize = Dlg.Combo(sizeOptions, _initial.SignatureFontSize, 120);
+        _signatureSize = Dlg.Combo(sizeOptions, _initial.SignatureFontSize, cards ? 220 : 120);
 
         var colorOptions = new List<ComboOption> { new("", "Default") };
         foreach (var color in MailPreferences.SignatureColors)
             colorOptions.Add(new ComboOption(color,
                 SignatureColorLabels.TryGetValue(color, out var colorLabel) ? colorLabel : color));
-        _signatureColor = Dlg.Combo(colorOptions, _initial.SignatureColor, 160);
+        _signatureColor = Dlg.Combo(colorOptions, _initial.SignatureColor, cards ? 220 : 160);
         _signatureBold = Dlg.Check("Bold", _initial.SignatureBold);
 
         _logoPreview = new PictureBox
@@ -163,19 +193,20 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         SetSignatureLogo(_initial.SignatureLogoName, _initial.SignatureLogoType, _initial.SignatureLogoData);
 
         AddRow(Group("Writing",
-            MakeField("Undo send", _undoSend, null, out _, fill: !cards),
+            MakeField("Undo send", _undoSend, null, out _, false),
             MakeField("Signature", _signature,
                 "Added at the end of every new message, and above the quoted text in a reply. The style and logo below apply to it; leave text and logo empty to sign nothing.",
                 out var signatureHint),
-            MakeField("Signature font", _signatureFont, null, out _, fill: !cards),
-            MakeField("Signature size", _signatureSize, null, out _, fill: !cards),
-            MakeField("Signature colour", _signatureColor, null, out _, fill: !cards),
-            MakeField("Signature bold", _signatureBold, null, out _, fill: !cards),
+            SettingsUi.Divider(4, 4),
+            MakeField("Signature font", _signatureFont, null, out _, false),
+            MakeField("Signature size", _signatureSize, null, out _, false),
+            MakeField("Signature colour", _signatureColor, null, out _, false),
+            MakeField("Signature bold", _signatureBold, null, out _, false),
             MakeField("Signature logo", logoBox,
                 "Shown below the signature text. PNG, JPEG or GIF up to 256 KB.",
-                out var logoHint)));
-        signatureHint!.MaximumSize = new Size(hintWidth, 0);
-        logoHint!.MaximumSize = new Size(hintWidth, 0);
+                out var logoHint, false)));
+        signatureHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        logoHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         _attachmentFolder = Dlg.Input(_initial.AttachmentFolder);
         var browse = Dlg.SmallButton("Browse...");
@@ -200,12 +231,12 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             MakeField("Attachment download folder", folderRow,
                 "Downloaded attachments are saved to this folder first. Leave it empty to use the system Downloads folder.",
                 out var attachmentHint)));
-        attachmentHint!.MaximumSize = new Size(hintWidth, 0);
+        attachmentHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         _message = new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(cards ? hintWidth : hintWidth + 160, 0),
+            MaximumSize = new Size(cards ? SettingsUi.CardInnerWidth : hintWidth + 160, 0),
             Margin = new Padding(0, 8, 0, 0),
             Visible = false,
         };
@@ -312,6 +343,17 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             error = Loc.F("The attachment download folder cannot be used. {0}", folderError);
             return null;
         }
+        var readMode = _remindEndRead.Checked;
+        var secondsValid = int.TryParse(_remindReadSeconds.Text.Trim(), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var readSeconds)
+            && readSeconds >= MailPreferences.MinRemindReadSeconds
+            && readSeconds <= MailPreferences.MaxRemindReadSeconds;
+        if (readMode && !secondsValid)
+        {
+            error = Loc.F("The reading time must be between {0} and {1} whole seconds.",
+                MailPreferences.MinRemindReadSeconds, MailPreferences.MaxRemindReadSeconds);
+            return null;
+        }
         return new MailPreferences
         {
             Density = Dlg.SelectedValue<string>(_density) ?? "default",
@@ -330,6 +372,8 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             RemindRecipient = _remindRecipient.Checked,
             RemindSenders = _remindSenders.Text,
             RemindKeywords = _remindKeywords.Text,
+            RemindEndMode = readMode ? "read" : "reply",
+            RemindReadSeconds = secondsValid ? readSeconds : MailPreferences.DefaultRemindReadSeconds,
         }.Normalized();
     }
 

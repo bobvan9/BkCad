@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   parseReminderList, reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
+  normalizeReminderEndMode, normalizeReminderReadSeconds,
 } from '../src/lib/reminders.js';
 import { createSearchIndex } from '../src/lib/search.js';
 import { memoryStorage } from '../src/lib/readstate.js';
@@ -45,13 +46,38 @@ describe('reminder rules', () => {
       recipient: true,
       senders: ['alice <alice@example.com>', 'bob@example.com'],
       keywords: ['invoice', 'urgent'],
+      endMode: 'reply',
+      readSeconds: 10,
     });
     expect(reminderRules({
       remindRecipient: 'yes', remindSenders: 42, remindKeywords: null,
-    })).toEqual({ recipient: false, senders: [], keywords: [] });
+    })).toEqual({
+      recipient: false, senders: [], keywords: [], endMode: 'reply', readSeconds: 10,
+    });
     expect(reminderRules({
       get: (name, fallback) => ({ remindRecipient: true, remindSenders: ' Alpha ', remindKeywords: 'Zephyr' }[name] ?? fallback),
-    })).toEqual({ recipient: true, senders: ['alpha'], keywords: ['zephyr'] });
+    })).toEqual({
+      recipient: true, senders: ['alpha'], keywords: ['zephyr'], endMode: 'reply', readSeconds: 10,
+    });
+
+    settings.set('remindEndMode', 'read');
+    settings.set('remindReadSeconds', 25);
+    expect(reminderRules(settings)).toMatchObject({ endMode: 'read', readSeconds: 25 });
+    expect(reminderRulesKey(reminderRules(settings))).toBe(reminderRulesKey({
+      ...reminderRules(settings), endMode: 'reply', readSeconds: 99,
+    }));
+    expect(reminderRules({ remindEndMode: 'read', remindReadSeconds: 600 }))
+      .toMatchObject({ endMode: 'read', readSeconds: 600 });
+    expect(reminderRules({ remindEndMode: 'bogus', remindReadSeconds: 0 }))
+      .toMatchObject({ endMode: 'reply', readSeconds: 10 });
+    expect(reminderRules({ remindEndMode: 'reply', remindReadSeconds: 601 }))
+      .toMatchObject({ endMode: 'reply', readSeconds: 10 });
+    expect(reminderRules({ remindEndMode: 'read', remindReadSeconds: 1.5 }))
+      .toMatchObject({ endMode: 'read', readSeconds: 10 });
+    expect(normalizeReminderEndMode('read')).toBe('read');
+    expect(normalizeReminderEndMode('other')).toBe('reply');
+    expect(normalizeReminderReadSeconds('30')).toBe(30);
+    expect(normalizeReminderReadSeconds('')).toBe(10);
 
     const rules = reminderRules(settings);
     expect(hasReminderRules(rules)).toBe(true);
@@ -345,6 +371,117 @@ describe('priority reminder banner', () => {
     expect(root.querySelector('.priority-reminder-track').children).toHaveLength(0);
   });
 
+  it('ends a reminder after the message body is read for the delayed-reading time', async () => {
+    await mount({
+      prefs: { remindRecipient: true, remindEndMode: 'read', remindReadSeconds: 1 },
+    });
+    await waitFor(() => reminderTexts().length === 2);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    reminderButton('Urgent renewal').click();
+    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Urgent renewal' && replyButton());
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+    await settle(400);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    await waitFor(() => reminderTexts().length === 1, 2500);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+    await settle(300);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+  });
+
+  it('pauses and resets delayed reading when the message is closed', async () => {
+    await mount({
+      prefs: { remindRecipient: true, remindEndMode: 'read', remindReadSeconds: 1 },
+    });
+    await waitFor(() => reminderTexts().length === 2);
+
+    reminderButton('Urgent renewal').click();
+    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Urgent renewal' && replyButton());
+    await settle(500);
+    root.querySelector('.msg-toolbar [aria-label="Back to list"]').click();
+    await waitFor(() => !root.querySelector('.msg-subject'));
+    await settle(800);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    reminderButton('Urgent renewal').click();
+    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Urgent renewal' && replyButton());
+    await settle(350);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+    await waitFor(() => reminderTexts().length === 1, 2000);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+  });
+
+  it('applies end mode and reading time changes while a message is open', async () => {
+    const app = await mount({
+      prefs: { remindRecipient: true, remindEndMode: 'read', remindReadSeconds: 60 },
+    });
+    await waitFor(() => reminderTexts().length === 2);
+    reminderButton('Urgent renewal').click();
+    await waitFor(() => root.querySelector('.msg-subject')?.textContent === 'Urgent renewal' && replyButton());
+
+    await app.applyPreferences({
+      remindRecipient: true, remindEndMode: 'reply', remindReadSeconds: 1,
+    });
+    await settle(1200);
+    expect(reminderTexts()).toEqual(['Cc only notice', 'Urgent renewal']);
+
+    await app.applyPreferences({
+      remindRecipient: true, remindEndMode: 'read', remindReadSeconds: 1,
+    });
+    await waitFor(() => reminderTexts().length === 1, 2000);
+    expect(reminderTexts()).toEqual(['Cc only notice']);
+  });
+
+  it('validates delayed reading in the standalone reminder dialog and saves it', async () => {
+    const settings = createSettings('reminder-delay-dialog', memoryStorage());
+    await mount({ settings });
+
+    root.querySelector('[aria-label="Settings"]').click();
+    await settle(30);
+    [...document.querySelectorAll('.menu .menu-item')]
+      .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
+
+    const panel = document.querySelector('.reminder-panel');
+    const endReply = panel.querySelector('#reminder-end-reply');
+    const endRead = panel.querySelector('#reminder-end-read');
+    const seconds = panel.querySelector('#reminder-read-seconds');
+    expect(endReply.checked).toBe(true);
+    expect(endRead.checked).toBe(false);
+    expect(seconds.value).toBe('10');
+    expect(seconds.disabled).toBe(true);
+
+    endRead.click();
+    expect(endRead.checked).toBe(true);
+    expect(seconds.disabled).toBe(false);
+    seconds.value = '0';
+    panel.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(30);
+    expect(document.querySelector('.reminder-panel')).toBe(panel);
+    expect(panel.querySelector('.reminder-error').hidden).toBe(false);
+    expect(settings.get('remindEndMode', 'reply')).toBe('reply');
+
+    seconds.value = '25';
+    seconds.dispatchEvent(new Event('input', { bubbles: true }));
+    panel.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(50);
+    expect(document.querySelector('.reminder-panel')).toBeNull();
+    expect(settings.get('remindEndMode', 'reply')).toBe('read');
+    expect(settings.get('remindReadSeconds', 10)).toBe(25);
+
+    root.querySelector('[aria-label="Settings"]').click();
+    await settle(30);
+    [...document.querySelectorAll('.menu .menu-item')]
+      .find((node) => node.textContent.trim().startsWith('Priority reminders')).click();
+    const reopened = document.querySelector('.reminder-panel');
+    expect(reopened.querySelector('#reminder-end-reply').checked).toBe(false);
+    expect(reopened.querySelector('#reminder-end-read').checked).toBe(true);
+    expect(reopened.querySelector('#reminder-read-seconds').value).toBe('25');
+    expect(reopened.querySelector('#reminder-read-seconds').disabled).toBe(false);
+    [...reopened.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel').click();
+    await settle(30);
+  });
+
   it('edits and saves reminder settings from the standalone gear menu', async () => {
     const settings = createSettings('reminder-dialog', memoryStorage());
     await mount({ settings });
@@ -387,6 +524,9 @@ describe('priority reminder banner', () => {
     expect(reopened.querySelector('#reminder-recipient').checked).toBe(true);
     expect(reopened.querySelector('#reminder-senders').value).toBe('Alpha@Example.com, beta@example.com');
     expect(reopened.querySelector('#reminder-keywords').value).toBe('zephyr, invoice');
+    expect(reopened.querySelector('#reminder-end-reply').checked).toBe(true);
+    expect(reopened.querySelector('#reminder-end-read').checked).toBe(false);
+    expect(reopened.querySelector('#reminder-read-seconds').value).toBe('10');
     [...reopened.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Cancel').click();
     await settle(30);
     expect(document.querySelector('.reminder-panel')).toBeNull();

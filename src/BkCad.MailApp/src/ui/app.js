@@ -28,8 +28,8 @@ import { createBodyIndex } from '../lib/bodyindex.js';
 import { yieldTask } from '../lib/work.js';
 import { mailSubject, locate, planChanges } from '../lib/watch.js';
 import {
-  createReadState, createStarState, createRepliedState, createOriginState,
-  memoryStorage, flagId,
+  createReadState, createStarState, createRepliedState, createReminderReadState,
+  createOriginState, memoryStorage, flagId,
 } from '../lib/readstate.js';
 import { draftToMessage } from '../lib/drafts.js';
 import { accountIcon } from '../lib/accountIcons.js';
@@ -64,6 +64,7 @@ import {
 } from '../lib/message.js';
 import {
   reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
+  normalizeReminderEndMode, normalizeReminderReadSeconds,
 } from '../lib/reminders.js';
 import {
   draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
@@ -405,6 +406,7 @@ export function renderApp(root, ctx) {
   const readState = createReadState(scope, storage, flagOptions);
   const starState = createStarState(scope, storage, flagOptions);
   const repliedState = createRepliedState(scope, storage, flagOptions);
+  const reminderReadState = createReminderReadState(scope, storage, flagOptions);
   const originState = createOriginState(scope, storage);
   // Preferences that are not flags on a message. Shared with whoever mounted
   // the shell when it has one -- main.js scopes it to the account -- and kept
@@ -439,6 +441,7 @@ export function renderApp(root, ctx) {
     readState.pull();
     starState.pull();
     repliedState.pull();
+    reminderReadState.pull();
   };
 
   // Replied flags live in this PC's flag store, so a reply sent on another
@@ -737,12 +740,17 @@ export function renderApp(root, ctx) {
           recipient: settings.get('remindRecipient', false) === true,
           senders: settings.get('remindSenders', ''),
           keywords: settings.get('remindKeywords', ''),
+          endMode: normalizeReminderEndMode(settings.get('remindEndMode', 'reply')),
+          readSeconds: normalizeReminderReadSeconds(settings.get('remindReadSeconds', 10)),
         },
         onSave: (next) => {
           const savedRecipient = settings.set('remindRecipient', next.recipient);
           const savedSenders = settings.set('remindSenders', next.senders);
           const savedKeywords = settings.set('remindKeywords', next.keywords);
-          const ok = savedRecipient && savedSenders && savedKeywords;
+          const savedEndMode = settings.set('remindEndMode', next.endMode);
+          const savedReadSeconds = settings.set('remindReadSeconds', next.readSeconds);
+          const ok = savedRecipient && savedSenders && savedKeywords
+            && savedEndMode && savedReadSeconds;
           refreshReminders();
           toast(
             ok ? 'Priority reminder settings saved.'
@@ -3537,6 +3545,8 @@ export function renderApp(root, ctx) {
   let reminderBodyQueue = [];
   let reminderBodyRunning = 0;
   let openReminderToken = 0;
+  let reminderDwell = null;
+  const reminderHidden = () => document.hidden === true;
 
   function ensureReminderBodies() {
     if (reminderBodiesReady || reminderBodiesLoading) return;
@@ -3642,6 +3652,128 @@ export function renderApp(root, ctx) {
     priorityReminder.hidden = false;
   }
 
+  function reminderCandidate(message, data) {
+    const to = typeof data.to === 'string' ? parseAddressList(data.to) : [];
+    const cc = typeof data.cc === 'string' ? parseAddressList(data.cc) : [];
+    return {
+      ...message,
+      subject: data.subject || message.subject,
+      bodyText: typeof data.text === 'string' ? data.text : message.bodyText,
+      from: data.from && (data.from.email || data.from.name) ? data.from : message.from,
+      to: message.to?.length ? message.to : to,
+      cc: message.cc?.length ? message.cc : cc,
+    };
+  }
+
+  function reminderDwellWanted(name) {
+    if (!name || opened?.latest?.name !== name) return null;
+    if (!frame.isConnected || !currentCard || currentCard.disposed || !currentCard.data) return null;
+    const message = opened.latest;
+    if (OUTGOING.has(message.box) || isRepliedMessage(message)) return null;
+    const rules = reminderRules(settings);
+    if (!hasReminderRules(rules) || rules.endMode !== 'read') return null;
+    if (reminderReadState.isHandled(message.name)) return null;
+    if (!matchesReminder(reminderCandidate(message, currentCard.data), rules, { ownAddresses })) {
+      return null;
+    }
+    return rules;
+  }
+
+  function clearReminderDwellTimer(dwell) {
+    if (!dwell?.timer) return;
+    clearTimeout(dwell.timer);
+    dwell.timer = null;
+  }
+
+  function pauseReminderDwell(dwell) {
+    if (!dwell) return;
+    clearReminderDwellTimer(dwell);
+    if (dwell.since !== null) {
+      dwell.elapsedMs += Math.max(0, Date.now() - dwell.since);
+      dwell.since = null;
+    }
+  }
+
+  function stopReminderDwell(name = null) {
+    if (!reminderDwell || (name !== null && reminderDwell.name !== name)) return;
+    clearReminderDwellTimer(reminderDwell);
+    reminderDwell = null;
+  }
+
+  function reminderDwellElapsed(dwell) {
+    return dwell.elapsedMs
+      + (dwell.since === null ? 0 : Math.max(0, Date.now() - dwell.since));
+  }
+
+  function checkReminderDwell(dwell) {
+    dwell.timer = null;
+    if (reminderDwell !== dwell) return;
+    if (reminderHidden()) {
+      pauseReminderDwell(dwell);
+      return;
+    }
+    const rules = reminderDwellWanted(dwell.name);
+    if (!rules) {
+      stopReminderDwell(dwell.name);
+      return;
+    }
+    const threshold = rules.readSeconds * 1000;
+    if (reminderDwellElapsed(dwell) < threshold) {
+      scheduleReminderDwell(dwell, rules.readSeconds);
+      return;
+    }
+    stopReminderDwell(dwell.name);
+    reminderReadState.markHandled(dwell.name);
+    refreshReminders();
+  }
+
+  function scheduleReminderDwell(dwell, seconds) {
+    const threshold = Math.max(1, seconds) * 1000;
+    clearReminderDwellTimer(dwell);
+    if (reminderHidden()) {
+      pauseReminderDwell(dwell);
+      return;
+    }
+    if (dwell.since === null) dwell.since = Date.now();
+    const remaining = threshold - reminderDwellElapsed(dwell);
+    dwell.timer = setTimeout(
+      () => checkReminderDwell(dwell),
+      remaining > 0 ? remaining : 0,
+    );
+  }
+
+  function syncReminderDwell() {
+    const message = opened?.latest;
+    const rules = message ? reminderDwellWanted(message.name) : null;
+    if (!rules) {
+      stopReminderDwell();
+      return;
+    }
+    if (!reminderDwell || reminderDwell.name !== message.name) {
+      stopReminderDwell();
+      reminderDwell = { name: message.name, elapsedMs: 0, since: null, timer: null };
+    }
+    if (reminderHidden()) {
+      pauseReminderDwell(reminderDwell);
+      return;
+    }
+    scheduleReminderDwell(reminderDwell, rules.readSeconds);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!frame.isConnected || !reminderDwell) return;
+    if (reminderHidden()) {
+      pauseReminderDwell(reminderDwell);
+      return;
+    }
+    const rules = reminderDwellWanted(reminderDwell.name);
+    if (!rules) {
+      stopReminderDwell();
+      return;
+    }
+    scheduleReminderDwell(reminderDwell, rules.readSeconds);
+  }, listening);
+
   function updateReminders() {
     if (!frame.isConnected) return;
     const rules = reminderRules(settings);
@@ -3651,6 +3783,7 @@ export function renderApp(root, ctx) {
       reminderScannedBodies = new Set();
       reminderScannedHeads = new Set();
     }
+    const readMode = rules.endMode === 'read';
     const matched = [];
     const pendingHeads = [];
     const pendingBodies = [];
@@ -3658,6 +3791,7 @@ export function renderApp(root, ctx) {
       for (const message of boxes.inbox?.messages ?? []) {
         if (!message || OUTGOING.has(message.box)) continue;
         if (isRepliedMessage(message)) continue;
+        if (readMode && reminderReadState.isHandled(message.name)) continue;
         hydrate(message);
         if (typeof message.bodyText !== 'string') {
           const cached = bodyIndex.get(message.name);
@@ -3682,6 +3816,7 @@ export function renderApp(root, ctx) {
       }
     }
     renderReminderBanner(matched);
+    syncReminderDwell();
     if (!pendingHeads.length && !pendingBodies.length) return;
     if (pendingBodies.length) ensureReminderBodies();
     for (const message of pendingHeads) {
@@ -4148,6 +4283,7 @@ export function renderApp(root, ctx) {
   let readerReady = Promise.resolve();
 
   const releaseCards = () => {
+    stopReminderDwell();
     currentCard?.dispose();
     currentCard = null;
   };
@@ -5835,8 +5971,9 @@ export function renderApp(root, ctx) {
      * rather than only being waited on once.
      */
     const readyReplies = () => {
-      if (opened !== unit || revision !== readerRevision || replyBar.firstChild) return;
-      buildReplies(replyBar, currentCard);
+      if (opened !== unit || revision !== readerRevision) return;
+      if (!replyBar.firstChild) buildReplies(replyBar, currentCard);
+      syncReminderDwell();
     };
 
     if (kept) {
@@ -5852,6 +5989,7 @@ export function renderApp(root, ctx) {
     if (opened !== unit || revision !== readerRevision) return; // another reader request won
     showReaderTools(true);
     readyReplies();
+    syncReminderDwell();
   }
 
   // -- related messages -----------------------------------------------------------

@@ -32,12 +32,13 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
         Margin = new Padding(0);
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+        var resolvedHintWidth = cards ? SettingsUi.FieldHintWidth : hintWidth;
         TableLayoutPanel Group(string title, params Control[] children) =>
-            cards ? SettingsUi.MailCard(title, children) : Dlg.Section(title, children);
+            cards ? SettingsUi.Card(title, children) : Dlg.Section(title, children);
 
         TableLayoutPanel MakeField(string label, Control ctl, string? hint, out Label? hintLabel, bool fill = true) =>
             cards
-                ? SettingsUi.StackedField(label, ctl, hint, out hintLabel, hintWidth, fill)
+                ? SettingsUi.Field(label, ctl, hint, out hintLabel, fill: fill)
                 : Dlg.Field(label, ctl, hint, out hintLabel);
 
         _initialBook = book.Clone();
@@ -84,19 +85,19 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
 
         _emptyHint = Dlg.Label("No accounts yet. Use Add... to set up a mailbox.", muted: true);
         _emptyHint.Margin = new Padding(0, 2, 0, 0);
-        if (cards) _emptyHint.MaximumSize = new Size(hintWidth, 0);
+        if (cards) _emptyHint.MaximumSize = new Size(resolvedHintWidth, 0);
 
         AddRow(Group("Accounts", _list, buttons, _emptyHint));
 
         _syncMinutes = Dlg.Input(_currentStorage.SyncMinutes.ToString(CultureInfo.InvariantCulture), 120);
         _recentLimit = Dlg.Input(_currentStorage.RecentCount.ToString(CultureInfo.InvariantCulture), 120);
-        AddRow(Group("Mailbox",
+        AddRow(Group("Mailbox sync",
             MakeField("Check for new mail every (minutes)", _syncMinutes,
-                "New mail is downloaded in the background at this interval. The mailbox window shows only messages saved on this computer.", out var syncHint, fill: !cards),
+                "New mail is downloaded in the background at this interval. The mailbox window shows only messages saved on this computer.", out var syncHint, false),
             MakeField("Messages to download initially", _recentLimit,
-                "The first sync of each folder downloads this many of its newest messages. Later syncs only download new mail.", out var recentHint, fill: !cards)));
-        syncHint!.MaximumSize = new Size(hintWidth, 0);
-        recentHint!.MaximumSize = new Size(hintWidth, 0);
+                "The first sync of each folder downloads this many of its newest messages. Later syncs only download new mail.", out var recentHint, false)));
+        syncHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        recentHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         _storageFolder = Dlg.Input(_currentStorage.Folder);
         _storageLimit = Dlg.Input(_currentStorage.LimitMb.ToString(CultureInfo.InvariantCulture), 120);
@@ -121,8 +122,8 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
 
         _keepLocalFolder = Dlg.Check("Always keep the local folder path", _currentStorage.KeepLocalFolder);
         var keepHint = Dlg.Label("When checked, downloading the cloud configuration keeps this PC's folder path.", muted: true);
-        keepHint.MaximumSize = new Size(cards ? Math.Max(120, hintWidth - 20) : hintWidth + 168, 0);
-        keepHint.Margin = new Padding(20, 0, 0, 2);
+        keepHint.MaximumSize = new Size(cards ? Math.Max(120, resolvedHintWidth - 20) : hintWidth + 168, 0);
+        keepHint.Margin = new Padding(20, 0, 0, 4);
 
         AddRow(Group("Local storage",
             MakeField("Storage folder", folderRow,
@@ -130,14 +131,14 @@ internal sealed class MailAccountsPanel : TableLayoutPanel
             _keepLocalFolder,
             keepHint,
             MakeField("Size limit (MB)", _storageLimit,
-                "0 means no limit. When the folder exceeds this size, the oldest local message copies are deleted from this computer, not from the mail server, and are not downloaded again.", out var limitHint, fill: !cards)));
-        folderHint!.MaximumSize = new Size(hintWidth, 0);
-        limitHint!.MaximumSize = new Size(hintWidth, 0);
+                "0 means no limit. When the folder exceeds this size, the oldest local message copies are deleted from this computer, not from the mail server, and are not downloaded again.", out var limitHint, false)));
+        folderHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        limitHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         _message = new Label
         {
             AutoSize = true,
-            MaximumSize = new Size(cards ? hintWidth : hintWidth + 168, 0),
+            MaximumSize = new Size(cards ? SettingsUi.CardInnerWidth : hintWidth + 168, 0),
             Margin = new Padding(0, 8, 0, 0),
             Visible = false,
         };

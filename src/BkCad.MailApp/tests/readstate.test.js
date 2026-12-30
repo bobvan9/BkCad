@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  createReadState, createStarState, createRepliedState, createOriginState, mergeFlags, flagId,
-  memoryStorage,
+  createReadState, createStarState, createRepliedState, createReminderReadState,
+  createOriginState, mergeFlags, flagId, memoryStorage,
 } from '../src/lib/readstate.js';
 
 // The stored shape is { id: seconds }, negative when the flag was turned off.
@@ -199,6 +199,40 @@ describe('createRepliedState', () => {
     expect(state.isReplied('m1')).toBe(false);
     expect(await state.pull()).toBe(true);
     expect(state.isReplied('m1')).toBe(true);
+  });
+});
+
+describe('createReminderReadState', () => {
+  it('marks a reminder handled by its uuid and persists it', async () => {
+    const storage = memoryStorage();
+    const state = createReminderReadState('user', storage);
+    expect(state.isHandled('0199-1--subject')).toBe(false);
+    state.markHandled('0199-1--subject');
+    expect(state.isHandled('0199-1--renamed')).toBe(true);
+    await written();
+    expect(createReminderReadState('user', storage).isHandled('0199-1--subject')).toBe(true);
+    expect(Object.keys(stored(storage, 'puter-mail:reminder-read:user'))).toEqual(['0199-1']);
+  });
+
+  it('keeps delayed-reading state separate from read and replied flags', () => {
+    const storage = memoryStorage();
+    createReminderReadState('alice', storage).markHandled('m1');
+    expect(createReminderReadState('bob', storage).isHandled('m1')).toBe(false);
+    expect(createReadState('alice', storage).isRead('m1')).toBe(false);
+    expect(createRepliedState('alice', storage).isReplied('m1')).toBe(false);
+    expect(createStarState('alice', storage).isStarred('m1')).toBe(false);
+  });
+
+  it('merges a handled flag from another device', async () => {
+    const remote = {
+      values: { 'puter-mail:reminder-read:user': JSON.stringify({ m1: 500 }) },
+      get: async (key) => remote.values[key] ?? null,
+      set: async (key, value) => { remote.values[key] = value; },
+    };
+    const state = createReminderReadState('user', memoryStorage(), { remote });
+    expect(state.isHandled('m1')).toBe(false);
+    expect(await state.pull()).toBe(true);
+    expect(state.isHandled('m1')).toBe(true);
   });
 });
 

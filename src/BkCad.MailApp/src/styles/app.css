@@ -2425,6 +2425,47 @@ puter-user-menu::part(apps-panel) {
   color: var(--ink-3);
 }
 
+.reminder-end-mode { margin-top: 14px; }
+.reminder-end-mode > .reminder-label { margin-top: 0; }
+
+.reminder-radio {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 8px 0;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.reminder-radio input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.reminder-delay {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 0 26px;
+}
+.reminder-delay .reminder-label { margin: 0; }
+.reminder-delay-input {
+  width: 96px;
+  height: 36px;
+}
+.reminder-delay-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.reminder-error {
+  margin-top: 8px;
+  color: var(--danger);
+}
+
 .signature-panel { width: min(520px, 100%); }
 
 .signature-label {

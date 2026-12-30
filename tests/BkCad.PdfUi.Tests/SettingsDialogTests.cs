@@ -580,6 +580,74 @@ public sealed class SettingsDialogTests
         }, TimeSpan.FromSeconds(30));
     }
 
+    [Fact]
+    public void EmailPageStacksCardsInOneColumn()
+    {
+        UiHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
+            var dataDir = Path.Combine(root, "data");
+            Directory.CreateDirectory(dataDir);
+            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
+            var previousLang = Loc.Current;
+            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
+            try
+            {
+                Loc.Set(Lang.En);
+                var actions = new SettingsDialogActions(
+                    (_, _) => { }, _ => { }, _ => { }, _ => { },
+                    new MailAccountBook
+                    {
+                        Accounts = new List<MailAccount> { new() { Email = "alice@example.com" } },
+                        ActiveEmail = "alice@example.com",
+                    },
+                    new MailStorageSettings(),
+                    new MailPreferences(),
+                    _ => { }, _ => { });
+                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
+                using var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions });
+                dialog.Show();
+                PumpIdle();
+                var frame = Field<SettingsFrame>(dialog, "_frame");
+                var moduleTab = Field<Dictionary<ModuleKind, int>>(dialog, "_moduleTabIndex");
+                frame.Select(moduleTab[ModuleKind.Mail]);
+                PumpIdle();
+                Application.DoEvents();
+                dialog.Refresh();
+                Application.DoEvents();
+
+                var mail = Field<MailAccountsPanel>(dialog, "_mailPanel");
+                var prefs = Field<MailPreferencesPanel>(dialog, "_mailPrefsPanel");
+                var page = Assert.IsType<TableLayoutPanel>(mail.Parent);
+                Assert.Same(page, prefs.Parent);
+                Assert.Equal(1, page.ColumnCount);
+                Assert.Equal(page.Controls.IndexOf(mail) + 1, page.Controls.IndexOf(prefs));
+                Assert.Equal(SettingsUi.PageWidth, mail.Width);
+                Assert.Equal(mail.Width, prefs.Width);
+                foreach (var card in mail.Controls.OfType<SettingsCard>())
+                {
+                    Assert.Equal(DockStyle.Top, card.Dock);
+                    Assert.Equal(SettingsUi.PageWidth, card.Width);
+                }
+                foreach (var card in prefs.Controls.OfType<SettingsCard>())
+                {
+                    Assert.Equal(DockStyle.Top, card.Dock);
+                    Assert.Equal(SettingsUi.PageWidth, card.Width);
+                }
+                Assert.Equal(3, mail.Controls.OfType<SettingsCard>().Count());
+                Assert.Equal(4, prefs.Controls.OfType<SettingsCard>().Count());
+                Assert.Equal("邮箱同步", TranslationsZh.Map["Mailbox sync"]);
+                dialog.Close();
+            }
+            finally
+            {
+                Loc.Set(previousLang);
+                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
+                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
     private sealed class FailingHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

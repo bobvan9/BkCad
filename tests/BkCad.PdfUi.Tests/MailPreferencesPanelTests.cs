@@ -65,41 +65,88 @@ public sealed class MailPreferencesPanelTests
                 var recipient = Field<WinForms.CheckBox>(panel, "_remindRecipient");
                 var senders = Field<WinForms.TextBox>(panel, "_remindSenders");
                 var keywords = Field<WinForms.TextBox>(panel, "_remindKeywords");
+                var endReply = Field<WinForms.RadioButton>(panel, "_remindEndReply");
+                var endRead = Field<WinForms.RadioButton>(panel, "_remindEndRead");
+                var readSeconds = Field<WinForms.TextBox>(panel, "_remindReadSeconds");
                 Assert.False(recipient.Checked);
                 Assert.Equal("", senders.Text);
                 Assert.Equal("", keywords.Text);
                 Assert.Equal("name@example.com, other@example.com", senders.PlaceholderText);
                 Assert.Equal("invoice, urgent", keywords.PlaceholderText);
+                Assert.True(endReply.Checked);
+                Assert.False(endRead.Checked);
+                Assert.Equal("10", readSeconds.Text);
+                Assert.False(readSeconds.Enabled);
 
                 var initial = panel.TryRead(out var initialError);
                 Assert.NotNull(initial);
                 Assert.Equal("", initialError);
                 Assert.False(initial!.RemindRecipient);
+                Assert.Equal("reply", initial.RemindEndMode);
+                Assert.Equal(10, initial.RemindReadSeconds);
                 Assert.False(panel.HasChanges(initial));
 
                 recipient.Checked = true;
                 senders.Text = " Alice@Example.com，bob@example.com; alice@example.com ";
                 keywords.Text = " Invoice\nURGENT, invoice ";
+                endRead.Checked = true;
+                Assert.False(endReply.Checked);
+                Assert.True(readSeconds.Enabled);
+                readSeconds.Text = "25";
                 var next = panel.TryRead(out var error);
                 Assert.NotNull(next);
                 Assert.Equal("", error);
                 Assert.True(next!.RemindRecipient);
                 Assert.Equal("Alice@Example.com, bob@example.com", next.RemindSenders);
                 Assert.Equal("Invoice, URGENT", next.RemindKeywords);
+                Assert.Equal("read", next.RemindEndMode);
+                Assert.Equal(25, next.RemindReadSeconds);
                 Assert.True(panel.HasChanges(next));
+
+                readSeconds.Text = "0";
+                Assert.Null(panel.TryRead(out var delayError));
+                Assert.Equal("The reading time must be between 1 and 600 whole seconds.", delayError);
+                readSeconds.Text = "601";
+                Assert.Null(panel.TryRead(out _));
+                readSeconds.Text = "2.5";
+                Assert.Null(panel.TryRead(out _));
+                readSeconds.Text = "1";
+                var shortest = panel.TryRead(out _);
+                Assert.NotNull(shortest);
+                Assert.Equal(1, shortest!.RemindReadSeconds);
+
+                endReply.Checked = true;
+                Assert.False(endRead.Checked);
+                Assert.False(readSeconds.Enabled);
+                readSeconds.Text = "";
+                var replyMode = panel.TryRead(out _);
+                Assert.NotNull(replyMode);
+                Assert.Equal("reply", replyMode!.RemindEndMode);
+                Assert.Equal(10, replyMode.RemindReadSeconds);
 
                 var existing = new MailPreferencesPanel(new MailPreferences
                 {
                     RemindRecipient = true,
                     RemindSenders = "a@example.com, b@example.com",
                     RemindKeywords = "invoice",
+                    RemindEndMode = "read",
+                    RemindReadSeconds = 25,
                 });
+                var existingEndReply = Field<WinForms.RadioButton>(existing, "_remindEndReply");
+                var existingEndRead = Field<WinForms.RadioButton>(existing, "_remindEndRead");
+                var existingSeconds = Field<WinForms.TextBox>(existing, "_remindReadSeconds");
+                Assert.False(existingEndReply.Checked);
+                Assert.True(existingEndRead.Checked);
+                Assert.Equal("25", existingSeconds.Text);
+                Assert.True(existingSeconds.Enabled);
                 var unchanged = existing.TryRead(out var existingError);
                 Assert.NotNull(unchanged);
                 Assert.Equal("", existingError);
                 Assert.True(unchanged!.RemindRecipient);
                 Assert.Equal("a@example.com, b@example.com", unchanged.RemindSenders);
                 Assert.Equal("invoice", unchanged.RemindKeywords);
+                Assert.Equal("read", unchanged.RemindEndMode);
+                Assert.Equal(25, unchanged.RemindReadSeconds);
                 Assert.False(existing.HasChanges(unchanged));
 
                 Assert.Equal("重点提醒", TranslationsZh.Map["Priority reminders"]);
@@ -109,8 +156,16 @@ public sealed class MailPreferencesPanelTests
                 Assert.Equal("关键词", TranslationsZh.Map["Keywords"]);
                 Assert.Equal("可填写多个关键词，用逗号分隔，匹配邮件主题和正文。",
                     TranslationsZh.Map["Separate multiple keywords with commas. Matches the subject and message text."]);
-                Assert.Equal("符合任一条件且尚未回复的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，回复后提醒才会消失。",
-                    TranslationsZh.Map["Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message."]);
+                Assert.Equal("符合任一条件的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。",
+                    TranslationsZh.Map["Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message."]);
+                Assert.Equal("终止提醒", TranslationsZh.Map["End reminder"]);
+                Assert.Equal("必须回复才终止提醒", TranslationsZh.Map["Must reply to end the reminder"]);
+                Assert.Equal("延迟阅读", TranslationsZh.Map["Delayed reading"]);
+                Assert.Equal("阅读时间（秒）", TranslationsZh.Map["Reading time (seconds)"]);
+                Assert.Equal("选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。",
+                    TranslationsZh.Map["When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds."]);
+                Assert.Equal("阅读时间必须是 {0} 到 {1} 之间的整数秒。",
+                    TranslationsZh.Map["The reading time must be between {0} and {1} whole seconds."]);
             }
             finally
             {

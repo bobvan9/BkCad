@@ -17,10 +17,8 @@ internal static class SettingsUi
     public const int PageWidth = 702;
     public const int CardPadX = 18;
     public const int CardInnerWidth = PageWidth - CardPadX * 2;
-    public const int FieldLabelWidth = 168;
+    public const int FieldLabelWidth = 184;
     public const int FieldHintWidth = CardInnerWidth - FieldLabelWidth - 8;
-    public const int MailCardPadX = 14;
-    public const int MailCardInnerWidth = 317;
     public const int NoticeChipLeft = 18;
     public const int NoticeChipTop = 14;
     public const int NoticeChipSize = 34;
@@ -89,9 +87,6 @@ internal static class SettingsUi
     public static SettingsCard Card(string title, params Control[] children) =>
         new(title, children, new Padding(CardPadX, 14, CardPadX, 16));
 
-    public static SettingsCard MailCard(string title, params Control[] children) =>
-        new(title, children, new Padding(MailCardPadX, 12, MailCardPadX, 13));
-
     public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel,
         int hintWidth = FieldHintWidth, bool fill = true)
     {
@@ -113,6 +108,7 @@ internal static class SettingsUi
         {
             Text = Loc.T(label),
             AutoSize = true,
+            MaximumSize = new Size(FieldLabelWidth - 8, 0),
             ForeColor = t.FgMuted,
             Margin = new Padding(0, 6, 8, 0),
         };
@@ -141,50 +137,6 @@ internal static class SettingsUi
         row.Controls.Add(caption, 0, 0);
         row.Controls.Add(column, 1, 0);
         return row;
-    }
-
-    public static TableLayoutPanel StackedField(string label, Control ctl, string? hint, out Label? hintLabel,
-        int hintWidth, bool fill = true)
-    {
-        var t = ThemeManager.Active;
-        var box = new TableLayoutPanel
-        {
-            ColumnCount = 1,
-            RowCount = 1,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0, 0, 0, 10),
-        };
-        box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var caption = new Label
-        {
-            Text = Loc.T(label),
-            AutoSize = true,
-            ForeColor = t.FgMuted,
-            Margin = new Padding(0, 0, 0, 3),
-            Dock = DockStyle.Top,
-        };
-        box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        box.Controls.Add(caption, 0, box.RowCount);
-        box.RowCount++;
-        ctl.Margin = new Padding(0);
-        ctl.Dock = fill ? DockStyle.Top : DockStyle.None;
-        box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        box.Controls.Add(ctl, 0, box.RowCount);
-        box.RowCount++;
-        hintLabel = null;
-        if (!string.IsNullOrEmpty(hint))
-        {
-            hintLabel = Dlg.Label(hint, muted: true);
-            hintLabel.MaximumSize = new Size(Math.Max(60, hintWidth), 0);
-            hintLabel.Margin = new Padding(0, 4, 0, 0);
-            hintLabel.Dock = DockStyle.Top;
-            box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            box.Controls.Add(hintLabel, 0, box.RowCount);
-            box.RowCount++;
-        }
-        return box;
     }
 
     public static Label Hint(string text, int width, int leftIndent = 0)

@@ -21,6 +21,25 @@ export function parseReminderList(value) {
   return items;
 }
 
+export const REMINDER_END_MODES = ['reply', 'read'];
+export const DEFAULT_REMINDER_END_MODE = 'reply';
+export const DEFAULT_REMINDER_READ_SECONDS = 10;
+export const MIN_REMINDER_READ_SECONDS = 1;
+export const MAX_REMINDER_READ_SECONDS = 600;
+
+export function normalizeReminderEndMode(value) {
+  return REMINDER_END_MODES.includes(value) ? value : DEFAULT_REMINDER_END_MODE;
+}
+
+export function normalizeReminderReadSeconds(value) {
+  const seconds = typeof value === 'number' ? value : Number(String(value ?? '').trim());
+  return Number.isInteger(seconds)
+    && seconds >= MIN_REMINDER_READ_SECONDS
+    && seconds <= MAX_REMINDER_READ_SECONDS
+    ? seconds
+    : DEFAULT_REMINDER_READ_SECONDS;
+}
+
 export function reminderRules(settings) {
   const read = (name, fallback) => {
     if (typeof settings?.get === 'function') return settings.get(name, fallback);
@@ -36,7 +55,10 @@ export function reminderRules(settings) {
   const keywords = parseReminderList(read('remindKeywords', ''))
     .map((item) => normalizeSearchText(item))
     .filter(Boolean);
-  return { recipient, senders, keywords };
+  const endMode = normalizeReminderEndMode(read('remindEndMode', DEFAULT_REMINDER_END_MODE));
+  const readSeconds = normalizeReminderReadSeconds(
+    read('remindReadSeconds', DEFAULT_REMINDER_READ_SECONDS));
+  return { recipient, senders, keywords, endMode, readSeconds };
 }
 
 export const reminderRulesKey = (rules = {}) =>

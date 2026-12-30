@@ -267,6 +267,15 @@ export function createRepliedState(scope, storage = window.localStorage, options
   };
 }
 
+export function createReminderReadState(scope, storage = window.localStorage, options = {}) {
+  const store = createFlagStore({ key: `puter-mail:reminder-read:${scope}`, storage, ...options });
+  return {
+    isHandled: (name) => store.has(name),
+    markHandled: (name) => store.set(name, true),
+    pull: store.pull,
+  };
+}
+
 /**
  * Where a message was before it was deleted, so restoring puts it
  * back where it came from rather than always in the inbox. Local only: it

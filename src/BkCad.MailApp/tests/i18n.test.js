@@ -77,6 +77,16 @@ describe('with Chinese asked for', () => {
     expect(t('Open reminder: {x}')).toBe('打开提醒邮件：{x}');
     expect(tf('Open reminder: {x}', '发票')).toBe('打开提醒邮件：发票');
     expect(t('Priority reminder settings saved.')).toBe('重点提醒设置已保存。');
+    expect(t('Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.'))
+      .toBe('符合任一条件的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。');
+    expect(t('End reminder')).toBe('终止提醒');
+    expect(t('Must reply to end the reminder')).toBe('必须回复才终止提醒');
+    expect(t('Delayed reading')).toBe('延迟阅读');
+    expect(t('Reading time (seconds)')).toBe('阅读时间（秒）');
+    expect(t('When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.'))
+      .toBe('选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。');
+    expect(t('The reading time must be a whole number of seconds between 1 and 600.'))
+      .toBe('阅读时间必须是 1 到 600 之间的整数秒。');
   });
 
   it('renders the inbox chrome in Chinese', async () => {

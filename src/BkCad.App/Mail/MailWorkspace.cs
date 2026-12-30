@@ -369,6 +369,8 @@ internal sealed class MailWorkspace : Panel
         ["remindRecipient"] = p.RemindRecipient,
         ["remindSenders"] = p.RemindSenders,
         ["remindKeywords"] = p.RemindKeywords,
+        ["remindEndMode"] = p.RemindEndMode,
+        ["remindReadSeconds"] = p.RemindReadSeconds,
         ["signatureFormat"] = new Dictionary<string, object?>
         {
             ["fontFamily"] = p.SignatureFontFamily,
@@ -392,6 +394,9 @@ internal sealed class MailWorkspace : Panel
         if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
         if (ReadStringOrNull(p, "remindSenders") is { } remindSenders) next.RemindSenders = remindSenders;
         if (ReadStringOrNull(p, "remindKeywords") is { } remindKeywords) next.RemindKeywords = remindKeywords;
+        if (ReadStringOrNull(p, "remindEndMode") is { } remindEndMode) next.RemindEndMode = remindEndMode;
+        if (ReadIntOrNull(p, "remindReadSeconds") is { } remindReadSeconds)
+            next.RemindReadSeconds = remindReadSeconds;
         if (p.TryGetProperty("remindRecipient", out var remindRecipient) &&
             remindRecipient.ValueKind is JsonValueKind.True or JsonValueKind.False)
             next.RemindRecipient = remindRecipient.GetBoolean();

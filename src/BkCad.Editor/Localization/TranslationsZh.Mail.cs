@@ -74,6 +74,7 @@ public static partial class TranslationsZh
 
         // Reading and sync settings.
         m["Mailbox"] = "邮箱";
+        m["Mailbox sync"] = "邮箱同步";
         m["Reading"] = "阅读";
         m["Recent messages to read"] = "读取最近的邮件数";
         m["Each folder only reads its newest messages; older messages stay on the mail server."] =
@@ -139,8 +140,16 @@ public static partial class TranslationsZh
         m["Keywords"] = "关键词";
         m["Separate multiple keywords with commas. Matches the subject and message text."] =
             "可填写多个关键词，用逗号分隔，匹配邮件主题和正文。";
-        m["Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message."] =
-            "符合任一条件且尚未回复的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，回复后提醒才会消失。";
+        m["Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message."] =
+            "符合任一条件的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。";
+        m["End reminder"] = "终止提醒";
+        m["Must reply to end the reminder"] = "必须回复才终止提醒";
+        m["Delayed reading"] = "延迟阅读";
+        m["Reading time (seconds)"] = "阅读时间（秒）";
+        m["When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds."] =
+            "选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。";
+        m["The reading time must be between {0} and {1} whole seconds."] =
+            "阅读时间必须是 {0} 到 {1} 之间的整数秒。";
         m["Writing"] = "撰写";
         m["Undo send"] = "撤销发送";
         m["No undo send"] = "不提供撤销发送";

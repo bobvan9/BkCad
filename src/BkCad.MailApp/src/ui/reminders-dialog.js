@@ -1,6 +1,12 @@
 import { el } from './dom.js';
 import { openModal } from './modal.js';
-import { parseReminderList } from '../lib/reminders.js';
+import {
+  parseReminderList,
+  normalizeReminderEndMode,
+  normalizeReminderReadSeconds,
+  MIN_REMINDER_READ_SECONDS,
+  MAX_REMINDER_READ_SECONDS,
+} from '../lib/reminders.js';
 
 const normalizeList = (value) => parseReminderList(value).join(', ');
 
@@ -14,6 +20,8 @@ export function openReminderDialog({ value = {}, onSave }) {
     recipient: value.recipient === true,
     senders: normalizeList(value.senders ?? ''),
     keywords: normalizeList(value.keywords ?? ''),
+    endMode: normalizeReminderEndMode(value.endMode),
+    readSeconds: normalizeReminderReadSeconds(value.readSeconds),
   };
 
   const recipient = el('input', { type: 'checkbox', id: 'reminder-recipient' });
@@ -33,15 +41,74 @@ export function openReminderDialog({ value = {}, onSave }) {
   });
   keywords.value = initial.keywords;
 
+  const endReply = el('input', {
+    type: 'radio',
+    name: 'reminder-end-mode',
+    id: 'reminder-end-reply',
+    value: 'reply',
+  });
+  endReply.checked = initial.endMode === 'reply';
+  const endRead = el('input', {
+    type: 'radio',
+    name: 'reminder-end-mode',
+    id: 'reminder-end-read',
+    value: 'read',
+  });
+  endRead.checked = initial.endMode === 'read';
+  const readSeconds = el('input.reminder-input.reminder-delay-input', {
+    type: 'number',
+    id: 'reminder-read-seconds',
+    min: String(MIN_REMINDER_READ_SECONDS),
+    max: String(MAX_REMINDER_READ_SECONDS),
+    step: '1',
+    inputmode: 'numeric',
+    autocomplete: 'off',
+  });
+  readSeconds.value = String(initial.readSeconds);
+  const readSecondsError = el('p.reminder-hint.reminder-error', { hidden: true },
+    `The reading time must be a whole number of seconds between ${MIN_REMINDER_READ_SECONDS} and ${MAX_REMINDER_READ_SECONDS}.`);
+  const syncEndMode = () => {
+    readSeconds.disabled = !endRead.checked;
+    if (!readSeconds.disabled) readSecondsError.hidden = true;
+  };
+  endReply.addEventListener('change', syncEndMode);
+  endRead.addEventListener('change', syncEndMode);
+  readSeconds.addEventListener('input', () => { readSecondsError.hidden = true; });
+
+  const readDelay = () => {
+    const text = String(readSeconds.value).trim();
+    const seconds = Number(text);
+    return /^\d+$/.test(text)
+      && Number.isInteger(seconds)
+      && seconds >= MIN_REMINDER_READ_SECONDS
+      && seconds <= MAX_REMINDER_READ_SECONDS
+      ? seconds
+      : null;
+  };
+
   const save = () => {
+    const endMode = endRead.checked ? 'read' : 'reply';
+    let seconds = readDelay();
+    if (seconds === null) {
+      if (endMode === 'read') {
+        readSecondsError.hidden = false;
+        readSeconds.focus();
+        return;
+      }
+      seconds = normalizeReminderReadSeconds(readSeconds.value);
+    }
     const next = {
       recipient: recipient.checked,
       senders: normalizeList(senders.value),
       keywords: normalizeList(keywords.value),
+      endMode,
+      readSeconds: seconds,
     };
     if (next.recipient !== initial.recipient
       || next.senders !== initial.senders
-      || next.keywords !== initial.keywords) {
+      || next.keywords !== initial.keywords
+      || next.endMode !== initial.endMode
+      || next.readSeconds !== initial.readSeconds) {
       onSave?.(next);
     }
     modal.close(true);
@@ -54,7 +121,7 @@ export function openReminderDialog({ value = {}, onSave }) {
     },
   },
     el('p.reminder-description', {},
-      'Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message.'),
+      'Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.'),
     el('label.reminder-check', { htmlFor: 'reminder-recipient' },
       recipient,
       el('span', {}, 'When I am a recipient')),
@@ -64,11 +131,27 @@ export function openReminderDialog({ value = {}, onSave }) {
     el('label.reminder-label', { htmlFor: 'reminder-keywords' }, 'Keywords'),
     keywords,
     el('p.reminder-hint', {}, 'Separate multiple keywords with commas. Matches the subject and message text.'),
+    el('div.reminder-end-mode', {},
+      el('span.reminder-label', {}, 'End reminder'),
+      el('label.reminder-radio', { htmlFor: 'reminder-end-reply' },
+        endReply,
+        el('span', {}, 'Must reply to end the reminder')),
+      el('label.reminder-radio', { htmlFor: 'reminder-end-read' },
+        endRead,
+        el('span', {}, 'Delayed reading')),
+      el('div.reminder-delay', {},
+        el('label.reminder-label', { htmlFor: 'reminder-read-seconds' }, 'Reading time (seconds)'),
+        readSeconds),
+      readSecondsError,
+      el('p.reminder-hint', {},
+        'When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.'),
+    ),
     el('div.confirm-actions', {},
       el('button.btn', { type: 'button', onclick: () => modal.close(true) }, 'Cancel'),
       el('button.btn.btn-primary', { type: 'submit' }, 'Save'),
     ),
   );
+  syncEndMode();
 
   modal = openModal({ title: 'Priority reminders', content: form });
   modal.panel.classList.add('reminder-panel');

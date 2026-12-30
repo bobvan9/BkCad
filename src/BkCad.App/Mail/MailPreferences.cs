@@ -12,7 +12,11 @@ public sealed class MailPreferences
 {
     public static readonly IReadOnlyList<string> Densities = new[] { "default", "compact" };
     public static readonly IReadOnlyList<int> UndoSendChoices = new[] { 0, 5, 10, 20, 30 };
+    public static readonly IReadOnlyList<string> RemindEndModes = new[] { "reply", "read" };
     public const int DefaultUndoSendSeconds = 5;
+    public const int DefaultRemindReadSeconds = 10;
+    public const int MinRemindReadSeconds = 1;
+    public const int MaxRemindReadSeconds = 600;
     public const int MaxSignatureLogoBytes = 256 * 1024;
 
     public static readonly IReadOnlyList<string> SignatureFonts = new[]
@@ -50,10 +54,12 @@ public sealed class MailPreferences
     /// <summary>Folder where downloaded attachments are saved first; empty uses the system Downloads folder.</summary>
     public string AttachmentFolder { get; set; } = "";
 
-    /// <summary>Priority reminders: messages to reply to stay in a banner above the mailbox.</summary>
+    /// <summary>Priority reminders: messages matching the rules stay in a banner above the mailbox.</summary>
     public bool RemindRecipient { get; set; }
     public string RemindSenders { get; set; } = "";
     public string RemindKeywords { get; set; } = "";
+    public string RemindEndMode { get; set; } = "reply";
+    public int RemindReadSeconds { get; set; } = DefaultRemindReadSeconds;
 
     public MailPreferences Clone() => new()
     {
@@ -71,6 +77,8 @@ public sealed class MailPreferences
         RemindRecipient = RemindRecipient,
         RemindSenders = RemindSenders,
         RemindKeywords = RemindKeywords,
+        RemindEndMode = RemindEndMode,
+        RemindReadSeconds = RemindReadSeconds,
     };
 
     public MailPreferences Normalized()
@@ -94,6 +102,10 @@ public sealed class MailPreferences
             RemindRecipient = RemindRecipient,
             RemindSenders = NormalizeReminderList(RemindSenders),
             RemindKeywords = NormalizeReminderList(RemindKeywords),
+            RemindEndMode = RemindEndModes.Contains(RemindEndMode) ? RemindEndMode : "reply",
+            RemindReadSeconds = RemindReadSeconds is >= MinRemindReadSeconds and <= MaxRemindReadSeconds
+                ? RemindReadSeconds
+                : DefaultRemindReadSeconds,
         };
     }
 
@@ -114,7 +126,9 @@ public sealed class MailPreferences
                string.Equals(a.AttachmentFolder, b.AttachmentFolder, StringComparison.OrdinalIgnoreCase) &&
                a.RemindRecipient == b.RemindRecipient &&
                string.Equals(a.RemindSenders, b.RemindSenders, StringComparison.OrdinalIgnoreCase) &&
-               string.Equals(a.RemindKeywords, b.RemindKeywords, StringComparison.OrdinalIgnoreCase);
+               string.Equals(a.RemindKeywords, b.RemindKeywords, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.RemindEndMode, b.RemindEndMode, StringComparison.Ordinal) &&
+               a.RemindReadSeconds == b.RemindReadSeconds;
     }
 
     public static string NormalizeSignature(string? signature) =>

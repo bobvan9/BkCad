@@ -435,12 +435,16 @@ public sealed class RoamTests
                 RemindRecipient = true,
                 RemindSenders = " Alice@Example.com，bob@example.com;\n alice@example.com ",
                 RemindKeywords = " Invoice , URGENT\r\ninvoice ",
+                RemindEndMode = "read",
+                RemindReadSeconds = 25,
             });
         });
         var uploaded = payload["mail"]!["preferences"]!;
         Assert.True((bool)uploaded["remindRecipient"]!);
         Assert.Equal("Alice@Example.com, bob@example.com", (string?)uploaded["remindSenders"]);
         Assert.Equal("Invoice, URGENT", (string?)uploaded["remindKeywords"]);
+        Assert.Equal("read", (string?)uploaded["remindEndMode"]);
+        Assert.Equal(25, (int?)uploaded["remindReadSeconds"]);
 
         using var scope = new DataDirScope();
         MailPreferencesStore.Save(new MailPreferences
@@ -456,35 +460,47 @@ public sealed class RoamTests
         Assert.True(prefs.RemindRecipient);
         Assert.Equal("Alice@Example.com, bob@example.com", prefs.RemindSenders);
         Assert.Equal("Invoice, URGENT", prefs.RemindKeywords);
+        Assert.Equal("read", prefs.RemindEndMode);
+        Assert.Equal(25, prefs.RemindReadSeconds);
 
         // Older cloud payloads have no reminder keys: the local rules stay.
         var legacy = payload.DeepClone().AsObject();
         legacy["mail"]!["preferences"]!.AsObject().Remove("remindRecipient");
         legacy["mail"]!["preferences"]!.AsObject().Remove("remindSenders");
         legacy["mail"]!["preferences"]!.AsObject().Remove("remindKeywords");
+        legacy["mail"]!["preferences"]!.AsObject().Remove("remindEndMode");
+        legacy["mail"]!["preferences"]!.AsObject().Remove("remindReadSeconds");
         MailPreferencesStore.Save(new MailPreferences
         {
             RemindRecipient = true,
             RemindSenders = "old@example.com",
             RemindKeywords = "old keyword",
+            RemindEndMode = "read",
+            RemindReadSeconds = 30,
         });
         Assert.True(RoamPayload.Apply(legacy).Mail);
         var kept = MailPreferencesStore.Load();
         Assert.True(kept.RemindRecipient);
         Assert.Equal("old@example.com", kept.RemindSenders);
         Assert.Equal("old keyword", kept.RemindKeywords);
+        Assert.Equal("read", kept.RemindEndMode);
+        Assert.Equal(30, kept.RemindReadSeconds);
 
         // Payload lists are normalized on the way in too.
         var messy = payload.DeepClone().AsObject();
         var settings = messy["mail"]!["preferences"]!.AsObject();
         settings["remindSenders"] = " x@example.com；X@example.com; y@example.com ";
         settings["remindKeywords"] = " one\ntwo ";
+        settings["remindEndMode"] = "bogus";
+        settings["remindReadSeconds"] = 0;
         MailPreferencesStore.Save(new MailPreferences { RemindRecipient = false });
         Assert.True(RoamPayload.Apply(messy).Mail);
         var normalized = MailPreferencesStore.Load();
         Assert.True(normalized.RemindRecipient);
         Assert.Equal("x@example.com, y@example.com", normalized.RemindSenders);
         Assert.Equal("one, two", normalized.RemindKeywords);
+        Assert.Equal("reply", normalized.RemindEndMode);
+        Assert.Equal(10, normalized.RemindReadSeconds);
     }
 
     [Fact]

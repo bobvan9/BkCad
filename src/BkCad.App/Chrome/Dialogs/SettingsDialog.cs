@@ -110,7 +110,7 @@ internal sealed class SettingsDialog : ShellDialog
         var langRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
         langRow.Controls.Add(_langEn);
         langRow.Controls.Add(_langZh);
-        var langHint = SettingsUi.Hint("Takes effect when you click OK.", SettingsUi.CardInnerWidth);
+        var langHint = SettingsUi.Hint("Takes effect when you click OK.", SettingsUi.CardInnerWidth, 20);
 
         var autoStartInitial = actions.GetAutoStart?.Invoke() ?? AutoStart.IsEnabled();
         _autoStart = Dlg.Check("Start with Windows", autoStartInitial);
@@ -123,8 +123,14 @@ internal sealed class SettingsDialog : ShellDialog
 
         _startupInitial = AppStore.LoadStartupWindow().Normalized();
         var physical = Screen.PrimaryPhysicalSize();
-        var resolutionLabel = Dlg.Label(Loc.F("Screen resolution: {0} × {1}", physical.Width, physical.Height));
-        resolutionLabel.Margin = new Padding(0, 0, 0, 4);
+        var startupPreview = _startupInitial.Mode switch
+        {
+            StartupWindowMode.Maximized => Loc.T("Starts maximized."),
+            StartupWindowMode.MinimizedToTray => Loc.T("Starts minimized to the tray."),
+            _ => Loc.F("Startup size: {0} × {1}",
+                (int)Math.Round(physical.Width * _startupInitial.WidthPercent / 100.0),
+                (int)Math.Round(physical.Height * _startupInitial.HeightPercent / 100.0)),
+        };
         _startupPercent = Dlg.Radio("By screen percentage", _startupInitial.Mode == StartupWindowMode.Percent);
         _startupMaximized = Dlg.Radio("Maximized", _startupInitial.Mode == StartupWindowMode.Maximized);
         _startupTray = Dlg.Radio("Minimized to the tray", _startupInitial.Mode == StartupWindowMode.MinimizedToTray);
@@ -159,25 +165,26 @@ internal sealed class SettingsDialog : ShellDialog
         startupPercentRow.Controls.Add(_startupWidth);
         startupPercentRow.Controls.Add(heightCaption);
         startupPercentRow.Controls.Add(_startupHeight);
-        var startupPercentField = SettingsUi.Field("Percentage (%)", startupPercentRow, null, out _);
-        _startupSizeLabel = Dlg.Label("", muted: true);
-        _startupSizeLabel.Margin = new Padding(0, 2, 0, 2);
+        var startupModeField = SettingsUi.Field("Startup mode", startupModeRow,
+            Loc.F("Screen resolution: {0} × {1}", physical.Width, physical.Height), out _);
+        var startupPercentField = SettingsUi.Field("Percentage (%)", startupPercentRow,
+            startupPreview, out var startupSizeHint);
+        _startupSizeLabel = startupSizeHint!;
         _startupApplyNow = Dlg.Radio("Apply now (adjust the current window)", true);
         _startupApplyNextLaunch = Dlg.Radio("On next app launch (keep the current window unchanged)", false);
-        var startupApplyLabel = Dlg.Label("When to apply", muted: true);
-        startupApplyLabel.Margin = new Padding(0, 0, 0, 2);
         var startupApplyRow = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
             WrapContents = true,
-            Margin = new Padding(0, 0, 0, 2),
+            Margin = new Padding(0),
         };
         startupApplyRow.Controls.Add(_startupApplyNow);
         startupApplyRow.Controls.Add(_startupApplyNextLaunch);
         _startupApplyNow.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
         _startupApplyNextLaunch.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
+        var startupApplyField = SettingsUi.Field("When to apply", startupApplyRow, null, out _);
         var startupWindowHint = SettingsUi.Hint(
             "Used when BkCad opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. The BK2D editor follows the same percentage. If the percentage is smaller than the minimum window size, the window opens at the minimum size instead.",
             SettingsUi.CardInnerWidth);
@@ -211,7 +218,7 @@ internal sealed class SettingsDialog : ShellDialog
             moduleGrid.Controls.Add(check, moduleIndex % 3, moduleIndex / 3);
             moduleIndex++;
         }
-        var moduleHint = SettingsUi.Hint("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", SettingsUi.CardInnerWidth);
+        var moduleHint = SettingsUi.Hint("Turned-off modules are hidden from the workspace switch, the start page, the tray menu and file opening.", SettingsUi.CardInnerWidth, 20);
         _translateOn = Dlg.Check("Enable screen translate", ScreenTranslator.EnabledByUser);
         _onlineTranslateOn = Dlg.Check("Online translation", TrayTools.IsEnabled(TrayTool.OnlineTranslate));
         var toolGrid = new TableLayoutPanel
@@ -243,7 +250,7 @@ internal sealed class SettingsDialog : ShellDialog
         }
         _translateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_translateOn);
         _onlineTranslateOn.CheckedChanged += (_, _) => OnTranslateToolToggled(_onlineTranslateOn);
-        var toolHint = SettingsUi.Hint("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", SettingsUi.CardInnerWidth);
+        var toolHint = SettingsUi.Hint("Turned-off tools are hidden from the tray menu; the start page keeps its buttons and still opens them.", SettingsUi.CardInnerWidth, 20);
         _screenshotHotkey = NewHotkeyBox(ScreenshotHotkey.Current, ScreenshotHotkey.Default);
         _resetScreenshotHotkey = NewHotkeyResetButton(_screenshotHotkey, ScreenshotHotkey.Default);
         _screenshotHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_screenshotHotkeyHint);
@@ -273,7 +280,7 @@ internal sealed class SettingsDialog : ShellDialog
             singleTargetGrid.Controls.Add(radio, singleTargetIndex % 3, singleTargetIndex / 3);
             singleTargetIndex++;
         }
-        var singleClickHint = SettingsUi.Hint("Choose what a single click opens: the most recent window, the main window, or a workspace.", SettingsUi.CardInnerWidth);
+        var singleClickHint = SettingsUi.Hint("Choose what a single click opens: the most recent window, the main window, or a workspace.", SettingsUi.CardInnerWidth, 20);
         var targetGrid = new TableLayoutPanel
         {
             ColumnCount = 3,
@@ -312,7 +319,7 @@ internal sealed class SettingsDialog : ShellDialog
             moduleCheck.CheckedChanged += (_, _) => SyncDoubleClickTargets(module);
             moduleCheck.CheckedChanged += (_, _) => SyncSingleClickTargets(module);
         }
-        var doubleClickHint = SettingsUi.Hint("Choose what a double click opens: the main window or a workspace.", SettingsUi.CardInnerWidth);
+        var doubleClickHint = SettingsUi.Hint("Choose what a double click opens: the main window or a workspace.", SettingsUi.CardInnerWidth, 20);
         _downloadCloud = Dlg.SmallButton("Download cloud settings");
         _downloadCloud.Click += (_, _) =>
         {
@@ -358,8 +365,8 @@ internal sealed class SettingsDialog : ShellDialog
             SettingsUi.PageHeader("General", "Language, startup and cloud configuration."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
-            SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel,
-                SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
+            SettingsUi.Card("Startup window", startupModeField, startupPercentField,
+                SettingsUi.Divider(4, 4), startupApplyField, startupWindowHint),
             SettingsUi.Card("Cloud configuration", syncRow, _syncHint),
             SettingsUi.Card("Logs", logsRow, logsHint));
         var pageModules = SettingsUi.Page(
@@ -375,7 +382,7 @@ internal sealed class SettingsDialog : ShellDialog
         _dark = Dlg.Radio("Dark", theme == BkCad.App.Chrome.ThemeMode.Dark);
         var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
-        var themeHint = SettingsUi.Hint("System follows the device setting.", SettingsUi.CardInnerWidth);
+        var themeHint = SettingsUi.Hint("System follows the device setting.", SettingsUi.CardInnerWidth, 20);
         var pageTheme = SettingsUi.Page(
             SettingsUi.PageHeader("Theme", "Choose how the application window looks."),
             SettingsUi.Card("Theme", themeRow, themeHint));
@@ -471,30 +478,15 @@ internal sealed class SettingsDialog : ShellDialog
             ModuleShortcutsCard(ModuleKind.Pic, savedShortcuts),
             IdleTabsCard(ModuleKind.Pic));
 
-        // Email: mailbox accounts and local storage beside the display and writing preferences.
-        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, SettingsUi.MailCardInnerWidth, cards: true);
-        _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, SettingsUi.MailCardInnerWidth, cards: true);
-        var mailColumns = new TableLayoutPanel
-        {
-            ColumnCount = 2,
-            RowCount = 1,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.Top,
-            Margin = new Padding(0),
-        };
-        mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        mailColumns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        mailColumns.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _mailPanel.Margin = new Padding(0, 0, 6, 0);
-        _mailPrefsPanel.Margin = new Padding(6, 0, 0, 0);
-        mailColumns.Controls.Add(_mailPanel, 0, 0);
-        mailColumns.Controls.Add(_mailPrefsPanel, 1, 0);
+        // Email: mailbox accounts, sync and storage, followed by display, reminders, writing and attachments.
+        _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, cards: true);
+        _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, cards: true);
         var pageEmail = SettingsUi.Page(
             SettingsUi.PageHeader("Email", "Mailbox accounts, local storage and writing preferences."),
             SettingsUi.NoticeCard("shield", "Server mail is never deleted",
                 "BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
-            mailColumns,
+            _mailPanel,
+            _mailPrefsPanel,
             ModuleShortcutsCard(ModuleKind.Mail, savedShortcuts));
 
         // ERP: mirror BkCad's light/dark appearance with an ERP theme.
