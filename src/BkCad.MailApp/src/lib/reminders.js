@@ -2,9 +2,9 @@ import { normalizeSearchText } from './search.js';
 
 /**
  * Priority reminders: rules that keep messages the user still needs to answer
- * in the banner above the mailbox. Three independent rules, OR-combined:
- * the user is a recipient, the sender matches one of the entries, or a
- * keyword appears in the subject or message text.
+ * in the banner above the mailbox. Independent rules, OR-combined: the user
+ * is the first, second or a later recipient, a keyword appears in the subject
+ * or body, or the sender or recipient address matches one of the entries.
  */
 
 export function parseReminderList(value) {
@@ -21,14 +21,36 @@ export function parseReminderList(value) {
   return items;
 }
 
-export const REMINDER_END_MODES = ['reply', 'read'];
-export const DEFAULT_REMINDER_END_MODE = 'reply';
 export const DEFAULT_REMINDER_READ_SECONDS = 10;
 export const MIN_REMINDER_READ_SECONDS = 1;
 export const MAX_REMINDER_READ_SECONDS = 600;
+export const REMINDER_SCOPE_FOLDER = '规则收件箱';
 
-export function normalizeReminderEndMode(value) {
-  return REMINDER_END_MODES.includes(value) ? value : DEFAULT_REMINDER_END_MODE;
+/** Priority reminders only apply to Inbox and the 规则收件箱 folder tree. */
+export function isReminderScopePath(path) {
+  const normalized = String(path ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  return normalized === REMINDER_SCOPE_FOLDER
+    || normalized.startsWith(`${REMINDER_SCOPE_FOLDER}/`);
+}
+
+export function isReminderScopeFolder(folder) {
+  return isReminderScopePath(folder?.path)
+    || isReminderScopePath(folder?.label)
+    || isReminderScopePath(folder?.name);
+}
+
+/** At least one handling method must stay selected; an empty set falls back to the defaults. */
+export function normalizeReminderEndHandling({ reply, read, deleted } = {}) {
+  const next = {
+    reply: reply === true,
+    read: read === true,
+    deleted: deleted === true,
+  };
+  return next.reply || next.read || next.deleted
+    ? next
+    : { reply: true, read: false, deleted: true };
 }
 
 export function normalizeReminderReadSeconds(value) {
@@ -44,38 +66,152 @@ export function reminderRuleEnabled(flag, value) {
   return typeof flag === 'boolean' ? flag : parseReminderList(value).length > 0;
 }
 
-export function reminderRules(settings) {
-  const read = (name, fallback) => {
-    if (typeof settings?.get === 'function') return settings.get(name, fallback);
+/**
+ * Reads the split rule fields, falling back to the pre-split sender and
+ * keyword settings for older local data and host payloads. A pre-split keyword
+ * list applies to both the subject and the body rules.
+ */
+export function reminderSettings(settings) {
+  const raw = (name) => {
+    if (typeof settings?.get === 'function') return settings.get(name, undefined);
     const value = settings?.[name];
-    if (value === undefined || value === null) return fallback;
-    if (fallback !== undefined && typeof value !== typeof fallback) return fallback;
-    return value;
+    return value === null ? undefined : value;
   };
-  const recipient = read('remindRecipient', false) === true;
-  const rawSenders = read('remindSenders', '');
-  const senders = reminderRuleEnabled(read('remindSendersEnabled', undefined), rawSenders)
-    ? parseReminderList(rawSenders).map((item) => normalizeSearchText(item)).filter(Boolean)
-    : [];
-  const rawKeywords = read('remindKeywords', '');
-  const keywords = reminderRuleEnabled(read('remindKeywordsEnabled', undefined), rawKeywords)
-    ? parseReminderList(rawKeywords).map((item) => normalizeSearchText(item)).filter(Boolean)
-    : [];
-  const endMode = normalizeReminderEndMode(read('remindEndMode', DEFAULT_REMINDER_END_MODE));
-  const readSeconds = normalizeReminderReadSeconds(
-    read('remindReadSeconds', DEFAULT_REMINDER_READ_SECONDS));
-  return { recipient, senders, keywords, endMode, readSeconds };
+  const stringValue = (name) => {
+    const value = raw(name);
+    return typeof value === 'string' ? value : undefined;
+  };
+  const boolValue = (name) => {
+    const value = raw(name);
+    return typeof value === 'boolean' ? value : undefined;
+  };
+  const rule = (valueKey, enabledKey, legacyValue, legacyEnabled) => {
+    const direct = stringValue(valueKey);
+    if (direct !== undefined) {
+      return { value: direct, enabled: reminderRuleEnabled(boolValue(enabledKey), direct) };
+    }
+    if (legacyValue !== undefined) {
+      return { value: legacyValue, enabled: reminderRuleEnabled(legacyEnabled, legacyValue) };
+    }
+    return {
+      value: '',
+      enabled: reminderRuleEnabled(boolValue(enabledKey) ?? legacyEnabled, ''),
+    };
+  };
+
+  const legacyKeywords = stringValue('remindKeywords');
+  const legacyKeywordsEnabled = boolValue('remindKeywordsEnabled');
+  const legacySenders = stringValue('remindSenders');
+  const legacySendersEnabled = boolValue('remindSendersEnabled');
+  const subject = rule(
+    'remindSubjectKeywords', 'remindSubjectKeywordsEnabled', legacyKeywords, legacyKeywordsEnabled);
+  const body = rule(
+    'remindBodyKeywords', 'remindBodyKeywordsEnabled', legacyKeywords, legacyKeywordsEnabled);
+  const senderAddress = rule(
+    'remindSenderAddressKeywords', 'remindSenderAddressKeywordsEnabled', legacySenders, legacySendersEnabled);
+  const recipientAddress = rule(
+    'remindRecipientAddressKeywords', 'remindRecipientAddressKeywordsEnabled', undefined, undefined);
+  const recipientFirst = boolValue('remindRecipientFirst');
+  const recipientSecond = boolValue('remindRecipientSecond');
+  const recipientLater = boolValue('remindRecipientLater');
+  const hasSplitRecipient = recipientFirst !== undefined
+    || recipientSecond !== undefined || recipientLater !== undefined;
+  const legacyRecipient = !hasSplitRecipient && raw('remindRecipient') === true;
+  const explicitReply = boolValue('remindEndReply');
+  const explicitRead = boolValue('remindEndRead');
+  const explicitDeleted = boolValue('remindEndDeleted');
+  const legacyEndMode = stringValue('remindEndMode');
+  const hasExplicitEnd = explicitReply !== undefined
+    || explicitRead !== undefined || explicitDeleted !== undefined;
+  const end = normalizeReminderEndHandling({
+    reply: explicitReply ?? (!hasExplicitEnd && legacyEndMode !== undefined
+      ? legacyEndMode !== 'read'
+      : true),
+    read: explicitRead ?? (!hasExplicitEnd && legacyEndMode !== undefined
+      ? legacyEndMode === 'read'
+      : false),
+    deleted: explicitDeleted ?? true,
+  });
+  return {
+    recipientFirst: recipientFirst ?? legacyRecipient,
+    recipientSecond: recipientSecond ?? legacyRecipient,
+    recipientLater: recipientLater ?? legacyRecipient,
+    subjectKeywords: subject.value,
+    subjectKeywordsEnabled: subject.enabled,
+    bodyKeywords: body.value,
+    bodyKeywordsEnabled: body.enabled,
+    senderAddressKeywords: senderAddress.value,
+    senderAddressKeywordsEnabled: senderAddress.enabled,
+    recipientAddressKeywords: recipientAddress.value,
+    recipientAddressKeywordsEnabled: recipientAddress.enabled,
+    endReply: end.reply,
+    endRead: end.read,
+    endDeleted: end.deleted,
+    readSeconds: normalizeReminderReadSeconds(
+      raw('remindReadSeconds') ?? DEFAULT_REMINDER_READ_SECONDS),
+  };
+}
+
+export function reminderRules(settings) {
+  const values = reminderSettings(settings);
+  const active = (enabled, value) =>
+    enabled
+      ? parseReminderList(value).map((item) => normalizeSearchText(item)).filter(Boolean)
+      : [];
+  return {
+    recipientFirst: values.recipientFirst,
+    recipientSecond: values.recipientSecond,
+    recipientLater: values.recipientLater,
+    subjectKeywords: active(values.subjectKeywordsEnabled, values.subjectKeywords),
+    bodyKeywords: active(values.bodyKeywordsEnabled, values.bodyKeywords),
+    senderAddressKeywords: active(values.senderAddressKeywordsEnabled, values.senderAddressKeywords),
+    recipientAddressKeywords: active(
+      values.recipientAddressKeywordsEnabled, values.recipientAddressKeywords),
+    endReply: values.endReply,
+    endRead: values.endRead,
+    endDeleted: values.endDeleted,
+    readSeconds: values.readSeconds,
+  };
+}
+
+/**
+ * Whether a reminded message counts as handled. Each checked method is an
+ * independent way to handle the message: meeting any one of them is enough.
+ * Unchecked methods do not count.
+ */
+export function reminderHandled(rules, { replied = false, read = false, deleted = false } = {}) {
+  return (rules?.endReply === true && replied === true)
+    || (rules?.endRead === true && read === true)
+    || (rules?.endDeleted === true && deleted === true);
 }
 
 export const reminderRulesKey = (rules = {}) =>
-  JSON.stringify([Boolean(rules.recipient), rules.senders ?? [], rules.keywords ?? []]);
+  JSON.stringify([
+    Boolean(rules.recipientFirst),
+    Boolean(rules.recipientSecond),
+    Boolean(rules.recipientLater),
+    rules.subjectKeywords ?? [],
+    rules.bodyKeywords ?? [],
+    rules.senderAddressKeywords ?? [],
+    rules.recipientAddressKeywords ?? [],
+  ]);
 
 export const hasReminderRules = (rules) =>
-  Boolean(rules) && (Boolean(rules.recipient)
-    || (rules.senders?.length ?? 0) > 0
-    || (rules.keywords?.length ?? 0) > 0);
+  Boolean(rules) && (Boolean(rules.recipientFirst)
+    || Boolean(rules.recipientSecond)
+    || Boolean(rules.recipientLater)
+    || (rules.subjectKeywords?.length ?? 0) > 0
+    || (rules.bodyKeywords?.length ?? 0) > 0
+    || (rules.senderAddressKeywords?.length ?? 0) > 0
+    || (rules.recipientAddressKeywords?.length ?? 0) > 0);
 
-export const rulesNeedBody = (rules) => Boolean(rules?.keywords?.length);
+export const rulesNeedBody = (rules) => Boolean(rules?.bodyKeywords?.length);
+
+export const rulesNeedRecipientAddresses = (rules) =>
+  Boolean(rules?.recipientFirst)
+  || Boolean(rules?.recipientSecond)
+  || Boolean(rules?.recipientLater)
+  || (rules?.recipientAddressKeywords?.length ?? 0) > 0;
 
 const addressEmail = (address) => {
   if (typeof address === 'string') return address.trim().toLowerCase();
@@ -92,41 +228,59 @@ const ownSet = (ownAddresses) => {
   return set;
 };
 
+const textFields = (values) => values
+  .filter((value) => typeof value === 'string' && value)
+  .map((value) => normalizeSearchText(value));
+
+const matchesAny = (patterns, fields) =>
+  patterns.some((pattern) => fields.some((field) => field.includes(pattern)));
+
 /**
  * Whether a message matches any reminder rule. Missing metadata cannot match
- * the rules that need it; keywords still look at whatever subject, snippet or
+ * the rules that need it; keywords still look at whatever subject, preview or
  * body text is already available.
  */
 export function matchesReminder(message, rules, { ownAddresses } = {}) {
   if (!message || !hasReminderRules(rules)) return false;
 
-  if (rules.recipient) {
+  if (rules.recipientFirst || rules.recipientSecond || rules.recipientLater) {
     const own = ownSet(ownAddresses);
     if (own.size) {
-      const addresses = [...(message.to ?? []), ...(message.cc ?? [])];
-      if (addresses.some((address) => own.has(addressEmail(address)))) return true;
+      const to = message.to ?? [];
+      const cc = message.cc ?? [];
+      if (rules.recipientFirst && to.length > 0 && own.has(addressEmail(to[0]))) return true;
+      if (rules.recipientSecond && to.length > 1 && own.has(addressEmail(to[1]))) return true;
+      if (rules.recipientLater
+        && (to.slice(2).some((address) => own.has(addressEmail(address)))
+          || cc.some((address) => own.has(addressEmail(address))))) return true;
     }
   }
 
-  if (rules.senders?.length && !message.unreadable && message.from) {
+  if (rules.senderAddressKeywords?.length && !message.unreadable && message.from) {
     const from = message.from;
-    const fields = [
-      normalizeSearchText(from.name ?? ''),
-      normalizeSearchText(from.email ?? ''),
-      normalizeSearchText(`${from.name ?? ''} ${from.email ?? ''}`),
-      normalizeSearchText(from.name && from.email ? `${from.name} <${from.email}>` : ''),
-    ].filter(Boolean);
-    if (rules.senders.some((sender) => fields.some((field) => field.includes(sender)))) return true;
+    const fields = textFields([
+      from.name ?? '',
+      from.email ?? '',
+      `${from.name ?? ''} ${from.email ?? ''}`,
+      from.name && from.email ? `${from.name} <${from.email}>` : '',
+    ]);
+    if (matchesAny(rules.senderAddressKeywords, fields)) return true;
   }
 
-  if (rules.keywords?.length) {
-    const fields = [
-      message.subject,
-      message.snippet,
-      message.bodyText,
-    ].filter((value) => typeof value === 'string' && value)
-      .map((value) => normalizeSearchText(value));
-    if (rules.keywords.some((keyword) => fields.some((field) => field.includes(keyword)))) return true;
+  if (rules.recipientAddressKeywords?.length) {
+    const addresses = [...(message.to ?? []), ...(message.cc ?? [])];
+    const fields = textFields(addresses.map((address) => addressEmail(address)));
+    if (matchesAny(rules.recipientAddressKeywords, fields)) return true;
+  }
+
+  if (rules.subjectKeywords?.length) {
+    const fields = textFields([message.subject]);
+    if (matchesAny(rules.subjectKeywords, fields)) return true;
+  }
+
+  if (rules.bodyKeywords?.length) {
+    const fields = textFields([message.snippet, message.bodyText]);
+    if (matchesAny(rules.bodyKeywords, fields)) return true;
   }
 
   return false;

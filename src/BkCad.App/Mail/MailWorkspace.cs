@@ -47,6 +47,7 @@ internal sealed class MailWorkspace : Panel
         public bool CanSelectAll;
         public bool HasSelection;
         public bool CanMarkAllRead;
+        public int UnreadCount;
     }
 
     private readonly RibbonBar _ribbon;
@@ -106,9 +107,17 @@ internal sealed class MailWorkspace : Panel
     /// <summary>The active account (or the app name) changed.</summary>
     public event Action<string>? TitleChanged;
 
+    /// <summary>The unread Inbox count reported by the page changed.</summary>
+    public event Action<int>? UnreadCountChanged;
+
+    /// <summary>The tray unread badge preference changed on disk or in the Options dialog.</summary>
+    public event Action<bool>? TrayBadgePreferenceChanged;
+
     /// <summary>The account's display name, or the app name when none is set up.</summary>
     public string Title { get; private set; } = "Mail";
 
+    public bool TrayUnreadBadgeEnabled => _preferences.TrayUnreadBadge;
+    public int UnreadCount { get { lock (_uiLock) return _ui.UnreadCount; } }
     public string CurrentFolder { get { lock (_uiLock) return _ui.Folder; } }
     public bool CanCompose { get { lock (_uiLock) return _ui.CanCompose; } }
     public bool CanReply { get { lock (_uiLock) return _ui.CanReply; } }
@@ -177,6 +186,7 @@ internal sealed class MailWorkspace : Panel
 
     private void LoadPreferences()
     {
+        var previousBadge = _preferences.TrayUnreadBadge;
         _preferencesStored = File.Exists(MailPreferencesStore.FilePath);
         try
         {
@@ -187,6 +197,8 @@ internal sealed class MailWorkspace : Panel
             AppLog.Warn("Mail preferences could not be loaded; defaults used.", ex);
             _preferences = new MailPreferences();
         }
+        if (previousBadge != _preferences.TrayUnreadBadge)
+            TrayBadgePreferenceChanged?.Invoke(_preferences.TrayUnreadBadge);
     }
 
     private void CreateWebView()
@@ -365,13 +377,23 @@ internal sealed class MailWorkspace : Panel
     {
         ["density"] = p.Density,
         ["undoSend"] = p.UndoSendSeconds,
+        ["trayUnreadBadge"] = p.TrayUnreadBadge,
         ["signature"] = p.Signature,
-        ["remindRecipient"] = p.RemindRecipient,
-        ["remindSendersEnabled"] = p.RemindSendersEnabled ?? (p.RemindSenders.Length > 0),
-        ["remindSenders"] = p.RemindSenders,
-        ["remindKeywordsEnabled"] = p.RemindKeywordsEnabled ?? (p.RemindKeywords.Length > 0),
-        ["remindKeywords"] = p.RemindKeywords,
-        ["remindEndMode"] = p.RemindEndMode,
+        ["remindRecipientFirst"] = p.RemindRecipientFirst,
+        ["remindRecipientSecond"] = p.RemindRecipientSecond,
+        ["remindRecipientLater"] = p.RemindRecipientLater,
+        ["remindSubjectKeywordsEnabled"] = p.RemindSubjectKeywordsEnabled ?? (p.RemindSubjectKeywords.Length > 0),
+        ["remindSubjectKeywords"] = p.RemindSubjectKeywords,
+        ["remindBodyKeywordsEnabled"] = p.RemindBodyKeywordsEnabled ?? (p.RemindBodyKeywords.Length > 0),
+        ["remindBodyKeywords"] = p.RemindBodyKeywords,
+        ["remindSenderAddressKeywordsEnabled"] = p.RemindSenderAddressKeywordsEnabled ?? (p.RemindSenderAddressKeywords.Length > 0),
+        ["remindSenderAddressKeywords"] = p.RemindSenderAddressKeywords,
+        ["remindRecipientAddressKeywordsEnabled"] = p.RemindRecipientAddressKeywordsEnabled ?? (p.RemindRecipientAddressKeywords.Length > 0),
+        ["remindRecipientAddressKeywords"] = p.RemindRecipientAddressKeywords,
+        ["remindEndReply"] = p.RemindEndReply,
+        ["remindEndRead"] = p.RemindEndRead,
+        ["remindEndDeleted"] = p.RemindEndDeleted,
+        ["remindEndMode"] = p.RemindEndRead && !p.RemindEndReply ? "read" : "reply",
         ["remindReadSeconds"] = p.RemindReadSeconds,
         ["signatureFormat"] = new Dictionary<string, object?>
         {
@@ -393,31 +415,58 @@ internal sealed class MailWorkspace : Panel
         var next = fallback.Clone();
         if (ReadStringOrNull(p, "density") is { } density) next.Density = density;
         if (ReadIntOrNull(p, "undoSend") is { } undo) next.UndoSendSeconds = undo;
+        if (p.TryGetProperty("trayUnreadBadge", out var trayUnreadBadge) &&
+            trayUnreadBadge.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.TrayUnreadBadge = trayUnreadBadge.GetBoolean();
         if (ReadStringOrNull(p, "signature") is { } signature) next.Signature = signature;
-        var remindSenders = ReadStringOrNull(p, "remindSenders");
-        if (remindSenders != null)
+
+        void ReadKeywordRule(string valueKey, string enabledKey, Action<string> setValue, Action<bool?> setEnabled)
         {
-            next.RemindSenders = remindSenders;
-            next.RemindSendersEnabled = null;
+            if (ReadStringOrNull(p, valueKey) is { } value)
+            {
+                setValue(value);
+                setEnabled(null);
+            }
+            if (p.TryGetProperty(enabledKey, out var enabled) &&
+                enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                setEnabled(enabled.GetBoolean());
         }
-        if (p.TryGetProperty("remindSendersEnabled", out var remindSendersEnabled) &&
-            remindSendersEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            next.RemindSendersEnabled = remindSendersEnabled.GetBoolean();
-        var remindKeywords = ReadStringOrNull(p, "remindKeywords");
-        if (remindKeywords != null)
+
+        ReadKeywordRule("remindSubjectKeywords", "remindSubjectKeywordsEnabled",
+            value => next.RemindSubjectKeywords = value, value => next.RemindSubjectKeywordsEnabled = value);
+        ReadKeywordRule("remindBodyKeywords", "remindBodyKeywordsEnabled",
+            value => next.RemindBodyKeywords = value, value => next.RemindBodyKeywordsEnabled = value);
+        ReadKeywordRule("remindSenderAddressKeywords", "remindSenderAddressKeywordsEnabled",
+            value => next.RemindSenderAddressKeywords = value, value => next.RemindSenderAddressKeywordsEnabled = value);
+        ReadKeywordRule("remindRecipientAddressKeywords", "remindRecipientAddressKeywordsEnabled",
+            value => next.RemindRecipientAddressKeywords = value, value => next.RemindRecipientAddressKeywordsEnabled = value);
+        if (p.TryGetProperty("remindRecipientFirst", out var recipientFirst) &&
+            recipientFirst.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.RemindRecipientFirst = recipientFirst.GetBoolean();
+        if (p.TryGetProperty("remindRecipientSecond", out var recipientSecond) &&
+            recipientSecond.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.RemindRecipientSecond = recipientSecond.GetBoolean();
+        if (p.TryGetProperty("remindRecipientLater", out var recipientLater) &&
+            recipientLater.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            next.RemindRecipientLater = recipientLater.GetBoolean();
+        MailPreferences.ApplyLegacyReminderFields(next, p);
+        var hasEndReply = p.TryGetProperty("remindEndReply", out var endReply) &&
+            endReply.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        var hasEndRead = p.TryGetProperty("remindEndRead", out var endRead) &&
+            endRead.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        var hasEndDeleted = p.TryGetProperty("remindEndDeleted", out var endDeleted) &&
+            endDeleted.ValueKind is JsonValueKind.True or JsonValueKind.False;
+        if (hasEndReply) next.RemindEndReply = endReply.GetBoolean();
+        if (hasEndRead) next.RemindEndRead = endRead.GetBoolean();
+        if (hasEndDeleted) next.RemindEndDeleted = endDeleted.GetBoolean();
+        if (!hasEndReply && !hasEndRead && !hasEndDeleted &&
+            ReadStringOrNull(p, "remindEndMode") is { } remindEndMode)
         {
-            next.RemindKeywords = remindKeywords;
-            next.RemindKeywordsEnabled = null;
+            next.RemindEndReply = remindEndMode != "read";
+            next.RemindEndRead = remindEndMode == "read";
         }
-        if (p.TryGetProperty("remindKeywordsEnabled", out var remindKeywordsEnabled) &&
-            remindKeywordsEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            next.RemindKeywordsEnabled = remindKeywordsEnabled.GetBoolean();
-        if (ReadStringOrNull(p, "remindEndMode") is { } remindEndMode) next.RemindEndMode = remindEndMode;
         if (ReadIntOrNull(p, "remindReadSeconds") is { } remindReadSeconds)
             next.RemindReadSeconds = remindReadSeconds;
-        if (p.TryGetProperty("remindRecipient", out var remindRecipient) &&
-            remindRecipient.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            next.RemindRecipient = remindRecipient.GetBoolean();
         if (p.TryGetProperty("signatureFormat", out var format) && format.ValueKind == JsonValueKind.Object)
         {
             if (ReadStringOrNull(format, "fontFamily") is { } fontFamily) next.SignatureFontFamily = fontFamily;
@@ -688,6 +737,10 @@ internal sealed class MailWorkspace : Panel
                 FlushPendingNotices();
                 FlushPendingCommands();
             }
+            else if (type == "mail.unread")
+            {
+                SetUnreadCount(ReadIntOrNull(root, "count") ?? 0);
+            }
             return;
         }
         _ = HandleRequestAsync(idEl.GetRawText(), type, root);
@@ -777,8 +830,10 @@ internal sealed class MailWorkspace : Panel
                         AppLog.Error("Mail: could not save the imported preferences.", ex);
                         throw new MailBackendException(Loc.F("Could not save the mail settings: {0}", ex.Message));
                     }
+                    var badgeChanged = next.TrayUnreadBadge != _preferences.TrayUnreadBadge;
                     _preferences = next;
                     _preferencesStored = true;
+                    if (badgeChanged) TrayBadgePreferenceChanged?.Invoke(next.TrayUnreadBadge);
                     ReplyOk(idRaw, PreferencesPayload(_preferences));
                     break;
                 }
@@ -1490,8 +1545,10 @@ internal sealed class MailWorkspace : Panel
                 Loc.T("Mail"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        var badgeChanged = next.TrayUnreadBadge != _preferences.TrayUnreadBadge;
         _preferences = next;
         _preferencesStored = true;
+        if (badgeChanged) TrayBadgePreferenceChanged?.Invoke(next.TrayUnreadBadge);
         if (_webView.CoreWebView2 is { } core)
         {
             try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript()); }
@@ -1919,10 +1976,31 @@ internal sealed class MailWorkspace : Panel
         if (!IsDisposed) _ribbon.RefreshState();
     }
 
+    private void SetUnreadCount(int count)
+    {
+        count = Math.Clamp(count, 0, 99_999);
+        var changed = false;
+        lock (_uiLock)
+        {
+            if (_ui.UnreadCount != count)
+            {
+                _ui.UnreadCount = count;
+                changed = true;
+            }
+        }
+        if (changed) UnreadCountChanged?.Invoke(count);
+    }
+
     private void ResetUiState()
     {
-        lock (_uiLock) _ui = new UiState();
+        var hadUnread = false;
+        lock (_uiLock)
+        {
+            hadUnread = _ui.UnreadCount != 0;
+            _ui = new UiState();
+        }
         if (!IsDisposed) _ribbon.RefreshState();
+        if (hadUnread) UnreadCountChanged?.Invoke(0);
     }
 
     // Uploads ----------------------------------------------------------------
@@ -2414,6 +2492,13 @@ internal sealed class MailWorkspace : Panel
     {
         if (disposing)
         {
+            var hadUnread = false;
+            lock (_uiLock)
+            {
+                hadUnread = _ui.UnreadCount != 0;
+                _ui = new UiState();
+            }
+            if (hadUnread) UnreadCountChanged?.Invoke(0);
             _quotaTimer.Stop();
             _quotaTimer.Dispose();
             MailSession? s;

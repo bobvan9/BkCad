@@ -68,17 +68,30 @@ describe('with Chinese asked for', () => {
     zh();
     expect(t('Priority reminders')).toBe('重点提醒');
     expect(t('Priority reminders…')).toBe('重点提醒…');
-    expect(t('When I am a recipient')).toBe('本人是收件人');
-    expect(t('Senders')).toBe('发件人');
-    expect(t('Separate multiple senders with commas.')).toBe('可填写多个发送人，用逗号分隔。');
-    expect(t('Keywords')).toBe('关键词');
-    expect(t('Separate multiple keywords with commas. Matches the subject and message text.'))
-      .toBe('可填写多个关键词，用逗号分隔，匹配邮件主题和正文。');
+    expect(t('First recipient')).toBe('第一收件人');
+    expect(t('Second recipient')).toBe('第二收件人');
+    expect(t('Third or later recipient')).toBe('第三及以后收件人');
+    expect(t('Checks your address position in the To list; Cc addresses count as third or later recipients.'))
+      .toBe('按收件人顺序判断当前邮箱地址的位置；抄送地址计入第三及以后收件人。');
+    expect(t('Subject keywords')).toBe('标题关键词');
+    expect(t('Separate multiple keywords with commas. Matches the message subject.'))
+      .toBe('可填写多个关键词，用逗号分隔，匹配邮件标题。');
+    expect(t('Body keywords')).toBe('正文关键词');
+    expect(t('Separate multiple keywords with commas. Matches the message body.'))
+      .toBe('可填写多个关键词，用逗号分隔，匹配邮件正文。');
+    expect(t('Sender address keywords')).toBe('发件人地址关键词');
+    expect(t('Separate multiple addresses or keywords with commas. Matches the sender address.'))
+      .toBe('可填写多个地址或关键词，用逗号分隔，匹配发件人地址。');
+    expect(t('Recipient address keywords')).toBe('收件人地址关键词');
+    expect(t('Separate multiple addresses or keywords with commas. Matches the To and Cc addresses.'))
+      .toBe('可填写多个地址或关键词，用逗号分隔，匹配收件人和抄送地址。');
     expect(t('Open reminder: {x}')).toBe('打开提醒邮件：{x}');
     expect(tf('Open reminder: {x}', '发票')).toBe('打开提醒邮件：发票');
     expect(t('Priority reminder settings saved.')).toBe('重点提醒设置已保存。');
-    expect(t('Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.'))
-      .toBe('符合任一条件的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。');
+    expect(t('Messages that match any rule appear in the reminder banner above the mailbox until they are handled. Click a title to open the message.'))
+      .toBe('符合任一条件的邮件会显示在邮箱顶部的提醒横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。');
+    expect(t('These rules only apply to messages in Inbox and the 规则收件箱 folder (including its subfolders).'))
+      .toBe('此规则只对收件箱和规则收件箱（含子文件夹）中的邮件生效。');
     expect(t('End reminder')).toBe('终止提醒');
     expect(t('Must reply to end the reminder')).toBe('必须回复才终止提醒');
     expect(t('Delayed reading')).toBe('延迟阅读');

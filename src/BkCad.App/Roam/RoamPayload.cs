@@ -231,27 +231,41 @@ internal static class RoamPayload
             {
                 Density = ReadString(prefs, "density") ?? "default",
                 UndoSendSeconds = ReadInt(prefs, "undoSend", MailPreferences.DefaultUndoSendSeconds),
+                TrayUnreadBadge = ReadBoolOrNull(prefs, "trayUnreadBadge") ?? localPreferences.TrayUnreadBadge,
                 Signature = ReadString(prefs, "signature") ?? "",
                 AttachmentFolder = prefs.ContainsKey("attachmentFolder")
                     ? ReadString(prefs, "attachmentFolder") ?? ""
                     : localPreferences.AttachmentFolder,
-                RemindRecipient = prefs.ContainsKey("remindRecipient")
-                    ? prefs["remindRecipient"] is JsonValue remindValue &&
-                      remindValue.TryGetValue<bool>(out var remind) && remind
-                    : localPreferences.RemindRecipient,
-                RemindSendersEnabled = ReadBoolOrNull(prefs, "remindSendersEnabled")
-                    ?? (prefs.ContainsKey("remindSenders") ? null : localPreferences.RemindSendersEnabled),
-                RemindSenders = prefs.ContainsKey("remindSenders")
-                    ? ReadString(prefs, "remindSenders") ?? ""
-                    : localPreferences.RemindSenders,
-                RemindKeywordsEnabled = ReadBoolOrNull(prefs, "remindKeywordsEnabled")
-                    ?? (prefs.ContainsKey("remindKeywords") ? null : localPreferences.RemindKeywordsEnabled),
-                RemindKeywords = prefs.ContainsKey("remindKeywords")
-                    ? ReadString(prefs, "remindKeywords") ?? ""
-                    : localPreferences.RemindKeywords,
-                RemindEndMode = prefs.ContainsKey("remindEndMode")
-                    ? ReadString(prefs, "remindEndMode") ?? ""
-                    : localPreferences.RemindEndMode,
+                RemindRecipientFirst = CloudRecipientRule(prefs,
+                    "remindRecipientFirst", localPreferences.RemindRecipientFirst),
+                RemindRecipientSecond = CloudRecipientRule(prefs,
+                    "remindRecipientSecond", localPreferences.RemindRecipientSecond),
+                RemindRecipientLater = CloudRecipientRule(prefs,
+                    "remindRecipientLater", localPreferences.RemindRecipientLater),
+                RemindSubjectKeywordsEnabled = CloudReminderEnabled(prefs,
+                    "remindSubjectKeywordsEnabled", "remindSubjectKeywords",
+                    "remindKeywordsEnabled", "remindKeywords", localPreferences.RemindSubjectKeywordsEnabled),
+                RemindSubjectKeywords = CloudReminderText(prefs,
+                    "remindSubjectKeywords", "remindKeywords", localPreferences.RemindSubjectKeywords),
+                RemindBodyKeywordsEnabled = CloudReminderEnabled(prefs,
+                    "remindBodyKeywordsEnabled", "remindBodyKeywords",
+                    "remindKeywordsEnabled", "remindKeywords", localPreferences.RemindBodyKeywordsEnabled),
+                RemindBodyKeywords = CloudReminderText(prefs,
+                    "remindBodyKeywords", "remindKeywords", localPreferences.RemindBodyKeywords),
+                RemindSenderAddressKeywordsEnabled = CloudReminderEnabled(prefs,
+                    "remindSenderAddressKeywordsEnabled", "remindSenderAddressKeywords",
+                    "remindSendersEnabled", "remindSenders", localPreferences.RemindSenderAddressKeywordsEnabled),
+                RemindSenderAddressKeywords = CloudReminderText(prefs,
+                    "remindSenderAddressKeywords", "remindSenders", localPreferences.RemindSenderAddressKeywords),
+                RemindRecipientAddressKeywordsEnabled = CloudReminderEnabled(prefs,
+                    "remindRecipientAddressKeywordsEnabled", "remindRecipientAddressKeywords",
+                    null, null, localPreferences.RemindRecipientAddressKeywordsEnabled),
+                RemindRecipientAddressKeywords = CloudReminderText(prefs,
+                    "remindRecipientAddressKeywords", null, localPreferences.RemindRecipientAddressKeywords),
+                RemindEndReply = CloudReminderEndReply(prefs, localPreferences),
+                RemindEndRead = CloudReminderEndRead(prefs, localPreferences),
+                RemindEndDeleted = ReadBoolOrNull(prefs, "remindEndDeleted")
+                    ?? localPreferences.RemindEndDeleted,
                 RemindReadSeconds = prefs.ContainsKey("remindReadSeconds")
                     ? ReadInt(prefs, "remindReadSeconds", MailPreferences.DefaultRemindReadSeconds)
                     : localPreferences.RemindReadSeconds,
@@ -453,14 +467,24 @@ internal static class RoamPayload
             {
                 ["density"] = prefs.Density,
                 ["undoSend"] = prefs.UndoSendSeconds,
+                ["trayUnreadBadge"] = prefs.TrayUnreadBadge,
                 ["signature"] = prefs.Signature,
                 ["attachmentFolder"] = prefs.AttachmentFolder,
-                ["remindRecipient"] = prefs.RemindRecipient,
-                ["remindSendersEnabled"] = prefs.RemindSendersEnabled == true,
-                ["remindSenders"] = prefs.RemindSenders,
-                ["remindKeywordsEnabled"] = prefs.RemindKeywordsEnabled == true,
-                ["remindKeywords"] = prefs.RemindKeywords,
-                ["remindEndMode"] = prefs.RemindEndMode,
+                ["remindRecipientFirst"] = prefs.RemindRecipientFirst,
+                ["remindRecipientSecond"] = prefs.RemindRecipientSecond,
+                ["remindRecipientLater"] = prefs.RemindRecipientLater,
+                ["remindSubjectKeywordsEnabled"] = prefs.RemindSubjectKeywordsEnabled == true,
+                ["remindSubjectKeywords"] = prefs.RemindSubjectKeywords,
+                ["remindBodyKeywordsEnabled"] = prefs.RemindBodyKeywordsEnabled == true,
+                ["remindBodyKeywords"] = prefs.RemindBodyKeywords,
+                ["remindSenderAddressKeywordsEnabled"] = prefs.RemindSenderAddressKeywordsEnabled == true,
+                ["remindSenderAddressKeywords"] = prefs.RemindSenderAddressKeywords,
+                ["remindRecipientAddressKeywordsEnabled"] = prefs.RemindRecipientAddressKeywordsEnabled == true,
+                ["remindRecipientAddressKeywords"] = prefs.RemindRecipientAddressKeywords,
+                ["remindEndReply"] = prefs.RemindEndReply,
+                ["remindEndRead"] = prefs.RemindEndRead,
+                ["remindEndDeleted"] = prefs.RemindEndDeleted,
+                ["remindEndMode"] = prefs.RemindEndRead && !prefs.RemindEndReply ? "read" : "reply",
                 ["remindReadSeconds"] = prefs.RemindReadSeconds,
                 ["signatureFormat"] = new JsonObject
                 {
@@ -494,6 +518,54 @@ internal static class RoamPayload
 
     private static bool? ReadBoolOrNull(JsonObject o, string name) =>
         o[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+
+    private static bool CloudReminderEndReply(JsonObject prefs, MailPreferences local)
+    {
+        if (ReadBoolOrNull(prefs, "remindEndReply") is { } reply) return reply;
+        if (ReadBoolOrNull(prefs, "remindEndRead") is not null) return false;
+        return ReadString(prefs, "remindEndMode") switch
+        {
+            "read" => false,
+            "reply" => true,
+            _ => local.RemindEndReply,
+        };
+    }
+
+    private static bool CloudReminderEndRead(JsonObject prefs, MailPreferences local)
+    {
+        if (ReadBoolOrNull(prefs, "remindEndRead") is { } read) return read;
+        if (ReadBoolOrNull(prefs, "remindEndReply") is not null) return false;
+        return ReadString(prefs, "remindEndMode") switch
+        {
+            "read" => true,
+            "reply" => false,
+            _ => local.RemindEndRead,
+        };
+    }
+
+    private static bool CloudRecipientRule(JsonObject prefs, string key, bool local) =>
+        ReadBoolOrNull(prefs, key)
+        ?? ReadBoolOrNull(prefs, "remindRecipient")
+        ?? local;
+
+    private static string CloudReminderText(JsonObject prefs, string key, string? legacyKey, string local)
+    {
+        if (prefs.ContainsKey(key)) return ReadString(prefs, key) ?? "";
+        if (legacyKey != null && prefs.ContainsKey(legacyKey)) return ReadString(prefs, legacyKey) ?? "";
+        return local;
+    }
+
+    private static bool? CloudReminderEnabled(JsonObject prefs, string enabledKey, string valueKey,
+        string? legacyEnabledKey, string? legacyValueKey, bool? local)
+    {
+        if (ReadBoolOrNull(prefs, enabledKey) is { } enabled) return enabled;
+        if (prefs.ContainsKey(valueKey)) return null;
+        if (legacyValueKey != null && prefs.ContainsKey(legacyValueKey))
+            return legacyEnabledKey == null ? null : ReadBoolOrNull(prefs, legacyEnabledKey);
+        if (legacyEnabledKey != null && ReadBoolOrNull(prefs, legacyEnabledKey) is { } legacyEnabled)
+            return legacyEnabled;
+        return local;
+    }
 
     private static string? NormalizeHotkey(string? text) =>
         HotkeyGesture.TryParse(text, out var gesture) ? gesture.Format() : null;

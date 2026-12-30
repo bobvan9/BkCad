@@ -29,7 +29,7 @@ import { yieldTask } from '../lib/work.js';
 import { mailSubject, locate, planChanges } from '../lib/watch.js';
 import {
   createReadState, createStarState, createRepliedState, createReminderReadState,
-  createOriginState, memoryStorage, flagId,
+  createReminderDeletedState, createOriginState, memoryStorage, flagId,
 } from '../lib/readstate.js';
 import { draftToMessage } from '../lib/drafts.js';
 import { accountIcon } from '../lib/accountIcons.js';
@@ -63,8 +63,8 @@ import {
   parseMessageId, parseReferences,
 } from '../lib/message.js';
 import {
-  reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
-  normalizeReminderEndMode, normalizeReminderReadSeconds, reminderRuleEnabled,
+  reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, rulesNeedRecipientAddresses,
+  matchesReminder, reminderSettings, reminderHandled, isReminderScopeFolder,
 } from '../lib/reminders.js';
 import {
   draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
@@ -234,6 +234,7 @@ export function renderApp(root, ctx) {
       out.push({
         box: entry.box,
         label: entry.name,
+        path: typeof entry.path === 'string' && entry.path.trim() ? entry.path.trim() : entry.name,
         icon: 'folder',
         custom: true,
         depth: Number.isInteger(entry.depth) && entry.depth > 0 ? entry.depth : 0,
@@ -243,6 +244,17 @@ export function renderApp(root, ctx) {
   };
   let CUSTOM_FOLDERS = normalizeCustomFolders(ctx.customFolders);
   let CUSTOM_IDS = new Set(CUSTOM_FOLDERS.map((f) => f.box));
+  // Priority reminders deliberately cover only the built-in inbox and the
+  // server's 规则收件箱 branch (including subfolders); other custom folders
+  // never raise reminders.
+  const isReminderScopeBox = (box) =>
+    box === 'inbox'
+    || CUSTOM_FOLDERS.some((folder) => folder.box === box && isReminderScopeFolder(folder));
+  const reminderScopeBoxIds = () => [
+    'inbox',
+    ...CUSTOM_FOLDERS.filter(isReminderScopeFolder).map((folder) => folder.box),
+  ];
+  const reminderBoxLoaded = new Set();
   const snooze = createSnooze({
     fs: ctx.fs, mailPath: ctx.mailPath, scope, storage,
     kv: ctx.sample ? null : ctx.kv ?? null,
@@ -386,6 +398,7 @@ export function renderApp(root, ctx) {
   const outdate = (box) => {
     listed.delete(box);
     boxes[box]?.forget?.();
+    reminderBoxLoaded.delete(box);
     relatedConversations.clear();
   };
   // Only the tests set `ctx.sample`: it mounts the shell over the in-memory
@@ -407,6 +420,7 @@ export function renderApp(root, ctx) {
   const starState = createStarState(scope, storage, flagOptions);
   const repliedState = createRepliedState(scope, storage, flagOptions);
   const reminderReadState = createReminderReadState(scope, storage, flagOptions);
+  const reminderDeletedState = createReminderDeletedState(scope, storage, flagOptions);
   const originState = createOriginState(scope, storage);
   // Preferences that are not flags on a message. Shared with whoever mounted
   // the shell when it has one -- main.js scopes it to the account -- and kept
@@ -442,6 +456,7 @@ export function renderApp(root, ctx) {
     starState.pull();
     repliedState.pull();
     reminderReadState.pull();
+    reminderDeletedState.pull();
   };
 
   // Replied flags live in this PC's flag store, so a reply sent on another
@@ -736,30 +751,26 @@ export function renderApp(root, ctx) {
       label: 'Priority reminders…',
       icon: 'alert',
       onSelect: () => {
-        const senders = settings.get('remindSenders', '');
-        const keywords = settings.get('remindKeywords', '');
         openReminderDialog({
-          value: {
-            recipient: settings.get('remindRecipient', false) === true,
-            sendersEnabled: reminderRuleEnabled(
-              settings.get('remindSendersEnabled', undefined), senders),
-            senders,
-            keywordsEnabled: reminderRuleEnabled(
-              settings.get('remindKeywordsEnabled', undefined), keywords),
-            keywords,
-            endMode: normalizeReminderEndMode(settings.get('remindEndMode', 'reply')),
-            readSeconds: normalizeReminderReadSeconds(settings.get('remindReadSeconds', 10)),
-          },
+          value: reminderSettings(settings),
           onSave: (next) => {
-            const savedRecipient = settings.set('remindRecipient', next.recipient);
-            const savedSendersEnabled = settings.set('remindSendersEnabled', next.sendersEnabled);
-            const savedSenders = settings.set('remindSenders', next.senders);
-            const savedKeywordsEnabled = settings.set('remindKeywordsEnabled', next.keywordsEnabled);
-            const savedKeywords = settings.set('remindKeywords', next.keywords);
-            const savedEndMode = settings.set('remindEndMode', next.endMode);
-            const savedReadSeconds = settings.set('remindReadSeconds', next.readSeconds);
-            const ok = savedRecipient && savedSendersEnabled && savedSenders
-              && savedKeywordsEnabled && savedKeywords && savedEndMode && savedReadSeconds;
+            const ok = [
+              settings.set('remindRecipientFirst', next.recipientFirst),
+              settings.set('remindRecipientSecond', next.recipientSecond),
+              settings.set('remindRecipientLater', next.recipientLater),
+              settings.set('remindSubjectKeywordsEnabled', next.subjectKeywordsEnabled),
+              settings.set('remindSubjectKeywords', next.subjectKeywords),
+              settings.set('remindBodyKeywordsEnabled', next.bodyKeywordsEnabled),
+              settings.set('remindBodyKeywords', next.bodyKeywords),
+              settings.set('remindSenderAddressKeywordsEnabled', next.senderAddressKeywordsEnabled),
+              settings.set('remindSenderAddressKeywords', next.senderAddressKeywords),
+              settings.set('remindRecipientAddressKeywordsEnabled', next.recipientAddressKeywordsEnabled),
+              settings.set('remindRecipientAddressKeywords', next.recipientAddressKeywords),
+              settings.set('remindEndReply', next.endReply),
+              settings.set('remindEndRead', next.endRead),
+              settings.set('remindEndDeleted', next.endDeleted),
+              settings.set('remindReadSeconds', next.readSeconds),
+            ].every(Boolean);
             refreshReminders();
             toast(
               ok ? 'Priority reminder settings saved.'
@@ -985,6 +996,7 @@ export function renderApp(root, ctx) {
     outdate(box);
     if (isStarredSource(box)) listed.delete('starred');
     updateNavCounts();
+    if (isReminderScopeBox(box)) scheduleReminders();
     if (viewShowsBox(box)) return loadFolder();
   };
 
@@ -1247,6 +1259,7 @@ export function renderApp(root, ctx) {
   let hostFolderIdsTimer = null;
   let hostFolderIdsRunning = false;
   let hostFolderIdsAgain = false;
+  let hostUnreadCount = null;
 
   const folderIdsFor = (box) => {
     let set = folderIds.get(box);
@@ -1426,6 +1439,10 @@ export function renderApp(root, ctx) {
     // The tab is the only part of the app a user sees while working in
     // another one, and counts the inbox alone.
     document.title = inboxUnread ? tf('{x} ({x})', t(BASE_TITLE), inboxUnread) : t(BASE_TITLE);
+    if (!ctx.sample && hostAvailable() && inboxUnread !== hostUnreadCount) {
+      hostUnreadCount = inboxUnread;
+      hostNotify('mail.unread', { count: inboxUnread });
+    }
   };
 
   // The desktop host refreshes the server's folder list in the background and
@@ -1434,12 +1451,14 @@ export function renderApp(root, ctx) {
   const applyCustomFolders = (entries) => {
     const next = normalizeCustomFolders(entries);
     const same = next.length === CUSTOM_FOLDERS.length && next.every((f, i) =>
-      f.box === CUSTOM_FOLDERS[i].box && f.label === CUSTOM_FOLDERS[i].label && f.depth === CUSTOM_FOLDERS[i].depth);
+      f.box === CUSTOM_FOLDERS[i].box && f.label === CUSTOM_FOLDERS[i].label
+      && f.path === CUSTOM_FOLDERS[i].path && f.depth === CUSTOM_FOLDERS[i].depth);
     if (same) return;
     const nextIds = new Set(next.map((f) => f.box));
     const removed = CUSTOM_FOLDERS.filter((f) => !nextIds.has(f.box));
     CUSTOM_FOLDERS = next;
     CUSTOM_IDS = nextIds;
+    reminderBoxLoaded.clear();
     VIEWS = [...BUILTIN_VIEWS, ...next.map(customView)];
     for (const f of removed) {
       boxes[f.box]?.cancelLoad?.();
@@ -1462,6 +1481,7 @@ export function renderApp(root, ctx) {
     updateNavCounts();
     if (!VIEWS.some((v) => v.id === folder)) {
       setFolder('inbox');
+      scheduleReminders();
       return;
     }
     if (view().box === 'starred') {
@@ -1469,6 +1489,7 @@ export function renderApp(root, ctx) {
       if (searching()) runSearch(searchInput.value, { relist: true });
       else loadFolder().catch(() => {});
     }
+    scheduleReminders();
   };
 
   // -- content card: list view -------------------------------------------------
@@ -2597,6 +2618,11 @@ export function renderApp(root, ctx) {
           } else {
             originState.clear(message.name);
           }
+          // Restoring from Trash keeps the marker so "Deleted counts as handled"
+          // stays in effect; undo of the delete clears it below.
+          if (to === 'trash' && from !== 'trash') {
+            reminderDeletedState.markDeleted(message.name, true);
+          }
           // The destination listing is now out of date, and Starred gathers
           // both ends of the move.
           outdate(to);
@@ -2669,6 +2695,11 @@ export function renderApp(root, ctx) {
         // restored and un-restored into the inbox on the next Restore.
         if (restoring) originState.set(message.name, landed);
         else originState.clear(message.name);
+        if (from === 'trash' && landed !== 'trash') {
+          reminderDeletedState.markDeleted(message.name, true);
+        } else if (landed === 'trash' && from !== 'trash') {
+          reminderDeletedState.markDeleted(message.name, false);
+        }
         // Not outdate(from): insert() has put the message back into the
         // listing and its catalog in place, and dropping the catalog detached
         // it from a search running over it, which then went on listing
@@ -3556,7 +3587,38 @@ export function renderApp(root, ctx) {
   let reminderBodyRunning = 0;
   let openReminderToken = 0;
   let reminderDwell = null;
+  const reminderBoxLoads = new Map();
   const reminderHidden = () => document.hidden === true;
+
+  function ensureReminderBoxesLoaded() {
+    if (!frame.isConnected) return;
+    for (const boxId of reminderScopeBoxIds()) {
+      if (boxId === 'inbox' || listed.has(boxId) || reminderBoxLoaded.has(boxId)
+        || reminderBoxLoads.has(boxId) || viewShowsBox(boxId)) continue;
+      const box = boxes[boxId];
+      if (!box) continue;
+      reminderBoxLoaded.add(boxId);
+      const loading = (async () => {
+        try {
+          await box.open();
+          if (!frame.isConnected || boxes[boxId] !== box) return;
+          await readHeads(box.messages, {
+            active: () => frame.isConnected && boxes[boxId] === box,
+          });
+          if (!frame.isConnected || boxes[boxId] !== box) return;
+          if (!box.listError || box.messages.length) listed.add(boxId);
+          syncLoadedFolderIds(boxId, box.messages, !box.hasMore && !box.listError);
+          updateNavCounts();
+        } catch {
+          // A failed background listing is retried after the next host sync.
+        }
+      })().finally(() => {
+        if (reminderBoxLoads.get(boxId) === loading) reminderBoxLoads.delete(boxId);
+        if (frame.isConnected) scheduleReminders(0);
+      });
+      reminderBoxLoads.set(boxId, loading);
+    }
+  }
 
   function ensureReminderBodies() {
     if (reminderBodiesReady || reminderBodiesLoading) return;
@@ -3679,10 +3741,16 @@ export function renderApp(root, ctx) {
     if (!name || opened?.latest?.name !== name) return null;
     if (!frame.isConnected || !currentCard || currentCard.disposed || !currentCard.data) return null;
     const message = opened.latest;
-    if (OUTGOING.has(message.box) || isRepliedMessage(message)) return null;
+    if (!isReminderScopeBox(message.box)) return null;
+    if (OUTGOING.has(message.box)) return null;
     const rules = reminderRules(settings);
-    if (!hasReminderRules(rules) || rules.endMode !== 'read') return null;
+    if (!hasReminderRules(rules) || !rules.endRead) return null;
     if (reminderReadState.isHandled(message.name)) return null;
+    if (reminderHandled(rules, {
+      replied: isRepliedMessage(message),
+      read: false,
+      deleted: reminderDeletedState.isDeleted(message.name),
+    })) return null;
     if (!matchesReminder(reminderCandidate(message, currentCard.data), rules, { ownAddresses })) {
       return null;
     }
@@ -3793,38 +3861,44 @@ export function renderApp(root, ctx) {
       reminderScannedBodies = new Set();
       reminderScannedHeads = new Set();
     }
-    const readMode = rules.endMode === 'read';
     const matched = [];
     const pendingHeads = [];
     const pendingBodies = [];
     if (hasReminderRules(rules)) {
-      for (const message of boxes.inbox?.messages ?? []) {
-        if (!message || OUTGOING.has(message.box)) continue;
-        if (isRepliedMessage(message)) continue;
-        if (readMode && reminderReadState.isHandled(message.name)) continue;
-        hydrate(message);
-        if (typeof message.bodyText !== 'string') {
-          const cached = bodyIndex.get(message.name);
-          if (typeof cached === 'string') message.bodyText = cached;
-        }
-        if (matchesReminder(message, rules, { ownAddresses })) {
-          matched.push(message);
-          continue;
-        }
-        if (rules.recipient && message.cc === undefined && message.from !== undefined
-          && message.path && !message.unreadable) {
-          if (!reminderScannedHeads.has(message.name) && !reminderHeadActive.has(message.name)) {
-            pendingHeads.push(message);
+      ensureReminderBoxesLoaded();
+      for (const boxId of reminderScopeBoxIds()) {
+        for (const message of boxes[boxId]?.messages ?? []) {
+          if (!message || OUTGOING.has(message.box)) continue;
+          if (reminderHandled(rules, {
+            replied: isRepliedMessage(message),
+            read: reminderReadState.isHandled(message.name),
+            deleted: reminderDeletedState.isDeleted(message.name),
+          })) continue;
+          hydrate(message);
+          if (typeof message.bodyText !== 'string') {
+            const cached = bodyIndex.get(message.name);
+            if (typeof cached === 'string') message.bodyText = cached;
           }
-          continue;
-        }
-        if (rulesNeedBody(rules) && message.path && typeof message.bodyText !== 'string'
-          && !message.bodyUnreadable && !reminderScannedBodies.has(message.name)
-          && !reminderBodyActive.has(message.name)) {
-          pendingBodies.push(message);
+          if (matchesReminder(message, rules, { ownAddresses })) {
+            matched.push(message);
+            continue;
+          }
+          if (rulesNeedRecipientAddresses(rules) && message.cc === undefined
+            && message.path && !message.unreadable) {
+            if (!reminderScannedHeads.has(message.name) && !reminderHeadActive.has(message.name)) {
+              pendingHeads.push(message);
+            }
+            continue;
+          }
+          if (rulesNeedBody(rules) && message.path && typeof message.bodyText !== 'string'
+            && !message.bodyUnreadable && !reminderScannedBodies.has(message.name)
+            && !reminderBodyActive.has(message.name)) {
+            pendingBodies.push(message);
+          }
         }
       }
     }
+    matched.sort((a, b) => messageOrder(b).localeCompare(messageOrder(a)));
     renderReminderBanner(matched);
     syncReminderDwell();
     if (!pendingHeads.length && !pendingBodies.length) return;
@@ -3847,6 +3921,8 @@ export function renderApp(root, ctx) {
   async function openReminder(message) {
     const token = ++openReminderToken;
     if (!message) return;
+    const boxId = message.box;
+    if (!isReminderScopeBox(boxId)) return;
     const name = message.name;
     if (searching()) {
       searchInput.value = '';
@@ -3854,7 +3930,7 @@ export function renderApp(root, ctx) {
       await runSearch('');
       if (token !== openReminderToken || !frame.isConnected) return;
     }
-    const target = viewForBox('inbox');
+    const target = viewForBox(boxId);
     if (!target) return;
     if (folder !== target.id) {
       const loading = setFolder(target.id);
@@ -3862,18 +3938,19 @@ export function renderApp(root, ctx) {
       if (token !== openReminderToken || !frame.isConnected || folder !== target.id) return;
     }
     if (token !== openReminderToken || !frame.isConnected) return;
+    const box = boxes[boxId];
+    if (!box) return;
     const unitFor = () => units.find((unit) =>
-      unit.latest?.box === 'inbox' && unit.latest?.name === name) ?? null;
+      unit.latest?.box === boxId && unit.latest?.name === name) ?? null;
     let targetUnit = unitFor();
     if (!targetUnit) {
-      const box = boxes.inbox;
-      const inBox = () => box.messages.some((item) => item.box === 'inbox' && item.name === name);
+      const inBox = () => box.messages.some((item) => item.box === boxId && item.name === name);
       let found = inBox();
       while (!found && box.hasMore && !box.listError) {
         const before = box.messages.length;
         const added = await box.loadMore();
         if (token !== openReminderToken || !frame.isConnected
-          || folder !== target.id || box !== boxes.inbox) return;
+          || folder !== target.id || box !== boxes[boxId]) return;
         found = inBox();
         if (!found && !added?.length && box.messages.length === before) break;
       }
@@ -3905,7 +3982,7 @@ export function renderApp(root, ctx) {
       }
     }
     if (!targetUnit) {
-      const current = boxes.inbox.messages.find((item) => item.name === name) ?? message;
+      const current = box.messages.find((item) => item.name === name) ?? message;
       if (!current) return;
       targetUnit = track(makeRow(current));
     }
@@ -6618,6 +6695,7 @@ export function renderApp(root, ctx) {
     if (boxId === 'drafts' || !Object.prototype.hasOwnProperty.call(boxes, boxId)) return;
     outdate(boxId);
     if (isStarredSource(boxId)) listed.delete('starred');
+    if (isReminderScopeBox(boxId)) scheduleReminders();
     const target = viewForBox(boxId);
     const incoming = target && (boxId === 'inbox' || CUSTOM_IDS.has(boxId));
     const quiet = incoming && view().box === boxId && !searching()
@@ -7213,7 +7291,7 @@ export function renderApp(root, ctx) {
     } else {
       updateNavCounts();
     }
-    if (box === 'inbox') scheduleReminders();
+    if (isReminderScopeBox(box)) scheduleReminders();
     return true;
   };
 

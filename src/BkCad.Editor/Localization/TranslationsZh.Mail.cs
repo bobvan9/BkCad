@@ -133,19 +133,40 @@ public static partial class TranslationsZh
         m["Density"] = "密度";
         m["Compact"] = "紧凑";
         m["Compact rows fit more messages on screen."] = "紧凑列表每屏可以显示更多邮件。";
+        m["Show unread count on the tray icon"] = "在托盘图标上显示未读邮件数量";
+        m["When the Inbox has unread messages, show the count as an orange badge on the BkCad tray icon."] =
+            "收件箱有未读邮件时，在 BkCad 托盘图标上以橙色数字标显示未读数量。";
         m["Priority reminders"] = "重点提醒";
-        m["When I am a recipient"] = "本人是收件人";
-        m["Senders"] = "发件人";
-        m["Separate multiple senders with commas."] = "可填写多个发送人，用逗号分隔。";
-        m["Keywords"] = "关键词";
-        m["Separate multiple keywords with commas. Matches the subject and message text."] =
-            "可填写多个关键词，用逗号分隔，匹配邮件主题和正文。";
-        m["Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message."] =
-            "符合任一条件的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。";
+        m["First recipient"] = "第一收件人";
+        m["Second recipient"] = "第二收件人";
+        m["Third or later recipient"] = "第三及以后收件人";
+        m["Checks your address position in the To list; Cc addresses count as third or later recipients."] =
+            "按收件人顺序判断当前邮箱地址的位置；抄送地址计入第三及以后收件人。";
+        m["Subject keywords"] = "标题关键词";
+        m["Separate multiple keywords with commas. Matches the message subject."] =
+            "可填写多个关键词，用逗号分隔，匹配邮件标题。";
+        m["Body keywords"] = "正文关键词";
+        m["Separate multiple keywords with commas. Matches the message body."] =
+            "可填写多个关键词，用逗号分隔，匹配邮件正文。";
+        m["Sender address keywords"] = "发件人地址关键词";
+        m["Separate multiple addresses or keywords with commas. Matches the sender address."] =
+            "可填写多个地址或关键词，用逗号分隔，匹配发件人地址。";
+        m["Recipient address keywords"] = "收件人地址关键词";
+        m["Separate multiple addresses or keywords with commas. Matches the To and Cc addresses."] =
+            "可填写多个地址或关键词，用逗号分隔，匹配收件人和抄送地址。";
+        m["Messages that match any rule appear in the reminder banner above the mailbox until they are handled. Click a title to open the message."] =
+            "符合任一条件的邮件会显示在邮箱顶部的提醒横幅中并滚动标题；点击标题可打开邮件，直到该邮件被视作已处理。";
+        m["These rules only apply to messages in Inbox and the 规则收件箱 folder (including its subfolders)."] =
+            "此规则只对收件箱和规则收件箱（含子文件夹）中的邮件生效。";
         m["End reminder"] = "终止提醒";
         m["Must reply to end the reminder"] = "必须回复才终止提醒";
         m["Delayed reading"] = "延迟阅读";
+        m["Deleted"] = "已删除";
         m["Reading time (seconds)"] = "阅读时间（秒）";
+        m["Check one or more handling methods. The reminder ends as soon as any checked method is met; unselected methods do not count."] =
+            "可复选一种或多种处理方式：满足任一所勾选的方式即终止提醒，未勾选的方式不参与判断。";
+        m["Select at least one way to handle a reminder: reply, delayed reading or deleted."] =
+            "请至少选择一种提醒处理方式：回复、延迟阅读或已删除。";
         m["When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds."] =
             "选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。";
         m["The reading time must be between {0} and {1} whole seconds."] =

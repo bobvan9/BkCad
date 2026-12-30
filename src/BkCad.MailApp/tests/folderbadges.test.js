@@ -335,4 +335,41 @@ describe('unread badges from the desktop host index', () => {
     await settle(80);
     expect(badge('Starred')).toBe('1');
   });
+
+  it('reports the unread inbox count to the desktop tray badge when it changes', async () => {
+    renderApp(root, {
+      fs, mailPath, objectsPath, sample: false, account: { username: 'tester' },
+      drafts: createDraftStore('tester', memoryStorage()), onCompose: () => {},
+      customFolders: FOLDERS,
+    });
+    const reports = () => posted.filter((message) => message.type === 'mail.unread');
+    expect(await waitFor(() => reports().at(-1)?.count === 1)).toBe(true);
+    expect(reports().every((message) => message.id == null)).toBe(true);
+    const count = reports().length;
+
+    // Unrelated count refreshes with the same inbox total stay quiet.
+    root.querySelector('.row .star-btn').click();
+    await settle(150);
+    expect(reports().length).toBe(count);
+
+    root.querySelector('.row .read-toggle').click();
+    expect(await waitFor(() => reports().at(-1)?.count === 0)).toBe(true);
+
+    root.querySelector('.row .read-toggle').click();
+    expect(await waitFor(() => reports().at(-1)?.count === 1)).toBe(true);
+  });
+
+  it('does not report a tray badge count for the sample mailbox', async () => {
+    const samplePosted = [];
+    globalThis.chrome = {
+      webview: {
+        addEventListener() {},
+        postMessage(message) { samplePosted.push(message); },
+      },
+    };
+    const mailbox = createSampleMailbox();
+    renderApp(root, { ...mailbox, sample: true, account: { username: 'sample' } });
+    await settle(400);
+    expect(samplePosted.some((message) => message.type === 'mail.unread')).toBe(false);
+  });
 });

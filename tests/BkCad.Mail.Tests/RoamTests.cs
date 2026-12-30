@@ -183,6 +183,7 @@ public sealed class RoamTests
         Assert.Null(prefs["conversationView"]);
         Assert.Null(prefs["autoAdvance"]);
         Assert.Equal(20, (int)prefs["undoSend"]!);
+        Assert.True((bool)prefs["trayUnreadBadge"]!);
         Assert.Equal("Ada\nSoftware", (string?)prefs["signature"]);
         Assert.Equal(@"E:\CloudAttachments", (string?)prefs["attachmentFolder"]);
         var storage = payload["mail"]!["storage"]!;
@@ -272,6 +273,7 @@ public sealed class RoamTests
             var prefs = MailPreferencesStore.Load();
             Assert.Equal("compact", prefs.Density);
             Assert.Equal(20, prefs.UndoSendSeconds);
+            Assert.True(prefs.TrayUnreadBadge);
             Assert.Equal("Ada\nSoftware", prefs.Signature);
             Assert.Equal(@"E:\CloudAttachments", prefs.AttachmentFolder);
 
@@ -426,45 +428,120 @@ public sealed class RoamTests
     }
 
     [Fact]
+    public void TrayUnreadBadgeIsUploadedAndRestoredWithLegacyFallback()
+    {
+        var disabled = BuildPayloadInFreshProfile(() =>
+        {
+            MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = false });
+        });
+        Assert.False((bool)disabled["mail"]!["preferences"]!["trayUnreadBadge"]!);
+
+        using var scope = new DataDirScope();
+        MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = true });
+        Assert.True(RoamPayload.Apply(disabled).Mail);
+        Assert.False(MailPreferencesStore.Load().TrayUnreadBadge);
+
+        var enabled = BuildPayloadInFreshProfile(() =>
+        {
+            MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = true });
+        });
+        Assert.True((bool)enabled["mail"]!["preferences"]!["trayUnreadBadge"]!);
+        MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = false });
+        Assert.True(RoamPayload.Apply(enabled).Mail);
+        Assert.True(MailPreferencesStore.Load().TrayUnreadBadge);
+
+        // Older cloud payloads have no trayUnreadBadge key: the local choice stays.
+        var legacy = disabled.DeepClone().AsObject();
+        legacy["mail"]!["preferences"]!.AsObject().Remove("trayUnreadBadge");
+        MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = true });
+        Assert.True(RoamPayload.Apply(legacy).Mail);
+        Assert.True(MailPreferencesStore.Load().TrayUnreadBadge);
+        MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = false });
+        Assert.True(RoamPayload.Apply(legacy).Mail);
+        Assert.False(MailPreferencesStore.Load().TrayUnreadBadge);
+
+        // A malformed cloud value is ignored as well.
+        var malformed = disabled.DeepClone().AsObject();
+        malformed["mail"]!["preferences"]!["trayUnreadBadge"] = "no";
+        MailPreferencesStore.Save(new MailPreferences { TrayUnreadBadge = true });
+        Assert.True(RoamPayload.Apply(malformed).Mail);
+        Assert.True(MailPreferencesStore.Load().TrayUnreadBadge);
+    }
+
+    [Fact]
     public void PriorityReminderPreferencesAreUploadedAndRestoredWithLegacyFallback()
     {
         var payload = BuildPayloadInFreshProfile(() =>
         {
             MailPreferencesStore.Save(new MailPreferences
             {
-                RemindRecipient = true,
-                RemindSenders = " Alice@Example.com，bob@example.com;\n alice@example.com ",
-                RemindKeywords = " Invoice , URGENT\r\ninvoice ",
-                RemindEndMode = "read",
+                RemindRecipientFirst = true,
+                RemindRecipientSecond = false,
+                RemindRecipientLater = true,
+                RemindSubjectKeywords = " Subject One，urgent;\n subject one ",
+                RemindBodyKeywords = " Body One , term\r\nbody one ",
+                RemindSenderAddressKeywords = " Alice@Example.com，bob@example.com;\n alice@example.com ",
+                RemindRecipientAddressKeywords = " Team@Example.com，other@example.com ",
+                RemindEndReply = true,
+                RemindEndRead = true,
+                RemindEndDeleted = true,
                 RemindReadSeconds = 25,
             });
         });
         var uploaded = payload["mail"]!["preferences"]!;
-        Assert.True((bool)uploaded["remindRecipient"]!);
-        Assert.True((bool)uploaded["remindSendersEnabled"]!);
-        Assert.Equal("Alice@Example.com, bob@example.com", (string?)uploaded["remindSenders"]);
-        Assert.True((bool)uploaded["remindKeywordsEnabled"]!);
-        Assert.Equal("Invoice, URGENT", (string?)uploaded["remindKeywords"]);
-        Assert.Equal("read", (string?)uploaded["remindEndMode"]);
+        Assert.True((bool)uploaded["remindRecipientFirst"]!);
+        Assert.False((bool)uploaded["remindRecipientSecond"]!);
+        Assert.True((bool)uploaded["remindRecipientLater"]!);
+        Assert.Null(uploaded["remindRecipient"]);
+        Assert.True((bool)uploaded["remindSubjectKeywordsEnabled"]!);
+        Assert.Equal("Subject One, urgent", (string?)uploaded["remindSubjectKeywords"]);
+        Assert.True((bool)uploaded["remindBodyKeywordsEnabled"]!);
+        Assert.Equal("Body One, term", (string?)uploaded["remindBodyKeywords"]);
+        Assert.True((bool)uploaded["remindSenderAddressKeywordsEnabled"]!);
+        Assert.Equal("Alice@Example.com, bob@example.com", (string?)uploaded["remindSenderAddressKeywords"]);
+        Assert.True((bool)uploaded["remindRecipientAddressKeywordsEnabled"]!);
+        Assert.Equal("Team@Example.com, other@example.com", (string?)uploaded["remindRecipientAddressKeywords"]);
+        Assert.True((bool)uploaded["remindEndReply"]!);
+        Assert.True((bool)uploaded["remindEndRead"]!);
+        Assert.True((bool)uploaded["remindEndDeleted"]!);
+        Assert.Equal("reply", (string?)uploaded["remindEndMode"]);
         Assert.Equal(25, (int?)uploaded["remindReadSeconds"]);
+        Assert.Null(uploaded["remindSenders"]);
+        Assert.Null(uploaded["remindKeywords"]);
 
         using var scope = new DataDirScope();
         MailPreferencesStore.Save(new MailPreferences
         {
-            RemindRecipient = false,
-            RemindSenders = "local@example.com",
-            RemindKeywords = "local",
+            RemindRecipientFirst = false,
+            RemindRecipientSecond = true,
+            RemindRecipientLater = false,
+            RemindSubjectKeywordsEnabled = false,
+            RemindSubjectKeywords = "local subject",
+            RemindBodyKeywordsEnabled = false,
+            RemindBodyKeywords = "local body",
+            RemindSenderAddressKeywordsEnabled = false,
+            RemindSenderAddressKeywords = "local@example.com",
+            RemindRecipientAddressKeywordsEnabled = false,
+            RemindRecipientAddressKeywords = "local-recipient@example.com",
         });
         var result = RoamPayload.Apply(payload);
         Assert.True(result.Mail);
         Assert.False(result.Failed);
         var prefs = MailPreferencesStore.Load();
-        Assert.True(prefs.RemindRecipient);
-        Assert.True(prefs.RemindSendersEnabled);
-        Assert.Equal("Alice@Example.com, bob@example.com", prefs.RemindSenders);
-        Assert.True(prefs.RemindKeywordsEnabled);
-        Assert.Equal("Invoice, URGENT", prefs.RemindKeywords);
-        Assert.Equal("read", prefs.RemindEndMode);
+        Assert.True(prefs.RemindRecipientFirst);
+        Assert.False(prefs.RemindRecipientSecond);
+        Assert.True(prefs.RemindRecipientLater);
+        Assert.True(prefs.RemindSubjectKeywordsEnabled);
+        Assert.Equal("Subject One, urgent", prefs.RemindSubjectKeywords);
+        Assert.True(prefs.RemindBodyKeywordsEnabled);
+        Assert.Equal("Body One, term", prefs.RemindBodyKeywords);
+        Assert.True(prefs.RemindSenderAddressKeywordsEnabled);
+        Assert.Equal("Alice@Example.com, bob@example.com", prefs.RemindSenderAddressKeywords);
+        Assert.True(prefs.RemindRecipientAddressKeywordsEnabled);
+        Assert.Equal("Team@Example.com, other@example.com", prefs.RemindRecipientAddressKeywords);
+        Assert.True(prefs.RemindEndReply);
+        Assert.True(prefs.RemindEndRead);
+        Assert.True(prefs.RemindEndDeleted);
         Assert.Equal(25, prefs.RemindReadSeconds);
 
         // Explicitly unchecked rules survive a round trip with their list text.
@@ -472,87 +549,232 @@ public sealed class RoamTests
         {
             MailPreferencesStore.Save(new MailPreferences
             {
-                RemindSendersEnabled = false,
-                RemindSenders = "kept@example.com",
-                RemindKeywordsEnabled = true,
-                RemindKeywords = "kept",
+                RemindSubjectKeywordsEnabled = false,
+                RemindSubjectKeywords = "kept subject",
+                RemindBodyKeywordsEnabled = true,
+                RemindBodyKeywords = "",
+                RemindSenderAddressKeywordsEnabled = false,
+                RemindSenderAddressKeywords = "kept@example.com",
+                RemindRecipientAddressKeywordsEnabled = true,
+                RemindRecipientAddressKeywords = "",
             });
         });
         var disabledUploaded = disabledPayload["mail"]!["preferences"]!;
-        Assert.False((bool)disabledUploaded["remindSendersEnabled"]!);
-        Assert.Equal("kept@example.com", (string?)disabledUploaded["remindSenders"]);
-        Assert.True((bool)disabledUploaded["remindKeywordsEnabled"]!);
+        Assert.False((bool)disabledUploaded["remindSubjectKeywordsEnabled"]!);
+        Assert.Equal("kept subject", (string?)disabledUploaded["remindSubjectKeywords"]);
+        Assert.True((bool)disabledUploaded["remindBodyKeywordsEnabled"]!);
+        Assert.False((bool)disabledUploaded["remindSenderAddressKeywordsEnabled"]!);
+        Assert.Equal("kept@example.com", (string?)disabledUploaded["remindSenderAddressKeywords"]);
+        Assert.True((bool)disabledUploaded["remindRecipientAddressKeywordsEnabled"]!);
         Assert.True(RoamPayload.Apply(disabledPayload).Mail);
         var restoredDisabled = MailPreferencesStore.Load();
-        Assert.False(restoredDisabled.RemindSendersEnabled);
-        Assert.Equal("kept@example.com", restoredDisabled.RemindSenders);
-        Assert.True(restoredDisabled.RemindKeywordsEnabled);
-        Assert.Equal("kept", restoredDisabled.RemindKeywords);
+        Assert.False(restoredDisabled.RemindSubjectKeywordsEnabled);
+        Assert.Equal("kept subject", restoredDisabled.RemindSubjectKeywords);
+        Assert.True(restoredDisabled.RemindBodyKeywordsEnabled);
+        Assert.Equal("", restoredDisabled.RemindBodyKeywords);
+        Assert.False(restoredDisabled.RemindSenderAddressKeywordsEnabled);
+        Assert.Equal("kept@example.com", restoredDisabled.RemindSenderAddressKeywords);
+        Assert.True(restoredDisabled.RemindRecipientAddressKeywordsEnabled);
+        Assert.Equal("", restoredDisabled.RemindRecipientAddressKeywords);
 
-        // Cloud payloads from before the enable flags existed infer them from the lists.
+        // Pre-split cloud payloads map senders to sender addresses and keywords to subject and body.
         var legacyRules = payload.DeepClone().AsObject();
-        legacyRules["mail"]!["preferences"]!.AsObject().Remove("remindSendersEnabled");
-        legacyRules["mail"]!["preferences"]!.AsObject().Remove("remindKeywordsEnabled");
+        var legacyPrefs = legacyRules["mail"]!["preferences"]!.AsObject();
+        foreach (var key in new[]
+        {
+            "remindRecipientFirst", "remindRecipientSecond", "remindRecipientLater",
+            "remindSubjectKeywordsEnabled", "remindSubjectKeywords",
+            "remindBodyKeywordsEnabled", "remindBodyKeywords",
+            "remindSenderAddressKeywordsEnabled", "remindSenderAddressKeywords",
+            "remindRecipientAddressKeywordsEnabled", "remindRecipientAddressKeywords",
+        }) legacyPrefs.Remove(key);
+        legacyPrefs["remindRecipient"] = true;
+        legacyPrefs["remindSendersEnabled"] = false;
+        legacyPrefs["remindSenders"] = " legacy@example.com；legacy@example.com; second@example.com ";
+        legacyPrefs["remindKeywordsEnabled"] = true;
+        legacyPrefs["remindKeywords"] = " alpha\nbeta ";
         MailPreferencesStore.Save(new MailPreferences
         {
-            RemindRecipient = false,
-            RemindSendersEnabled = false,
-            RemindSenders = "local@example.com",
-            RemindKeywordsEnabled = false,
-            RemindKeywords = "local",
+            RemindRecipientAddressKeywordsEnabled = false,
+            RemindRecipientAddressKeywords = "keep@example.com",
+        });
+        Assert.True(RoamPayload.Apply(legacyRules).Mail);
+        var migrated = MailPreferencesStore.Load();
+        Assert.True(migrated.RemindRecipientFirst);
+        Assert.True(migrated.RemindRecipientSecond);
+        Assert.True(migrated.RemindRecipientLater);
+        Assert.False(migrated.RemindSenderAddressKeywordsEnabled);
+        Assert.Equal("legacy@example.com, second@example.com", migrated.RemindSenderAddressKeywords);
+        Assert.True(migrated.RemindSubjectKeywordsEnabled);
+        Assert.Equal("alpha, beta", migrated.RemindSubjectKeywords);
+        Assert.True(migrated.RemindBodyKeywordsEnabled);
+        Assert.Equal("alpha, beta", migrated.RemindBodyKeywords);
+        Assert.False(migrated.RemindRecipientAddressKeywordsEnabled);
+        Assert.Equal("keep@example.com", migrated.RemindRecipientAddressKeywords);
+
+        // Pre-split payloads without enable flags infer them from the lists.
+        legacyPrefs.Remove("remindSendersEnabled");
+        legacyPrefs.Remove("remindKeywordsEnabled");
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindSenderAddressKeywordsEnabled = false,
+            RemindSenderAddressKeywords = "local@example.com",
+            RemindSubjectKeywordsEnabled = false,
+            RemindSubjectKeywords = "local subject",
+            RemindBodyKeywordsEnabled = false,
+            RemindBodyKeywords = "local body",
         });
         Assert.True(RoamPayload.Apply(legacyRules).Mail);
         var inferred = MailPreferencesStore.Load();
-        Assert.True(inferred.RemindRecipient);
-        Assert.True(inferred.RemindSendersEnabled);
-        Assert.Equal("Alice@Example.com, bob@example.com", inferred.RemindSenders);
-        Assert.True(inferred.RemindKeywordsEnabled);
-        Assert.Equal("Invoice, URGENT", inferred.RemindKeywords);
+        Assert.True(inferred.RemindSenderAddressKeywordsEnabled);
+        Assert.Equal("legacy@example.com, second@example.com", inferred.RemindSenderAddressKeywords);
+        Assert.True(inferred.RemindSubjectKeywordsEnabled);
+        Assert.Equal("alpha, beta", inferred.RemindSubjectKeywords);
+        Assert.True(inferred.RemindBodyKeywordsEnabled);
+        Assert.Equal("alpha, beta", inferred.RemindBodyKeywords);
 
         // Older cloud payloads have no reminder keys: the local rules stay.
         var legacy = payload.DeepClone().AsObject();
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindRecipient");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindSendersEnabled");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindSenders");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindKeywordsEnabled");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindKeywords");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindEndMode");
-        legacy["mail"]!["preferences"]!.AsObject().Remove("remindReadSeconds");
+        var legacyLocalSettings = legacy["mail"]!["preferences"]!.AsObject();
+        foreach (var key in new[]
+        {
+            "remindRecipient", "remindRecipientFirst", "remindRecipientSecond", "remindRecipientLater",
+            "remindSubjectKeywordsEnabled", "remindSubjectKeywords",
+            "remindBodyKeywordsEnabled", "remindBodyKeywords",
+            "remindSenderAddressKeywordsEnabled", "remindSenderAddressKeywords",
+            "remindRecipientAddressKeywordsEnabled", "remindRecipientAddressKeywords",
+            "remindEndReply", "remindEndRead", "remindEndDeleted",
+            "remindEndMode", "remindReadSeconds",
+        }) legacyLocalSettings.Remove(key);
         MailPreferencesStore.Save(new MailPreferences
         {
-            RemindRecipient = true,
-            RemindSendersEnabled = false,
-            RemindSenders = "old@example.com",
-            RemindKeywordsEnabled = true,
-            RemindKeywords = "old keyword",
-            RemindEndMode = "read",
+            RemindRecipientFirst = true,
+            RemindRecipientSecond = false,
+            RemindRecipientLater = true,
+            RemindSubjectKeywordsEnabled = false,
+            RemindSubjectKeywords = "old subject",
+            RemindBodyKeywordsEnabled = true,
+            RemindBodyKeywords = "old body",
+            RemindSenderAddressKeywordsEnabled = false,
+            RemindSenderAddressKeywords = "old@example.com",
+            RemindRecipientAddressKeywordsEnabled = false,
+            RemindRecipientAddressKeywords = "old-recipient@example.com",
+            RemindEndReply = false,
+            RemindEndRead = true,
+            RemindEndDeleted = false,
             RemindReadSeconds = 30,
         });
         Assert.True(RoamPayload.Apply(legacy).Mail);
         var kept = MailPreferencesStore.Load();
-        Assert.True(kept.RemindRecipient);
-        Assert.False(kept.RemindSendersEnabled);
-        Assert.Equal("old@example.com", kept.RemindSenders);
-        Assert.True(kept.RemindKeywordsEnabled);
-        Assert.Equal("old keyword", kept.RemindKeywords);
-        Assert.Equal("read", kept.RemindEndMode);
+        Assert.True(kept.RemindRecipientFirst);
+        Assert.False(kept.RemindRecipientSecond);
+        Assert.True(kept.RemindRecipientLater);
+        Assert.False(kept.RemindSubjectKeywordsEnabled);
+        Assert.Equal("old subject", kept.RemindSubjectKeywords);
+        Assert.True(kept.RemindBodyKeywordsEnabled);
+        Assert.Equal("old body", kept.RemindBodyKeywords);
+        Assert.False(kept.RemindSenderAddressKeywordsEnabled);
+        Assert.Equal("old@example.com", kept.RemindSenderAddressKeywords);
+        Assert.False(kept.RemindRecipientAddressKeywordsEnabled);
+        Assert.Equal("old-recipient@example.com", kept.RemindRecipientAddressKeywords);
+        Assert.False(kept.RemindEndReply);
+        Assert.True(kept.RemindEndRead);
+        Assert.False(kept.RemindEndDeleted);
         Assert.Equal(30, kept.RemindReadSeconds);
+
+        // Legacy single-mode cloud payloads migrate to the matching checkbox;
+        // Deleted keeps the local choice because older payloads never stored it.
+        var legacyReadMode = payload.DeepClone().AsObject();
+        var legacyReadPrefs = legacyReadMode["mail"]!["preferences"]!.AsObject();
+        legacyReadPrefs.Remove("remindEndReply");
+        legacyReadPrefs.Remove("remindEndRead");
+        legacyReadPrefs.Remove("remindEndDeleted");
+        legacyReadPrefs["remindEndMode"] = "read";
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindEndReply = true,
+            RemindEndRead = false,
+            RemindEndDeleted = false,
+        });
+        Assert.True(RoamPayload.Apply(legacyReadMode).Mail);
+        var migratedRead = MailPreferencesStore.Load();
+        Assert.False(migratedRead.RemindEndReply);
+        Assert.True(migratedRead.RemindEndRead);
+        Assert.False(migratedRead.RemindEndDeleted);
+
+        var legacyReplyMode = payload.DeepClone().AsObject();
+        var legacyReplyPrefs = legacyReplyMode["mail"]!["preferences"]!.AsObject();
+        legacyReplyPrefs.Remove("remindEndReply");
+        legacyReplyPrefs.Remove("remindEndRead");
+        legacyReplyPrefs.Remove("remindEndDeleted");
+        legacyReplyPrefs["remindEndMode"] = "reply";
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindEndReply = false,
+            RemindEndRead = true,
+            RemindEndDeleted = true,
+        });
+        Assert.True(RoamPayload.Apply(legacyReplyMode).Mail);
+        var migratedReply = MailPreferencesStore.Load();
+        Assert.True(migratedReply.RemindEndReply);
+        Assert.False(migratedReply.RemindEndRead);
+        Assert.True(migratedReply.RemindEndDeleted);
 
         // Payload lists are normalized on the way in too.
         var messy = payload.DeepClone().AsObject();
         var settings = messy["mail"]!["preferences"]!.AsObject();
-        settings["remindSenders"] = " x@example.com；X@example.com; y@example.com ";
-        settings["remindKeywords"] = " one\ntwo ";
+        settings["remindSubjectKeywords"] = " subject one；SUBJECT ONE; subject two ";
+        settings["remindBodyKeywords"] = " body one\nbody two ";
+        settings["remindSenderAddressKeywords"] = " x@example.com；X@example.com; y@example.com ";
+        settings["remindRecipientAddressKeywords"] = " recipient@example.com；RECIPIENT@example.com; second@example.com ";
+        foreach (var key in new[] { "remindEndReply", "remindEndRead", "remindEndDeleted" })
+            settings.Remove(key);
         settings["remindEndMode"] = "bogus";
         settings["remindReadSeconds"] = 0;
-        MailPreferencesStore.Save(new MailPreferences { RemindRecipient = false });
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindRecipientFirst = false,
+            RemindRecipientSecond = true,
+            RemindRecipientLater = false,
+        });
         Assert.True(RoamPayload.Apply(messy).Mail);
         var normalized = MailPreferencesStore.Load();
-        Assert.True(normalized.RemindRecipient);
-        Assert.Equal("x@example.com, y@example.com", normalized.RemindSenders);
-        Assert.Equal("one, two", normalized.RemindKeywords);
-        Assert.Equal("reply", normalized.RemindEndMode);
+        Assert.True(normalized.RemindRecipientFirst);
+        Assert.False(normalized.RemindRecipientSecond);
+        Assert.True(normalized.RemindRecipientLater);
+        Assert.Equal("subject one, subject two", normalized.RemindSubjectKeywords);
+        Assert.Equal("body one, body two", normalized.RemindBodyKeywords);
+        Assert.Equal("x@example.com, y@example.com", normalized.RemindSenderAddressKeywords);
+        Assert.Equal("recipient@example.com, second@example.com", normalized.RemindRecipientAddressKeywords);
+        Assert.True(normalized.RemindEndReply);
+        Assert.False(normalized.RemindEndRead);
+        Assert.True(normalized.RemindEndDeleted);
         Assert.Equal(10, normalized.RemindReadSeconds);
+
+        // New checkbox values win over the old mode field, and all-false
+        // payloads are normalized back to the defaults.
+        var explicitOverridesLegacy = payload.DeepClone().AsObject();
+        var explicitSettings = explicitOverridesLegacy["mail"]!["preferences"]!.AsObject();
+        explicitSettings["remindEndReply"] = true;
+        explicitSettings["remindEndRead"] = true;
+        explicitSettings["remindEndDeleted"] = false;
+        explicitSettings["remindEndMode"] = "read";
+        Assert.True(RoamPayload.Apply(explicitOverridesLegacy).Mail);
+        var explicitPrefs = MailPreferencesStore.Load();
+        Assert.True(explicitPrefs.RemindEndReply);
+        Assert.True(explicitPrefs.RemindEndRead);
+        Assert.False(explicitPrefs.RemindEndDeleted);
+
+        var allFalsePayload = payload.DeepClone().AsObject();
+        var allFalseSettings = allFalsePayload["mail"]!["preferences"]!.AsObject();
+        allFalseSettings["remindEndReply"] = false;
+        allFalseSettings["remindEndRead"] = false;
+        allFalseSettings["remindEndDeleted"] = false;
+        Assert.True(RoamPayload.Apply(allFalsePayload).Mail);
+        var allFalseRestored = MailPreferencesStore.Load();
+        Assert.True(allFalseRestored.RemindEndReply);
+        Assert.False(allFalseRestored.RemindEndRead);
+        Assert.True(allFalseRestored.RemindEndDeleted);
     }
 
     [Fact]

@@ -24,6 +24,8 @@ internal sealed class AppWindows : IDisposable
     private readonly WireGuardConnectionMonitor _wgMonitor;
     private readonly RemoteAutoNoticeTracker _remoteAutoNotices = new();
     private readonly List<MainForm> _forms = new();
+    private readonly Dictionary<MainForm, int> _mailUnreadCounts = new();
+    private bool _mailTrayBadgeEnabled = true;
     private MainForm? _lastActive;
     private StartupChooserForm? _chooser;
     private CancellationTokenSource? _wgWatchCts;
@@ -335,10 +337,57 @@ internal sealed class AppWindows : IDisposable
     private void Forget(MainForm form)
     {
         _forms.Remove(form);
+        if (_mailUnreadCounts.Remove(form)) RefreshTrayUnreadBadge();
         AppLog.Info($"Window closed ({_forms.Count} left).");
         if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
         RefreshWindowColors();
         if (_forms.Count == 0) ExitThread();
+    }
+
+    /// <summary>Updates one window's unread Inbox count for the tray badge.</summary>
+    internal void UpdateMailTrayUnread(MainForm form, int count)
+    {
+        count = Math.Clamp(count, 0, 99_999);
+        RunOnUi(() =>
+        {
+            if (_disposed) return;
+            if (count == 0)
+            {
+                if (!_mailUnreadCounts.Remove(form)) return;
+            }
+            else if (_mailUnreadCounts.TryGetValue(form, out var existing) && existing == count)
+            {
+                return;
+            }
+            else
+            {
+                _mailUnreadCounts[form] = count;
+            }
+            RefreshTrayUnreadBadge();
+        });
+    }
+
+    /// <summary>Turns the tray unread badge on or off without discarding the current counts.</summary>
+    internal void SetMailTrayBadgeEnabled(bool enabled)
+    {
+        RunOnUi(() =>
+        {
+            if (_disposed || _mailTrayBadgeEnabled == enabled) return;
+            _mailTrayBadgeEnabled = enabled;
+            RefreshTrayUnreadBadge();
+        });
+    }
+
+    private void RefreshTrayUnreadBadge()
+    {
+        if (_disposed) return;
+        var max = 0;
+        if (_mailTrayBadgeEnabled)
+        {
+            foreach (var count in _mailUnreadCounts.Values)
+                if (count > max) max = count;
+        }
+        _tray.SetUnreadCount(max);
     }
 
     private void ExitThread() => _app.Shutdown();

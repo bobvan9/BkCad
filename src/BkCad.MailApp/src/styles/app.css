@@ -2375,11 +2375,13 @@ puter-user-menu::part(apps-panel) {
 .reminder-panel { width: min(520px, 100%); }
 
 .reminder-description {
-  margin: 0 0 16px;
+  margin: 0 0 8px;
   font-size: 13px;
   line-height: 1.55;
   color: var(--ink-2);
 }
+
+.reminder-scope-note { margin: 0 0 16px; }
 
 .reminder-check {
   display: flex;
@@ -2438,7 +2440,7 @@ puter-user-menu::part(apps-panel) {
 .reminder-end-mode { margin-top: 14px; }
 .reminder-end-mode > .reminder-label { margin-top: 0; }
 
-.reminder-radio {
+.reminder-option {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -2447,7 +2449,7 @@ puter-user-menu::part(apps-panel) {
   color: var(--ink);
   cursor: pointer;
 }
-.reminder-radio input {
+.reminder-option input {
   width: 17px;
   height: 17px;
   margin: 0;

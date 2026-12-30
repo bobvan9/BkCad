@@ -218,6 +218,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_paint);
         _mail = new MailWorkspace { Visible = false };
         _mail.TitleChanged += SetMailTitle;
+        _mail.UnreadCountChanged += count => AppWindows.Current?.UpdateMailTrayUnread(this, count);
+        _mail.TrayBadgePreferenceChanged += enabled => AppWindows.Current?.SetMailTrayBadgeEnabled(enabled);
+        AppWindows.Current?.SetMailTrayBadgeEnabled(_mail.TrayUnreadBadgeEnabled);
         _mailTitle = _mail.Title;
         Controls.Add(_mail);
         _erp = new ErpWorkspace(initialErpUrl) { Visible = false };

@@ -3,7 +3,7 @@ import { openModal } from './modal.js';
 import {
   parseReminderList,
   reminderRuleEnabled,
-  normalizeReminderEndMode,
+  normalizeReminderEndHandling,
   normalizeReminderReadSeconds,
   MIN_REMINDER_READ_SECONDS,
   MAX_REMINDER_READ_SECONDS,
@@ -17,57 +17,85 @@ const normalizeList = (value) => parseReminderList(value).join(', ');
  */
 export function openReminderDialog({ value = {}, onSave }) {
   let modal;
+  const legacyMode = value.endMode === 'reply' || value.endMode === 'read'
+    ? value.endMode
+    : null;
+  const end = normalizeReminderEndHandling({
+    reply: typeof value.endReply === 'boolean'
+      ? value.endReply
+      : legacyMode ? legacyMode !== 'read' : true,
+    read: typeof value.endRead === 'boolean'
+      ? value.endRead
+      : legacyMode ? legacyMode === 'read' : false,
+    deleted: typeof value.endDeleted === 'boolean' ? value.endDeleted : true,
+  });
   const initial = {
-    recipient: value.recipient === true,
-    sendersEnabled: reminderRuleEnabled(value.sendersEnabled, value.senders ?? ''),
-    senders: normalizeList(value.senders ?? ''),
-    keywordsEnabled: reminderRuleEnabled(value.keywordsEnabled, value.keywords ?? ''),
-    keywords: normalizeList(value.keywords ?? ''),
-    endMode: normalizeReminderEndMode(value.endMode),
+    recipientFirst: value.recipientFirst === true,
+    recipientSecond: value.recipientSecond === true,
+    recipientLater: value.recipientLater === true,
+    subjectEnabled: reminderRuleEnabled(value.subjectKeywordsEnabled, value.subjectKeywords ?? ''),
+    subjectKeywords: normalizeList(value.subjectKeywords ?? ''),
+    bodyEnabled: reminderRuleEnabled(value.bodyKeywordsEnabled, value.bodyKeywords ?? ''),
+    bodyKeywords: normalizeList(value.bodyKeywords ?? ''),
+    senderEnabled: reminderRuleEnabled(
+      value.senderAddressKeywordsEnabled, value.senderAddressKeywords ?? ''),
+    senderKeywords: normalizeList(value.senderAddressKeywords ?? ''),
+    recipientAddressEnabled: reminderRuleEnabled(
+      value.recipientAddressKeywordsEnabled, value.recipientAddressKeywords ?? ''),
+    recipientKeywords: normalizeList(value.recipientAddressKeywords ?? ''),
+    endReply: end.reply,
+    endRead: end.read,
+    endDeleted: end.deleted,
     readSeconds: normalizeReminderReadSeconds(value.readSeconds),
   };
 
-  const recipient = el('input', { type: 'checkbox', id: 'reminder-recipient' });
-  recipient.checked = initial.recipient;
-  const sendersEnabled = el('input', { type: 'checkbox', id: 'reminder-senders-enabled' });
-  sendersEnabled.checked = initial.sendersEnabled;
-  const senders = el('input.reminder-input', {
-    type: 'text',
-    id: 'reminder-senders',
-    placeholder: 'name@example.com, other@example.com',
-    autocomplete: 'off',
-  });
-  senders.value = initial.senders;
-  const keywordsEnabled = el('input', { type: 'checkbox', id: 'reminder-keywords-enabled' });
-  keywordsEnabled.checked = initial.keywordsEnabled;
-  const keywords = el('input.reminder-input', {
-    type: 'text',
-    id: 'reminder-keywords',
-    placeholder: 'invoice, urgent',
-    autocomplete: 'off',
-  });
-  keywords.value = initial.keywords;
-  const syncRuleInputs = () => {
-    senders.disabled = !sendersEnabled.checked;
-    keywords.disabled = !keywordsEnabled.checked;
+  const makeRule = (prefix, enabled, text, placeholder) => {
+    const toggle = el('input', { type: 'checkbox', id: `reminder-${prefix}-enabled` });
+    toggle.checked = enabled;
+    const input = el('input.reminder-input', {
+      type: 'text',
+      id: `reminder-${prefix}`,
+      placeholder,
+      autocomplete: 'off',
+    });
+    input.value = text;
+    const sync = () => { input.disabled = !toggle.checked; };
+    toggle.addEventListener('change', sync);
+    return { toggle, input, sync };
   };
-  sendersEnabled.addEventListener('change', syncRuleInputs);
-  keywordsEnabled.addEventListener('change', syncRuleInputs);
+  const subject = makeRule('subject-keywords', initial.subjectEnabled,
+    initial.subjectKeywords, 'invoice, urgent');
+  const body = makeRule('body-keywords', initial.bodyEnabled,
+    initial.bodyKeywords, 'invoice, urgent');
+  const senderAddress = makeRule('sender-address-keywords', initial.senderEnabled,
+    initial.senderKeywords, 'name@example.com, other@example.com');
+  const recipientAddress = makeRule('recipient-address-keywords', initial.recipientAddressEnabled,
+    initial.recipientKeywords, 'name@example.com, other@example.com');
+
+  const recipientFirst = el('input', { type: 'checkbox', id: 'reminder-recipient-first' });
+  recipientFirst.checked = initial.recipientFirst;
+  const recipientSecond = el('input', { type: 'checkbox', id: 'reminder-recipient-second' });
+  recipientSecond.checked = initial.recipientSecond;
+  const recipientLater = el('input', { type: 'checkbox', id: 'reminder-recipient-later' });
+  recipientLater.checked = initial.recipientLater;
 
   const endReply = el('input', {
-    type: 'radio',
-    name: 'reminder-end-mode',
+    type: 'checkbox',
     id: 'reminder-end-reply',
-    value: 'reply',
   });
-  endReply.checked = initial.endMode === 'reply';
+  endReply.checked = initial.endReply;
   const endRead = el('input', {
-    type: 'radio',
-    name: 'reminder-end-mode',
+    type: 'checkbox',
     id: 'reminder-end-read',
-    value: 'read',
   });
-  endRead.checked = initial.endMode === 'read';
+  endRead.checked = initial.endRead;
+  const endDeleted = el('input', {
+    type: 'checkbox',
+    id: 'reminder-end-deleted',
+  });
+  endDeleted.checked = initial.endDeleted;
+  const endError = el('p.reminder-hint.reminder-error', { id: 'reminder-end-error', hidden: true },
+    'Select at least one way to handle a reminder: reply, delayed reading or deleted.');
   const readSeconds = el('input.reminder-input.reminder-delay-input', {
     type: 'number',
     id: 'reminder-read-seconds',
@@ -78,14 +106,16 @@ export function openReminderDialog({ value = {}, onSave }) {
     autocomplete: 'off',
   });
   readSeconds.value = String(initial.readSeconds);
-  const readSecondsError = el('p.reminder-hint.reminder-error', { hidden: true },
+  const readSecondsError = el('p.reminder-hint.reminder-error', { id: 'reminder-read-seconds-error', hidden: true },
     `The reading time must be a whole number of seconds between ${MIN_REMINDER_READ_SECONDS} and ${MAX_REMINDER_READ_SECONDS}.`);
   const syncEndMode = () => {
     readSeconds.disabled = !endRead.checked;
     if (!readSeconds.disabled) readSecondsError.hidden = true;
+    endError.hidden = true;
   };
-  endReply.addEventListener('change', syncEndMode);
-  endRead.addEventListener('change', syncEndMode);
+  for (const option of [endReply, endRead, endDeleted]) {
+    option.addEventListener('change', syncEndMode);
+  }
   readSeconds.addEventListener('input', () => { readSecondsError.hidden = true; });
 
   const readDelay = () => {
@@ -100,10 +130,19 @@ export function openReminderDialog({ value = {}, onSave }) {
   };
 
   const save = () => {
-    const endMode = endRead.checked ? 'read' : 'reply';
+    if (!endReply.checked && !endRead.checked && !endDeleted.checked) {
+      endError.hidden = false;
+      endReply.focus();
+      return;
+    }
+    const endHandling = normalizeReminderEndHandling({
+      reply: endReply.checked,
+      read: endRead.checked,
+      deleted: endDeleted.checked,
+    });
     let seconds = readDelay();
     if (seconds === null) {
-      if (endMode === 'read') {
+      if (endHandling.read) {
         readSecondsError.hidden = false;
         readSeconds.focus();
         return;
@@ -111,25 +150,49 @@ export function openReminderDialog({ value = {}, onSave }) {
       seconds = normalizeReminderReadSeconds(readSeconds.value);
     }
     const next = {
-      recipient: recipient.checked,
-      sendersEnabled: sendersEnabled.checked,
-      senders: normalizeList(senders.value),
-      keywordsEnabled: keywordsEnabled.checked,
-      keywords: normalizeList(keywords.value),
-      endMode,
+      recipientFirst: recipientFirst.checked,
+      recipientSecond: recipientSecond.checked,
+      recipientLater: recipientLater.checked,
+      subjectKeywordsEnabled: subject.toggle.checked,
+      subjectKeywords: normalizeList(subject.input.value),
+      bodyKeywordsEnabled: body.toggle.checked,
+      bodyKeywords: normalizeList(body.input.value),
+      senderAddressKeywordsEnabled: senderAddress.toggle.checked,
+      senderAddressKeywords: normalizeList(senderAddress.input.value),
+      recipientAddressKeywordsEnabled: recipientAddress.toggle.checked,
+      recipientAddressKeywords: normalizeList(recipientAddress.input.value),
+      endReply: endHandling.reply,
+      endRead: endHandling.read,
+      endDeleted: endHandling.deleted,
       readSeconds: seconds,
     };
-    if (next.recipient !== initial.recipient
-      || next.sendersEnabled !== initial.sendersEnabled
-      || next.senders !== initial.senders
-      || next.keywordsEnabled !== initial.keywordsEnabled
-      || next.keywords !== initial.keywords
-      || next.endMode !== initial.endMode
+    if (next.recipientFirst !== initial.recipientFirst
+      || next.recipientSecond !== initial.recipientSecond
+      || next.recipientLater !== initial.recipientLater
+      || next.subjectKeywordsEnabled !== initial.subjectEnabled
+      || next.subjectKeywords !== initial.subjectKeywords
+      || next.bodyKeywordsEnabled !== initial.bodyEnabled
+      || next.bodyKeywords !== initial.bodyKeywords
+      || next.senderAddressKeywordsEnabled !== initial.senderEnabled
+      || next.senderAddressKeywords !== initial.senderKeywords
+      || next.recipientAddressKeywordsEnabled !== initial.recipientAddressEnabled
+      || next.recipientAddressKeywords !== initial.recipientKeywords
+      || next.endReply !== initial.endReply
+      || next.endRead !== initial.endRead
+      || next.endDeleted !== initial.endDeleted
       || next.readSeconds !== initial.readSeconds) {
       onSave?.(next);
     }
     modal.close(true);
   };
+
+  const ruleRow = (rule, label, hint) => [
+    el('label.reminder-check.reminder-rule-check', { htmlFor: rule.toggle.id },
+      rule.toggle,
+      el('span', {}, label)),
+    rule.input,
+    el('p.reminder-hint', {}, hint),
+  ];
 
   const form = el('form.reminder-form', {
     onsubmit: (event) => {
@@ -138,32 +201,46 @@ export function openReminderDialog({ value = {}, onSave }) {
     },
   },
     el('p.reminder-description', {},
-      'Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.'),
-    el('label.reminder-check', { htmlFor: 'reminder-recipient' },
-      recipient,
-      el('span', {}, 'When I am a recipient')),
-    el('label.reminder-check.reminder-rule-check', { htmlFor: 'reminder-senders-enabled' },
-      sendersEnabled,
-      el('span', {}, 'Senders')),
-    senders,
-    el('p.reminder-hint', {}, 'Separate multiple senders with commas.'),
-    el('label.reminder-check.reminder-rule-check', { htmlFor: 'reminder-keywords-enabled' },
-      keywordsEnabled,
-      el('span', {}, 'Keywords')),
-    keywords,
-    el('p.reminder-hint', {}, 'Separate multiple keywords with commas. Matches the subject and message text.'),
+      'Messages that match any rule appear in the reminder banner above the mailbox until they are handled. Click a title to open the message.'),
+    el('p.reminder-hint.reminder-scope-note', {},
+      'These rules only apply to messages in Inbox and the 规则收件箱 folder (including its subfolders).'),
+    el('label.reminder-check', { htmlFor: 'reminder-recipient-first' },
+      recipientFirst,
+      el('span', {}, 'First recipient')),
+    el('label.reminder-check', { htmlFor: 'reminder-recipient-second' },
+      recipientSecond,
+      el('span', {}, 'Second recipient')),
+    el('label.reminder-check', { htmlFor: 'reminder-recipient-later' },
+      recipientLater,
+      el('span', {}, 'Third or later recipient')),
+    el('p.reminder-hint', {},
+      'Checks your address position in the To list; Cc addresses count as third or later recipients.'),
+    ...ruleRow(subject, 'Subject keywords',
+      'Separate multiple keywords with commas. Matches the message subject.'),
+    ...ruleRow(body, 'Body keywords',
+      'Separate multiple keywords with commas. Matches the message body.'),
+    ...ruleRow(senderAddress, 'Sender address keywords',
+      'Separate multiple addresses or keywords with commas. Matches the sender address.'),
+    ...ruleRow(recipientAddress, 'Recipient address keywords',
+      'Separate multiple addresses or keywords with commas. Matches the To and Cc addresses.'),
     el('div.reminder-end-mode', {},
       el('span.reminder-label', {}, 'End reminder'),
-      el('label.reminder-radio', { htmlFor: 'reminder-end-reply' },
+      el('label.reminder-option', { htmlFor: 'reminder-end-reply' },
         endReply,
         el('span', {}, 'Must reply to end the reminder')),
-      el('label.reminder-radio', { htmlFor: 'reminder-end-read' },
+      el('label.reminder-option', { htmlFor: 'reminder-end-read' },
         endRead,
         el('span', {}, 'Delayed reading')),
+      el('label.reminder-option', { htmlFor: 'reminder-end-deleted' },
+        endDeleted,
+        el('span', {}, 'Deleted')),
+      endError,
       el('div.reminder-delay', {},
         el('label.reminder-label', { htmlFor: 'reminder-read-seconds' }, 'Reading time (seconds)'),
         readSeconds),
       readSecondsError,
+      el('p.reminder-hint', {},
+        'Check one or more handling methods. The reminder ends as soon as any checked method is met; unselected methods do not count.'),
       el('p.reminder-hint', {},
         'When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.'),
     ),
@@ -172,11 +249,11 @@ export function openReminderDialog({ value = {}, onSave }) {
       el('button.btn.btn-primary', { type: 'submit' }, 'Save'),
     ),
   );
-  syncRuleInputs();
+  for (const rule of [subject, body, senderAddress, recipientAddress]) rule.sync();
   syncEndMode();
 
   modal = openModal({ title: 'Priority reminders', content: form });
   modal.panel.classList.add('reminder-panel');
-  recipient.focus();
+  recipientFirst.focus();
   return modal;
 }

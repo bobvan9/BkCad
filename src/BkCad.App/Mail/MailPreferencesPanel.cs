@@ -28,9 +28,11 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     };
 
     private readonly ComboBox _density, _undoSend, _signatureFont, _signatureSize, _signatureColor;
-    private readonly CheckBox _signatureBold, _remindRecipient, _remindSendersEnabled, _remindKeywordsEnabled;
-    private readonly RadioButton _remindEndReply, _remindEndRead;
-    private readonly TextBox _signature, _attachmentFolder, _remindSenders, _remindKeywords, _remindReadSeconds;
+    private readonly CheckBox _trayUnreadBadge, _signatureBold, _remindRecipientFirst, _remindRecipientSecond, _remindRecipientLater,
+        _remindSubjectEnabled, _remindBodyEnabled, _remindSenderAddressEnabled, _remindRecipientAddressEnabled,
+        _remindEndReply, _remindEndRead, _remindEndDeleted;
+    private readonly TextBox _signature, _attachmentFolder, _remindSubject, _remindBody,
+        _remindSenderAddress, _remindRecipientAddress, _remindReadSeconds;
     private readonly Label _message, _logoNameLabel;
     private readonly PictureBox _logoPreview;
     private readonly Button _logoRemove;
@@ -67,62 +69,114 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             new ComboOption("default", "Default"),
             new ComboOption("compact", "Compact"),
         }, _initial.Density, comboWidth);
+        _trayUnreadBadge = Dlg.Check("Show unread count on the tray icon", _initial.TrayUnreadBadge);
+        _trayUnreadBadge.Margin = new Padding(0, 6, 0, 0);
+        var trayUnreadHint = Dlg.Label(
+            "When the Inbox has unread messages, show the count as an orange badge on the BkCad tray icon.",
+            muted: true);
+        trayUnreadHint.MaximumSize = new Size(resolvedHintWidth, 0);
+        trayUnreadHint.Margin = new Padding(0, 0, 0, 4);
         AddRow(Group("Display",
-            MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, false)));
+            MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, false),
+            _trayUnreadBadge,
+            trayUnreadHint));
         densityHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
-        _remindRecipient = Dlg.Check("When I am a recipient", _initial.RemindRecipient);
-        _remindRecipient.Margin = new Padding(0, 4, 0, 8);
-        _remindSendersEnabled = Dlg.Check("Senders", _initial.RemindSendersEnabled == true);
-        _remindSenders = Dlg.Input(_initial.RemindSenders);
-        _remindSenders.PlaceholderText = "name@example.com, other@example.com";
-        _remindSenders.Enabled = _remindSendersEnabled.Checked;
-        _remindSendersEnabled.CheckedChanged += (_, _) => _remindSenders.Enabled = _remindSendersEnabled.Checked;
-        _remindKeywordsEnabled = Dlg.Check("Keywords", _initial.RemindKeywordsEnabled == true);
-        _remindKeywords = Dlg.Input(_initial.RemindKeywords);
-        _remindKeywords.PlaceholderText = "invoice, urgent";
-        _remindKeywords.Enabled = _remindKeywordsEnabled.Checked;
-        _remindKeywordsEnabled.CheckedChanged += (_, _) => _remindKeywords.Enabled = _remindKeywordsEnabled.Checked;
-        _remindEndReply = Dlg.Radio("Must reply to end the reminder", _initial.RemindEndMode == "reply");
-        _remindEndRead = Dlg.Radio("Delayed reading", _initial.RemindEndMode == "read");
+        _remindRecipientFirst = Dlg.Check("First recipient", _initial.RemindRecipientFirst);
+        _remindRecipientFirst.Margin = new Padding(0, 4, 0, 0);
+        _remindRecipientSecond = Dlg.Check("Second recipient", _initial.RemindRecipientSecond);
+        _remindRecipientSecond.Margin = new Padding(0, 2, 0, 0);
+        _remindRecipientLater = Dlg.Check("Third or later recipient", _initial.RemindRecipientLater);
+        _remindRecipientLater.Margin = new Padding(0, 2, 0, 2);
+        var recipientHint = Dlg.Label(
+            "Checks your address position in the To list; Cc addresses count as third or later recipients.",
+            muted: true);
+        recipientHint.MaximumSize = new Size(resolvedHintWidth, 0);
+        recipientHint.Margin = new Padding(0, 0, 0, 8);
+        (CheckBox Toggle, TextBox Input) MakeRule(string label, string value, string placeholder, bool? enabled)
+        {
+            var toggle = Dlg.Check(label, enabled == true);
+            var input = Dlg.Input(value);
+            input.PlaceholderText = placeholder;
+            input.Enabled = toggle.Checked;
+            toggle.CheckedChanged += (_, _) => input.Enabled = toggle.Checked;
+            return (toggle, input);
+        }
+        (_remindSubjectEnabled, _remindSubject) = MakeRule(
+            "Subject keywords", _initial.RemindSubjectKeywords, "invoice, urgent",
+            _initial.RemindSubjectKeywordsEnabled);
+        (_remindBodyEnabled, _remindBody) = MakeRule(
+            "Body keywords", _initial.RemindBodyKeywords, "invoice, urgent",
+            _initial.RemindBodyKeywordsEnabled);
+        (_remindSenderAddressEnabled, _remindSenderAddress) = MakeRule(
+            "Sender address keywords", _initial.RemindSenderAddressKeywords, "name@example.com, other@example.com",
+            _initial.RemindSenderAddressKeywordsEnabled);
+        (_remindRecipientAddressEnabled, _remindRecipientAddress) = MakeRule(
+            "Recipient address keywords", _initial.RemindRecipientAddressKeywords, "name@example.com, other@example.com",
+            _initial.RemindRecipientAddressKeywordsEnabled);
+        _remindEndReply = Dlg.Check("Must reply to end the reminder", _initial.RemindEndReply);
+        _remindEndRead = Dlg.Check("Delayed reading", _initial.RemindEndRead);
+        _remindEndDeleted = Dlg.Check("Deleted", _initial.RemindEndDeleted);
+        foreach (var option in new[] { _remindEndReply, _remindEndRead, _remindEndDeleted })
+            option.Margin = new Padding(0, 3, 14, 3);
         var remindEndRow = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top,
-            WrapContents = false,
+            WrapContents = true,
             Margin = new Padding(0),
         };
         remindEndRow.Controls.Add(_remindEndReply);
         remindEndRow.Controls.Add(_remindEndRead);
+        remindEndRow.Controls.Add(_remindEndDeleted);
         _remindReadSeconds = Dlg.Input(
             _initial.RemindReadSeconds.ToString(CultureInfo.InvariantCulture), 120);
         _remindReadSeconds.MaxLength = 4;
         _remindReadSeconds.TextAlign = System.Windows.Forms.HorizontalAlignment.Right;
-        _remindEndReply.CheckedChanged += (_, _) => _remindReadSeconds.Enabled = _remindEndRead.Checked;
         _remindEndRead.CheckedChanged += (_, _) => _remindReadSeconds.Enabled = _remindEndRead.Checked;
-        _remindReadSeconds.Enabled = _initial.RemindEndMode == "read";
+        _remindReadSeconds.Enabled = _initial.RemindEndRead;
         var remindHint = Dlg.Label(
-            "Messages that match any rule appear in the red reminder banner above the mailbox until they are handled. Click a title to open the message.",
+            "Messages that match any rule appear in the reminder banner above the mailbox until they are handled. Click a title to open the message.",
             muted: true);
         remindHint.MaximumSize = new Size(resolvedHintWidth, 0);
-        remindHint.Margin = new Padding(0, 2, 0, 8);
+        remindHint.Margin = new Padding(0, 2, 0, 4);
+        var reminderScopeHint = Dlg.Label(
+            "These rules only apply to messages in Inbox and the 规则收件箱 folder (including its subfolders).",
+            muted: true);
+        reminderScopeHint.MaximumSize = new Size(resolvedHintWidth, 0);
+        reminderScopeHint.Margin = new Padding(0, 0, 0, 8);
         AddRow(Group("Priority reminders",
-            _remindRecipient,
-            MakeField("Senders", _remindSenders,
-                "Separate multiple senders with commas.",
-                out var sendersHint, toggle: _remindSendersEnabled),
-            MakeField("Keywords", _remindKeywords,
-                "Separate multiple keywords with commas. Matches the subject and message text.",
-                out var keywordsHint, toggle: _remindKeywordsEnabled),
+            _remindRecipientFirst,
+            _remindRecipientSecond,
+            _remindRecipientLater,
+            recipientHint,
+            MakeField("Subject keywords", _remindSubject,
+                "Separate multiple keywords with commas. Matches the message subject.",
+                out var subjectHint, toggle: _remindSubjectEnabled),
+            MakeField("Body keywords", _remindBody,
+                "Separate multiple keywords with commas. Matches the message body.",
+                out var bodyHint, toggle: _remindBodyEnabled),
+            MakeField("Sender address keywords", _remindSenderAddress,
+                "Separate multiple addresses or keywords with commas. Matches the sender address.",
+                out var senderAddressHint, toggle: _remindSenderAddressEnabled),
+            MakeField("Recipient address keywords", _remindRecipientAddress,
+                "Separate multiple addresses or keywords with commas. Matches the To and Cc addresses.",
+                out var recipientAddressHint, toggle: _remindRecipientAddressEnabled),
             remindHint,
+            reminderScopeHint,
             SettingsUi.Divider(4, 4),
-            MakeField("End reminder", remindEndRow, null, out _),
+            MakeField("End reminder", remindEndRow,
+                "Check one or more handling methods. The reminder ends as soon as any checked method is met; unselected methods do not count.",
+                out var endHandlingHint),
             MakeField("Reading time (seconds)", _remindReadSeconds,
                 "When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.",
                 out var readSecondsHint, false)));
-        sendersHint!.MaximumSize = new Size(resolvedHintWidth, 0);
-        keywordsHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        endHandlingHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        subjectHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        bodyHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        senderAddressHint!.MaximumSize = new Size(resolvedHintWidth, 0);
+        recipientAddressHint!.MaximumSize = new Size(resolvedHintWidth, 0);
         readSecondsHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
         var undoOptions = new List<ComboOption> { new(0, "No undo send") };
@@ -350,12 +404,19 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             error = Loc.F("The attachment download folder cannot be used. {0}", folderError);
             return null;
         }
-        var readMode = _remindEndRead.Checked;
+        var endReply = _remindEndReply.Checked;
+        var endRead = _remindEndRead.Checked;
+        var endDeleted = _remindEndDeleted.Checked;
+        if (!endReply && !endRead && !endDeleted)
+        {
+            error = Loc.T("Select at least one way to handle a reminder: reply, delayed reading or deleted.");
+            return null;
+        }
         var secondsValid = int.TryParse(_remindReadSeconds.Text.Trim(), NumberStyles.None,
             CultureInfo.InvariantCulture, out var readSeconds)
             && readSeconds >= MailPreferences.MinRemindReadSeconds
             && readSeconds <= MailPreferences.MaxRemindReadSeconds;
-        if (readMode && !secondsValid)
+        if (endRead && !secondsValid)
         {
             error = Loc.F("The reading time must be between {0} and {1} whole seconds.",
                 MailPreferences.MinRemindReadSeconds, MailPreferences.MaxRemindReadSeconds);
@@ -367,6 +428,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             UndoSendSeconds = _undoSend.SelectedItem is ComboOption o && o.Value is int seconds
                 ? seconds
                 : MailPreferences.DefaultUndoSendSeconds,
+            TrayUnreadBadge = _trayUnreadBadge.Checked,
             Signature = _signature.Text,
             SignatureFontFamily = Dlg.SelectedValue<string>(_signatureFont) ?? "",
             SignatureFontSize = Dlg.SelectedValue<int>(_signatureSize),
@@ -376,12 +438,20 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             SignatureLogoType = _logoType,
             SignatureLogoData = _logoData,
             AttachmentFolder = folder,
-            RemindRecipient = _remindRecipient.Checked,
-            RemindSendersEnabled = _remindSendersEnabled.Checked,
-            RemindSenders = _remindSenders.Text,
-            RemindKeywordsEnabled = _remindKeywordsEnabled.Checked,
-            RemindKeywords = _remindKeywords.Text,
-            RemindEndMode = readMode ? "read" : "reply",
+            RemindRecipientFirst = _remindRecipientFirst.Checked,
+            RemindRecipientSecond = _remindRecipientSecond.Checked,
+            RemindRecipientLater = _remindRecipientLater.Checked,
+            RemindSubjectKeywordsEnabled = _remindSubjectEnabled.Checked,
+            RemindSubjectKeywords = _remindSubject.Text,
+            RemindBodyKeywordsEnabled = _remindBodyEnabled.Checked,
+            RemindBodyKeywords = _remindBody.Text,
+            RemindSenderAddressKeywordsEnabled = _remindSenderAddressEnabled.Checked,
+            RemindSenderAddressKeywords = _remindSenderAddress.Text,
+            RemindRecipientAddressKeywordsEnabled = _remindRecipientAddressEnabled.Checked,
+            RemindRecipientAddressKeywords = _remindRecipientAddress.Text,
+            RemindEndReply = endReply,
+            RemindEndRead = endRead,
+            RemindEndDeleted = endDeleted,
             RemindReadSeconds = secondsValid ? readSeconds : MailPreferences.DefaultRemindReadSeconds,
         }.Normalized();
     }

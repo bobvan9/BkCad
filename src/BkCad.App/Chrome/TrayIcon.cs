@@ -290,8 +290,13 @@ internal sealed class TrayIcon : IDisposable
     private readonly Func<ModuleKind?> _activeModule;
     private readonly Func<bool> _mainDiffersFromRecent;
     private readonly Action? _onSettings;
+    private readonly Icon _baseIcon;
+    private readonly IntPtr _baseHIcon;
     private IntPtr _hIcon;
+    private IntPtr _badgeHIcon;
+    private int _unreadCount;
     private bool _iconAdded;
+    private bool _disposed;
 
     public TrayIcon(Action onRecent, Action onMain, Action onCloseTabs, Action<ModuleKind> onWorkspace, Action onExit,
         Func<IReadOnlyList<(string Label, Action Run)>> windows, Func<ModuleKind?>? activeModule = null,
@@ -324,9 +329,46 @@ internal sealed class TrayIcon : IDisposable
         ScreenTranslateHotkey.Attach(_window.Handle);
         TranslateWindowHotkey.Attach(_window.Handle);
         ScreenshotHotkey.Attach(_window.Handle);
-        var icon = AppIcon.Tray ?? AppIcon.Small ?? SystemIcons.Application;
-        _hIcon = icon.Handle;
+        _baseIcon = AppIcon.Tray ?? AppIcon.Small ?? SystemIcons.Application;
+        _baseHIcon = _baseIcon.Handle;
+        _hIcon = _baseHIcon;
         AddIcon();
+    }
+
+    /// <summary>Shows the unread count on the tray icon; 0 restores the plain icon.</summary>
+    public void SetUnreadCount(int count)
+    {
+        if (_disposed) return;
+        count = Math.Max(0, count);
+        if (_unreadCount == count) return;
+        _unreadCount = count;
+        ApplyUnreadIcon();
+    }
+
+    private void ApplyUnreadIcon()
+    {
+        var badge = IntPtr.Zero;
+        if (_unreadCount > 0)
+        {
+            try
+            {
+                var size = Math.Max(16, (int)Math.Round(16 * Win32Screen.SystemScale()));
+                badge = TrayBadgeIcon.CreateHandle(_baseIcon, size, _unreadCount);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Tray unread badge icon could not be created.", ex);
+            }
+        }
+        var previous = _badgeHIcon;
+        _badgeHIcon = badge;
+        _hIcon = badge != IntPtr.Zero ? badge : _baseHIcon;
+        var data = NewData();
+        data.uFlags = NIF_ICON;
+        data.hIcon = _hIcon;
+        if (!Shell_NotifyIcon(NIM_MODIFY, ref data))
+            AddIcon();
+        if (previous != IntPtr.Zero) DestroyIcon(previous);
     }
 
     private void OpenSingleClickTarget()
@@ -526,6 +568,8 @@ internal sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         ScreenTranslateHotkey.Detach();
         TranslateWindowHotkey.Detach();
         ScreenshotHotkey.Detach();
@@ -542,5 +586,9 @@ internal sealed class TrayIcon : IDisposable
             AppLog.Warn("Tray message window could not be destroyed.", ex);
         }
         _hIcon = IntPtr.Zero;
+        var badge = _badgeHIcon;
+        _badgeHIcon = IntPtr.Zero;
+        if (badge != IntPtr.Zero) DestroyIcon(badge);
+        _unreadCount = 0;
     }
 }
