@@ -101,7 +101,9 @@ public sealed class MailPreferencesTests
         Assert.False(defaults.RemindEndRead);
         Assert.True(defaults.RemindEndDeleted);
         Assert.Equal(10, defaults.RemindReadSeconds);
+        Assert.Equal(30, defaults.RemindWithinDays);
         var normalizedDefaults = defaults.Normalized();
+        Assert.Equal(30, normalizedDefaults.RemindWithinDays);
         Assert.False(normalizedDefaults.RemindSubjectKeywordsEnabled);
         Assert.False(normalizedDefaults.RemindBodyKeywordsEnabled);
         Assert.False(normalizedDefaults.RemindSenderAddressKeywordsEnabled);
@@ -363,6 +365,22 @@ public sealed class MailPreferencesTests
         foreach (var seconds in new[] { 1, 10, 30, 600 })
             Assert.Equal(seconds, new MailPreferences { RemindReadSeconds = seconds }.Normalized().RemindReadSeconds);
 
+        var withinClone = loaded.Clone();
+        Assert.Equal(30, withinClone.RemindWithinDays);
+        withinClone.RemindWithinDays = 3;
+        Assert.Equal(30, loaded.RemindWithinDays);
+        Assert.False(loaded.SameAs(withinClone));
+        foreach (var days in new[] { 3, 7, 14, 0, 31 })
+        {
+            var normalizedWithin = new MailPreferences { RemindWithinDays = days }.Normalized();
+            Assert.Equal(days is 3 or 7 ? days : 30, normalizedWithin.RemindWithinDays);
+        }
+        foreach (var days in new[] { 30, 7, 3 })
+        {
+            MailPreferencesStore.Save(new MailPreferences { RemindWithinDays = days }, path);
+            Assert.Equal(days, MailPreferencesStore.Load(path).RemindWithinDays);
+        }
+
         // Preferences files from before reminders existed keep their defaults.
         File.WriteAllText(path, "{\"Density\":\"compact\"}");
         var older = MailPreferencesStore.Load(path);
@@ -381,6 +399,7 @@ public sealed class MailPreferencesTests
         Assert.False(older.RemindEndRead);
         Assert.True(older.RemindEndDeleted);
         Assert.Equal(10, older.RemindReadSeconds);
+        Assert.Equal(30, older.RemindWithinDays);
 
         // Older single-choice ending modes migrate to the matching checkbox.
         File.WriteAllText(path,

@@ -24,7 +24,14 @@ export function parseReminderList(value) {
 export const DEFAULT_REMINDER_READ_SECONDS = 10;
 export const MIN_REMINDER_READ_SECONDS = 1;
 export const MAX_REMINDER_READ_SECONDS = 600;
+export const DEFAULT_REMINDER_WITHIN_DAYS = 30;
+export const REMINDER_WITHIN_DAYS = [30, 7, 3];
 export const REMINDER_SCOPE_FOLDER = '规则收件箱';
+
+export function normalizeReminderWithinDays(value) {
+  const days = typeof value === 'number' ? value : Number(String(value ?? '').trim());
+  return REMINDER_WITHIN_DAYS.includes(days) ? days : DEFAULT_REMINDER_WITHIN_DAYS;
+}
 
 /** Priority reminders only apply to Inbox and the 规则收件箱 folder tree. */
 export function isReminderScopePath(path) {
@@ -149,6 +156,7 @@ export function reminderSettings(settings) {
     endDeleted: end.deleted,
     readSeconds: normalizeReminderReadSeconds(
       raw('remindReadSeconds') ?? DEFAULT_REMINDER_READ_SECONDS),
+    withinDays: normalizeReminderWithinDays(raw('remindWithinDays')),
   };
 }
 
@@ -171,6 +179,7 @@ export function reminderRules(settings) {
     endRead: values.endRead,
     endDeleted: values.endDeleted,
     readSeconds: values.readSeconds,
+    withinDays: values.withinDays,
   };
 }
 
@@ -194,6 +203,7 @@ export const reminderRulesKey = (rules = {}) =>
     rules.bodyKeywords ?? [],
     rules.senderAddressKeywords ?? [],
     rules.recipientAddressKeywords ?? [],
+    normalizeReminderWithinDays(rules.withinDays),
   ]);
 
 export const hasReminderRules = (rules) =>
@@ -235,24 +245,51 @@ const textFields = (values) => values
 const matchesAny = (patterns, fields) =>
   patterns.some((pattern) => fields.some((field) => field.includes(pattern)));
 
+const DAY_MS = 86_400_000;
+
+const messageTime = (message) => {
+  if (!message) return null;
+  if (message.date != null) {
+    const value = message.date instanceof Date ? message.date.valueOf() : new Date(message.date).valueOf();
+    if (Number.isFinite(value)) return value;
+  }
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(message.day ?? ''));
+  if (day) {
+    const value = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 23, 59, 59, 999);
+    if (Number.isFinite(value)) return value;
+  }
+  if (typeof message.modified === 'number' && Number.isFinite(message.modified) && message.modified > 0) {
+    return message.modified * 1000;
+  }
+  return null;
+};
+
+/** Whether a message is recent enough for the selected reminder period. */
+export function isWithinReminderPeriod(message, rules, now = Date.now()) {
+  const time = messageTime(message);
+  if (time === null) return true;
+  const reference = now instanceof Date ? now.valueOf() : Number(now);
+  const base = Number.isFinite(reference) ? reference : Date.now();
+  return time >= base - normalizeReminderWithinDays(rules?.withinDays) * DAY_MS;
+}
+
 /**
  * Whether a message matches any reminder rule. Missing metadata cannot match
  * the rules that need it; keywords still look at whatever subject, preview or
- * body text is already available.
+ * body text is already available. Messages older than the selected reminder
+ * period never match.
  */
-export function matchesReminder(message, rules, { ownAddresses } = {}) {
+export function matchesReminder(message, rules, { ownAddresses, now } = {}) {
   if (!message || !hasReminderRules(rules)) return false;
+  if (!isWithinReminderPeriod(message, rules, now)) return false;
 
   if (rules.recipientFirst || rules.recipientSecond || rules.recipientLater) {
     const own = ownSet(ownAddresses);
     if (own.size) {
       const to = message.to ?? [];
-      const cc = message.cc ?? [];
       if (rules.recipientFirst && to.length > 0 && own.has(addressEmail(to[0]))) return true;
       if (rules.recipientSecond && to.length > 1 && own.has(addressEmail(to[1]))) return true;
-      if (rules.recipientLater
-        && (to.slice(2).some((address) => own.has(addressEmail(address)))
-          || cc.some((address) => own.has(addressEmail(address))))) return true;
+      if (rules.recipientLater && to.slice(2).some((address) => own.has(addressEmail(address)))) return true;
     }
   }
 

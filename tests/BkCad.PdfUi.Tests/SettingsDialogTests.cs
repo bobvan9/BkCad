@@ -637,11 +637,8 @@ public sealed class SettingsDialogTests
                 Assert.Equal(3, mail.Controls.OfType<SettingsCard>().Count());
                 var prefCards = prefs.Controls.OfType<SettingsCard>().ToList();
                 Assert.Equal(4, prefCards.Count);
-                Assert.Equal(new[]
-                {
-                    SettingsCardTint.White, SettingsCardTint.Blue,
-                    SettingsCardTint.Yellow, SettingsCardTint.White,
-                }, prefCards.Select(card => card.Tint));
+                Assert.Equal(4, prefCards.Select(card => card.Tint).Distinct().Count());
+                Assert.All(prefCards, card => Assert.Contains(card.Tint, SettingsCard.Palette));
                 Assert.Equal("Display", prefCards[0].Controls.OfType<Label>().First().Text);
                 Assert.Equal("Priority reminders", prefCards[1].Controls.OfType<Label>().First().Text);
                 Assert.Equal("Writing", prefCards[2].Controls.OfType<Label>().First().Text);
@@ -659,9 +656,16 @@ public sealed class SettingsDialogTests
                 }
                 foreach (Control child in page.Controls) CollectCards(child);
                 Assert.Equal(8, pageCards.Count);
+                Assert.True(SettingsCard.Palette.Length >= 30);
+                Assert.Equal(SettingsCard.Palette.Length, SettingsCard.Palette.Distinct().Count());
+                var emailStart = Array.IndexOf(SettingsCard.Palette, pageCards[0].Tint);
+                Assert.True(emailStart >= 0);
                 for (var i = 0; i < pageCards.Count; i++)
-                    Assert.Equal((SettingsCardTint)(i % 3), pageCards[i].Tint);
+                    Assert.Equal(SettingsCard.Palette[(emailStart + i) % SettingsCard.Palette.Length], pageCards[i].Tint);
+                Assert.Equal(pageCards.Count, pageCards.Select(card => card.Tint).Distinct().Count());
 
+                var fills = SettingsCard.Palette.Select(tint => SettingsCard.CardColors(tint).Fill).ToList();
+                Assert.Equal(SettingsCard.Palette.Length, fills.Distinct().Count());
                 var white = SettingsCard.CardColors(SettingsCardTint.White);
                 var blue = SettingsCard.CardColors(SettingsCardTint.Blue);
                 var yellow = SettingsCard.CardColors(SettingsCardTint.Yellow);
@@ -670,6 +674,8 @@ public sealed class SettingsDialogTests
                 Assert.NotEqual(blue.Fill, yellow.Fill);
                 Assert.True(blue.Fill.B > blue.Fill.R);
                 Assert.True(yellow.Fill.R > yellow.Fill.B);
+                var green = SettingsCard.CardColors(SettingsCardTint.Green);
+                Assert.True(green.Fill.G > green.Fill.R && green.Fill.G > green.Fill.B);
                 Assert.Equal("邮箱同步", TranslationsZh.Map["Mailbox sync"]);
                 dialog.Close();
             }

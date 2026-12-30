@@ -62,7 +62,39 @@ internal sealed partial class PaintWorkspace : Panel
     public bool Viewing => _viewing;
     public PaintState? State => _history?.Current;
     public bool HasDocument => _history != null;
-    public bool Dirty => _history != null && !ReferenceEquals(_history.Current, _savedState);
+    public bool Dirty => _history != null &&
+                         (!ReferenceEquals(_history.Current, _savedState) || HasPendingPaste);
+    public bool HasPendingPaste => _paste is { Blocks.Count: > 0 };
+    public IReadOnlyList<ImageAnnotation> PendingPasteBlocks =>
+        _paste?.Blocks as IReadOnlyList<ImageAnnotation> ?? Array.Empty<ImageAnnotation>();
+    public ImageAnnotation? SelectedPendingBlock
+    {
+        get
+        {
+            if (_paste is not { SelectedId: { } id } session) return null;
+            foreach (var block in session.Blocks)
+                if (block.Id == id) return block;
+            return null;
+        }
+    }
+    public SKRectI PastePreviewBounds
+    {
+        get
+        {
+            var state = State;
+            long width = state?.Width ?? 0;
+            long height = state?.Height ?? 0;
+            if (_paste is { } session)
+            {
+                foreach (var block in session.Blocks)
+                {
+                    width = Math.Max(width, (long)MathF.Ceiling(block.Rect.Right));
+                    height = Math.Max(height, (long)MathF.Ceiling(block.Rect.Bottom));
+                }
+            }
+            return new SKRectI(0, 0, (int)Math.Max(1, width), (int)Math.Max(1, height));
+        }
+    }
     public bool CanUndo => _history?.CanUndo ?? false;
     public bool CanRedo => _history?.CanRedo ?? false;
     public PaintTool Tool => _tool;
@@ -203,6 +235,8 @@ internal sealed partial class PaintWorkspace : Panel
     public void LoadDocument(PaintState state, string title, string? path, ImageFormat? format, bool dirty = false,
         bool viewOnly = false)
     {
+        _active.Paste?.DisposeImages();
+        _active.Paste = null;
         _viewing = viewOnly && !dirty;
         _history = new PaintHistory(state);
         _savedState = dirty ? null : state;
@@ -351,6 +385,12 @@ internal sealed partial class PaintWorkspace : Panel
     {
         var state = State;
         if (state == null) return false;
+        if (HasPendingPaste)
+        {
+            if (!ConfirmPaste()) return false;
+            state = State;
+            if (state == null) return false;
+        }
         try
         {
             var flat = PaintRenderer.Flatten(state);
@@ -425,8 +465,10 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void ExportPicture()
     {
+        if (State == null || _viewing) return;
+        if (HasPendingPaste && !ConfirmPaste()) return;
         var state = State;
-        if (state == null || _viewing) return;
+        if (state == null) return;
         using var flat = PaintRenderer.Flatten(state);
         ExportOptions? picked;
         using (var dlg = new PaintExportDialog(state.Width, state.Height, _format ?? ImageFormat.Png, 0,
@@ -529,15 +571,20 @@ internal sealed partial class PaintWorkspace : Panel
             _canvas.RotateView(direction);
             return;
         }
+        if (HasPendingPaste && !ConfirmPaste()) return;
         PushTransform(b => ImageTransforms.Rotate90(b, direction > 0));
     }
 
-    public void Flip(bool horizontal) =>
+    public void Flip(bool horizontal)
+    {
+        if (HasPendingPaste && !ConfirmPaste()) return;
         PushTransform(b => ImageTransforms.Flip(b, horizontal));
+    }
 
     public void RotateByAngle()
     {
         if (State == null || _viewing) return;
+        if (HasPendingPaste && !ConfirmPaste()) return;
         float? angle;
         using (var dlg = new PaintRotateDialog())
         {
@@ -552,6 +599,12 @@ internal sealed partial class PaintWorkspace : Panel
     {
         var state = State;
         if (state == null || _viewing) return;
+        if (HasPendingPaste)
+        {
+            if (!ConfirmPaste()) return;
+            state = State;
+            if (state == null) return;
+        }
         (int Width, int Height)? size;
         using (var dlg = new PaintResizeDialog(state.Width, state.Height))
         {
@@ -564,6 +617,7 @@ internal sealed partial class PaintWorkspace : Panel
 
     private void PushTransform(Func<SKBitmap, SKBitmap> transform)
     {
+        if (HasPendingPaste && !ConfirmPaste()) return;
         var state = State;
         if (state == null || _viewing) return;
         PushState(PaintOps.Transform(state, transform), imageChanged: true);
@@ -572,6 +626,7 @@ internal sealed partial class PaintWorkspace : Panel
     public void MergePictures()
     {
         if (_viewing) return;
+        if (HasPendingPaste && !ConfirmPaste()) return;
         var state = State;
         MergeRequest? request;
         using (var dlg = new PaintMergeDialog(_title, state?.Width ?? 0, state?.Height ?? 0, state != null))
@@ -932,14 +987,14 @@ internal sealed partial class PaintWorkspace : Panel
 
     public void Undo()
     {
-        if (_history == null || _viewing || !_history.Undo()) return;
+        if (_history == null || _viewing || HasPendingPaste || !_history.Undo()) return;
         _canvas.AfterImageChanged();
         NotifyTitle();
     }
 
     public void Redo()
     {
-        if (_history == null || _viewing || !_history.Redo()) return;
+        if (_history == null || _viewing || HasPendingPaste || !_history.Redo()) return;
         _canvas.AfterImageChanged();
         NotifyTitle();
     }
@@ -1015,14 +1070,8 @@ internal sealed partial class PaintWorkspace : Panel
             var pasted = PaintClipboard.ReadBitmap();
             if (pasted != null)
             {
-                if (_history != null && !_viewing)
-                {
-                    AppendPastedBitmap(pasted);
-                    return;
-                }
-                if (_history != null) AddWindow();
-                LoadDocument(new PaintState(pasted), Loc.T("Pasted picture"), null, null, dirty: true);
-                AppLog.Info($"Pasted picture from clipboard: {pasted.Width}x{pasted.Height}");
+                if (_history != null && !_viewing) AddPendingBitmap(pasted);
+                else PasteAsNewPastedDocument(pasted);
                 return;
             }
             var files = PaintClipboard.ImageFiles();
@@ -1080,34 +1129,215 @@ internal sealed partial class PaintWorkspace : Panel
     {
         var region = content.Bitmap;
         if (region == null) return;
-        var transferred = false;
+        if (_history != null && !_viewing)
+        {
+            AddPendingBitmap(region);
+            return;
+        }
+        PasteAsNewPastedDocument(region);
+    }
+
+    private void PasteAsNewPastedDocument(SKBitmap bitmap)
+    {
+        if (_history != null) AddWindow();
+        SKBitmap placeholder;
         try
         {
-            if (_history != null && !_viewing)
-            {
-                var state = State!;
-                var bounds = new SKRect(content.Region.Left, content.Region.Top,
-                    content.Region.Left + region.Width, content.Region.Top + region.Height);
-                var delta = AnnotationGeometry.PlacementDelta(bounds, state.Width, state.Height);
-                var rect = new SKRect(bounds.Left + delta.X, bounds.Top + delta.Y,
-                    bounds.Right + delta.X, bounds.Bottom + delta.Y);
-                var placed = new ImageAnnotation(rect, region, Guid.NewGuid());
-                var next = PaintOps.AddAnnotation(state, placed);
-                _active.ActivePasteId = placed.Id;
-                PushState(next);
-                transferred = true;
-                AppLog.Info($"Pasted picture region at {rect.Left:0},{rect.Top:0}: {region.Width}x{region.Height}");
-                return;
-            }
-            if (_history != null) AddWindow();
-            LoadDocument(new PaintState(region), Loc.T("Pasted picture"), null, null, dirty: true);
-            transferred = true;
-            AppLog.Info($"Pasted picture from clipboard: {region.Width}x{region.Height}");
+            placeholder = new SKBitmap(new SKImageInfo(1, 1, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(placeholder);
+            canvas.Clear(SKColors.Transparent);
         }
-        finally
+        catch
         {
-            if (!transferred) region.Dispose();
+            bitmap.Dispose();
+            throw;
         }
+        try
+        {
+            LoadDocument(new PaintState(placeholder), Loc.T("Pasted picture"), null, null, dirty: true);
+        }
+        catch
+        {
+            placeholder.Dispose();
+            bitmap.Dispose();
+            throw;
+        }
+        _active.Paste = new PasteSession { DiscardDocumentOnCancel = true };
+        AddPendingBitmap(bitmap);
+    }
+
+    private void AddPendingBitmap(SKBitmap bitmap)
+    {
+        var state = State;
+        if (state == null || _viewing || bitmap.Width < 1 || bitmap.Height < 1)
+        {
+            bitmap.Dispose();
+            return;
+        }
+        var session = _paste;
+        var created = session == null;
+        session ??= new PasteSession();
+        int x;
+        if (session.DiscardDocumentOnCancel && session.Blocks.Count == 0)
+        {
+            x = 0;
+        }
+        else
+        {
+            float maxRight = state.Width;
+            foreach (var existing in session.Blocks) maxRight = MathF.Max(maxRight, existing.Rect.Right);
+            x = (int)MathF.Ceiling(maxRight);
+        }
+        long width = Math.Max(state.Width, (long)x + bitmap.Width);
+        long height = Math.Max(state.Height, bitmap.Height);
+        foreach (var existing in session.Blocks)
+        {
+            width = Math.Max(width, (long)MathF.Ceiling(existing.Rect.Right));
+            height = Math.Max(height, (long)MathF.Ceiling(existing.Rect.Bottom));
+        }
+        if (width > PaintOps.MaxCanvasSide || height > PaintOps.MaxCanvasSide ||
+            width * height > ImageCodec.MaxPixels)
+        {
+            bitmap.Dispose();
+            AppLog.Warn("PIC: pasted picture would make the canvas too large.");
+            return;
+        }
+        var block = new ImageAnnotation(new SKRect(x, 0, x + bitmap.Width, bitmap.Height), bitmap, Guid.NewGuid());
+        session.Blocks.Add(block);
+        session.SelectedId = block.Id;
+        if (created) _active.Paste = session;
+        _active.ActivePasteId = null;
+        _canvas.OnPasteChanged(refit: true);
+        RefreshTabs();
+        RefreshStatus();
+        NotifyTitle();
+        AppLog.Info($"Pasted picture ready for adjustment at {x},0: {bitmap.Width}x{bitmap.Height}");
+    }
+
+    public void SelectPendingBlock(Guid? id)
+    {
+        if (_paste is not { } session) return;
+        Guid? selected = null;
+        if (id is { } wanted)
+            foreach (var block in session.Blocks)
+                if (block.Id == wanted)
+                {
+                    selected = wanted;
+                    break;
+                }
+        if (session.SelectedId == selected) return;
+        session.SelectedId = selected;
+        _canvas.UpdateCursor();
+        _canvas.Invalidate();
+    }
+
+    public bool UpdatePendingBlockRect(Guid id, SKRect rect)
+    {
+        var state = State;
+        var session = _paste;
+        if (state == null || session == null || _viewing) return false;
+        var index = -1;
+        for (var i = 0; i < session.Blocks.Count; i++)
+            if (session.Blocks[i].Id == id)
+            {
+                index = i;
+                break;
+            }
+        if (index < 0) return false;
+        float left = MathF.Round(rect.Left), top = MathF.Round(rect.Top);
+        float right = MathF.Round(rect.Right), bottom = MathF.Round(rect.Bottom);
+        if (right < left) (left, right) = (right, left);
+        if (bottom < top) (top, bottom) = (bottom, top);
+        if (left < 0)
+        {
+            right -= left;
+            left = 0;
+        }
+        if (top < 0)
+        {
+            bottom -= top;
+            top = 0;
+        }
+        if (right - left < 1) right = left + 1;
+        if (bottom - top < 1) bottom = top + 1;
+        if (right > PaintOps.MaxCanvasSide || bottom > PaintOps.MaxCanvasSide) return false;
+        long width = Math.Max(state.Width, (long)right);
+        long height = Math.Max(state.Height, (long)bottom);
+        for (var i = 0; i < session.Blocks.Count; i++)
+        {
+            if (i == index) continue;
+            var other = session.Blocks[i];
+            width = Math.Max(width, (long)MathF.Ceiling(other.Rect.Right));
+            height = Math.Max(height, (long)MathF.Ceiling(other.Rect.Bottom));
+        }
+        if (width > PaintOps.MaxCanvasSide || height > PaintOps.MaxCanvasSide ||
+            width * height > ImageCodec.MaxPixels) return false;
+        session.Blocks[index] = session.Blocks[index].WithRect(new SKRect(left, top, right, bottom));
+        _canvas.Invalidate();
+        return true;
+    }
+
+    public bool ConfirmPaste()
+    {
+        var state = State;
+        var session = _paste;
+        if (state == null || session == null || session.Blocks.Count == 0) return false;
+        PaintState next;
+        try
+        {
+            next = PaintOps.ComposeBlocks(state, session.Blocks);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            AppLog.Warn("PIC: pasted pictures would make the canvas too large.");
+            return false;
+        }
+        var discardDocument = session.DiscardDocumentOnCancel;
+        _active.Paste = null;
+        _active.ActivePasteId = null;
+        session.DisposeImages();
+        if (discardDocument && _history != null)
+        {
+            // The placeholder document only existed to host the pending pictures; start its
+            // history at the confirmed result so Undo does not reveal the 1x1 scaffold.
+            _history.Reset(next);
+            _savedState = null;
+            _canvas.CancelDraft();
+            _canvas.AfterImageChanged();
+        }
+        else
+        {
+            PushState(next, imageChanged: true);
+        }
+        RefreshTabs();
+        RefreshStatus();
+        NotifyTitle();
+        AppLog.Info($"Applied pasted pictures: {next.Width}x{next.Height}");
+        return true;
+    }
+
+    public bool CancelPaste()
+    {
+        var session = _paste;
+        if (session == null || session.Blocks.Count == 0) return false;
+        var discard = session.DiscardDocumentOnCancel;
+        _active.Paste = null;
+        _active.ActivePasteId = null;
+        session.DisposeImages();
+        if (discard)
+        {
+            if (_windows.Count > 1) RemoveWindow(_active);
+            else ClearDocument();
+        }
+        else
+        {
+            _canvas.AfterImageChanged();
+            RefreshTabs();
+            RefreshStatus();
+            NotifyTitle();
+        }
+        AppLog.Info("Cancelled pasted pictures");
+        return true;
     }
 
     private bool CutActiveBlock()
@@ -1136,41 +1366,24 @@ internal sealed partial class PaintWorkspace : Panel
         return true;
     }
 
-    private void AppendPastedBitmap(SKBitmap pasted)
-    {
-        var state = State;
-        if (state == null || _viewing)
-        {
-            pasted.Dispose();
-            return;
-        }
-        PaintState next;
-        ImageAnnotation placed;
-        try
-        {
-            next = PaintOps.AppendRight(state, pasted, out placed);
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            pasted.Dispose();
-            AppLog.Warn("PIC: pasted picture would make the canvas too large.");
-            return;
-        }
-        catch
-        {
-            pasted.Dispose();
-            throw;
-        }
-        _active.ActivePasteId = placed.Id;
-        PushState(next, imageChanged: true);
-        AppLog.Info($"Appended pasted picture to the right: {pasted.Width}x{pasted.Height}");
-    }
-
     // Keyboard --------------------------------------------------------------
 
     public bool HandleKey(Keys keyData)
     {
         var key = keyData & Keys.KeyCode;
+        if (HasPendingPaste)
+        {
+            if (key == Keys.Escape)
+            {
+                CancelPaste();
+                return true;
+            }
+            if (key == Keys.Enter)
+            {
+                ConfirmPaste();
+                return true;
+            }
+        }
         if (key == Keys.Escape)
         {
             if (_viewing)
@@ -1186,12 +1399,12 @@ internal sealed partial class PaintWorkspace : Panel
         {
             if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Undo, keyData))
             {
-                Undo();
+                if (!HasPendingPaste) Undo();
                 return true;
             }
             if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Redo, keyData))
             {
-                Redo();
+                if (!HasPendingPaste) Redo();
                 return true;
             }
             if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Save, keyData))
@@ -1221,6 +1434,7 @@ internal sealed partial class PaintWorkspace : Panel
             }
             if (key == Keys.X)
             {
+                if (HasPendingPaste) return true;
                 if (HasDocument && !_viewing && !CutActiveBlock())
                     SetTool(PaintTool.Cut);
                 return true;

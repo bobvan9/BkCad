@@ -1,5 +1,5 @@
-// Draws the tray icon with an orange unread-count badge in the lower-right
-// corner. The green clover stays visible in the upper-left; the orange pill
+// Draws the tray icon with an orange unread-count badge in the upper-right
+// corner. The green clover stays visible in the lower-left; the orange pill
 // has a white ring and outlined white digits so it reads on both light and
 // dark taskbars.
 
@@ -66,8 +66,7 @@ internal static class TrayBadgeIcon
             _ => s * 0.99f,
         };
         width = Math.Min(width, s);
-        var margin = size >= 32 ? s * 0.02f : 0f;
-        var outer = new RectangleF(s - width - margin, s - height - margin, width, height);
+        var outer = new RectangleF(s - width, 0f, width, height);
         // A single device pixel at 16 px keeps the white ring visible but thin.
         var ring = Math.Max(1f, s * 0.06f);
         using (var outerPath = Capsule(outer))

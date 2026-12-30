@@ -42,7 +42,7 @@ public sealed class TrayBadgeTests
         var orange = 0;
         var white = 0;
         var green = 0;
-        var orangeOutsideBottomRight = 0;
+        var orangeOutsideTopRight = 0;
         for (var y = 0; y < badged.Height; y++)
         {
             for (var x = 0; x < badged.Width; x++)
@@ -52,7 +52,7 @@ public sealed class TrayBadgeTests
                 if (IsOrange(p))
                 {
                     orange++;
-                    if (x < badged.Width / 3 || y < badged.Height / 3) orangeOutsideBottomRight++;
+                    if (x < badged.Width / 3 || y >= badged.Height * 3 / 4) orangeOutsideTopRight++;
                 }
                 if (IsWhite(p)) white++;
                 if (IsGreen(p)) green++;
@@ -62,7 +62,7 @@ public sealed class TrayBadgeTests
         Assert.True(orange > 30);
         Assert.True(white > 15);
         Assert.True(green > 50);
-        Assert.Equal(0, orangeOutsideBottomRight);
+        Assert.Equal(0, orangeOutsideTopRight);
 
         using var at99 = TrayBadgeIcon.Render(baseIcon, 32, 99);
         using var at100 = TrayBadgeIcon.Render(baseIcon, 32, 100);

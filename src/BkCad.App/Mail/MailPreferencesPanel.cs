@@ -31,6 +31,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     private readonly CheckBox _trayUnreadBadge, _signatureBold, _remindRecipientFirst, _remindRecipientSecond, _remindRecipientLater,
         _remindSubjectEnabled, _remindBodyEnabled, _remindSenderAddressEnabled, _remindRecipientAddressEnabled,
         _remindEndReply, _remindEndRead, _remindEndDeleted;
+    private readonly RadioButton _remindWithinMonth, _remindWithinWeek, _remindWithinThreeDays;
     private readonly TextBox _signature, _attachmentFolder, _remindSubject, _remindBody,
         _remindSenderAddress, _remindRecipientAddress, _remindReadSeconds;
     private readonly Label _message, _logoNameLabel;
@@ -82,17 +83,28 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             trayUnreadHint));
         densityHint!.MaximumSize = new Size(resolvedHintWidth, 0);
 
-        _remindRecipientFirst = Dlg.Check("First recipient", _initial.RemindRecipientFirst);
+        _remindRecipientFirst = Dlg.Check("I am the first recipient", _initial.RemindRecipientFirst);
         _remindRecipientFirst.Margin = new Padding(0, 4, 0, 0);
-        _remindRecipientSecond = Dlg.Check("Second recipient", _initial.RemindRecipientSecond);
+        _remindRecipientSecond = Dlg.Check("I am the second recipient", _initial.RemindRecipientSecond);
         _remindRecipientSecond.Margin = new Padding(0, 2, 0, 0);
-        _remindRecipientLater = Dlg.Check("Third or later recipient", _initial.RemindRecipientLater);
-        _remindRecipientLater.Margin = new Padding(0, 2, 0, 2);
+        _remindRecipientLater = Dlg.Check("I am the third or later recipient", _initial.RemindRecipientLater);
+        _remindRecipientLater.Margin = new Padding(0, 2, 12, 2);
         var recipientHint = Dlg.Label(
-            "Checks your address position in the To list; Cc addresses count as third or later recipients.",
+            "Checks your address position in the To order; Cc addresses are not counted.",
             muted: true);
-        recipientHint.MaximumSize = new Size(resolvedHintWidth, 0);
-        recipientHint.Margin = new Padding(0, 0, 0, 8);
+        recipientHint.MaximumSize = new Size(
+            cards ? SettingsUi.CardInnerWidth - 200 : Math.Max(120, hintWidth - 180), 0);
+        recipientHint.Margin = new Padding(0, 4, 0, 2);
+        var recipientLaterRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0),
+        };
+        recipientLaterRow.Controls.Add(_remindRecipientLater);
+        recipientLaterRow.Controls.Add(recipientHint);
         (CheckBox Toggle, TextBox Input) MakeRule(string label, string value, string placeholder, bool? enabled)
         {
             var toggle = Dlg.Check(label, enabled == true);
@@ -136,6 +148,26 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         _remindReadSeconds.TextAlign = System.Windows.Forms.HorizontalAlignment.Right;
         _remindEndRead.CheckedChanged += (_, _) => _remindReadSeconds.Enabled = _remindEndRead.Checked;
         _remindReadSeconds.Enabled = _initial.RemindEndRead;
+        _remindWithinMonth = Dlg.Radio(
+            "Only remind messages from the last month",
+            _initial.RemindWithinDays == 30);
+        _remindWithinWeek = Dlg.Radio(
+            "Only remind messages from the last week",
+            _initial.RemindWithinDays == 7);
+        _remindWithinThreeDays = Dlg.Radio(
+            "Only remind messages from the last 3 days",
+            _initial.RemindWithinDays == 3);
+        var remindPeriodRow = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0),
+        };
+        remindPeriodRow.Controls.Add(_remindWithinMonth);
+        remindPeriodRow.Controls.Add(_remindWithinWeek);
+        remindPeriodRow.Controls.Add(_remindWithinThreeDays);
         var remindHint = Dlg.Label(
             "Messages that match any rule appear in the reminder banner above the mailbox until they are handled. Click a title to open the message.",
             muted: true);
@@ -149,8 +181,7 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         AddRow(Group("Priority reminders",
             _remindRecipientFirst,
             _remindRecipientSecond,
-            _remindRecipientLater,
-            recipientHint,
+            recipientLaterRow,
             MakeField("Subject keywords", _remindSubject,
                 "Separate multiple keywords with commas. Matches the message subject.",
                 out var subjectHint, toggle: _remindSubjectEnabled),
@@ -171,7 +202,9 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
                 out var endHandlingHint),
             MakeField("Reading time (seconds)", _remindReadSeconds,
                 "When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.",
-                out var readSecondsHint, false)));
+                out var readSecondsHint, false),
+            SettingsUi.Divider(4, 4),
+            MakeField("Reminder period", remindPeriodRow, null, out _, false)));
         endHandlingHint!.MaximumSize = new Size(resolvedHintWidth, 0);
         subjectHint!.MaximumSize = new Size(resolvedHintWidth, 0);
         bodyHint!.MaximumSize = new Size(resolvedHintWidth, 0);
@@ -453,6 +486,10 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             RemindEndRead = endRead,
             RemindEndDeleted = endDeleted,
             RemindReadSeconds = secondsValid ? readSeconds : MailPreferences.DefaultRemindReadSeconds,
+            RemindWithinDays = _remindWithinMonth.Checked ? 30
+                : _remindWithinWeek.Checked ? 7
+                : _remindWithinThreeDays.Checked ? 3
+                : MailPreferences.DefaultRemindWithinDays,
         }.Normalized();
     }
 

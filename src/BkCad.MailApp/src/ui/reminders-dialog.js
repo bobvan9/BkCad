@@ -5,6 +5,7 @@ import {
   reminderRuleEnabled,
   normalizeReminderEndHandling,
   normalizeReminderReadSeconds,
+  normalizeReminderWithinDays,
   MIN_REMINDER_READ_SECONDS,
   MAX_REMINDER_READ_SECONDS,
 } from '../lib/reminders.js';
@@ -47,6 +48,7 @@ export function openReminderDialog({ value = {}, onSave }) {
     endRead: end.read,
     endDeleted: end.deleted,
     readSeconds: normalizeReminderReadSeconds(value.readSeconds),
+    withinDays: normalizeReminderWithinDays(value.withinDays),
   };
 
   const makeRule = (prefix, enabled, text, placeholder) => {
@@ -118,6 +120,20 @@ export function openReminderDialog({ value = {}, onSave }) {
   }
   readSeconds.addEventListener('input', () => { readSecondsError.hidden = true; });
 
+  const makeWithin = (id, days) => {
+    const input = el('input', {
+      type: 'radio',
+      name: 'reminder-within',
+      id,
+      value: String(days),
+    });
+    input.checked = initial.withinDays === days;
+    return input;
+  };
+  const withinMonth = makeWithin('reminder-within-month', 30);
+  const withinWeek = makeWithin('reminder-within-week', 7);
+  const withinThreeDays = makeWithin('reminder-within-days', 3);
+
   const readDelay = () => {
     const text = String(readSeconds.value).trim();
     const seconds = Number(text);
@@ -165,6 +181,8 @@ export function openReminderDialog({ value = {}, onSave }) {
       endRead: endHandling.read,
       endDeleted: endHandling.deleted,
       readSeconds: seconds,
+      withinDays: normalizeReminderWithinDays(
+        withinMonth.checked ? 30 : withinWeek.checked ? 7 : withinThreeDays.checked ? 3 : initial.withinDays),
     };
     if (next.recipientFirst !== initial.recipientFirst
       || next.recipientSecond !== initial.recipientSecond
@@ -180,7 +198,8 @@ export function openReminderDialog({ value = {}, onSave }) {
       || next.endReply !== initial.endReply
       || next.endRead !== initial.endRead
       || next.endDeleted !== initial.endDeleted
-      || next.readSeconds !== initial.readSeconds) {
+      || next.readSeconds !== initial.readSeconds
+      || next.withinDays !== initial.withinDays) {
       onSave?.(next);
     }
     modal.close(true);
@@ -206,15 +225,16 @@ export function openReminderDialog({ value = {}, onSave }) {
       'These rules only apply to messages in Inbox and the 规则收件箱 folder (including its subfolders).'),
     el('label.reminder-check', { htmlFor: 'reminder-recipient-first' },
       recipientFirst,
-      el('span', {}, 'First recipient')),
+      el('span', {}, 'I am the first recipient')),
     el('label.reminder-check', { htmlFor: 'reminder-recipient-second' },
       recipientSecond,
-      el('span', {}, 'Second recipient')),
-    el('label.reminder-check', { htmlFor: 'reminder-recipient-later' },
-      recipientLater,
-      el('span', {}, 'Third or later recipient')),
-    el('p.reminder-hint', {},
-      'Checks your address position in the To list; Cc addresses count as third or later recipients.'),
+      el('span', {}, 'I am the second recipient')),
+    el('div.reminder-recipient-row', {},
+      el('label.reminder-check', { htmlFor: 'reminder-recipient-later' },
+        recipientLater,
+        el('span', {}, 'I am the third or later recipient')),
+      el('span.reminder-inline-hint', {},
+        'Checks your address position in the To order; Cc addresses are not counted.')),
     ...ruleRow(subject, 'Subject keywords',
       'Separate multiple keywords with commas. Matches the message subject.'),
     ...ruleRow(body, 'Body keywords',
@@ -243,6 +263,18 @@ export function openReminderDialog({ value = {}, onSave }) {
         'Check one or more handling methods. The reminder ends as soon as any checked method is met; unselected methods do not count.'),
       el('p.reminder-hint', {},
         'When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds.'),
+    ),
+    el('div.reminder-period', {},
+      el('span.reminder-label', {}, 'Reminder period'),
+      el('label.reminder-option', { htmlFor: 'reminder-within-month' },
+        withinMonth,
+        el('span', {}, 'Only remind messages from the last month')),
+      el('label.reminder-option', { htmlFor: 'reminder-within-week' },
+        withinWeek,
+        el('span', {}, 'Only remind messages from the last week')),
+      el('label.reminder-option', { htmlFor: 'reminder-within-days' },
+        withinThreeDays,
+        el('span', {}, 'Only remind messages from the last 3 days')),
     ),
     el('div.confirm-actions', {},
       el('button.btn', { type: 'button', onclick: () => modal.close(true) }, 'Cancel'),

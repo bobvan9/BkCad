@@ -361,7 +361,8 @@ internal sealed class SettingsDialog : ShellDialog
         logsRow.Controls.Add(_openAppLogs);
         logsRow.Controls.Add(_openServiceLogs);
         var logsHint = SettingsUi.Hint(LogsHint, SettingsUi.CardInnerWidth);
-        var pageGeneral = SettingsUi.Page(
+        var tintCursor = 0;
+        var pageGeneral = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("General", "Language, startup and cloud configuration."),
             SettingsUi.Card("Language", langRow, langHint),
             SettingsUi.Card("Startup", _autoStart, autoStartHint, _translateService, translateServiceHint),
@@ -369,7 +370,7 @@ internal sealed class SettingsDialog : ShellDialog
                 SettingsUi.Divider(4, 4), startupApplyField, startupWindowHint),
             SettingsUi.Card("Cloud configuration", syncRow, _syncHint),
             SettingsUi.Card("Logs", logsRow, logsHint));
-        var pageModules = SettingsUi.Page(
+        var pageModules = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("Modules", "Modules, tray menu and tray click behavior."),
             SettingsUi.Card("Modules", moduleGrid, moduleHint),
             SettingsUi.Card("Tray menu", toolGrid, toolHint),
@@ -383,7 +384,7 @@ internal sealed class SettingsDialog : ShellDialog
         var themeRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
         foreach (var rb in new[] { _system, _light, _dark }) themeRow.Controls.Add(rb);
         var themeHint = SettingsUi.Hint("System follows the device setting.", SettingsUi.CardInnerWidth, 20);
-        var pageTheme = SettingsUi.Page(
+        var pageTheme = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("Theme", "Choose how the application window looks."),
             SettingsUi.Card("Theme", themeRow, themeHint));
 
@@ -403,7 +404,7 @@ internal sealed class SettingsDialog : ShellDialog
         _windowHotkey = NewHotkeyBox(TranslateWindowHotkey.Current, TranslateWindowHotkey.Default);
         _resetWindowHotkey = NewHotkeyResetButton(_windowHotkey, TranslateWindowHotkey.Default);
         _windowHotkey.GestureChanged += (_, _) => ResetHotkeyHint(_windowHotkeyHint);
-        var pageTranslate = SettingsUi.Page(
+        var pageTranslate = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("Translate", "Screen translation defaults and global shortcuts."),
             SettingsUi.Card("Translation defaults",
                 SettingsUi.Field("Default target language", _translateTarget,
@@ -429,7 +430,7 @@ internal sealed class SettingsDialog : ShellDialog
         var draftingRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, WrapContents = false, Margin = new Padding(0) };
         draftingRow.Controls.Add(openDrafting);
         var draftingHint = SettingsUi.Hint("Object snap, snap and grid, polar tracking and dynamic input.", SettingsUi.CardInnerWidth);
-        var page2D = SettingsUi.Page(
+        var page2D = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("2D", "Drawing editor interaction and display."),
             SettingsUi.Card("Interaction",
                 _trackpad,
@@ -464,12 +465,12 @@ internal sealed class SettingsDialog : ShellDialog
             PdfSaveDirectoryHint, out var pdfSaveHint);
         _pdfSaveHint = pdfSaveHint;
         _pdfSaveDirectory.TextChanged += (_, _) => ResetPdfSaveHint();
-        var pagePdf = SettingsUi.Page(
+        var pagePdf = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("PDF", "PDF save folder, tabs and windows."),
             SettingsUi.Card("Save location", pdfSaveField),
             ModuleShortcutsCard(ModuleKind.Pdf, savedShortcuts),
             IdleTabsCard(ModuleKind.Pdf));
-        var pagePic = SettingsUi.Page(
+        var pagePic = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("PIC", "Picture tabs, windows and screenshot shortcut."),
             SettingsUi.Card("Screenshot",
                 SettingsUi.Field("Screenshot shortcut", HotkeyRow(_screenshotHotkey, _resetScreenshotHotkey),
@@ -481,7 +482,7 @@ internal sealed class SettingsDialog : ShellDialog
         // Email: mailbox accounts, sync and storage, followed by display, reminders, writing and attachments.
         _mailPanel = new MailAccountsPanel(actions.MailBook, actions.MailStorage, cards: true);
         _mailPrefsPanel = new MailPreferencesPanel(actions.MailPreferences, cards: true);
-        var pageEmail = SettingsUi.Page(
+        var pageEmail = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("Email", "Mailbox accounts, local storage and writing preferences."),
             SettingsUi.NoticeCard("shield", "Server mail is never deleted",
                 "BkCad never deletes messages on the mail server. Moving a message to Trash only moves it into the server's Trash folder; to remove mail for good, empty Trash in your mail provider's own app or web page."),
@@ -502,7 +503,7 @@ internal sealed class SettingsDialog : ShellDialog
         var erpHint = SettingsUi.Hint(
             "When BkCad switches between light and dark, the ERP workspace applies the matching ERP theme. By default light mode uses Minimal grey and dark mode uses Starry black; choose any ERP theme above to change that. Turn off the checkbox to keep the theme picked inside ERP.",
             SettingsUi.CardInnerWidth);
-        var pageErp = SettingsUi.Page(
+        var pageErp = SettingsUi.Page(ref tintCursor,
             SettingsUi.PageHeader("ERP", "Match the ERP system theme to the BkCad window."),
             SettingsUi.Card("Theme sync",
                 _erpFollow,

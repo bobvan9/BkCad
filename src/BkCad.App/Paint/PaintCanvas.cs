@@ -12,7 +12,7 @@ namespace BkCad.App.Paint;
 
 internal sealed class PaintCanvas : Control
 {
-    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy, MoveBlock, CanvasResize }
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy, MoveBlock, CanvasResize, MovePaste, ResizePaste }
 
     private enum ResizeHandle { None, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
 
@@ -25,6 +25,9 @@ internal sealed class PaintCanvas : Control
     private const float MoveIconSize = 24f;
     private const float MoveIconInset = 5f;
     private const float ClickSlopCss = 4f;
+    private const float PasteBarTop = 10f;
+    private const float PasteBarHeight = 32f;
+    private const float PasteReserveTop = 58f;
 
     private static readonly ResizeHandle[] Handles =
     {
@@ -70,6 +73,15 @@ internal sealed class PaintCanvas : Control
     private SKRect _blockStartRect;
     private SKRect _blockCurRect;
     private PaintState? _previewState;
+    private ResizeHandle _pasteHoverHandle;
+    private ResizeHandle _pasteResizeHandle;
+    private bool _pasteBodyHover;
+    private Guid _pasteBlockId;
+    private SKRect _pasteStartRect;
+    private RectangleF _pasteCancelRect;
+    private RectangleF _pasteConfirmRect;
+    private int _pasteButtonHover;
+    private int _pasteButtonDown;
 
     public PaintCanvas(PaintWorkspace ws)
     {
@@ -157,6 +169,92 @@ internal sealed class PaintCanvas : Control
         return block != null && BlockMoveIconRect(block).Contains(css);
     }
 
+    private ResizeHandle HitPendingHandle(PointF css, ImageAnnotation block)
+    {
+        var r = ImageRectCss(block.Rect);
+        var radius = MathF.Min(HandleHitRadius, MathF.Max(3f, MathF.Min(r.Width, r.Height) * 0.3f));
+        var best = ResizeHandle.None;
+        var bestDist = radius;
+        foreach (var handle in Handles)
+        {
+            var d = Dist(css, HandlePoint(r, handle));
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = handle;
+            }
+        }
+        return best;
+    }
+
+    private ImageAnnotation? HitPendingBlock(SKPoint p)
+    {
+        var blocks = _ws.PendingPasteBlocks;
+        for (var i = blocks.Count - 1; i >= 0; i--)
+        {
+            var block = blocks[i];
+            var r = block.Rect;
+            if (p.X >= r.Left && p.X < r.Right && p.Y >= r.Top && p.Y < r.Bottom)
+                return block;
+        }
+        return null;
+    }
+
+    private void UpdatePasteHover(PointF css)
+    {
+        var button = _pasteConfirmRect.Contains(css) ? 1 : _pasteCancelRect.Contains(css) ? -1 : 0;
+        var selected = _ws.SelectedPendingBlock;
+        var handle = selected != null ? HitPendingHandle(css, selected) : ResizeHandle.None;
+        var body = handle == ResizeHandle.None && HitPendingBlock(ToImage(css)) != null;
+        if (button == _pasteButtonHover && handle == _pasteHoverHandle && body == _pasteBodyHover)
+            return;
+        _pasteButtonHover = button;
+        _pasteHoverHandle = handle;
+        _pasteBodyHover = body;
+        UpdateCursor();
+        Invalidate();
+    }
+
+    private static SKRect ComputePendingResizeRect(SKRect original, ResizeHandle handle, SKPoint start, SKPoint cur)
+    {
+        var dx = MathF.Round(cur.X - start.X);
+        var dy = MathF.Round(cur.Y - start.Y);
+        var left = MathF.Round(original.Left);
+        var top = MathF.Round(original.Top);
+        var right = MathF.Round(original.Right);
+        var bottom = MathF.Round(original.Bottom);
+        var changesLeft = handle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft;
+        var changesRight = handle is ResizeHandle.Right or ResizeHandle.TopRight or ResizeHandle.BottomRight;
+        var changesTop = handle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight;
+        var changesBottom = handle is ResizeHandle.Bottom or ResizeHandle.BottomLeft or ResizeHandle.BottomRight;
+        if (changesLeft) left = Math.Clamp(left + dx, 0f, right - 1f);
+        if (changesRight) right = Math.Clamp(right + dx, left + 1f, left + PaintOps.MaxCanvasSide);
+        if (changesTop) top = Math.Clamp(top + dy, 0f, bottom - 1f);
+        if (changesBottom) bottom = Math.Clamp(bottom + dy, top + 1f, top + PaintOps.MaxCanvasSide);
+        return new SKRect(left, top, right, bottom);
+    }
+
+    private void ApplyPasteDrag(SKPoint p)
+    {
+        if (_pasteBlockId == Guid.Empty) return;
+        if (_drag == DragKind.MovePaste)
+        {
+            var dx = p.X - _dragStart.X;
+            var dy = p.Y - _dragStart.Y;
+            var width = _pasteStartRect.Width;
+            var height = _pasteStartRect.Height;
+            var left = MathF.Max(0f, MathF.Round(_pasteStartRect.Left + dx));
+            var top = MathF.Max(0f, MathF.Round(_pasteStartRect.Top + dy));
+            _ws.UpdatePendingBlockRect(_pasteBlockId, new SKRect(left, top, left + width, top + height));
+            return;
+        }
+        if (_drag == DragKind.ResizePaste)
+        {
+            var rect = ComputePendingResizeRect(_pasteStartRect, _pasteResizeHandle, _dragStart, p);
+            _ws.UpdatePendingBlockRect(_pasteBlockId, rect);
+        }
+    }
+
     private static SKRectI ComputeResizeBounds(SKRectI original, ResizeHandle handle, SKPoint start, SKPoint cur)
     {
         var dx = (int)MathF.Round(cur.X - start.X);
@@ -216,12 +314,27 @@ internal sealed class PaintCanvas : Control
         var s = ChromeStyle.Scale(this);
         var cw = Width / s;
         var ch = Height / s;
+        if (_ws.HasPendingPaste)
+        {
+            var preview = _ws.PastePreviewBounds;
+            var side = FitPad;
+            var availW = cw - side * 2;
+            var availH = ch - PasteReserveTop - side;
+            var z = cw > 1 && ch > 1 && availW > 1 && availH > 1
+                ? MathF.Min(1f, MathF.Min(availW / preview.Width, availH / preview.Height))
+                : 1f;
+            if (!float.IsFinite(z) || z <= 0) z = 1f;
+            _zoom = Math.Clamp(z, MinZoom, MaxZoom);
+            _offset = new SKPoint((cw - preview.Width * _zoom) / 2,
+                PasteReserveTop + MathF.Max(0, (availH - preview.Height * _zoom) / 2));
+            return;
+        }
         var (dw, dh) = DisplaySize(state, ActiveRotation);
-        var z = cw > 1 && ch > 1
+        var fit = cw > 1 && ch > 1
             ? MathF.Min(1f, MathF.Min((cw - FitPad * 2) / dw, (ch - FitPad * 2) / dh))
             : 1f;
-        if (!float.IsFinite(z) || z <= 0) z = 1f;
-        _zoom = Math.Clamp(z, MinZoom, MaxZoom);
+        if (!float.IsFinite(fit) || fit <= 0) fit = 1f;
+        _zoom = Math.Clamp(fit, MinZoom, MaxZoom);
         _offset = new SKPoint((cw - dw * _zoom) / 2, (ch - dh * _zoom) / 2);
     }
 
@@ -357,6 +470,22 @@ internal sealed class PaintCanvas : Control
         _ws.RefreshStatus();
     }
 
+    public void OnPasteChanged(bool refit)
+    {
+        CancelDraft();
+        _hoverImg = null;
+        _ws.SetPointer(null);
+        if (refit)
+        {
+            _fitMode = true;
+            _viewRotation = 0;
+            FitCore();
+        }
+        UpdateCursor();
+        Invalidate();
+        _ws.RefreshStatus();
+    }
+
     public void OnToolChanged() => UpdateCursor();
 
     public void CancelDraft()
@@ -377,11 +506,20 @@ internal sealed class PaintCanvas : Control
         _blockStartRect = default;
         _blockCurRect = default;
         _previewState = null;
+        _pasteHoverHandle = ResizeHandle.None;
+        _pasteResizeHandle = ResizeHandle.None;
+        _pasteBodyHover = false;
+        _pasteBlockId = Guid.Empty;
+        _pasteStartRect = default;
+        _pasteCancelRect = RectangleF.Empty;
+        _pasteConfirmRect = RectangleF.Empty;
+        _pasteButtonHover = 0;
+        _pasteButtonDown = 0;
         if (Capture) Capture = false;
         UpdateCursor();
     }
 
-    private void UpdateCursor()
+    internal void UpdateCursor()
     {
         if (_ws.State == null)
         {
@@ -391,6 +529,29 @@ internal sealed class PaintCanvas : Control
         if (_ws.Viewing)
         {
             Cursor = _drag == DragKind.Pan ? Cursors.SizeAll : _editHover || _rotateHover != 0 ? Cursors.Hand : Cursors.Default;
+            return;
+        }
+        if (_ws.HasPendingPaste)
+        {
+            if (_drag == DragKind.Pan)
+            {
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+            var handle = _drag == DragKind.ResizePaste
+                ? _pasteResizeHandle
+                : _drag == DragKind.None ? _pasteHoverHandle : ResizeHandle.None;
+            if (handle != ResizeHandle.None)
+            {
+                Cursor = CursorFor(handle);
+                return;
+            }
+            if (_drag == DragKind.MovePaste || (_drag == DragKind.None && _pasteBodyHover))
+            {
+                Cursor = Cursors.SizeAll;
+                return;
+            }
+            Cursor = _drag == DragKind.None && _pasteButtonHover != 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
         if (_drag == DragKind.Pan || _drag == DragKind.MoveBlock || _blockHover)
@@ -461,6 +622,8 @@ internal sealed class PaintCanvas : Control
             _editRect = RectangleF.Empty;
             _rotateLeftRect = RectangleF.Empty;
             _rotateRightRect = RectangleF.Empty;
+            _pasteCancelRect = RectangleF.Empty;
+            _pasteConfirmRect = RectangleF.Empty;
             ChromeStyle.BeginScale(g, this);
             PaintStartScreen(g, w / s, h / s, theme);
             return;
@@ -478,7 +641,18 @@ internal sealed class PaintCanvas : Control
         var sy = _offset.Y * sc;
         var scaleDev = _zoom * sc;
         var rotation = ActiveRotation;
-        var (dispW, dispH) = DisplaySize(state, rotation);
+        var previewing = _ws.HasPendingPaste;
+        int dispW, dispH;
+        if (previewing)
+        {
+            var preview = _ws.PastePreviewBounds;
+            dispW = preview.Width;
+            dispH = preview.Height;
+        }
+        else
+        {
+            (dispW, dispH) = DisplaySize(state, rotation);
+        }
         var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
         var bounds = resizing
             ? new SKRect(_resizeBounds.Left, _resizeBounds.Top, _resizeBounds.Right, _resizeBounds.Bottom)
@@ -522,6 +696,11 @@ internal sealed class PaintCanvas : Control
                 }
             }
             PaintRenderer.Draw(canvas, state, sampling);
+            if (previewing)
+            {
+                foreach (var block in _ws.PendingPasteBlocks)
+                    AnnotationPainter.DrawImage(canvas, block);
+            }
             if (_draft != null) AnnotationPainter.Draw(canvas, _draft, state.Base);
             if (rotation != 0) canvas.Restore();
         }
@@ -562,6 +741,13 @@ internal sealed class PaintCanvas : Control
     private void DrawCanvasOverlays(UiGraphics g, float wCss, float hCss, UiTheme theme, PaintState state)
     {
         ChromeStyle.BeginScale(g, this);
+        if (_ws.HasPendingPaste)
+        {
+            DrawPendingPasteOverlays(g, wCss, theme);
+            return;
+        }
+        _pasteCancelRect = RectangleF.Empty;
+        _pasteConfirmRect = RectangleF.Empty;
         var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
         var bounds = resizing ? _resizeBounds : new SKRectI(0, 0, state.Width, state.Height);
         var r = ImageRectCss(bounds);
@@ -590,6 +776,74 @@ internal sealed class PaintCanvas : Control
             ChromeStyle.Box(g, pill, 4f, theme.BgElev, theme.Border);
             ChromeStyle.Text(g, label, font, theme.Fg, pill, StringAlignment.Center, ellipsis: false);
         }
+    }
+
+    private void DrawPendingPasteOverlays(UiGraphics g, float wCss, UiTheme theme)
+    {
+        var selected = _ws.SelectedPendingBlock;
+        foreach (var block in _ws.PendingPasteBlocks)
+        {
+            var r = ImageRectCss(block.Rect);
+            if (selected != null && block.Id == selected.Id)
+            {
+                using var pen = new Pen(theme.Accent, 2f);
+                g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+            }
+            else
+            {
+                using var pen = new Pen(theme.Accent, 1.2f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+                g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+            }
+        }
+        if (selected != null)
+        {
+            var r = ImageRectCss(selected.Rect);
+            foreach (var handle in Handles)
+            {
+                var point = HandlePoint(r, handle);
+                var hot = (_drag == DragKind.ResizePaste && handle == _pasteResizeHandle) ||
+                          (_drag == DragKind.None && handle == _pasteHoverHandle);
+                var box = new RectangleF(point.X - HandleSize / 2f, point.Y - HandleSize / 2f, HandleSize, HandleSize);
+                ChromeStyle.Box(g, box, 2f, hot ? theme.Accent : theme.BgElev,
+                    hot ? theme.AccentStrong : theme.Accent, 1.2f);
+            }
+        }
+        DrawPasteBar(g, wCss, theme);
+    }
+
+    private void DrawPasteBar(UiGraphics g, float wCss, UiTheme theme)
+    {
+        const string hint = "Pasted pictures: drag to move, drag handles to resize or stretch; paste more or click OK.";
+        const string cancelLabel = "Cancel";
+        const string okLabel = "OK";
+        var font = ChromeStyle.Ui(12f);
+        var buttonFont = ChromeStyle.Ui(12f, bold: true);
+        var hintW = (float)Math.Ceiling(ChromeStyle.Measure(g, hint, font).Width);
+        var cancelW = MathF.Max(64f, (float)Math.Ceiling(ChromeStyle.Measure(g, cancelLabel, buttonFont).Width) + 24f);
+        var okW = MathF.Max(56f, (float)Math.Ceiling(ChromeStyle.Measure(g, okLabel, buttonFont).Width) + 24f);
+        const float pad = 10f, gap = 8f;
+        var barW = pad + hintW + gap * 2 + cancelW + okW + pad;
+        if (barW > wCss - 16f)
+            barW = MathF.Max(pad * 2 + cancelW + okW + gap * 2, wCss - 16f);
+        var barX = MathF.Max(8f, (wCss - barW) / 2f);
+        var bar = new RectangleF(barX, PasteBarTop, barW, PasteBarHeight);
+        ChromeStyle.Box(g, bar, 8f, theme.BgElev, theme.BorderStrong);
+        var hintRect = new RectangleF(bar.X + pad, bar.Y,
+            MathF.Max(0f, barW - pad * 2 - cancelW - okW - gap * 2), PasteBarHeight);
+        ChromeStyle.Text(g, hint, font, theme.FgMuted, hintRect, StringAlignment.Near, ellipsis: true);
+        const float buttonH = 26f;
+        var cancelRect = new RectangleF(hintRect.Right + gap, bar.Y + (PasteBarHeight - buttonH) / 2f, cancelW, buttonH);
+        var okRect = new RectangleF(cancelRect.Right + gap, bar.Y + (PasteBarHeight - buttonH) / 2f, okW, buttonH);
+        _pasteCancelRect = cancelRect;
+        _pasteConfirmRect = okRect;
+        var cancelHot = _pasteButtonHover == -1 || _pasteButtonDown == -1;
+        var okHot = _pasteButtonHover == 1 || _pasteButtonDown == 1;
+        ChromeStyle.Box(g, cancelRect, 6f, cancelHot ? theme.BgHover : theme.BgPanel,
+            cancelHot ? theme.Accent : theme.BorderStrong);
+        ChromeStyle.Text(g, cancelLabel, buttonFont, theme.Fg, cancelRect, StringAlignment.Center, ellipsis: false);
+        var okFill = okHot ? theme.AccentStrong : theme.Accent;
+        ChromeStyle.Box(g, okRect, 6f, okFill, okFill);
+        ChromeStyle.Text(g, okLabel, buttonFont, theme.AccentFg, okRect, StringAlignment.Center, ellipsis: false);
     }
 
     private void DrawBlockMoveIcon(UiGraphics g, UiTheme theme, ImageAnnotation block)
@@ -784,6 +1038,71 @@ internal sealed class PaintCanvas : Control
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        if (_ws.HasPendingPaste)
+        {
+            if (_pasteConfirmRect.Contains(css))
+            {
+                _pasteButtonDown = 1;
+                _pasteButtonHover = 1;
+                Capture = true;
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            if (_pasteCancelRect.Contains(css))
+            {
+                _pasteButtonDown = -1;
+                _pasteButtonHover = -1;
+                Capture = true;
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            _dragStart = ToImage(css);
+            _dragStartCss = css;
+            var selected = _ws.SelectedPendingBlock;
+            if (selected != null)
+            {
+                var resizeHandle = HitPendingHandle(css, selected);
+                if (resizeHandle != ResizeHandle.None)
+                {
+                    _drag = DragKind.ResizePaste;
+                    _pasteResizeHandle = resizeHandle;
+                    _pasteHoverHandle = resizeHandle;
+                    _pasteBodyHover = false;
+                    _pasteBlockId = selected.Id;
+                    _pasteStartRect = selected.Rect;
+                    Capture = true;
+                    UpdateCursor();
+                    Invalidate();
+                    return;
+                }
+            }
+            var hit = HitPendingBlock(_dragStart);
+            if (hit != null)
+            {
+                if (selected == null || selected.Id != hit.Id)
+                    _ws.SelectPendingBlock(hit.Id);
+                hit = _ws.SelectedPendingBlock ?? hit;
+                _drag = DragKind.MovePaste;
+                _pasteBlockId = hit.Id;
+                _pasteStartRect = hit.Rect;
+                _pasteHoverHandle = ResizeHandle.None;
+                _pasteBodyHover = true;
+                _pasteButtonHover = 0;
+                Capture = true;
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            _ws.SelectPendingBlock(null);
+            _pasteHoverHandle = ResizeHandle.None;
+            _pasteBodyHover = false;
+            _pasteButtonHover = 0;
+            UpdateCursor();
+            Invalidate();
+            return;
+        }
         _dragStartCss = css;
         var p = ToImage(css);
         _dragStart = p;
@@ -900,6 +1219,26 @@ internal sealed class PaintCanvas : Control
                 _panLastCss = css;
                 _fitMode = false;
                 Invalidate();
+            }
+            base.OnMouseMove(e);
+            return;
+        }
+        if (_ws.HasPendingPaste)
+        {
+            if (_drag == DragKind.Pan)
+            {
+                _offset = new SKPoint(_offset.X + (css.X - _panLastCss.X), _offset.Y + (css.Y - _panLastCss.Y));
+                _panLastCss = css;
+                _fitMode = false;
+                Invalidate();
+            }
+            else if (_drag == DragKind.MovePaste || _drag == DragKind.ResizePaste)
+            {
+                ApplyPasteDrag(ToImage(css));
+            }
+            else if (_drag == DragKind.None)
+            {
+                UpdatePasteHover(css);
             }
             base.OnMouseMove(e);
             return;
@@ -1045,6 +1384,61 @@ internal sealed class PaintCanvas : Control
                 return;
             }
             if (_drag == DragKind.Pan && e.Button is MouseButtons.Left or MouseButtons.Middle)
+            {
+                _drag = DragKind.None;
+                if (Capture) Capture = false;
+                UpdateCursor();
+            }
+            return;
+        }
+        if (_ws.HasPendingPaste)
+        {
+            if (e.Button == MouseButtons.Middle)
+            {
+                if (_drag == DragKind.Pan)
+                {
+                    _drag = DragKind.None;
+                    if (Capture) Capture = false;
+                    UpdateCursor();
+                }
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (_pasteButtonDown != 0)
+            {
+                var button = _pasteButtonDown;
+                _pasteButtonDown = 0;
+                if (Capture) Capture = false;
+                _pasteButtonHover = 0;
+                if (button == 1 && _pasteConfirmRect.Contains(css))
+                {
+                    _ws.ConfirmPaste();
+                    return;
+                }
+                if (button == -1 && _pasteCancelRect.Contains(css))
+                {
+                    _ws.CancelPaste();
+                    return;
+                }
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            if (_drag is DragKind.MovePaste or DragKind.ResizePaste)
+            {
+                ApplyPasteDrag(ToImage(css));
+                _drag = DragKind.None;
+                _pasteResizeHandle = ResizeHandle.None;
+                _pasteBlockId = Guid.Empty;
+                _pasteStartRect = default;
+                _dragStart = default;
+                if (Capture) Capture = false;
+                UpdatePasteHover(css);
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            if (_drag == DragKind.Pan)
             {
                 _drag = DragKind.None;
                 if (Capture) Capture = false;
@@ -1223,6 +1617,14 @@ internal sealed class PaintCanvas : Control
         {
             _hoverHandle = ResizeHandle.None;
             _blockHover = false;
+            UpdateCursor();
+            Invalidate();
+        }
+        if (_pasteHoverHandle != ResizeHandle.None || _pasteBodyHover || _pasteButtonHover != 0)
+        {
+            _pasteHoverHandle = ResizeHandle.None;
+            _pasteBodyHover = false;
+            _pasteButtonHover = 0;
             UpdateCursor();
             Invalidate();
         }

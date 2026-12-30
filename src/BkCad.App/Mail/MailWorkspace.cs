@@ -395,6 +395,7 @@ internal sealed class MailWorkspace : Panel
         ["remindEndDeleted"] = p.RemindEndDeleted,
         ["remindEndMode"] = p.RemindEndRead && !p.RemindEndReply ? "read" : "reply",
         ["remindReadSeconds"] = p.RemindReadSeconds,
+        ["remindWithinDays"] = p.RemindWithinDays,
         ["signatureFormat"] = new Dictionary<string, object?>
         {
             ["fontFamily"] = p.SignatureFontFamily,
@@ -467,6 +468,8 @@ internal sealed class MailWorkspace : Panel
         }
         if (ReadIntOrNull(p, "remindReadSeconds") is { } remindReadSeconds)
             next.RemindReadSeconds = remindReadSeconds;
+        if (ReadIntOrNull(p, "remindWithinDays") is { } remindWithinDays)
+            next.RemindWithinDays = remindWithinDays;
         if (p.TryGetProperty("signatureFormat", out var format) && format.ValueKind == JsonValueKind.Object)
         {
             if (ReadStringOrNull(format, "fontFamily") is { } fontFamily) next.SignatureFontFamily = fontFamily;

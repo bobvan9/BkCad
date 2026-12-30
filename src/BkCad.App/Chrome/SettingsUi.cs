@@ -62,7 +62,7 @@ internal static class SettingsUi
         return box;
     }
 
-    public static TableLayoutPanel Page(params Control[] children)
+    public static TableLayoutPanel Page(ref int nextTint, params Control[] children)
     {
         var page = new TableLayoutPanel
         {
@@ -83,8 +83,11 @@ internal static class SettingsUi
         }
         var cards = new List<SettingsCard>();
         foreach (var child in children) CollectCards(child, cards);
+        var count = SettingsCard.Palette.Length;
+        nextTint = ((nextTint % count) + count) % count;
         for (var i = 0; i < cards.Count; i++)
-            cards[i].Tint = (SettingsCardTint)(i % 3);
+            cards[i].Tint = SettingsCard.Palette[(nextTint + i) % count];
+        nextTint = (nextTint + cards.Count) % count;
         return page;
     }
 
@@ -402,10 +405,111 @@ internal enum SettingsCardTint
     White,
     Blue,
     Yellow,
+    Green,
+    Pink,
+    Orange,
+    Purple,
+    Teal,
+    Red,
+    Sky,
+    Lime,
+    Indigo,
+    Peach,
+    Cyan,
+    Rose,
+    Amber,
+    Mint,
+    Violet,
+    Coral,
+    Olive,
+    Lavender,
+    Turquoise,
+    Apricot,
+    Periwinkle,
+    Magenta,
+    Sand,
+    Sage,
+    Orchid,
+    Azure,
+    Cherry,
+    Slate,
+    Mauve,
 }
 
 internal sealed class SettingsCard : TableLayoutPanel
 {
+    internal static readonly SettingsCardTint[] Palette =
+    {
+        SettingsCardTint.White,
+        SettingsCardTint.Blue,
+        SettingsCardTint.Yellow,
+        SettingsCardTint.Green,
+        SettingsCardTint.Pink,
+        SettingsCardTint.Orange,
+        SettingsCardTint.Purple,
+        SettingsCardTint.Teal,
+        SettingsCardTint.Red,
+        SettingsCardTint.Sky,
+        SettingsCardTint.Lime,
+        SettingsCardTint.Indigo,
+        SettingsCardTint.Peach,
+        SettingsCardTint.Cyan,
+        SettingsCardTint.Rose,
+        SettingsCardTint.Amber,
+        SettingsCardTint.Mint,
+        SettingsCardTint.Violet,
+        SettingsCardTint.Coral,
+        SettingsCardTint.Olive,
+        SettingsCardTint.Lavender,
+        SettingsCardTint.Turquoise,
+        SettingsCardTint.Apricot,
+        SettingsCardTint.Periwinkle,
+        SettingsCardTint.Magenta,
+        SettingsCardTint.Sand,
+        SettingsCardTint.Sage,
+        SettingsCardTint.Orchid,
+        SettingsCardTint.Azure,
+        SettingsCardTint.Cherry,
+        SettingsCardTint.Slate,
+        SettingsCardTint.Mauve,
+    };
+
+    private static readonly IReadOnlyDictionary<SettingsCardTint, Color> TintHues =
+        new Dictionary<SettingsCardTint, Color>
+        {
+            [SettingsCardTint.Blue] = Color.FromArgb(0x1f, 0x6f, 0xeb),
+            [SettingsCardTint.Yellow] = Color.FromArgb(0xf0, 0xb4, 0x29),
+            [SettingsCardTint.Green] = Color.FromArgb(0x16, 0xa3, 0x4a),
+            [SettingsCardTint.Pink] = Color.FromArgb(0xec, 0x48, 0x99),
+            [SettingsCardTint.Orange] = Color.FromArgb(0xf9, 0x73, 0x16),
+            [SettingsCardTint.Purple] = Color.FromArgb(0x8b, 0x5c, 0xf6),
+            [SettingsCardTint.Teal] = Color.FromArgb(0x14, 0xb8, 0xa6),
+            [SettingsCardTint.Red] = Color.FromArgb(0xef, 0x44, 0x44),
+            [SettingsCardTint.Sky] = Color.FromArgb(0x0e, 0xa5, 0xe9),
+            [SettingsCardTint.Lime] = Color.FromArgb(0x84, 0xcc, 0x16),
+            [SettingsCardTint.Indigo] = Color.FromArgb(0x63, 0x66, 0xf1),
+            [SettingsCardTint.Peach] = Color.FromArgb(0xfb, 0x92, 0x3c),
+            [SettingsCardTint.Cyan] = Color.FromArgb(0x06, 0xb6, 0xd4),
+            [SettingsCardTint.Rose] = Color.FromArgb(0xe1, 0x1d, 0x48),
+            [SettingsCardTint.Amber] = Color.FromArgb(0xf5, 0x9e, 0x0b),
+            [SettingsCardTint.Mint] = Color.FromArgb(0x10, 0xb9, 0x81),
+            [SettingsCardTint.Violet] = Color.FromArgb(0xa8, 0x55, 0xf7),
+            [SettingsCardTint.Coral] = Color.FromArgb(0xf4, 0x3f, 0x5e),
+            [SettingsCardTint.Olive] = Color.FromArgb(0x84, 0xa0, 0x2a),
+            [SettingsCardTint.Lavender] = Color.FromArgb(0x9b, 0x87, 0xf5),
+            [SettingsCardTint.Turquoise] = Color.FromArgb(0x22, 0xc1, 0xa8),
+            [SettingsCardTint.Apricot] = Color.FromArgb(0xf4, 0xa2, 0x61),
+            [SettingsCardTint.Periwinkle] = Color.FromArgb(0x7c, 0x8c, 0xf8),
+            [SettingsCardTint.Magenta] = Color.FromArgb(0xd9, 0x46, 0xef),
+            [SettingsCardTint.Sand] = Color.FromArgb(0xc2, 0xa3, 0x70),
+            [SettingsCardTint.Sage] = Color.FromArgb(0x7f, 0xa8, 0x8b),
+            [SettingsCardTint.Orchid] = Color.FromArgb(0xc0, 0x84, 0xfc),
+            [SettingsCardTint.Azure] = Color.FromArgb(0x3b, 0x82, 0xf6),
+            [SettingsCardTint.Cherry] = Color.FromArgb(0xf0, 0x62, 0x92),
+            [SettingsCardTint.Slate] = Color.FromArgb(0x64, 0x74, 0x8b),
+            [SettingsCardTint.Mauve] = Color.FromArgb(0xb0, 0x7a, 0xa8),
+        };
+
     private SettingsCardTint _tint;
 
     public SettingsCard(string? title, IEnumerable<Control> children, Padding padding)
@@ -457,16 +561,11 @@ internal sealed class SettingsCard : TableLayoutPanel
     internal static (Color Fill, Color Border) CardColors(SettingsCardTint tint)
     {
         var t = ThemeManager.Active;
-        return tint switch
-        {
-            SettingsCardTint.Blue => (
-                ChromeStyle.Mixed(t.BgElev, t.IsDark ? t.Accent : Color.FromArgb(0x1f, 0x6f, 0xeb), t.IsDark ? 0.10f : 0.07f),
-                ChromeStyle.Mixed(t.Border, t.IsDark ? t.Accent : Color.FromArgb(0x1f, 0x6f, 0xeb), t.IsDark ? 0.22f : 0.20f)),
-            SettingsCardTint.Yellow => (
-                ChromeStyle.Mixed(t.BgElev, t.IsDark ? Color.FromArgb(0xe0, 0xa8, 0x00) : Color.FromArgb(0xf0, 0xb4, 0x29), t.IsDark ? 0.10f : 0.12f),
-                ChromeStyle.Mixed(t.Border, t.IsDark ? Color.FromArgb(0xe0, 0xa8, 0x00) : Color.FromArgb(0xf0, 0xb4, 0x29), t.IsDark ? 0.22f : 0.24f)),
-            _ => (t.BgElev, t.Border),
-        };
+        if (tint == SettingsCardTint.White || !TintHues.TryGetValue(tint, out var hue))
+            return (t.BgElev, t.Border);
+        return (
+            ChromeStyle.Mixed(t.BgElev, hue, t.IsDark ? 0.11f : 0.08f),
+            ChromeStyle.Mixed(t.Border, hue, t.IsDark ? 0.24f : 0.21f));
     }
 
     protected override void OnPaint(UiGraphics g)

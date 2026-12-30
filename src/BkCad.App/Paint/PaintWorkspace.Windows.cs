@@ -17,6 +17,23 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     /// <summary>The canvas framing kept while a window is not shown.</summary>
     internal readonly record struct CanvasView(float Zoom, SKPoint Offset, bool FitMode, int Rotation = 0);
 
+    /// <summary>Pasted pictures waiting for the user to move/resize them before they are applied.</summary>
+    private sealed class PasteSession
+    {
+        public readonly List<ImageAnnotation> Blocks = new();
+        public Guid? SelectedId;
+        public bool DiscardDocumentOnCancel;
+        private bool _disposed;
+
+        public void DisposeImages()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            foreach (var block in Blocks) block.Image.Dispose();
+            Blocks.Clear();
+        }
+    }
+
     /// <summary>One open picture: its document and the editing state kept while it is not shown.</summary>
     private sealed class PictureWindow
     {
@@ -34,7 +51,9 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         public CanvasView View;
         public bool HasView;
         public Guid? ActivePasteId;
-        public bool Dirty => History != null && !ReferenceEquals(History.Current, SavedState);
+        public PasteSession? Paste;
+        public bool Dirty => History != null && (!ReferenceEquals(History.Current, SavedState) ||
+                                                (Paste is { Blocks.Count: > 0 }));
     }
 
     private readonly List<PictureWindow> _windows = new();
@@ -57,6 +76,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     private float _strokeWidth { get => _active.StrokeWidth; set => _active.StrokeWidth = value; }
     private bool _fillShapes { get => _active.FillShapes; set => _active.FillShapes = value; }
     private bool _viewing { get => _active.Viewing; set => _active.Viewing = value; }
+    private PasteSession? _paste { get => _active.Paste; set => _active.Paste = value; }
 
     /// <summary>Whether any window has unsaved changes.</summary>
     public bool AnyDirty => _windows.Any(w => w.Dirty);
@@ -157,6 +177,8 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     {
         var index = _windows.IndexOf(w);
         if (index < 0 || _windows.Count <= 1) return;
+        w.Paste?.DisposeImages();
+        w.Paste = null;
         _windows.RemoveAt(index);
         _idleTabs.Forget(w);
         if (ReferenceEquals(w, _active))
@@ -251,6 +273,8 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         _title = Loc.T("Untitled.png");
         _nextNumber = 1;
         _pointerText = "";
+        _active.Paste?.DisposeImages();
+        _active.Paste = null;
         _active.ActivePasteId = null;
         RefreshTabs();
         RefreshStatus();
@@ -354,6 +378,8 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         var old = _active;
         if (_windows.Count == 1 && old.History == null && ReferenceEquals(_windows[0], old))
         {
+            old.Paste?.DisposeImages();
+            old.Paste = null;
             _windows.RemoveAt(0);
             _idleTabs.Forget(old);
         }
@@ -370,7 +396,15 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _idleTabs.Dispose();
+        if (disposing)
+        {
+            foreach (var w in _windows)
+            {
+                w.Paste?.DisposeImages();
+                w.Paste = null;
+            }
+            _idleTabs.Dispose();
+        }
         base.Dispose(disposing);
     }
 }

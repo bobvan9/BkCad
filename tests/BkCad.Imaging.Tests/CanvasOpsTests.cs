@@ -133,6 +133,65 @@ public class CanvasOpsTests
     }
 
     [Fact]
+    public void ComposeBlocks_Stretches_Blocks_Bakes_Annotations_And_Unions_Bounds()
+    {
+        using var src = ImageTestKit.Solid(3, 2, SKColors.White);
+        using var previous = ImageTestKit.Solid(1, 1, SKColors.Yellow);
+        var state = new PaintState(src, new Annotation[]
+        {
+            new ImageAnnotation(new SKRect(1, 0, 2, 1), previous, Guid.NewGuid()),
+        });
+        using var sprite = new SKBitmap(new SKImageInfo(2, 1, SKColorType.Rgba8888, SKAlphaType.Premul));
+        sprite.SetPixel(0, 0, SKColors.Red);
+        sprite.SetPixel(1, 0, SKColors.Green);
+        using var tall = ImageTestKit.Solid(1, 1, SKColors.Blue);
+        var next = PaintOps.ComposeBlocks(state, new[]
+        {
+            new ImageAnnotation(new SKRect(4, 0, 8, 1), sprite, Guid.NewGuid()),
+            new ImageAnnotation(new SKRect(1, 3, 3, 5), tall, Guid.NewGuid()),
+        });
+        using var nextBase = next.Base;
+        Assert.Equal(8, next.Width);
+        Assert.Equal(5, next.Height);
+        Assert.Empty(next.Annotations);
+        Assert.Equal(SKColors.White, next.Base.GetPixel(0, 0));
+        Assert.Equal(SKColors.Yellow, next.Base.GetPixel(1, 0));
+        Assert.Equal(SKColors.Red, next.Base.GetPixel(4, 0));
+        Assert.Equal(SKColors.Red, next.Base.GetPixel(5, 0));
+        Assert.Equal(SKColors.Green, next.Base.GetPixel(6, 0));
+        Assert.Equal(SKColors.Green, next.Base.GetPixel(7, 0));
+        Assert.Equal(0, next.Base.GetPixel(0, 3).Alpha);
+        Assert.Equal(SKColors.Blue, next.Base.GetPixel(1, 3));
+        Assert.Equal(SKColors.Blue, next.Base.GetPixel(2, 4));
+        Assert.Equal(0, next.Base.GetPixel(3, 3).Alpha);
+        Assert.Equal(0, next.Base.GetPixel(4, 1).Alpha);
+    }
+
+    [Fact]
+    public void ComposeBlocks_With_No_Blocks_Flattens_And_Rejects_Oversized_Blocks()
+    {
+        using var src = ImageTestKit.Solid(3, 2, SKColors.White);
+        using var marker = ImageTestKit.Solid(1, 1, SKColors.Red);
+        var state = new PaintState(src, new Annotation[]
+        {
+            new ImageAnnotation(new SKRect(1, 0, 2, 1), marker, Guid.NewGuid()),
+        });
+        var copy = PaintOps.ComposeBlocks(state, Array.Empty<ImageAnnotation>());
+        using var copyBase = copy.Base;
+        Assert.Equal(3, copy.Width);
+        Assert.Equal(2, copy.Height);
+        Assert.Empty(copy.Annotations);
+        Assert.Equal(SKColors.Red, copy.Base.GetPixel(1, 0));
+
+        using var block = ImageTestKit.Solid(2, 2, SKColors.Blue);
+        var oversized = new[]
+        {
+            new ImageAnnotation(new SKRect(0, 0, PaintOps.MaxCanvasSide + 1, 1), block, Guid.NewGuid()),
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() => PaintOps.ComposeBlocks(state, oversized));
+    }
+
+    [Fact]
     public void ClampImageRect_Keeps_Block_Inside_Canvas()
     {
         Assert.Equal(new SKRect(0, 1, 3, 3), PaintOps.ClampImageRect(new SKRect(-5, 10, -2, 12), 7, 3));

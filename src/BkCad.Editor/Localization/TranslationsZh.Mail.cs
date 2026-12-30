@@ -137,11 +137,11 @@ public static partial class TranslationsZh
         m["When the Inbox has unread messages, show the count as an orange badge on the BkCad tray icon."] =
             "收件箱有未读邮件时，在 BkCad 托盘图标上以橙色数字标显示未读数量。";
         m["Priority reminders"] = "重点提醒";
-        m["First recipient"] = "第一收件人";
-        m["Second recipient"] = "第二收件人";
-        m["Third or later recipient"] = "第三及以后收件人";
-        m["Checks your address position in the To list; Cc addresses count as third or later recipients."] =
-            "按收件人顺序判断当前邮箱地址的位置；抄送地址计入第三及以后收件人。";
+        m["I am the first recipient"] = "我是第一收件人";
+        m["I am the second recipient"] = "我是第二收件人";
+        m["I am the third or later recipient"] = "我是第三及以后收件人";
+        m["Checks your address position in the To order; Cc addresses are not counted."] =
+            "按收件人顺序判断当前邮箱地址的位置，不计算抄送地址，所有抄送地址均不计算。";
         m["Subject keywords"] = "标题关键词";
         m["Separate multiple keywords with commas. Matches the message subject."] =
             "可填写多个关键词，用逗号分隔，匹配邮件标题。";
@@ -169,6 +169,10 @@ public static partial class TranslationsZh
             "请至少选择一种提醒处理方式：回复、延迟阅读或已删除。";
         m["When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds."] =
             "选择“延迟阅读”后，在邮件正文界面阅读超过此秒数即视为已处理，提醒随之消失。默认 10 秒。";
+        m["Reminder period"] = "提醒时间范围";
+        m["Only remind messages from the last month"] = "只提醒一个月之内的邮件";
+        m["Only remind messages from the last week"] = "只提醒一周之内的邮件";
+        m["Only remind messages from the last 3 days"] = "只提醒三天之内的邮件";
         m["The reading time must be between {0} and {1} whole seconds."] =
             "阅读时间必须是 {0} 到 {1} 之间的整数秒。";
         m["Writing"] = "撰写";

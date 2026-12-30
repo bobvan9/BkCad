@@ -16,7 +16,7 @@ public sealed class PaintRichClipboardTests
     private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     [Fact]
-    public void PicRegionCopyAndCut_PasteIntoAnotherPicture_PreservesOrClampsSourceCoordinates()
+    public void PicRegionCopyAndCut_PasteIntoAnotherPicture_ArrangesLeftToRightPendingUntilConfirmed()
     {
         RunWithPaint((form, paint, canvas, fileDir) =>
         {
@@ -49,35 +49,46 @@ public sealed class PaintRichClipboardTests
             Assert.Equal(blue, cutContent.Bitmap.GetPixel(9, 9));
             cutContent.Bitmap.Dispose();
 
-            // Same-size target keeps the source rectangle coordinates as a movable image block.
+            // Pasting a region into another picture starts a pending picture placed to the right of the canvas.
             Invoke(paint, "NewBlank", 40, 30, SKColors.White);
             Pump();
             Assert.Equal(2, WindowCount(paint));
+            var targetState = (PaintState)Get(paint, "State")!;
             Invoke(paint, "PasteFromClipboard");
             Pump();
-            var bState = (PaintState)Get(paint, "State")!;
-            var block = Assert.IsType<ImageAnnotation>(Assert.Single(bState.Annotations));
-            Assert.Equal(new SKRect(10, 5, 20, 15), block.Rect);
-            Assert.Same(block, Get(paint, "ActiveBlock"));
+            Assert.Same(targetState, Get(paint, "State"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
             Assert.True((bool)Get(paint, "Dirty"));
-            Assert.Equal(SKColors.White, bState.Base.GetPixel(12, 7));
+            Assert.Null(Get(paint, "ActiveBlock"));
+            var pending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(40, 0, 50, 10), pending.Rect);
+            Assert.Same(pending, Get(paint, "SelectedPendingBlock"));
+            Assert.Equal(new SKRectI(0, 0, 50, 30), (SKRectI)Get(paint, "PastePreviewBounds"));
+
+            Invoke(paint, "ConfirmPaste");
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            var bState = (PaintState)Get(paint, "State")!;
+            Assert.Equal(50, bState.Width);
+            Assert.Equal(30, bState.Height);
+            Assert.Empty(bState.Annotations);
             using (var flat = PaintRenderer.Flatten(bState))
             {
-                Assert.Equal(red, flat.GetPixel(12, 7));
-                Assert.Equal(blue, flat.GetPixel(19, 14));
+                Assert.Equal(SKColors.White, flat.GetPixel(12, 7));
+                Assert.Equal(red, flat.GetPixel(42, 2));
+                Assert.Equal(blue, flat.GetPixel(49, 9));
                 Assert.Equal(SKColors.White, flat.GetPixel(35, 25));
             }
 
             Invoke(paint, "Undo");
             Pump();
+            Assert.Same(targetState, Get(paint, "State"));
             Assert.Empty(((PaintState)Get(paint, "State")!).Annotations);
-            Assert.Null(Get(paint, "ActiveBlock"));
             Invoke(paint, "Redo");
             Pump();
-            Assert.Single(((PaintState)Get(paint, "State")!).Annotations);
-            Assert.NotNull(Get(paint, "ActiveBlock"));
+            Assert.Equal(50, ((PaintState)Get(paint, "State")!).Width);
 
-            // Copy near the edge, then paste into a smaller picture: the nearest valid spot is clamped.
+            // Copy near the edge, then paste into a smaller picture: it still goes to the right, growing the canvas.
             var handleKey = typeof(PaintWorkspace).GetMethod("HandleKey", AnyInstance)!;
             Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Control | Keys.Tab })!);
             Pump();
@@ -85,15 +96,23 @@ public sealed class PaintRichClipboardTests
             Pump();
             Invoke(paint, "NewBlank", 16, 12, SKColors.White);
             Pump();
+            var smallState = (PaintState)Get(paint, "State")!;
             Invoke(paint, "PasteFromClipboard");
             Pump();
+            Assert.Same(smallState, Get(paint, "State"));
+            var smallPending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(16, 0, 26, 10), smallPending.Rect);
+            Assert.Equal(new SKRectI(0, 0, 26, 12), (SKRectI)Get(paint, "PastePreviewBounds"));
+            Invoke(paint, "ConfirmPaste");
+            Pump();
             var cState = (PaintState)Get(paint, "State")!;
-            var clamped = Assert.IsType<ImageAnnotation>(Assert.Single(cState.Annotations));
-            Assert.Equal(new SKRect(6, 2, 16, 12), clamped.Rect);
+            Assert.Equal(26, cState.Width);
+            Assert.Equal(12, cState.Height);
+            Assert.Empty(cState.Annotations);
             using (var flat = PaintRenderer.Flatten(cState))
-                Assert.Equal(green, flat.GetPixel(11, 7));
+                Assert.Equal(green, flat.GetPixel(21, 5));
 
-            // Pasting a rich region while viewing opens a new editable picture with the region bitmap.
+            // Pasting a rich region while viewing opens a new editable pending picture with the region bitmap.
             var samplePath = WriteSamplePng(fileDir);
             Invoke(paint, "OpenPath", samplePath);
             Pump();
@@ -104,6 +123,16 @@ public sealed class PaintRichClipboardTests
             Assert.Equal(before + 1, WindowCount(paint));
             Assert.False((bool)Get(paint, "Viewing"));
             Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            var pastedPending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(0, 0, 10, 10), pastedPending.Rect);
+            var placeholder = (PaintState)Get(paint, "State")!;
+            Assert.Equal(1, placeholder.Width);
+            Assert.Equal(1, placeholder.Height);
+            Invoke(paint, "ConfirmPaste");
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.False((bool)Get(paint, "CanUndo"));
             var pastedState = (PaintState)Get(paint, "State")!;
             Assert.Equal(10, pastedState.Width);
             Assert.Equal(10, pastedState.Height);
@@ -208,7 +237,7 @@ public sealed class PaintRichClipboardTests
     }
 
     [Fact]
-    public void PicCtrlX_CutsActiveBlock_OrSelectsCutTool_AndMalformedPayloadFallsBackToBitmap()
+    public void PicCtrlX_IgnoresPendingPaste_SelectsCutToolOtherwise_AndMalformedPayloadFallsBackToBitmap()
     {
         RunWithPaint((form, paint, canvas, _) =>
         {
@@ -225,30 +254,32 @@ public sealed class PaintRichClipboardTests
             Pump();
             Invoke(paint, "PasteFromClipboard");
             Pump();
-            var pasted = Assert.IsType<ImageAnnotation>(
-                Assert.Single(((PaintState)Get(paint, "State")!).Annotations));
-            Assert.Equal(new SKRect(10, 5, 20, 15), pasted.Rect);
-            Assert.Same(pasted, Get(paint, "ActiveBlock"));
+            var pending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(40, 0, 50, 10), pending.Rect);
+            Assert.Same(state, Get(paint, "State"));
+            Assert.Null(Get(paint, "ActiveBlock"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
 
+            // Ctrl+X does nothing while pasted pictures are still being adjusted.
             var handleKey = typeof(PaintWorkspace).GetMethod("HandleKey", AnyInstance)!;
             Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Control | Keys.X })!);
             Pump();
-            Assert.Empty(((PaintState)Get(paint, "State")!).Annotations);
-            Assert.Null(Get(paint, "ActiveBlock"));
-            var blockContent = PaintClipboardContent.Parse(PaintClipboard.ReadPayload());
-            Assert.NotNull(blockContent);
-            Assert.Equal(PaintClipboardContentType.Region, blockContent!.Type);
-            Assert.Equal(40, blockContent.SourceWidth);
-            Assert.Equal(30, blockContent.SourceHeight);
-            Assert.Equal(new SKRectI(10, 5, 20, 15), blockContent.Region);
-            Assert.NotNull(blockContent.Bitmap);
-            Assert.Equal(red, blockContent.Bitmap!.GetPixel(2, 2));
-            Assert.Equal(blue, blockContent.Bitmap.GetPixel(9, 9));
-            blockContent.Bitmap.Dispose();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Assert.Single(PendingBlocks(paint));
+            Assert.Same(state, Get(paint, "State"));
+            Assert.Equal(PaintTool.Pen, (PaintTool)Get(paint, "Tool")!);
+            var stillCopied = PaintClipboardContent.Parse(PaintClipboard.ReadPayload());
+            Assert.NotNull(stillCopied);
+            Assert.Equal(PaintClipboardContentType.Region, stillCopied!.Type);
+            Assert.Equal(new SKRectI(10, 5, 20, 15), stillCopied.Region);
+            stillCopied.Bitmap?.Dispose();
 
-            Invoke(paint, "Undo");
+            Invoke(paint, "ConfirmPaste");
             Pump();
-            Assert.Single(((PaintState)Get(paint, "State")!).Annotations);
+            var composed = (PaintState)Get(paint, "State")!;
+            Assert.Equal(50, composed.Width);
+            Assert.Equal(30, composed.Height);
+            Assert.Empty(composed.Annotations);
             Assert.Null(Get(paint, "ActiveBlock"));
 
             Invoke(paint, "SetTool", PaintTool.Pen);
@@ -257,18 +288,23 @@ public sealed class PaintRichClipboardTests
             Pump();
             Assert.Equal(PaintTool.Cut, (PaintTool)Get(paint, "Tool")!);
 
-            // A malformed rich payload falls back to the plain bitmap on the clipboard.
+            // A malformed rich payload falls back to the plain bitmap as another pending picture on the right.
             using var fallback = MakeBitmap(3, 2, green);
             PaintClipboard.SetImage(fallback, "{not-valid-json");
             Invoke(paint, "PasteFromClipboard");
             Pump();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Assert.Same(composed, Get(paint, "State"));
+            var malformed = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(50, 0, 53, 2), malformed.Rect);
+            Invoke(paint, "ConfirmPaste");
+            Pump();
             state = (PaintState)Get(paint, "State")!;
-            Assert.Equal(43, state.Width);
+            Assert.Equal(53, state.Width);
             Assert.Equal(30, state.Height);
-            var appended = Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
-            Assert.Equal(new SKRect(40, 0, 43, 2), appended.Rect);
+            Assert.Empty(state.Annotations);
             using (var flat = PaintRenderer.Flatten(state))
-                Assert.Equal(green, flat.GetPixel(41, 1));
+                Assert.Equal(green, flat.GetPixel(51, 1));
         });
     }
 
@@ -306,6 +342,9 @@ public sealed class PaintRichClipboardTests
 
     private static int WindowCount(PaintWorkspace paint) =>
         ((ICollection)typeof(PaintWorkspace).GetField("_windows", AnyInstance)!.GetValue(paint)!).Count;
+
+    private static List<ImageAnnotation> PendingBlocks(PaintWorkspace paint) =>
+        ((IEnumerable)Get(paint, "PendingPasteBlocks")).Cast<ImageAnnotation>().ToList();
 
     private static void SendMouse(Control target, string method, MouseButtons button, Point p)
     {
@@ -374,6 +413,13 @@ public sealed class PaintRichClipboardTests
         foreach (var w in windows)
         {
             var t = w!.GetType();
+            var pasteField = t.GetField("Paste", AnyInstance);
+            var paste = pasteField?.GetValue(w);
+            if (paste != null)
+            {
+                paste.GetType().GetMethod("DisposeImages", AnyInstance)?.Invoke(paste, null);
+                pasteField!.SetValue(w, null);
+            }
             var history = t.GetField("History", AnyInstance)!.GetValue(w);
             if (history == null) continue;
             var current = history.GetType().GetProperty("Current", AnyInstance)!.GetValue(history);

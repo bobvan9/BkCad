@@ -486,6 +486,7 @@ public sealed class RoamTests
                 RemindEndRead = true,
                 RemindEndDeleted = true,
                 RemindReadSeconds = 25,
+                RemindWithinDays = 7,
             });
         });
         var uploaded = payload["mail"]!["preferences"]!;
@@ -506,6 +507,7 @@ public sealed class RoamTests
         Assert.True((bool)uploaded["remindEndDeleted"]!);
         Assert.Equal("reply", (string?)uploaded["remindEndMode"]);
         Assert.Equal(25, (int?)uploaded["remindReadSeconds"]);
+        Assert.Equal(7, (int?)uploaded["remindWithinDays"]);
         Assert.Null(uploaded["remindSenders"]);
         Assert.Null(uploaded["remindKeywords"]);
 
@@ -523,6 +525,7 @@ public sealed class RoamTests
             RemindSenderAddressKeywords = "local@example.com",
             RemindRecipientAddressKeywordsEnabled = false,
             RemindRecipientAddressKeywords = "local-recipient@example.com",
+            RemindWithinDays = 3,
         });
         var result = RoamPayload.Apply(payload);
         Assert.True(result.Mail);
@@ -543,6 +546,7 @@ public sealed class RoamTests
         Assert.True(prefs.RemindEndRead);
         Assert.True(prefs.RemindEndDeleted);
         Assert.Equal(25, prefs.RemindReadSeconds);
+        Assert.Equal(7, prefs.RemindWithinDays);
 
         // Explicitly unchecked rules survive a round trip with their list text.
         var disabledPayload = BuildPayloadInFreshProfile(() =>
@@ -644,7 +648,7 @@ public sealed class RoamTests
             "remindSenderAddressKeywordsEnabled", "remindSenderAddressKeywords",
             "remindRecipientAddressKeywordsEnabled", "remindRecipientAddressKeywords",
             "remindEndReply", "remindEndRead", "remindEndDeleted",
-            "remindEndMode", "remindReadSeconds",
+            "remindEndMode", "remindReadSeconds", "remindWithinDays",
         }) legacyLocalSettings.Remove(key);
         MailPreferencesStore.Save(new MailPreferences
         {
@@ -663,6 +667,7 @@ public sealed class RoamTests
             RemindEndRead = true,
             RemindEndDeleted = false,
             RemindReadSeconds = 30,
+            RemindWithinDays = 7,
         });
         Assert.True(RoamPayload.Apply(legacy).Mail);
         var kept = MailPreferencesStore.Load();
@@ -681,6 +686,7 @@ public sealed class RoamTests
         Assert.True(kept.RemindEndRead);
         Assert.False(kept.RemindEndDeleted);
         Assert.Equal(30, kept.RemindReadSeconds);
+        Assert.Equal(7, kept.RemindWithinDays);
 
         // Legacy single-mode cloud payloads migrate to the matching checkbox;
         // Deleted keeps the local choice because older payloads never stored it.
@@ -731,6 +737,7 @@ public sealed class RoamTests
             settings.Remove(key);
         settings["remindEndMode"] = "bogus";
         settings["remindReadSeconds"] = 0;
+        settings["remindWithinDays"] = 14;
         MailPreferencesStore.Save(new MailPreferences
         {
             RemindRecipientFirst = false,
@@ -750,6 +757,7 @@ public sealed class RoamTests
         Assert.False(normalized.RemindEndRead);
         Assert.True(normalized.RemindEndDeleted);
         Assert.Equal(10, normalized.RemindReadSeconds);
+        Assert.Equal(30, normalized.RemindWithinDays);
 
         // New checkbox values win over the old mode field, and all-false
         // payloads are normalized back to the defaults.

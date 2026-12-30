@@ -269,6 +269,9 @@ internal static class RoamPayload
                 RemindReadSeconds = prefs.ContainsKey("remindReadSeconds")
                     ? ReadInt(prefs, "remindReadSeconds", MailPreferences.DefaultRemindReadSeconds)
                     : localPreferences.RemindReadSeconds,
+                RemindWithinDays = prefs.ContainsKey("remindWithinDays")
+                    ? ReadInt(prefs, "remindWithinDays", MailPreferences.DefaultRemindWithinDays)
+                    : localPreferences.RemindWithinDays,
             };
             if (prefs["signatureFormat"] is JsonObject format)
             {
@@ -486,6 +489,7 @@ internal static class RoamPayload
                 ["remindEndDeleted"] = prefs.RemindEndDeleted,
                 ["remindEndMode"] = prefs.RemindEndRead && !prefs.RemindEndReply ? "read" : "reply",
                 ["remindReadSeconds"] = prefs.RemindReadSeconds,
+                ["remindWithinDays"] = prefs.RemindWithinDays,
                 ["signatureFormat"] = new JsonObject
                 {
                     ["fontFamily"] = prefs.SignatureFontFamily,

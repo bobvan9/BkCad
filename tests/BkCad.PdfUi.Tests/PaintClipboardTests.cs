@@ -128,7 +128,38 @@ public sealed class PaintClipboardTests
             Assert.False((bool)Get(paint, "Viewing"));
             Assert.True((bool)Get(paint, "Dirty"));
             Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
             var state = (PaintState)Get(paint, "State")!;
+            Assert.Equal(1, state.Width);
+            Assert.Equal(1, state.Height);
+            Assert.Empty(state.Annotations);
+            var pending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(0, 0, 4, 3), pending.Rect);
+
+            // Esc cancels a picture that only exists because of the pending paste and returns to the start screen.
+            var handleKey = typeof(PaintWorkspace).GetMethod("HandleKey", AnyInstance)!;
+            Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Escape })!);
+            Pump();
+            Assert.False((bool)Get(paint, "HasDocument"));
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.False((bool)Get(paint, "Dirty"));
+            Assert.Null(Get(paint, "State"));
+            Assert.Equal(1, WindowCount(paint));
+
+            // Paste again from the start screen and confirm it.
+            SendMouse(canvas, "OnMouseDown", MouseButtons.Left, center);
+            SendMouse(canvas, "OnMouseUp", MouseButtons.Left, center);
+            Pump();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Invoke(paint, "ConfirmPaste");
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.True((bool)Get(paint, "HasDocument"));
+            Assert.False((bool)Get(paint, "Viewing"));
+            Assert.True((bool)Get(paint, "Dirty"));
+            Assert.False((bool)Get(paint, "CanUndo"));
+            Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            state = (PaintState)Get(paint, "State")!;
             Assert.Equal(4, state.Width);
             Assert.Equal(3, state.Height);
             Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), state.Base.GetPixel(1, 1));
@@ -148,17 +179,39 @@ public sealed class PaintClipboardTests
             PaintClipboard.SetImage(second);
             pasteItem.Action!();
             Pump();
-
+            Assert.Equal(3, WindowCount(paint));
             Assert.False((bool)Get(paint, "Viewing"));
             Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            state = (PaintState)Get(paint, "State")!;
+            Assert.Equal(1, state.Width);
+            var secondPending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(0, 0, 3, 2), secondPending.Rect);
+
+            // Cancelling that pending paste removes its own window and returns to the viewing window.
+            Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Escape })!);
+            Pump();
+            Assert.Equal(2, WindowCount(paint));
+            Assert.True((bool)Get(paint, "Viewing"));
+            Assert.Equal(Path.GetFileName(samplePath), Get(paint, "Title"));
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+
+            pasteItem.Action!();
+            Pump();
             Assert.Equal(3, WindowCount(paint));
+            Assert.False((bool)Get(paint, "Viewing"));
+            Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Invoke(paint, "ConfirmPaste");
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.False((bool)Get(paint, "CanUndo"));
             state = (PaintState)Get(paint, "State")!;
             Assert.Equal(3, state.Width);
             Assert.Equal(2, state.Height);
             Assert.Equal(new SKColor(0x43, 0xA0, 0x47), state.Base.GetPixel(1, 1));
 
             // Ctrl+Shift+Tab returns to the viewing window; Ctrl+C copies it, Ctrl+V pastes it.
-            var handleKey = typeof(PaintWorkspace).GetMethod("HandleKey", AnyInstance)!;
             Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Control | Keys.Tab | Keys.Shift })!);
             Assert.True((bool)Get(paint, "Viewing"));
             Assert.Equal(Path.GetFileName(samplePath), Get(paint, "Title"));
@@ -177,6 +230,12 @@ public sealed class PaintClipboardTests
             Assert.Equal(4, WindowCount(paint));
             Assert.False((bool)Get(paint, "Viewing"));
             Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            var pastedPending = Assert.Single(PendingBlocks(paint));
+            Assert.Equal(new SKRect(0, 0, 5, 4), pastedPending.Rect);
+            Assert.Equal(1, ((PaintState)Get(paint, "State")!).Width);
+            Invoke(paint, "ConfirmPaste");
+            Pump();
             state = (PaintState)Get(paint, "State")!;
             Assert.Equal(5, state.Width);
             Assert.Equal(4, state.Height);
@@ -383,6 +442,9 @@ public sealed class PaintClipboardTests
     private static int WindowCount(PaintWorkspace paint) =>
         ((ICollection)typeof(PaintWorkspace).GetField("_windows", AnyInstance)!.GetValue(paint)!).Count;
 
+    private static List<ImageAnnotation> PendingBlocks(PaintWorkspace paint) =>
+        ((IEnumerable)Get(paint, "PendingPasteBlocks")).Cast<ImageAnnotation>().ToList();
+
     private static List<MenuItem> PicFileItems(MainForm form)
     {
         var menus = (Array)typeof(MainForm).GetMethod("PicTitleMenus", AnyInstance)!.Invoke(form, null)!;
@@ -502,6 +564,13 @@ public sealed class PaintClipboardTests
         foreach (var w in windows)
         {
             var t = w!.GetType();
+            var pasteField = t.GetField("Paste", AnyInstance);
+            var paste = pasteField?.GetValue(w);
+            if (paste != null)
+            {
+                paste.GetType().GetMethod("DisposeImages", AnyInstance)?.Invoke(paste, null);
+                pasteField!.SetValue(w, null);
+            }
             var history = t.GetField("History", AnyInstance)!.GetValue(w);
             if (history == null) continue;
             var current = history.GetType().GetProperty("Current", AnyInstance)!.GetValue(history);

@@ -99,6 +99,8 @@ public static partial class TranslationsZh
         m["Batch compress"] = "批量压缩";
         m["Choose the folder for the compressed pictures"] = "选择压缩后图片的保存位置";
         m["Pasted picture"] = "粘贴的图片";
+        m["Pasted pictures: drag to move, drag handles to resize or stretch; paste more or click OK."] =
+            "粘贴调整：拖动图片移动，拖动手柄缩放或拉伸；可继续粘贴，完成后点击确定。";
         m["Merged"] = "合并图片";
         m["The picture has unsaved changes. Discard them?"] = "图片有未保存的更改，确定要放弃吗？";
         m["The picture has unsaved changes. Save before closing?"] = "图片有未保存的更改。是否保存？";

@@ -16,6 +16,8 @@ public sealed class MailPreferences
     public const int DefaultRemindReadSeconds = 10;
     public const int MinRemindReadSeconds = 1;
     public const int MaxRemindReadSeconds = 600;
+    public const int DefaultRemindWithinDays = 30;
+    public static readonly IReadOnlyList<int> RemindWithinChoices = new[] { 30, 7, 3 };
     public const int MaxSignatureLogoBytes = 256 * 1024;
 
     public static readonly IReadOnlyList<string> SignatureFonts = new[]
@@ -70,6 +72,7 @@ public sealed class MailPreferences
     public bool RemindEndRead { get; set; }
     public bool RemindEndDeleted { get; set; } = true;
     public int RemindReadSeconds { get; set; } = DefaultRemindReadSeconds;
+    public int RemindWithinDays { get; set; } = DefaultRemindWithinDays;
 
     public MailPreferences Clone() => new()
     {
@@ -100,6 +103,7 @@ public sealed class MailPreferences
         RemindEndRead = RemindEndRead,
         RemindEndDeleted = RemindEndDeleted,
         RemindReadSeconds = RemindReadSeconds,
+        RemindWithinDays = RemindWithinDays,
     };
 
     public MailPreferences Normalized()
@@ -150,6 +154,9 @@ public sealed class MailPreferences
             RemindReadSeconds = RemindReadSeconds is >= MinRemindReadSeconds and <= MaxRemindReadSeconds
                 ? RemindReadSeconds
                 : DefaultRemindReadSeconds,
+            RemindWithinDays = RemindWithinChoices.Contains(RemindWithinDays)
+                ? RemindWithinDays
+                : DefaultRemindWithinDays,
         };
     }
 
@@ -183,7 +190,8 @@ public sealed class MailPreferences
                a.RemindEndReply == b.RemindEndReply &&
                a.RemindEndRead == b.RemindEndRead &&
                a.RemindEndDeleted == b.RemindEndDeleted &&
-               a.RemindReadSeconds == b.RemindReadSeconds;
+               a.RemindReadSeconds == b.RemindReadSeconds &&
+               a.RemindWithinDays == b.RemindWithinDays;
     }
 
     /// <summary>Maps pre-split reminder keys onto the split rules when their replacements are absent.</summary>

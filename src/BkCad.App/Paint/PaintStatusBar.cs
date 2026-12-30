@@ -32,7 +32,8 @@ internal sealed class PaintStatusBar : Control
         var state = _ws.State;
         if (state == null) return;
         var font = ChromeStyle.Ui(11.5f);
-        var sizeText = Loc.F("{0} × {1} px", state.Width, state.Height);
+        var size = _ws.HasPendingPaste ? _ws.PastePreviewBounds : new SkiaSharp.SKRectI(0, 0, state.Width, state.Height);
+        var sizeText = Loc.F("{0} × {1} px", size.Width, size.Height);
         var zoomText = Loc.F("Zoom {0}", string.Format(CultureInfo.InvariantCulture, "{0:0}%", _ws.Canvas.Zoom * 100));
         var x = 10f;
         var w1 = ChromeStyle.Measure(g, sizeText, font).Width;

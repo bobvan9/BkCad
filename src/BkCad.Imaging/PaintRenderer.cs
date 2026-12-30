@@ -122,6 +122,57 @@ public static class PaintOps
         }
     }
 
+    /// <summary>
+    /// Bakes the state and the pending picture blocks into one new bitmap. The canvas grows to
+    /// include every block on the right/bottom; blocks are stretched into their placed rectangles.
+    /// </summary>
+    public static PaintState ComposeBlocks(PaintState state, IReadOnlyList<ImageAnnotation> blocks)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(blocks);
+        long width = state.Width;
+        long height = state.Height;
+        foreach (var block in blocks)
+        {
+            if (block == null) throw new ArgumentException("The block is missing.", nameof(blocks));
+            if (block.Image == null || block.Image.Width < 1 || block.Image.Height < 1)
+                throw new ArgumentException("The block has no pixels.", nameof(blocks));
+            var r = block.Rect;
+            width = Math.Max(width, (long)MathF.Ceiling(r.Right));
+            height = Math.Max(height, (long)MathF.Ceiling(r.Bottom));
+        }
+        if (width < 1 || height < 1 || width > MaxCanvasSide || height > MaxCanvasSide ||
+            width * height > ImageCodec.MaxPixels)
+            throw new ArgumentOutOfRangeException(nameof(blocks));
+        var flat = PaintRenderer.Flatten(state);
+        try
+        {
+            var dst = new SKBitmap(new SKImageInfo((int)width, (int)height, SKColorType.Rgba8888, SKAlphaType.Premul));
+            try
+            {
+                using (var canvas = new SKCanvas(dst))
+                {
+                    canvas.Clear(SKColors.Transparent);
+                    var sampling = new SKSamplingOptions(SKFilterMode.Nearest);
+                    canvas.DrawBitmap(flat, new SKRect(0, 0, flat.Width, flat.Height),
+                        new SKRect(0, 0, flat.Width, flat.Height), sampling, null);
+                    foreach (var block in blocks)
+                        AnnotationPainter.DrawImage(canvas, block);
+                }
+                return new PaintState(dst);
+            }
+            catch
+            {
+                dst.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            flat.Dispose();
+        }
+    }
+
     /// <summary>Keeps an image annotation inside the canvas when it fits; oversized blocks stick to the top-left.</summary>
     public static SKRect ClampImageRect(SKRect rect, int canvasWidth, int canvasHeight)
     {

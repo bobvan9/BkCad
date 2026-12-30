@@ -130,12 +130,19 @@ public sealed class MailPreferencesPanelTests
                 var endRead = Field<WinForms.CheckBox>(panel, "_remindEndRead");
                 var endDeleted = Field<WinForms.CheckBox>(panel, "_remindEndDeleted");
                 var readSeconds = Field<WinForms.TextBox>(panel, "_remindReadSeconds");
+                var withinMonth = Field<WinForms.RadioButton>(panel, "_remindWithinMonth");
+                var withinWeek = Field<WinForms.RadioButton>(panel, "_remindWithinWeek");
+                var withinThreeDays = Field<WinForms.RadioButton>(panel, "_remindWithinThreeDays");
                 Assert.False(recipientFirst.Checked);
                 Assert.False(recipientSecond.Checked);
                 Assert.False(recipientLater.Checked);
-                Assert.Equal("First recipient", recipientFirst.Text);
-                Assert.Equal("Second recipient", recipientSecond.Text);
-                Assert.Equal("Third or later recipient", recipientLater.Text);
+                Assert.Equal("I am the first recipient", recipientFirst.Text);
+                Assert.Equal("I am the second recipient", recipientSecond.Text);
+                Assert.Equal("I am the third or later recipient", recipientLater.Text);
+                var recipientHint = Assert.Single(panel.Controls.Cast<WinForms.Control>().SelectMany(Descendants)
+                    .OfType<WinForms.Label>(), label => label.Text ==
+                    "Checks your address position in the To order; Cc addresses are not counted.");
+                Assert.Same(recipientLater.Parent, recipientHint.Parent);
                 Assert.False(subjectEnabled.Checked);
                 Assert.False(subject.Enabled);
                 Assert.Equal("Subject keywords", subjectEnabled.Text);
@@ -164,6 +171,16 @@ public sealed class MailPreferencesPanelTests
                 Assert.Equal("Deleted", endDeleted.Text);
                 Assert.Equal("10", readSeconds.Text);
                 Assert.False(readSeconds.Enabled);
+                Assert.True(withinMonth.Checked);
+                Assert.False(withinWeek.Checked);
+                Assert.False(withinThreeDays.Checked);
+                Assert.Equal("Only remind messages from the last month", withinMonth.Text);
+                Assert.Equal("Only remind messages from the last week", withinWeek.Text);
+                Assert.Equal("Only remind messages from the last 3 days", withinThreeDays.Text);
+                Assert.Same(withinMonth.Parent, withinWeek.Parent);
+                Assert.Same(withinWeek.Parent, withinThreeDays.Parent);
+                Assert.Contains(panel.Controls.Cast<WinForms.Control>().SelectMany(Descendants)
+                    .OfType<WinForms.Label>(), label => label.Text == "Reminder period");
 
                 var initial = panel.TryRead(out var initialError);
                 Assert.NotNull(initial);
@@ -179,7 +196,31 @@ public sealed class MailPreferencesPanelTests
                 Assert.False(initial.RemindEndRead);
                 Assert.True(initial.RemindEndDeleted);
                 Assert.Equal(10, initial.RemindReadSeconds);
+                Assert.Equal(30, initial.RemindWithinDays);
                 Assert.False(panel.HasChanges(initial));
+
+                withinWeek.Checked = true;
+                Assert.False(withinMonth.Checked);
+                Assert.True(withinWeek.Checked);
+                Assert.False(withinThreeDays.Checked);
+                var weekOnly = panel.TryRead(out var weekError);
+                Assert.NotNull(weekOnly);
+                Assert.Equal("", weekError);
+                Assert.Equal(7, weekOnly!.RemindWithinDays);
+                Assert.True(panel.HasChanges(weekOnly));
+                withinThreeDays.Checked = true;
+                Assert.False(withinMonth.Checked);
+                Assert.False(withinWeek.Checked);
+                Assert.True(withinThreeDays.Checked);
+                var threeDaysOnly = panel.TryRead(out var daysError);
+                Assert.NotNull(threeDaysOnly);
+                Assert.Equal("", daysError);
+                Assert.Equal(3, threeDaysOnly!.RemindWithinDays);
+                withinMonth.Checked = true;
+                Assert.True(withinMonth.Checked);
+                Assert.False(withinWeek.Checked);
+                Assert.False(withinThreeDays.Checked);
+                Assert.False(panel.HasChanges(panel.TryRead(out _)!));
 
                 recipientFirst.Checked = true;
                 recipientSecond.Checked = false;
@@ -219,6 +260,7 @@ public sealed class MailPreferencesPanelTests
                 Assert.True(next.RemindEndRead);
                 Assert.True(next.RemindEndDeleted);
                 Assert.Equal(25, next.RemindReadSeconds);
+                Assert.Equal(30, next.RemindWithinDays);
                 Assert.True(panel.HasChanges(next));
 
                 subjectEnabled.Checked = false;
@@ -299,6 +341,7 @@ public sealed class MailPreferencesPanelTests
                     RemindEndRead = true,
                     RemindEndDeleted = false,
                     RemindReadSeconds = 25,
+                    RemindWithinDays = 7,
                 });
                 var existingRecipientFirst = Field<WinForms.CheckBox>(existing, "_remindRecipientFirst");
                 var existingRecipientSecond = Field<WinForms.CheckBox>(existing, "_remindRecipientSecond");
@@ -315,6 +358,9 @@ public sealed class MailPreferencesPanelTests
                 var existingEndRead = Field<WinForms.CheckBox>(existing, "_remindEndRead");
                 var existingEndDeleted = Field<WinForms.CheckBox>(existing, "_remindEndDeleted");
                 var existingSeconds = Field<WinForms.TextBox>(existing, "_remindReadSeconds");
+                var existingWithinMonth = Field<WinForms.RadioButton>(existing, "_remindWithinMonth");
+                var existingWithinWeek = Field<WinForms.RadioButton>(existing, "_remindWithinWeek");
+                var existingWithinThreeDays = Field<WinForms.RadioButton>(existing, "_remindWithinThreeDays");
                 Assert.True(existingRecipientFirst.Checked);
                 Assert.False(existingRecipientSecond.Checked);
                 Assert.True(existingRecipientLater.Checked);
@@ -331,6 +377,9 @@ public sealed class MailPreferencesPanelTests
                 Assert.False(existingEndDeleted.Checked);
                 Assert.Equal("25", existingSeconds.Text);
                 Assert.True(existingSeconds.Enabled);
+                Assert.False(existingWithinMonth.Checked);
+                Assert.True(existingWithinWeek.Checked);
+                Assert.False(existingWithinThreeDays.Checked);
                 var unchanged = existing.TryRead(out var existingError);
                 Assert.NotNull(unchanged);
                 Assert.Equal("", existingError);
@@ -349,6 +398,7 @@ public sealed class MailPreferencesPanelTests
                 Assert.True(unchanged.RemindEndRead);
                 Assert.False(unchanged.RemindEndDeleted);
                 Assert.Equal(25, unchanged.RemindReadSeconds);
+                Assert.Equal(7, unchanged.RemindWithinDays);
                 Assert.False(existing.HasChanges(unchanged));
 
                 var existingDisabled = new MailPreferencesPanel(new MailPreferences
@@ -373,6 +423,8 @@ public sealed class MailPreferencesPanelTests
                 var disabledSender = Field<WinForms.TextBox>(existingDisabled, "_remindSenderAddress");
                 var disabledRecipientEnabled = Field<WinForms.CheckBox>(existingDisabled, "_remindRecipientAddressEnabled");
                 var disabledRecipient = Field<WinForms.TextBox>(existingDisabled, "_remindRecipientAddress");
+                var disabledWithinMonth = Field<WinForms.RadioButton>(existingDisabled, "_remindWithinMonth");
+                var disabledWithinWeek = Field<WinForms.RadioButton>(existingDisabled, "_remindWithinWeek");
                 Assert.False(disabledRecipientFirst.Checked);
                 Assert.False(disabledRecipientSecond.Checked);
                 Assert.False(disabledRecipientLater.Checked);
@@ -388,6 +440,8 @@ public sealed class MailPreferencesPanelTests
                 Assert.False(disabledRecipientEnabled.Checked);
                 Assert.False(disabledRecipient.Enabled);
                 Assert.Equal("kept-recipient@example.com", disabledRecipient.Text);
+                Assert.True(disabledWithinMonth.Checked);
+                Assert.False(disabledWithinWeek.Checked);
                 var stillDisabled = existingDisabled.TryRead(out var disabledReadError);
                 Assert.NotNull(stillDisabled);
                 Assert.Equal("", disabledReadError);
@@ -398,14 +452,15 @@ public sealed class MailPreferencesPanelTests
                 Assert.False(stillDisabled.RemindBodyKeywordsEnabled);
                 Assert.False(stillDisabled.RemindSenderAddressKeywordsEnabled);
                 Assert.False(stillDisabled.RemindRecipientAddressKeywordsEnabled);
+                Assert.Equal(30, stillDisabled.RemindWithinDays);
                 Assert.False(existingDisabled.HasChanges(stillDisabled));
 
                 Assert.Equal("重点提醒", TranslationsZh.Map["Priority reminders"]);
-                Assert.Equal("第一收件人", TranslationsZh.Map["First recipient"]);
-                Assert.Equal("第二收件人", TranslationsZh.Map["Second recipient"]);
-                Assert.Equal("第三及以后收件人", TranslationsZh.Map["Third or later recipient"]);
-                Assert.Equal("按收件人顺序判断当前邮箱地址的位置；抄送地址计入第三及以后收件人。",
-                    TranslationsZh.Map["Checks your address position in the To list; Cc addresses count as third or later recipients."]);
+                Assert.Equal("我是第一收件人", TranslationsZh.Map["I am the first recipient"]);
+                Assert.Equal("我是第二收件人", TranslationsZh.Map["I am the second recipient"]);
+                Assert.Equal("我是第三及以后收件人", TranslationsZh.Map["I am the third or later recipient"]);
+                Assert.Equal("按收件人顺序判断当前邮箱地址的位置，不计算抄送地址，所有抄送地址均不计算。",
+                    TranslationsZh.Map["Checks your address position in the To order; Cc addresses are not counted."]);
                 Assert.Equal("标题关键词", TranslationsZh.Map["Subject keywords"]);
                 Assert.Equal("可填写多个关键词，用逗号分隔，匹配邮件标题。",
                     TranslationsZh.Map["Separate multiple keywords with commas. Matches the message subject."]);
@@ -435,6 +490,10 @@ public sealed class MailPreferencesPanelTests
                     TranslationsZh.Map["When delayed reading is selected, a reminder ends after the message body has been open for this long. Default: 10 seconds."]);
                 Assert.Equal("阅读时间必须是 {0} 到 {1} 之间的整数秒。",
                     TranslationsZh.Map["The reading time must be between {0} and {1} whole seconds."]);
+                Assert.Equal("提醒时间范围", TranslationsZh.Map["Reminder period"]);
+                Assert.Equal("只提醒一个月之内的邮件", TranslationsZh.Map["Only remind messages from the last month"]);
+                Assert.Equal("只提醒一周之内的邮件", TranslationsZh.Map["Only remind messages from the last week"]);
+                Assert.Equal("只提醒三天之内的邮件", TranslationsZh.Map["Only remind messages from the last 3 days"]);
             }
             finally
             {

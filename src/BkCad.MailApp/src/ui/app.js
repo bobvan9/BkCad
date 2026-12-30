@@ -64,7 +64,7 @@ import {
 } from '../lib/message.js';
 import {
   reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, rulesNeedRecipientAddresses,
-  matchesReminder, reminderSettings, reminderHandled, isReminderScopeFolder,
+  matchesReminder, isWithinReminderPeriod, reminderSettings, reminderHandled, isReminderScopeFolder,
 } from '../lib/reminders.js';
 import {
   draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
@@ -770,6 +770,7 @@ export function renderApp(root, ctx) {
               settings.set('remindEndRead', next.endRead),
               settings.set('remindEndDeleted', next.endDeleted),
               settings.set('remindReadSeconds', next.readSeconds),
+              settings.set('remindWithinDays', next.withinDays),
             ].every(Boolean);
             refreshReminders();
             toast(
@@ -3875,6 +3876,7 @@ export function renderApp(root, ctx) {
             deleted: reminderDeletedState.isDeleted(message.name),
           })) continue;
           hydrate(message);
+          if (!isWithinReminderPeriod(message, rules)) continue;
           if (typeof message.bodyText !== 'string') {
             const cached = bodyIndex.get(message.name);
             if (typeof cached === 'string') message.bodyText = cached;

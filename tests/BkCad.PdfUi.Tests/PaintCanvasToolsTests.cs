@@ -19,76 +19,181 @@ public sealed class PaintCanvasToolsTests
     private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     [Fact]
-    public void PicSecondPaste_ExtendsCanvasToRight_AndMoveIconMovesBlock()
+    public void PicPasteStaysPending_ArrangesLeftToRight_SelectMoveResizeAndConfirm()
     {
         RunWithPaint((form, paint, canvas, _) =>
         {
-            using var first = MakeBitmap(4, 3, new SKColor(0x1E, 0x88, 0xE5));
-            PaintClipboard.SetImage(first);
+            using var firstBmp = MakeBitmap(60, 40, new SKColor(0x1E, 0x88, 0xE5));
+            PaintClipboard.SetImage(firstBmp);
             Invoke(paint, "PasteFromClipboard");
             Pump();
             Assert.Equal(1, WindowCount(paint));
-            var state = (PaintState)Get(paint, "State")!;
-            Assert.Equal(4, state.Width);
-            Assert.Equal(3, state.Height);
-            Assert.Null(Get(paint, "ActiveBlock"));
-
-            using var second = MakeBitmap(3, 2, new SKColor(0x43, 0xA0, 0x47));
-            PaintClipboard.SetImage(second);
-            Invoke(paint, "PasteFromClipboard");
-            Pump();
-
-            Assert.Equal(1, WindowCount(paint));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
             Assert.True((bool)Get(paint, "Dirty"));
-            state = (PaintState)Get(paint, "State")!;
-            Assert.Equal(7, state.Width);
-            Assert.Equal(3, state.Height);
-            var block = Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
-            Assert.Equal(new SKRect(4, 0, 7, 2), block.Rect);
-            using (var flat = PaintRenderer.Flatten(state))
-            {
-                Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), flat.GetPixel(1, 1));
-                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), flat.GetPixel(4, 0));
-                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), flat.GetPixel(6, 1));
-                Assert.Equal(0, flat.GetPixel(4, 2).Alpha);
-            }
+            Assert.False((bool)Get(paint, "CanUndo"));
+            Assert.Equal(Loc.T("Pasted picture"), Get(paint, "Title"));
+            var placeholder = (PaintState)Get(paint, "State")!;
+            Assert.Equal(1, placeholder.Width);
+            Assert.Equal(1, placeholder.Height);
+            Assert.Empty(placeholder.Annotations);
+            Assert.Null(Get(paint, "ActiveBlock"));
+            var blocks = PendingBlocks(paint);
+            var first = Assert.Single(blocks);
+            Assert.Equal(new SKRect(0, 0, 60, 40), first.Rect);
+            Assert.Same(first, Get(paint, "SelectedPendingBlock"));
 
-            var offset = (SKPoint)canvas.GetType().GetField("_offset", AnyInstance)!.GetValue(canvas)!;
-            var zoom = (float)canvas.GetType().GetField("_zoom", AnyInstance)!.GetValue(canvas)!;
-            var blockCss = new RectangleF(offset.X + 4 * zoom, offset.Y, 3 * zoom, 2 * zoom);
-            var iconX = MathF.Max(blockCss.Left + 5, blockCss.Right - 24 - 5);
-            var iconY = blockCss.Top + 5;
-            var start = new Point((int)MathF.Round(iconX + 12), (int)MathF.Round(iconY + 12));
-            var mid = new Point((int)MathF.Round(start.X - 1.5f * zoom), (int)MathF.Round(start.Y + 0.5f * zoom));
-            var end = new Point((int)MathF.Round(start.X - 3 * zoom), (int)MathF.Round(start.Y + 1 * zoom));
-
-            SendMouse(canvas, "OnMouseMove", MouseButtons.None, start);
-            Assert.Same(Cursors.SizeAll, canvas.Cursor);
-            SendMouse(canvas, "OnMouseDown", MouseButtons.Left, start);
-            SendMouse(canvas, "OnMouseMove", MouseButtons.Left, mid);
-            SendMouse(canvas, "OnMouseMove", MouseButtons.Left, end);
-            SendMouse(canvas, "OnMouseUp", MouseButtons.Left, end);
+            using var secondBmp = MakeBitmap(40, 30, new SKColor(0x43, 0xA0, 0x47));
+            PaintClipboard.SetImage(secondBmp);
+            Invoke(paint, "PasteFromClipboard");
             Pump();
+            Assert.Equal(1, WindowCount(paint));
+            blocks = PendingBlocks(paint);
+            Assert.Equal(2, blocks.Length);
+            Assert.Equal(new SKRect(0, 0, 60, 40), blocks[0].Rect);
+            Assert.Equal(new SKRect(60, 0, 100, 30), blocks[1].Rect);
+            Assert.Same(blocks[1], Get(paint, "SelectedPendingBlock"));
+            Assert.Same(placeholder, Get(paint, "State"));
+            Assert.False((bool)Get(paint, "CanUndo"));
+            Assert.Equal(new SKRectI(0, 0, 100, 40), (SKRectI)Get(paint, "PastePreviewBounds"));
+            Assert.Equal(1f, CanvasZoom(canvas));
 
-            block = Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
-            Assert.Equal(new SKRect(1, 1, 4, 3), block.Rect);
-            state = (PaintState)Get(paint, "State")!;
-            using (var moved = PaintRenderer.Flatten(state))
-            {
-                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), moved.GetPixel(1, 1));
-                Assert.Equal(new SKColor(0x43, 0xA0, 0x47), moved.GetPixel(3, 2));
-                Assert.Equal(0, moved.GetPixel(4, 0).Alpha);
-            }
+            // Clicking another pending picture selects it, then dragging moves just that picture.
+            SendMouse(canvas, "OnMouseMove", MouseButtons.None, CssPoint(canvas, 30, 20));
+            Assert.Same(Cursors.SizeAll, canvas.Cursor);
+            DragPixels(canvas, CssPoint(canvas, 30, 20), 4, 6);
+            blocks = PendingBlocks(paint);
+            Assert.Same(blocks[0], Get(paint, "SelectedPendingBlock"));
+            Assert.Equal(new SKRect(4, 6, 64, 46), blocks[0].Rect);
+            Assert.Equal(new SKRect(60, 0, 100, 30), blocks[1].Rect);
+
+            DragPixels(canvas, CssPoint(canvas, 80, 15), 10, 20);
+            blocks = PendingBlocks(paint);
+            Assert.Same(blocks[1], Get(paint, "SelectedPendingBlock"));
+            Assert.Equal(new SKRect(70, 20, 110, 50), blocks[1].Rect);
+            Assert.Equal(new SKRect(4, 6, 64, 46), blocks[0].Rect);
+            Assert.Same(placeholder, Get(paint, "State"));
+
+            // Drag edges and stretch corners of the selected picture freely.
+            SendMouse(canvas, "OnMouseMove", MouseButtons.None, CssPoint(canvas, 110, 35));
+            Assert.Same(Cursors.SizeWE, canvas.Cursor);
+            DragPixels(canvas, CssPoint(canvas, 110, 35), 20, 0);
+            Assert.Equal(new SKRect(70, 20, 130, 50), SelectedPendingRect(paint));
+            SendMouse(canvas, "OnMouseMove", MouseButtons.None, CssPoint(canvas, 100, 50));
+            Assert.Same(Cursors.SizeNS, canvas.Cursor);
+            DragPixels(canvas, CssPoint(canvas, 100, 50), 0, 15);
+            Assert.Equal(new SKRect(70, 20, 130, 65), SelectedPendingRect(paint));
+            SendMouse(canvas, "OnMouseMove", MouseButtons.None, CssPoint(canvas, 70, 20));
+            Assert.Same(Cursors.SizeNWSE, canvas.Cursor);
+            DragPixels(canvas, CssPoint(canvas, 70, 20), -10, -10);
+            Assert.Equal(new SKRect(60, 10, 130, 65), SelectedPendingRect(paint));
+            Assert.Equal(new SKRect(4, 6, 64, 46), PendingBlocks(paint)[0].Rect);
+            Assert.Equal(new SKRectI(0, 0, 130, 65), (SKRectI)Get(paint, "PastePreviewBounds"));
+            Assert.Same(placeholder, Get(paint, "State"));
+            Assert.False((bool)Get(paint, "CanUndo"));
+
+            // Nothing reaches the canvas until OK is clicked.
+            canvas.Refresh();
+            Pump();
+            var okRect = (RectangleF)canvas.GetType().GetField("_pasteConfirmRect", AnyInstance)!.GetValue(canvas)!;
+            Assert.False(okRect.IsEmpty);
+            ClickCss(canvas, okRect);
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.Empty(PendingBlocks(paint));
+            Assert.False((bool)Get(paint, "CanUndo"));
+            Assert.True((bool)Get(paint, "Dirty"));
+            Assert.Null(Get(paint, "ActiveBlock"));
+            var state = (PaintState)Get(paint, "State")!;
+            Assert.Equal(130, state.Width);
+            Assert.Equal(65, state.Height);
+            Assert.Empty(state.Annotations);
+            Assert.Equal(new SKColor(0x1E, 0x88, 0xE5), state.Base.GetPixel(10, 10));
+            Assert.Equal(0, state.Base.GetPixel(0, 0).Alpha);
+            Assert.Equal(0, state.Base.GetPixel(60, 5).Alpha);
+            Assert.Equal(new SKColor(0x43, 0xA0, 0x47), state.Base.GetPixel(62, 12));
+            Assert.Equal(new SKColor(0x43, 0xA0, 0x47), state.Base.GetPixel(65, 15));
+            Assert.Equal(new SKColor(0x43, 0xA0, 0x47), state.Base.GetPixel(125, 60));
+        });
+    }
+
+    [Fact]
+    public void PicPasteIntoExistingPicture_IsPending_ConfirmIsSingleUndoStep_AndCancelDiscards()
+    {
+        RunWithPaint((form, paint, canvas, _) =>
+        {
+            Invoke(paint, "NewBlank", 40, 30, SKColors.White);
+            Pump();
+            var original = (PaintState)Get(paint, "State")!;
+            var red = new SKColor(0xE5, 0x39, 0x35);
+            var green = new SKColor(0x43, 0xA0, 0x47);
+            using var redBmp = MakeBitmap(20, 15, red);
+            PaintClipboard.SetImage(redBmp);
+            Invoke(paint, "PasteFromClipboard");
+            Pump();
+            using var greenBmp = MakeBitmap(10, 10, green);
+            PaintClipboard.SetImage(greenBmp);
+            Invoke(paint, "PasteFromClipboard");
+            Pump();
+            Assert.Same(original, Get(paint, "State"));
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Assert.False((bool)Get(paint, "CanUndo"));
+            var blocks = PendingBlocks(paint);
+            Assert.Equal(new[] { new SKRect(40, 0, 60, 15), new SKRect(60, 0, 70, 10) },
+                blocks.Select(b => b.Rect).ToArray());
+            Assert.Equal(new SKRectI(0, 0, 70, 30), (SKRectI)Get(paint, "PastePreviewBounds"));
+
+            // Enter confirms all pending pictures as one canvas state.
+            var handleKey = typeof(PaintWorkspace).GetMethod("HandleKey", AnyInstance)!;
+            Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Enter })!);
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            var composed = (PaintState)Get(paint, "State")!;
+            Assert.NotSame(original, composed);
+            Assert.Equal(70, composed.Width);
+            Assert.Equal(30, composed.Height);
+            Assert.Empty(composed.Annotations);
+            Assert.Equal(SKColors.White, composed.Base.GetPixel(0, 0));
+            Assert.Equal(red, composed.Base.GetPixel(45, 5));
+            Assert.Equal(green, composed.Base.GetPixel(65, 5));
+            Assert.True((bool)Get(paint, "CanUndo"));
 
             Invoke(paint, "Undo");
             Pump();
-            block = Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
-            Assert.Equal(new SKRect(4, 0, 7, 2), block.Rect);
-
+            Assert.Same(original, Get(paint, "State"));
+            Assert.Null(Get(paint, "ActiveBlock"));
             Invoke(paint, "Redo");
             Pump();
-            block = Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
-            Assert.Equal(new SKRect(1, 1, 4, 3), block.Rect);
+            Assert.Same(composed, Get(paint, "State"));
+
+            // Cancel discards the pending pictures, including preview moves, and leaves the picture alone.
+            using var blueBmp = MakeBitmap(12, 8, new SKColor(0x1E, 0x88, 0xE5));
+            PaintClipboard.SetImage(blueBmp);
+            Invoke(paint, "PasteFromClipboard");
+            Pump();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Assert.Equal(new SKRect(70, 0, 82, 8), PendingBlocks(paint)[0].Rect);
+            DragPixels(canvas, CssPoint(canvas, 76, 4), 5, 7);
+            Assert.Equal(new SKRect(75, 7, 87, 15), PendingBlocks(paint)[0].Rect);
+            canvas.Refresh();
+            Pump();
+            var cancelRect = (RectangleF)canvas.GetType().GetField("_pasteCancelRect", AnyInstance)!.GetValue(canvas)!;
+            Assert.False(cancelRect.IsEmpty);
+            ClickCss(canvas, cancelRect);
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.Same(composed, Get(paint, "State"));
+            Assert.True((bool)Get(paint, "Dirty"));
+
+            // Esc also cancels without touching history.
+            PaintClipboard.SetImage(blueBmp);
+            Invoke(paint, "PasteFromClipboard");
+            Pump();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            Assert.True((bool)handleKey.Invoke(paint, new object[] { Keys.Escape })!);
+            Pump();
+            Assert.False((bool)Get(paint, "HasPendingPaste"));
+            Assert.Same(composed, Get(paint, "State"));
+            Assert.True((bool)Get(paint, "CanUndo"));
         });
     }
 
@@ -236,10 +341,17 @@ public sealed class PaintCanvasToolsTests
             PaintClipboard.SetImage(block);
             items.Single(item => item.Label == "粘贴").Action!();
             Pump();
+            Assert.True((bool)Get(paint, "HasPendingPaste"));
+            var pending = Assert.IsType<ImageAnnotation>(Get(paint, "SelectedPendingBlock"));
+            Assert.Equal(new SKRect(3, 0, 5, 2), pending.Rect);
+            Assert.Equal(3, ((PaintState)Get(paint, "State")!).Width);
+            Invoke(paint, "ConfirmPaste");
+            Pump();
             state = (PaintState)Get(paint, "State")!;
             Assert.Equal(5, state.Width);
             Assert.Equal(4, state.Height);
-            Assert.IsType<ImageAnnotation>(Get(paint, "ActiveBlock"));
+            Assert.Empty(state.Annotations);
+            Assert.Null(Get(paint, "ActiveBlock"));
 
             // Opened files are view-only: editing entries stay visible but disabled, while quarter turns rotate the view.
             var samplePath = WriteSamplePng(fileDir);
@@ -309,6 +421,42 @@ public sealed class PaintCanvasToolsTests
     private static int WindowCount(PaintWorkspace paint) =>
         ((ICollection)typeof(PaintWorkspace).GetField("_windows", AnyInstance)!.GetValue(paint)!).Count;
 
+    private static ImageAnnotation[] PendingBlocks(PaintWorkspace paint) =>
+        ((IEnumerable)Get(paint, "PendingPasteBlocks")).Cast<ImageAnnotation>().ToArray();
+
+    private static SKRect SelectedPendingRect(PaintWorkspace paint) =>
+        Assert.IsType<ImageAnnotation>(Get(paint, "SelectedPendingBlock")).Rect;
+
+    private static SKPoint CanvasOffset(Control canvas) =>
+        (SKPoint)canvas.GetType().GetField("_offset", AnyInstance)!.GetValue(canvas)!;
+
+    private static float CanvasZoom(Control canvas) =>
+        (float)canvas.GetType().GetField("_zoom", AnyInstance)!.GetValue(canvas)!;
+
+    private static Point CssPoint(Control canvas, float ix, float iy)
+    {
+        var offset = CanvasOffset(canvas);
+        var zoom = CanvasZoom(canvas);
+        return new Point((int)MathF.Round(offset.X + ix * zoom), (int)MathF.Round(offset.Y + iy * zoom));
+    }
+
+    private static void DragPixels(Control canvas, Point start, int dx, int dy)
+    {
+        var end = new Point(start.X + dx, start.Y + dy);
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, start);
+        SendMouse(canvas, "OnMouseMove", MouseButtons.Left, new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2));
+        SendMouse(canvas, "OnMouseMove", MouseButtons.Left, end);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, end);
+        Pump();
+    }
+
+    private static void ClickCss(Control canvas, RectangleF rect)
+    {
+        var p = new Point((int)MathF.Round(rect.X + rect.Width / 2f), (int)MathF.Round(rect.Y + rect.Height / 2f));
+        SendMouse(canvas, "OnMouseDown", MouseButtons.Left, p);
+        SendMouse(canvas, "OnMouseUp", MouseButtons.Left, p);
+    }
+
     private static void SendMouse(Control target, string method, MouseButtons button, Point p)
     {
         var m = target.GetType().GetMethod(method, AnyInstance, null, new[] { typeof(MouseEventArgs) }, null)!;
@@ -376,6 +524,13 @@ public sealed class PaintCanvasToolsTests
         foreach (var w in windows)
         {
             var t = w!.GetType();
+            var pasteField = t.GetField("Paste", AnyInstance);
+            var paste = pasteField?.GetValue(w);
+            if (paste != null)
+            {
+                paste.GetType().GetMethod("DisposeImages", AnyInstance)?.Invoke(paste, null);
+                pasteField!.SetValue(w, null);
+            }
             var history = t.GetField("History", AnyInstance)!.GetValue(w);
             if (history == null) continue;
             var current = history.GetType().GetProperty("Current", AnyInstance)!.GetValue(history);

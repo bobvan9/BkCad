@@ -2372,7 +2372,7 @@ puter-user-menu::part(apps-panel) {
 
 /* -- the signature dialog ------------------------------------------------------------ */
 
-.reminder-panel { width: min(520px, 100%); }
+.reminder-panel { width: min(760px, 100%); }
 
 .reminder-description {
   margin: 0 0 8px;
@@ -2400,6 +2400,20 @@ puter-user-menu::part(apps-panel) {
   cursor: pointer;
 }
 .reminder-check.reminder-rule-check { margin: 14px 0 6px; }
+
+.reminder-recipient-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 12px;
+}
+.reminder-recipient-row .reminder-check { margin: 0; }
+.reminder-inline-hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 
 .reminder-label {
   display: block;
@@ -2439,6 +2453,12 @@ puter-user-menu::part(apps-panel) {
 
 .reminder-end-mode { margin-top: 14px; }
 .reminder-end-mode > .reminder-label { margin-top: 0; }
+.reminder-period {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.reminder-period > .reminder-label { margin-top: 0; }
 
 .reminder-option {
   display: flex;
