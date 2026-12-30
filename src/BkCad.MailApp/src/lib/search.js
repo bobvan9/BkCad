@@ -251,7 +251,8 @@ export const needsIndexFor = (query, entries) =>
 // would otherwise be most of the payload:
 //   [sender name, sender address, snippet, has attachment, date in seconds,
 //    recipients as [name, address] pairs, (unused), (unused),
-//    1 where the message is one this account sent, subject]
+//    1 where the message is one this account sent, subject,
+//    cc recipients as [name, address] pairs]
 const SNIPPET_CAP = 160;
 // The subject is normally in the filename; it is kept here for the messages
 // the host listed by date and size only, whose filename has none.
@@ -313,7 +314,7 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
     hydrate(message, { needsRecipients = false } = {}) {
       const entry = entries[message.name];
       if (!Array.isArray(entry)) return false;
-      const [name, email, snippet, attachment, seconds, recipients, , , outgoing, subject] = entry;
+      const [name, email, snippet, attachment, seconds, recipients, , , outgoing, subject, cc] = entry;
       // A Sent row also needs its recipients marked as the account's own.
       // An entry written before that mark existed holds recipients nobody
       // can tell from the To line of received mail, so it is read again,
@@ -330,12 +331,16 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       // They remain useful for rows, but cannot prove a complete search.
       message.searchIncomplete = (snippet?.length ?? 0) >= SNIPPET_CAP
         || (recipients?.length ?? 0) >= RECIPIENT_CAP
+        || (cc?.length ?? 0) >= RECIPIENT_CAP
         || (subject?.length ?? 0) >= SUBJECT_CAP;
       message.hasAttachments = Boolean(attachment);
       if (seconds) message.date = new Date(seconds * 1000);
       if (subject && !message.subject) message.subject = subject;
       if (recipients) {
         message.to = recipients.map(([who, address]) => ({ name: who, email: address }));
+      }
+      if (Array.isArray(cc)) {
+        message.cc = cc.map(([who, address]) => ({ name: who, email: address }));
       }
       return true;
     },
@@ -397,8 +402,12 @@ export function createSearchIndex(scope, storage = window.localStorage, { cap = 
       const recipients = Array.isArray(message.to)
         ? message.to.slice(0, RECIPIENT_CAP).map((address) => [address.name ?? '', address.email ?? ''])
         : null;
+      const cc = Array.isArray(message.cc)
+        ? message.cc.slice(0, RECIPIENT_CAP).map((address) => [address.name ?? '', address.email ?? ''])
+        : null;
       entry.push(recipients ?? null, undefined, undefined, outgoing ? 1 : 0);
       entry.push((message.subject ?? '').slice(0, SUBJECT_CAP));
+      entry.push(cc);
       if (!(message.name in entries)) count++;
       entries[message.name] = entry;
       dirty = true;

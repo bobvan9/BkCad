@@ -132,6 +132,15 @@ public static partial class TranslationsZh
         m["Density"] = "密度";
         m["Compact"] = "紧凑";
         m["Compact rows fit more messages on screen."] = "紧凑列表每屏可以显示更多邮件。";
+        m["Priority reminders"] = "重点提醒";
+        m["When I am a recipient"] = "本人是收件人";
+        m["Senders"] = "发件人";
+        m["Separate multiple senders with commas."] = "可填写多个发送人，用逗号分隔。";
+        m["Keywords"] = "关键词";
+        m["Separate multiple keywords with commas. Matches the subject and message text."] =
+            "可填写多个关键词，用逗号分隔，匹配邮件主题和正文。";
+        m["Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message."] =
+            "符合任一条件且尚未回复的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，回复后提醒才会消失。";
         m["Writing"] = "撰写";
         m["Undo send"] = "撤销发送";
         m["No undo send"] = "不提供撤销发送";

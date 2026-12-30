@@ -72,6 +72,68 @@ public sealed class MailPreferencesTests
     }
 
     [Fact]
+    public void PriorityReminderRulesRoundTripNormalizeAndCompare()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "preferences.json");
+        var defaults = new MailPreferences();
+        Assert.False(defaults.RemindRecipient);
+        Assert.Equal("", defaults.RemindSenders);
+        Assert.Equal("", defaults.RemindKeywords);
+        Assert.Equal("", MailPreferences.NormalizeReminderList(null));
+        Assert.Equal("", MailPreferences.NormalizeReminderList("  ，; \r\n "));
+        Assert.Equal("a@x.com, b@x.com",
+            MailPreferences.NormalizeReminderList(" a@x.com，A@X.COM; b@x.com\r\n a@x.com "));
+
+        MailPreferencesStore.Save(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = " Alice@Example.com，bob@example.com;\n alice@example.com ",
+            RemindKeywords = " Invoice , URGENT\r\ninvoice ",
+        }, path);
+        var loaded = MailPreferencesStore.Load(path);
+        Assert.True(loaded.RemindRecipient);
+        Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
+        Assert.Equal("Invoice, URGENT", loaded.RemindKeywords);
+        Assert.True(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = "alice@example.com, BOB@EXAMPLE.COM",
+            RemindKeywords = "invoice, urgent",
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = false,
+            RemindSenders = loaded.RemindSenders,
+            RemindKeywords = loaded.RemindKeywords,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = "alice@example.com",
+            RemindKeywords = loaded.RemindKeywords,
+        }));
+        Assert.False(loaded.SameAs(new MailPreferences
+        {
+            RemindRecipient = true,
+            RemindSenders = loaded.RemindSenders,
+            RemindKeywords = "invoice",
+        }));
+
+        var clone = loaded.Clone();
+        Assert.True(loaded.SameAs(clone));
+        clone.RemindSenders = "changed@example.com";
+        Assert.Equal("Alice@Example.com, bob@example.com", loaded.RemindSenders);
+
+        // Preferences files from before reminders existed keep their defaults.
+        File.WriteAllText(path, "{\"Density\":\"compact\"}");
+        var older = MailPreferencesStore.Load(path);
+        Assert.False(older.RemindRecipient);
+        Assert.Equal("", older.RemindSenders);
+        Assert.Equal("", older.RemindKeywords);
+    }
+
+    [Fact]
     public void RichSignatureRoundTripsAndRejectsInvalidValues()
     {
         using var tmp = new TempDir();

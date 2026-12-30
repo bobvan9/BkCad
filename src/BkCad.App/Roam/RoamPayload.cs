@@ -235,6 +235,16 @@ internal static class RoamPayload
                 AttachmentFolder = prefs.ContainsKey("attachmentFolder")
                     ? ReadString(prefs, "attachmentFolder") ?? ""
                     : localPreferences.AttachmentFolder,
+                RemindRecipient = prefs.ContainsKey("remindRecipient")
+                    ? prefs["remindRecipient"] is JsonValue remindValue &&
+                      remindValue.TryGetValue<bool>(out var remind) && remind
+                    : localPreferences.RemindRecipient,
+                RemindSenders = prefs.ContainsKey("remindSenders")
+                    ? ReadString(prefs, "remindSenders") ?? ""
+                    : localPreferences.RemindSenders,
+                RemindKeywords = prefs.ContainsKey("remindKeywords")
+                    ? ReadString(prefs, "remindKeywords") ?? ""
+                    : localPreferences.RemindKeywords,
             };
             if (prefs["signatureFormat"] is JsonObject format)
             {
@@ -435,6 +445,9 @@ internal static class RoamPayload
                 ["undoSend"] = prefs.UndoSendSeconds,
                 ["signature"] = prefs.Signature,
                 ["attachmentFolder"] = prefs.AttachmentFolder,
+                ["remindRecipient"] = prefs.RemindRecipient,
+                ["remindSenders"] = prefs.RemindSenders,
+                ["remindKeywords"] = prefs.RemindKeywords,
                 ["signatureFormat"] = new JsonObject
                 {
                     ["fontFamily"] = prefs.SignatureFontFamily,

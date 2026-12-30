@@ -798,6 +798,7 @@ const metadataPatch = (message, head, body) => {
   const patch = {
     from,
     to: parseAddressList(headers.get('to') || ''),
+    cc: parseAddressList(headers.get('cc') || ''),
     // The preview line is what the writer wrote, not the copy of the message
     // they were answering: a reply of one line used to run straight into
     // "On Wednesday, Tom wrote: > ..." and the row said nothing about the
@@ -821,6 +822,7 @@ const metadataPatch = (message, head, body) => {
 const unreadablePatch = () => ({
   from: { name: '(unreadable)', email: '' },
   to: [],
+  cc: [],
   snippet: '',
   hasAttachments: false,
   unreadable: true,

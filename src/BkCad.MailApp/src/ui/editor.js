@@ -9,6 +9,21 @@ import { isRasterImageType } from '../lib/mime.js';
 
 const IMAGE_FILE_NAME = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
 
+const IMAGE_MIN_WIDTH = 32;
+const IMAGE_MAX_SIDE = 4096;
+const IMAGE_RESIZE_STEP = 10;
+const IMAGE_RESIZE_STEP_LARGE = 50;
+const IMAGE_RESIZE_ICON = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">'
+  + '<path d="M13.5 6.5v7h-7M13.5 6.5l-7 7" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const positivePx = (value) => {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+};
+
+const clampValue = (value, min, max) => Math.min(max, Math.max(min, value));
+
 const isRasterFile = (file) => {
   const type = String(file?.type || '').trim().toLowerCase();
   if (isRasterImageType(type)) return true;
@@ -617,6 +632,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   // still editing the text it put in the <font>, and taking it out from under
   // it left the first keystroke of the word behind ("n日本"). Once it is done.
   body.addEventListener('input', (event) => {
+    if (selectedImage) clearImageSelection();
     if (!event.isComposing && body.querySelector('font')) normalizeFonts();
     changed();
   });
@@ -763,7 +779,259 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
   // `htmlToText` then has no block to hang a line break on.
   exec('defaultParagraphSeparator', 'div');
 
-  const root = el('div.rte', {}, toolbar, linkPanel, body);
+  const imageSizeBadge = el('span.rte-image-size', { 'aria-hidden': 'true' });
+  const imageResizeGrip = el('button.rte-image-grip', {
+    type: 'button',
+    title: t('Resize image'),
+    'aria-label': t('Resize image'),
+    html: IMAGE_RESIZE_ICON,
+  });
+  const imageResize = el('div.rte-image-resize', { hidden: true },
+    imageSizeBadge, imageResizeGrip);
+
+  const root = el('div.rte', {}, toolbar, linkPanel, body, imageResize);
+
+  let selectedImage = null;
+  let imageDrag = null;
+  let imageObserver = null;
+  const imageLifecycle = new AbortController();
+
+  const imageMetrics = (image) => {
+    const rect = image.getBoundingClientRect?.();
+    const rectWidth = positivePx(rect?.width);
+    const rectHeight = positivePx(rect?.height);
+    const attrWidth = positivePx(image.getAttribute('width'));
+    const attrHeight = positivePx(image.getAttribute('height'));
+    const naturalWidth = positivePx(image.naturalWidth);
+    const naturalHeight = positivePx(image.naturalHeight);
+    const width = rectWidth || attrWidth || naturalWidth;
+    let ratio = 0;
+    if (rectWidth && rectHeight) ratio = rectHeight / rectWidth;
+    else if (attrWidth && attrHeight) ratio = attrHeight / attrWidth;
+    else if (naturalWidth && naturalHeight) ratio = naturalHeight / naturalWidth;
+    let height = rectHeight || attrHeight;
+    if (!(height > 0) && !(ratio > 0) && width > 0 && naturalHeight) height = naturalHeight;
+    if (!(ratio > 0) && width > 0 && height > 0) ratio = height / width;
+    if (!(height > 0) && width > 0 && ratio > 0) height = width * ratio;
+    return { width, height, ratio };
+  };
+
+  const imageWidthLimit = (image, metrics) => {
+    let available = 0;
+    const bodyWidth = positivePx(body.getBoundingClientRect?.().width)
+      || positivePx(body.clientWidth);
+    if (bodyWidth > 0) {
+      let padding = 0;
+      try {
+        const style = window.getComputedStyle?.(body);
+        if (style) {
+          padding = (Number.parseFloat(style.paddingLeft) || 0)
+            + (Number.parseFloat(style.paddingRight) || 0);
+        }
+      } catch { /* no computed style here */ }
+      available = bodyWidth > padding ? bodyWidth - padding : bodyWidth;
+    }
+    const ratioLimit = metrics.ratio > 0
+      ? Math.floor(IMAGE_MAX_SIDE / metrics.ratio)
+      : IMAGE_MAX_SIDE;
+    const limit = Math.min(IMAGE_MAX_SIDE, ratioLimit, available || IMAGE_MAX_SIDE);
+    const current = metrics.width
+      || positivePx(image.getAttribute('width'))
+      || positivePx(image.naturalWidth);
+    const floor = Math.min(IMAGE_MIN_WIDTH, current || IMAGE_MIN_WIDTH);
+    return Math.max(floor, limit, current);
+  };
+
+  const applyImageSize = (image, width, ratio) => {
+    let roundedWidth = Math.max(1, Math.round(width));
+    let roundedHeight = Math.max(1, Math.round(roundedWidth * ratio));
+    if (roundedHeight > IMAGE_MAX_SIDE && ratio > 0) {
+      roundedWidth = Math.max(1, Math.floor(IMAGE_MAX_SIDE / ratio));
+      roundedHeight = Math.max(1, Math.round(roundedWidth * ratio));
+      if (roundedHeight > IMAGE_MAX_SIDE) roundedHeight = IMAGE_MAX_SIDE;
+    }
+    image.setAttribute('width', String(roundedWidth));
+    image.setAttribute('height', String(roundedHeight));
+    image.setAttribute('style', `width: ${roundedWidth}px; height: auto; max-width: 100%`);
+    return { width: roundedWidth, height: roundedHeight };
+  };
+
+  const showImageSize = (width, height) => {
+    imageSizeBadge.textContent = `${Math.round(width)} × ${Math.round(height)} px`;
+  };
+
+  const syncImageOverlay = () => {
+    if (!selectedImage) {
+      imageResize.hidden = true;
+      return;
+    }
+    if (!root.isConnected || !body.contains(selectedImage)) {
+      selectedImage = null;
+      imageResize.hidden = true;
+      return;
+    }
+    const rootRect = root.getBoundingClientRect?.();
+    const imageRect = selectedImage.getBoundingClientRect?.();
+    const width = positivePx(imageRect?.width);
+    const height = positivePx(imageRect?.height);
+    if (!rootRect || !(width > 0) || !(height > 0)) {
+      imageResize.hidden = true;
+      return;
+    }
+    imageResize.hidden = false;
+    imageResize.style.left = `${(Number(imageRect.left) || 0) - (Number(rootRect.left) || 0)}px`;
+    imageResize.style.top = `${(Number(imageRect.top) || 0) - (Number(rootRect.top) || 0)}px`;
+    imageResize.style.width = `${width}px`;
+    imageResize.style.height = `${height}px`;
+    const metrics = imageMetrics(selectedImage);
+    showImageSize(metrics.width || width, metrics.height || height);
+  };
+
+  function finishImageDrag(event, { commit = true } = {}) {
+    if (!imageDrag) return;
+    if (event?.pointerId != null && imageDrag.pointerId != null
+      && event.pointerId !== imageDrag.pointerId) return;
+    const { pointerId, image, resized } = imageDrag;
+    imageDrag = null;
+    root.classList.remove('resizing-image');
+    try {
+      if (pointerId != null && imageResizeGrip.hasPointerCapture?.(pointerId)) {
+        imageResizeGrip.releasePointerCapture(pointerId);
+      }
+    } catch { /* capture may already be gone */ }
+    if (commit && resized && selectedImage === image && body.contains(image)) {
+      changed();
+      syncImageOverlay();
+    }
+  }
+
+  function clearImageSelection({ commit = true } = {}) {
+    if (imageDrag) finishImageDrag(null, { commit });
+    selectedImage = null;
+    imageResize.hidden = true;
+  }
+
+  const selectImage = (image) => {
+    if (!image || !body.contains(image)) return;
+    if (body.getAttribute('contenteditable') === 'false') return;
+    selectedImage = image;
+    syncImageOverlay();
+  };
+
+  body.addEventListener('click', (event) => {
+    const image = event.target?.closest?.('img');
+    if (image && body.contains(image)) {
+      selectImage(image);
+      return;
+    }
+    if (selectedImage) clearImageSelection();
+  });
+
+  body.addEventListener('load', (event) => {
+    if (selectedImage && event.target === selectedImage) syncImageOverlay();
+  }, true);
+
+  imageResizeGrip.addEventListener('pointerdown', (event) => {
+    if (!selectedImage || !body.contains(selectedImage)) return;
+    if (body.getAttribute('contenteditable') === 'false') return;
+    if (event.button != null && event.button !== 0) return;
+    const metrics = imageMetrics(selectedImage);
+    if (!(metrics.width > 0) || !(metrics.ratio > 0)) return;
+    imageDrag = {
+      pointerId: event.pointerId ?? null,
+      startX: Number(event.clientX) || 0,
+      startY: Number(event.clientY) || 0,
+      startWidth: metrics.width,
+      startHeight: metrics.width * metrics.ratio,
+      ratio: metrics.ratio,
+      maxWidth: imageWidthLimit(selectedImage, metrics),
+      appliedWidth: Math.round(metrics.width),
+      image: selectedImage,
+      resized: false,
+    };
+    root.classList.add('resizing-image');
+    try { imageResizeGrip.focus?.({ preventScroll: true }); } catch { /* focus is optional */ }
+    try { imageResizeGrip.setPointerCapture?.(event.pointerId); } catch { /* not every environment captures */ }
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  const onImagePointerMove = (event) => {
+    if (!imageDrag) return;
+    if (event.pointerId != null && imageDrag.pointerId != null
+      && event.pointerId !== imageDrag.pointerId) return;
+    const dx = (Number(event.clientX) || 0) - imageDrag.startX;
+    const dy = (Number(event.clientY) || 0) - imageDrag.startY;
+    const widthScale = imageDrag.startWidth > 0
+      ? (imageDrag.startWidth + dx) / imageDrag.startWidth
+      : 1;
+    const heightScale = imageDrag.startHeight > 0
+      ? (imageDrag.startHeight + dy) / imageDrag.startHeight
+      : widthScale;
+    const scale = Math.abs(widthScale - 1) >= Math.abs(heightScale - 1)
+      ? widthScale
+      : heightScale;
+    const minWidth = Math.min(IMAGE_MIN_WIDTH, imageDrag.startWidth);
+    const nextWidth = clampValue(imageDrag.startWidth * scale, minWidth, imageDrag.maxWidth);
+    const rounded = Math.max(1, Math.round(nextWidth));
+    if (rounded === imageDrag.appliedWidth) return;
+    imageDrag.appliedWidth = rounded;
+    imageDrag.resized = true;
+    const applied = applyImageSize(imageDrag.image, nextWidth, imageDrag.ratio);
+    showImageSize(applied.width, applied.height);
+    syncImageOverlay();
+    event.preventDefault?.();
+  };
+
+  document.addEventListener('pointermove', onImagePointerMove, { signal: imageLifecycle.signal });
+  document.addEventListener('pointerup', (event) => finishImageDrag(event), { signal: imageLifecycle.signal });
+  document.addEventListener('pointercancel', (event) => finishImageDrag(event), { signal: imageLifecycle.signal });
+  window.addEventListener('blur', () => finishImageDrag(null), { signal: imageLifecycle.signal });
+  window.addEventListener('resize', syncImageOverlay, { signal: imageLifecycle.signal });
+  document.addEventListener('pointerdown', (event) => {
+    if (!selectedImage) return;
+    if (imageResize.contains(event.target) || body.contains(event.target)) return;
+    clearImageSelection();
+  }, { signal: imageLifecycle.signal });
+
+  imageResizeGrip.addEventListener('keydown', (event) => {
+    if (!selectedImage || !body.contains(selectedImage)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      clearImageSelection();
+      body.focus({ preventScroll: true });
+      return;
+    }
+    const step = event.shiftKey ? IMAGE_RESIZE_STEP_LARGE : IMAGE_RESIZE_STEP;
+    let delta = 0;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') delta = step;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') delta = -step;
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (body.getAttribute('contenteditable') === 'false') return;
+    const metrics = imageMetrics(selectedImage);
+    if (!(metrics.width > 0) || !(metrics.ratio > 0)) return;
+    const currentWidth = Math.round(metrics.width);
+    const minWidth = Math.min(IMAGE_MIN_WIDTH, metrics.width);
+    const nextWidth = Math.round(clampValue(
+      currentWidth + delta,
+      minWidth,
+      imageWidthLimit(selectedImage, metrics),
+    ));
+    if (nextWidth === currentWidth) return;
+    const applied = applyImageSize(selectedImage, nextWidth, metrics.ratio);
+    showImageSize(applied.width, applied.height);
+    changed();
+    syncImageOverlay();
+  });
+
+  if (typeof ResizeObserver === 'function') {
+    imageObserver = new ResizeObserver(() => syncImageOverlay());
+    imageObserver.observe(body);
+    imageObserver.observe(root);
+  }
 
   return {
     root,
@@ -778,6 +1046,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
      * storage, which is a place its markup could have been edited by hand.
      */
     setHtml(html) {
+      clearImageSelection({ commit: false });
       body.innerHTML = cleanHtml(html);
       // Filling the editor is not the writer typing, so no autosave is
       // triggered: this runs while the dialog is being built.
@@ -850,7 +1119,19 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
       }
       remember();
       changed();
+      if (placed) selectImage(placed);
       return true;
+    },
+
+    /** Stop showing the image resize frame, cancelling a drag in progress. */
+    clearImageSelection,
+
+    /** Release document and window listeners owned by this editor. */
+    destroy() {
+      clearImageSelection({ commit: false });
+      imageObserver?.disconnect();
+      imageObserver = null;
+      imageLifecycle.abort();
     },
 
     /**

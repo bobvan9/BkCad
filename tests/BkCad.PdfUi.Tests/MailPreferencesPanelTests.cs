@@ -52,6 +52,73 @@ public sealed class MailPreferencesPanelTests
         }, TimeSpan.FromSeconds(30));
     }
 
+    [Fact]
+    public void PriorityReminderFieldsNormalizeAndReportChanges()
+    {
+        UiHost.Run(() =>
+        {
+            var previousLang = Loc.Current;
+            try
+            {
+                Loc.Set(Lang.En);
+                var panel = new MailPreferencesPanel(new MailPreferences());
+                var recipient = Field<WinForms.CheckBox>(panel, "_remindRecipient");
+                var senders = Field<WinForms.TextBox>(panel, "_remindSenders");
+                var keywords = Field<WinForms.TextBox>(panel, "_remindKeywords");
+                Assert.False(recipient.Checked);
+                Assert.Equal("", senders.Text);
+                Assert.Equal("", keywords.Text);
+                Assert.Equal("name@example.com, other@example.com", senders.PlaceholderText);
+                Assert.Equal("invoice, urgent", keywords.PlaceholderText);
+
+                var initial = panel.TryRead(out var initialError);
+                Assert.NotNull(initial);
+                Assert.Equal("", initialError);
+                Assert.False(initial!.RemindRecipient);
+                Assert.False(panel.HasChanges(initial));
+
+                recipient.Checked = true;
+                senders.Text = " Alice@Example.com，bob@example.com; alice@example.com ";
+                keywords.Text = " Invoice\nURGENT, invoice ";
+                var next = panel.TryRead(out var error);
+                Assert.NotNull(next);
+                Assert.Equal("", error);
+                Assert.True(next!.RemindRecipient);
+                Assert.Equal("Alice@Example.com, bob@example.com", next.RemindSenders);
+                Assert.Equal("Invoice, URGENT", next.RemindKeywords);
+                Assert.True(panel.HasChanges(next));
+
+                var existing = new MailPreferencesPanel(new MailPreferences
+                {
+                    RemindRecipient = true,
+                    RemindSenders = "a@example.com, b@example.com",
+                    RemindKeywords = "invoice",
+                });
+                var unchanged = existing.TryRead(out var existingError);
+                Assert.NotNull(unchanged);
+                Assert.Equal("", existingError);
+                Assert.True(unchanged!.RemindRecipient);
+                Assert.Equal("a@example.com, b@example.com", unchanged.RemindSenders);
+                Assert.Equal("invoice", unchanged.RemindKeywords);
+                Assert.False(existing.HasChanges(unchanged));
+
+                Assert.Equal("重点提醒", TranslationsZh.Map["Priority reminders"]);
+                Assert.Equal("本人是收件人", TranslationsZh.Map["When I am a recipient"]);
+                Assert.Equal("发件人", TranslationsZh.Map["Senders"]);
+                Assert.Equal("可填写多个发送人，用逗号分隔。", TranslationsZh.Map["Separate multiple senders with commas."]);
+                Assert.Equal("关键词", TranslationsZh.Map["Keywords"]);
+                Assert.Equal("可填写多个关键词，用逗号分隔，匹配邮件主题和正文。",
+                    TranslationsZh.Map["Separate multiple keywords with commas. Matches the subject and message text."]);
+                Assert.Equal("符合任一条件且尚未回复的邮件会显示在邮箱顶部的红色横幅中并滚动标题；点击标题可打开邮件，回复后提醒才会消失。",
+                    TranslationsZh.Map["Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message."]);
+            }
+            finally
+            {
+                Loc.Set(previousLang);
+            }
+        }, TimeSpan.FromSeconds(30));
+    }
+
     private static T Field<T>(object target, string name) =>
         (T)target.GetType().GetField(name, AnyInstance)!.GetValue(target)!;
 }

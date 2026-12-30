@@ -33,6 +33,7 @@ describe('with Chinese asked for', () => {
     expect(t('Inbox')).toBe('收件箱');
     expect(t('Replied')).toBe('已回复');
     expect(t('Something went wrong')).toBe('出错了');
+    expect(t('Resize image')).toBe('调整图片大小');
     expect(el('button', { title: 'Compose' }, 'Send').textContent).toBe('发送');
   });
 
@@ -63,6 +64,21 @@ describe('with Chinese asked for', () => {
     expect(node.childNodes[3].textContent).toBe('中文');
   });
 
+  it('maps the priority reminder strings', () => {
+    zh();
+    expect(t('Priority reminders')).toBe('重点提醒');
+    expect(t('Priority reminders…')).toBe('重点提醒…');
+    expect(t('When I am a recipient')).toBe('本人是收件人');
+    expect(t('Senders')).toBe('发件人');
+    expect(t('Separate multiple senders with commas.')).toBe('可填写多个发送人，用逗号分隔。');
+    expect(t('Keywords')).toBe('关键词');
+    expect(t('Separate multiple keywords with commas. Matches the subject and message text.'))
+      .toBe('可填写多个关键词，用逗号分隔，匹配邮件主题和正文。');
+    expect(t('Open reminder: {x}')).toBe('打开提醒邮件：{x}');
+    expect(tf('Open reminder: {x}', '发票')).toBe('打开提醒邮件：发票');
+    expect(t('Priority reminder settings saved.')).toBe('重点提醒设置已保存。');
+  });
+
   it('renders the inbox chrome in Chinese', async () => {
     zh();
     const root = document.createElement('div');
@@ -78,6 +94,8 @@ describe('with Chinese asked for', () => {
       expect(labels).toEqual(expect.arrayContaining(['收件箱', '星标', '已延后', '垃圾箱']));
       expect(root.querySelector('[aria-label="设置"]')).not.toBeNull();
       expect(root.querySelector('[aria-label="Settings"]')).toBeNull();
+      expect(root.querySelector('.priority-reminder-label').textContent).toContain('重点提醒');
+      expect(root.querySelector('[role="region"]').getAttribute('aria-label')).toBe('重点提醒');
     } finally {
       root.remove();
     }

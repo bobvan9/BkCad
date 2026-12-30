@@ -50,6 +50,11 @@ public sealed class MailPreferences
     /// <summary>Folder where downloaded attachments are saved first; empty uses the system Downloads folder.</summary>
     public string AttachmentFolder { get; set; } = "";
 
+    /// <summary>Priority reminders: messages to reply to stay in a banner above the mailbox.</summary>
+    public bool RemindRecipient { get; set; }
+    public string RemindSenders { get; set; } = "";
+    public string RemindKeywords { get; set; } = "";
+
     public MailPreferences Clone() => new()
     {
         Density = Density,
@@ -63,6 +68,9 @@ public sealed class MailPreferences
         SignatureLogoType = SignatureLogoType,
         SignatureLogoData = SignatureLogoData,
         AttachmentFolder = AttachmentFolder,
+        RemindRecipient = RemindRecipient,
+        RemindSenders = RemindSenders,
+        RemindKeywords = RemindKeywords,
     };
 
     public MailPreferences Normalized()
@@ -83,6 +91,9 @@ public sealed class MailPreferences
             SignatureLogoType = logoType,
             SignatureLogoData = logoData,
             AttachmentFolder = (AttachmentFolder ?? "").Trim(),
+            RemindRecipient = RemindRecipient,
+            RemindSenders = NormalizeReminderList(RemindSenders),
+            RemindKeywords = NormalizeReminderList(RemindKeywords),
         };
     }
 
@@ -100,11 +111,27 @@ public sealed class MailPreferences
                a.SignatureLogoName == b.SignatureLogoName &&
                a.SignatureLogoType == b.SignatureLogoType &&
                a.SignatureLogoData == b.SignatureLogoData &&
-               string.Equals(a.AttachmentFolder, b.AttachmentFolder, StringComparison.OrdinalIgnoreCase);
+               string.Equals(a.AttachmentFolder, b.AttachmentFolder, StringComparison.OrdinalIgnoreCase) &&
+               a.RemindRecipient == b.RemindRecipient &&
+               string.Equals(a.RemindSenders, b.RemindSenders, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(a.RemindKeywords, b.RemindKeywords, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string NormalizeSignature(string? signature) =>
         (signature ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+
+    public static string NormalizeReminderList(string? text)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var items = new List<string>();
+        foreach (var part in (text ?? "").Split(new[] { ',', '，', ';', '；', '\r', '\n' },
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length == 0 || !seen.Add(part)) continue;
+            items.Add(part);
+        }
+        return string.Join(", ", items);
+    }
 
     /// <summary>Validates a picked logo file and returns its canonical name, MIME type and base64 bytes.</summary>
     public static bool TryCreateSignatureLogo(

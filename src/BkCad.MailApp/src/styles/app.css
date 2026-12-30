@@ -230,6 +230,97 @@
   outline-offset: -2px;
 }
 
+/* Priority reminders: a red ribbon to the right of search with the subjects
+   of messages still waiting for a reply, scrolling past until answered. */
+.priority-reminder {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: clamp(280px, 34vw, 520px);
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 10px;
+  border-radius: 14px;
+  background: #c5221f;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  overflow: hidden;
+  cursor: pointer;
+}
+.priority-reminder[hidden] { display: none; }
+.priority-reminder-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.18);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.priority-reminder-icon { display: inline-flex; line-height: 0; }
+.priority-reminder-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+}
+.priority-reminder-track {
+  display: flex;
+  width: max-content;
+  animation: priority-reminder-scroll var(--reminder-duration, 18s) linear infinite;
+  will-change: transform;
+}
+.priority-reminder-group {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding-right: 28px;
+  white-space: nowrap;
+}
+.priority-reminder-clone { pointer-events: none; }
+.priority-reminder-item {
+  flex: none;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.priority-reminder-item:hover { text-decoration: underline; text-underline-offset: 3px; }
+.priority-reminder-item:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.priority-reminder:hover .priority-reminder-track,
+.priority-reminder:focus-within .priority-reminder-track {
+  animation-play-state: paused;
+}
+@keyframes priority-reminder-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .priority-reminder-track { animation: none; }
+  .priority-reminder-clone { display: none; }
+  .priority-reminder-viewport { overflow-x: auto; }
+}
+@media print {
+  .priority-reminder { display: none !important; }
+}
+
 .topbar-actions {
   margin-left: auto;
   display: flex;
@@ -1788,12 +1879,67 @@ puter-user-menu::part(apps-panel) {
 .rte-body ul,
 .rte-body ol { margin: 0; padding-left: 26px; }
 .rte-body a { color: var(--accent); }
+.rte { position: relative; }
 .rte-body img {
   display: inline-block;
   max-width: 100%;
   height: auto;
   margin: 4px 0;
   vertical-align: middle;
+  cursor: pointer;
+}
+.rte-image-resize {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.rte-image-resize[hidden] { display: none; }
+.rte-image-size {
+  position: absolute;
+  left: 0;
+  top: -25px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(20, 24, 32, .86);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rte-image-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  cursor: nwse-resize;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(50%, 50%);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+}
+.rte-image-grip:hover { filter: brightness(1.08); }
+.rte-image-grip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rte-image-grip svg { display: block; pointer-events: none; }
+.rte.resizing-image,
+.rte.resizing-image * {
+  cursor: nwse-resize !important;
+  user-select: none !important;
 }
 
 /* A separate footer cannot obscure the editor or its focus indicator. */
@@ -2058,6 +2204,13 @@ puter-user-menu::part(apps-panel) {
     max-width: none;
   }
   .search-input { height: 44px; }
+  .priority-reminder {
+    order: 10;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    height: 42px;
+  }
 
   /* Sidebar becomes an off-canvas drawer under the hamburger. */
   .sidebar {
@@ -2213,6 +2366,64 @@ puter-user-menu::part(apps-panel) {
 }
 
 /* -- the signature dialog ------------------------------------------------------------ */
+
+.reminder-panel { width: min(520px, 100%); }
+
+.reminder-description {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.reminder-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.reminder-check input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.reminder-label {
+  display: block;
+  margin: 12px 0 6px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.reminder-input {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+}
+.reminder-input::placeholder { color: var(--ink-3); }
+.reminder-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.reminder-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 
 .signature-panel { width: min(520px, 100%); }
 

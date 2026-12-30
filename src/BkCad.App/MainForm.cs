@@ -795,6 +795,11 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     internal void RestoreFromTray()
     {
+        BringToForeground();
+    }
+
+    internal void BringToForeground()
+    {
         if (IsDisposed) return;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
@@ -3386,7 +3391,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         try
         {
             var initialErpUrl = kind == ModuleKind.Erp ? _erp.CurrentUrl : null;
-            windows.OpenDetachedWindow(screenPoint, this, kind, initialErpUrl);
+            var target = windows.OpenDetachedWindow(screenPoint, this, kind, initialErpUrl);
+            if (ActiveModule == kind) LeaveOtherModes();
+            target.BringToForeground();
         }
         catch (Exception ex)
         {
@@ -3394,7 +3401,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             ShowToast("Could not open a new window.", error: true);
             return;
         }
-        if (ActiveModule == kind) LeaveOtherModes();
         AppLog.Info($"Detached module: {kind}");
     }
 

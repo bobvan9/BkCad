@@ -4,10 +4,9 @@ import { openCompose } from '../src/ui/compose.js';
 /**
  * Completing a recipient against the address book. The ranking itself is
  * covered in contacts.test.js; what is covered here is the field -- what makes
- * the list appear, what accepting one does to the chips, and the two things
- * that would make an autocomplete dangerous rather than useful: Enter meaning
- * something other than what was typed, and Escape closing the dialog instead
- * of the list.
+ * the list appear, what accepting one does to the chips, that Enter takes the
+ * top match by default, and that Escape closes the list without closing the
+ * dialog.
  */
 
 const BOOK = [
@@ -121,21 +120,37 @@ describe('completing a recipient', () => {
 });
 
 describe('choosing one', () => {
-  it('highlights nothing until an arrow key does', () => {
+  it('highlights the top suggestion by default', () => {
     modal = open();
     type(modal, 'meridian');
-    expect(optionsOf(modal).some((node) => node.classList.contains('is-active'))).toBe(false);
-    expect(inputOf(modal).hasAttribute('aria-activedescendant')).toBe(false);
+    expect(optionsOf(modal)[0].classList.contains('is-active')).toBe(true);
+    expect(optionsOf(modal)[0].getAttribute('aria-selected')).toBe('true');
+    expect(inputOf(modal).getAttribute('aria-activedescendant'))
+      .toBe('compose-to-suggestions-0');
   });
 
-  it('enters what was typed on Enter, not what was offered', () => {
+  it('takes the top match on Enter', () => {
     modal = open();
     type(modal, 'meridian');
-    // Two people match, and neither is what Enter means: nothing was
-    // highlighted, so the field takes the text it was given -- which here is
-    // not an address, and is marked as one that isn't rather than quietly
-    // replaced by a guess.
     expect(offered(modal)).toHaveLength(2);
+    press(modal, 'Enter');
+    expect(chipsOf(modal)).toEqual(['ana@meridianlabs.example']);
+    expect(inputOf(modal).value).toBe('');
+    expect(listOf(modal).hidden).toBe(true);
+  });
+
+  it('enters what was typed on Enter when nothing matches', () => {
+    modal = open();
+    type(modal, 'meridianzzz');
+    expect(listOf(modal).hidden).toBe(true);
+    press(modal, 'Enter');
+    expect(chipsOf(modal)).toEqual(['meridianzzz']);
+  });
+
+  it('enters what was typed after Escape puts the list away', () => {
+    modal = open();
+    type(modal, 'meridian');
+    press(modal, 'Escape');
     press(modal, 'Enter');
     expect(chipsOf(modal)).toEqual(['meridian']);
   });
@@ -143,7 +158,6 @@ describe('choosing one', () => {
   it('walks the list with the arrow keys and takes one on Enter', () => {
     modal = open();
     type(modal, 'meridian');
-    press(modal, 'ArrowDown');
     press(modal, 'ArrowDown');
     expect(inputOf(modal).getAttribute('aria-activedescendant'))
       .toBe('compose-to-suggestions-1');
@@ -153,7 +167,7 @@ describe('choosing one', () => {
     expect(listOf(modal).hidden).toBe(true);
   });
 
-  it('reaches the last one by arrowing up from nothing, and wraps', () => {
+  it('wraps around the list with the arrow keys', () => {
     modal = open();
     type(modal, 'meridian');
     press(modal, 'ArrowUp');
@@ -165,7 +179,6 @@ describe('choosing one', () => {
   it('takes the highlighted one on Tab as well', () => {
     modal = open();
     type(modal, 'meridian');
-    press(modal, 'ArrowDown');
     const event = press(modal, 'Tab');
     expect(event.defaultPrevented).toBe(true);
     expect(chipsOf(modal)).toEqual(['ana@meridianlabs.example']);
@@ -185,7 +198,6 @@ describe('choosing one', () => {
   it('chips the bare address, which is what a draft stores', () => {
     modal = open();
     type(modal, 'ana');
-    press(modal, 'ArrowDown');
     press(modal, 'Enter');
     // Not "Ana Petrova <ana@…>": the field has always held addresses, and the
     // name would only be parsed back off again. The chip *shows* the name,

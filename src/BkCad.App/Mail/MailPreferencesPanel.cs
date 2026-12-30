@@ -27,8 +27,8 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
     };
 
     private readonly ComboBox _density, _undoSend, _signatureFont, _signatureSize, _signatureColor;
-    private readonly CheckBox _signatureBold;
-    private readonly TextBox _signature, _attachmentFolder;
+    private readonly CheckBox _signatureBold, _remindRecipient;
+    private readonly TextBox _signature, _attachmentFolder, _remindSenders, _remindKeywords;
     private readonly Label _message, _logoNameLabel;
     private readonly PictureBox _logoPreview;
     private readonly Button _logoRemove;
@@ -65,6 +65,28 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
         AddRow(Group("Display",
             MakeField("Density", _density, "Compact rows fit more messages on screen.", out var densityHint, fill: !cards)));
         densityHint!.MaximumSize = new Size(hintWidth, 0);
+
+        _remindRecipient = Dlg.Check("When I am a recipient", _initial.RemindRecipient);
+        _remindRecipient.Margin = new Padding(0, 3, 0, 8);
+        _remindSenders = Dlg.Input(_initial.RemindSenders);
+        _remindSenders.PlaceholderText = "name@example.com, other@example.com";
+        _remindKeywords = Dlg.Input(_initial.RemindKeywords);
+        _remindKeywords.PlaceholderText = "invoice, urgent";
+        var remindHint = Dlg.Label(
+            "Messages that match any rule stay in the red reminder banner above the mailbox until you reply to them. Click a title to open the message.",
+            muted: true);
+        remindHint.MaximumSize = new Size(hintWidth, 0);
+        AddRow(Group("Priority reminders",
+            _remindRecipient,
+            MakeField("Senders", _remindSenders,
+                "Separate multiple senders with commas.",
+                out var sendersHint),
+            MakeField("Keywords", _remindKeywords,
+                "Separate multiple keywords with commas. Matches the subject and message text.",
+                out var keywordsHint),
+            remindHint));
+        sendersHint!.MaximumSize = new Size(hintWidth, 0);
+        keywordsHint!.MaximumSize = new Size(hintWidth, 0);
 
         var undoOptions = new List<ComboOption> { new(0, "No undo send") };
         foreach (var seconds in MailPreferences.UndoSendChoices.Where(s => s > 0))
@@ -305,6 +327,9 @@ internal sealed class MailPreferencesPanel : TableLayoutPanel
             SignatureLogoType = _logoType,
             SignatureLogoData = _logoData,
             AttachmentFolder = folder,
+            RemindRecipient = _remindRecipient.Checked,
+            RemindSenders = _remindSenders.Text,
+            RemindKeywords = _remindKeywords.Text,
         }.Normalized();
     }
 

@@ -407,10 +407,9 @@ export function openCompose({
    * being typed back into one.
    *
    * Typing into it completes against the addresses the app has already seen
-   * (contacts.js). The list is offered, never applied: nothing is highlighted
-   * until an arrow key highlights it, so Enter goes on meaning "the address I
-   * typed" rather than "whichever address the app guessed" -- which is the one
-   * way an autocomplete can send a message to the wrong person.
+   * (contacts.js). The best match starts highlighted, so Enter takes it, while
+   * the arrow keys move through the list and Escape puts it away to keep the
+   * address that was typed.
    */
   const recipientField = (id, label, value, placeholder) => {
     const recipients = parseAddresses(value);
@@ -717,10 +716,9 @@ export function openCompose({
         ),
       )));
 
-      // Nothing starts highlighted: see the field's own note above. Enter
-      // still means the address that was typed until an arrow key says
-      // otherwise.
-      active = -1;
+      // The best match starts highlighted so Enter takes it; an arrow key
+      // moves the highlight and Escape puts the list away.
+      active = 0;
       list.hidden = false;
       input.setAttribute('aria-expanded', 'true');
       paintActive();
@@ -1426,6 +1424,7 @@ export function openCompose({
     for (const control of form.querySelectorAll('input, select, button')) control.disabled = on;
     editor.body.setAttribute('contenteditable', String(!on));
     editor.body.setAttribute('aria-readonly', String(on));
+    if (on) editor.clearImageSelection();
     for (const button of [sendBtn, topSendBtn]) {
       button.disabled = on;
       button.classList.toggle('is-busy', on);
@@ -1737,6 +1736,7 @@ export function openCompose({
     onClose: () => {
       closeComposeMenu();
       closed = true;
+      editor.destroy();
       for (const image of inlineImages) releaseInline(image);
       discardedInline.clear();
       composeResizeLifecycle?.abort();

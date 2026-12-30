@@ -13,6 +13,7 @@ import { userMenu } from './usermenu.js';
 import { openSnooze } from './snooze.js';
 import { createSnooze, snoozeTime } from '../lib/snooze.js';
 import { openSignatureDialog } from './signature.js';
+import { openReminderDialog } from './reminders-dialog.js';
 import { discardComposer } from './compose.js';
 import {
   turnOnPush, turnOffPush, ensureSubscription, listenForPushes, stopListening,
@@ -61,6 +62,9 @@ import {
 import {
   parseMessageId, parseReferences,
 } from '../lib/message.js';
+import {
+  reminderRules, reminderRulesKey, hasReminderRules, rulesNeedBody, matchesReminder,
+} from '../lib/reminders.js';
 import {
   draftRelatedRecord, findRelated, readRelatedMeta, relatedKey,
 } from '../lib/related.js';
@@ -395,6 +399,7 @@ export function renderApp(root, ctx) {
       currentCard?.syncReplied?.();
       updateMeta();
       updateNavCounts();
+      scheduleReminders();
     },
   };
   const readState = createReadState(scope, storage, flagOptions);
@@ -452,6 +457,7 @@ export function renderApp(root, ctx) {
     if (!changed) return;
     for (const unit of shownUnits()) if (unit.row) updateRow(unit);
     currentCard?.syncReplied?.();
+    refreshReminders();
   };
 
   const HOST_REPLIED_SETTLE_MS = 250;
@@ -567,11 +573,14 @@ export function renderApp(root, ctx) {
   // "me" rather than repeating an address they own. The desktop host signs
   // the account in as the full mailbox address; the web app signs in with a
   // bare Puter username on its sending domains.
-  const ownAddresses = new Set((ctx.account?.username
-    ? (ctx.account.username.includes('@')
-      ? [ctx.account.username]
-      : PUTER_DOMAINS.map((domain) => `${ctx.account.username}@${domain}`))
-    : []).map((address) => address.toLowerCase()));
+  const ownAddresses = new Set([
+    ...(ctx.account?.username
+      ? (ctx.account.username.includes('@')
+        ? [ctx.account.username]
+        : PUTER_DOMAINS.map((domain) => `${ctx.account.username}@${domain}`))
+      : []),
+    ...(ctx.account?.email ? [ctx.account.email] : []),
+  ].map((address) => String(address).trim().toLowerCase()).filter(Boolean));
 
   // -- rows ---------------------------------------------------------------------
 
@@ -719,6 +728,30 @@ export function renderApp(root, ctx) {
         applyDensity();
       },
     })),
+    { separator: true },
+    {
+      label: 'Priority reminders…',
+      icon: 'alert',
+      onSelect: () => openReminderDialog({
+        value: {
+          recipient: settings.get('remindRecipient', false) === true,
+          senders: settings.get('remindSenders', ''),
+          keywords: settings.get('remindKeywords', ''),
+        },
+        onSave: (next) => {
+          const savedRecipient = settings.set('remindRecipient', next.recipient);
+          const savedSenders = settings.set('remindSenders', next.senders);
+          const savedKeywords = settings.set('remindKeywords', next.keywords);
+          const ok = savedRecipient && savedSenders && savedKeywords;
+          refreshReminders();
+          toast(
+            ok ? 'Priority reminder settings saved.'
+              : 'The priority reminder settings could not be saved on this device.',
+            { iconName: 'alert' },
+          );
+        },
+      }),
+    },
     // Writing only exists where sending does.
     canSend && { separator: true },
     canSend && { header: 'Writing' },
@@ -883,6 +916,24 @@ export function renderApp(root, ctx) {
     return el('div.menu-anchor', {}, button);
   };
 
+  const reminderTrack = el('div.priority-reminder-track');
+  const priorityReminder = el('div.priority-reminder', {
+    hidden: true,
+    role: 'region',
+    'aria-label': 'Priority reminders',
+    onclick: (event) => {
+      if (event.target?.closest?.('button')) return;
+      const first = reminderMessages[0];
+      if (first) openReminder(first).catch(() => {});
+    },
+  },
+    el('span.priority-reminder-label', {},
+      el('span.priority-reminder-icon', { html: icon('alert', 16), 'aria-hidden': 'true' }),
+      el('span', {}, 'Priority reminders'),
+    ),
+    el('div.priority-reminder-viewport', {}, reminderTrack),
+  );
+
   const brand = managed
     ? brandAccount()
     : el('div.brand', {},
@@ -897,6 +948,7 @@ export function renderApp(root, ctx) {
       el('span.search-icon', { html: icon('search', 18) }),
       searchInput,
     ),
+    priorityReminder,
     el('div.topbar-actions', {},
       themeBtn && el('div.menu-anchor', {}, themeBtn),
       !managed && (accountMenu ?? accountButton()),
@@ -939,6 +991,7 @@ export function renderApp(root, ctx) {
       repliedState.markReplied(name);
       for (const unit of shownUnits()) if (unit.row) updateRow(unit);
       currentCard?.syncReplied?.();
+      refreshReminders();
     },
   });
 
@@ -1860,6 +1913,7 @@ export function renderApp(root, ctx) {
           Object.assign(message, patch);
           remember(message);
           repaint(message);
+          scheduleReminders(120);
         })
         .finally(() => {
           enrichRunning--;
@@ -2632,6 +2686,7 @@ export function renderApp(root, ctx) {
     else applyFilter();
     syncSelection();
     updateNavCounts();
+    scheduleReminders();
   };
 
   // Sits above the rows in Trash. BkCad never deletes messages on the mail
@@ -3465,6 +3520,253 @@ export function renderApp(root, ctx) {
     searchIndex.flush();
   };
 
+  // -- priority reminders -------------------------------------------------------
+
+  const REMINDER_BODY_CONCURRENCY = 3;
+  let reminderMessages = [];
+  let reminderByKey = new Map();
+  let reminderSignature = '';
+  let reminderRulesKeyValue = null;
+  let reminderScannedBodies = new Set();
+  let reminderScannedHeads = new Set();
+  let reminderHeadActive = new Set();
+  let reminderBodyActive = new Set();
+  let reminderUpdateTimer = null;
+  let reminderBodiesReady = false;
+  let reminderBodiesLoading = null;
+  let reminderBodyQueue = [];
+  let reminderBodyRunning = 0;
+  let openReminderToken = 0;
+
+  function ensureReminderBodies() {
+    if (reminderBodiesReady || reminderBodiesLoading) return;
+    reminderBodiesLoading = Promise.resolve(bodyIndex.load()).catch(() => {}).then(() => {
+      reminderBodiesReady = true;
+      reminderBodiesLoading = null;
+      if (frame.isConnected) refreshReminders();
+    });
+  }
+
+  function scheduleReminders(delay = 40) {
+    if (reminderUpdateTimer) return;
+    reminderUpdateTimer = setTimeout(() => {
+      reminderUpdateTimer = null;
+      updateReminders();
+    }, delay);
+  }
+
+  function refreshReminders() {
+    if (reminderUpdateTimer) {
+      clearTimeout(reminderUpdateTimer);
+      reminderUpdateTimer = null;
+    }
+    updateReminders();
+  }
+
+  function pumpReminderBodies() {
+    if (!frame.isConnected) {
+      reminderBodyQueue.length = 0;
+      return;
+    }
+    while (reminderBodyRunning < REMINDER_BODY_CONCURRENCY && reminderBodyQueue.length) {
+      const job = reminderBodyQueue.shift();
+      const message = job.message;
+      reminderBodyRunning++;
+      const read = job.kind === 'head'
+        ? enrichMessage(messageReads, message)
+        : enrichMessageBody(ctx.fs, message);
+      read.then((patch) => {
+        Object.assign(message, patch);
+        if (typeof patch.bodyText === 'string') rememberBody(message.name, patch.bodyText);
+        remember(message);
+        repaint(message);
+      }).catch(() => {}).finally(() => {
+        reminderBodyRunning--;
+        if (job.kind === 'head') reminderHeadActive.delete(message.name);
+        else reminderBodyActive.delete(message.name);
+        if (!frame.isConnected) {
+          reminderBodyQueue.length = 0;
+          return;
+        }
+        scheduleReminders(0);
+        pumpReminderBodies();
+      });
+    }
+  }
+
+  function renderReminderBanner(messages) {
+    reminderMessages = messages;
+    reminderByKey = new Map(messages.map((message) => [message.name, message]));
+    if (!messages.length) {
+      if (reminderSignature) {
+        reminderSignature = '';
+        clear(reminderTrack);
+        priorityReminder.style.removeProperty('--reminder-duration');
+      }
+      priorityReminder.hidden = true;
+      return;
+    }
+    const signature = messages
+      .map((message) => `${message.name}\u0000${message.subject ?? ''}`)
+      .join('\u0001');
+    if (signature !== reminderSignature) {
+      reminderSignature = signature;
+      const makeGroup = (duplicate) => {
+        const group = el('div.priority-reminder-group');
+        if (duplicate) {
+          group.setAttribute('aria-hidden', 'true');
+          group.classList.add('priority-reminder-clone');
+        }
+        for (const message of messages) {
+          const subject = message.subject || t('(no subject)');
+          const item = el('button.priority-reminder-item', {
+            type: 'button',
+            'aria-label': tf('Open reminder: {x}', subject),
+            dataset: { reminderKey: message.name },
+            onclick: (event) => {
+              event.stopPropagation();
+              const current = reminderByKey.get(message.name);
+              if (current) openReminder(current).catch(() => {});
+            },
+          }, raw(subject));
+          item.title = subject;
+          if (duplicate) item.tabIndex = -1;
+          group.append(item);
+        }
+        return group;
+      };
+      clear(reminderTrack).append(makeGroup(false), makeGroup(true));
+      priorityReminder.style.setProperty(
+        '--reminder-duration', `${Math.max(14, messages.length * 6)}s`);
+    }
+    priorityReminder.hidden = false;
+  }
+
+  function updateReminders() {
+    if (!frame.isConnected) return;
+    const rules = reminderRules(settings);
+    const key = reminderRulesKey(rules);
+    if (key !== reminderRulesKeyValue) {
+      reminderRulesKeyValue = key;
+      reminderScannedBodies = new Set();
+      reminderScannedHeads = new Set();
+    }
+    const matched = [];
+    const pendingHeads = [];
+    const pendingBodies = [];
+    if (hasReminderRules(rules)) {
+      for (const message of boxes.inbox?.messages ?? []) {
+        if (!message || OUTGOING.has(message.box)) continue;
+        if (isRepliedMessage(message)) continue;
+        hydrate(message);
+        if (typeof message.bodyText !== 'string') {
+          const cached = bodyIndex.get(message.name);
+          if (typeof cached === 'string') message.bodyText = cached;
+        }
+        if (matchesReminder(message, rules, { ownAddresses })) {
+          matched.push(message);
+          continue;
+        }
+        if (rules.recipient && message.cc === undefined && message.from !== undefined
+          && message.path && !message.unreadable) {
+          if (!reminderScannedHeads.has(message.name) && !reminderHeadActive.has(message.name)) {
+            pendingHeads.push(message);
+          }
+          continue;
+        }
+        if (rulesNeedBody(rules) && message.path && typeof message.bodyText !== 'string'
+          && !message.bodyUnreadable && !reminderScannedBodies.has(message.name)
+          && !reminderBodyActive.has(message.name)) {
+          pendingBodies.push(message);
+        }
+      }
+    }
+    renderReminderBanner(matched);
+    if (!pendingHeads.length && !pendingBodies.length) return;
+    if (pendingBodies.length) ensureReminderBodies();
+    for (const message of pendingHeads) {
+      reminderScannedHeads.add(message.name);
+      reminderHeadActive.add(message.name);
+      reminderBodyQueue.push({ message, kind: 'head', key });
+    }
+    if (reminderBodiesReady) {
+      for (const message of pendingBodies) {
+        reminderScannedBodies.add(message.name);
+        reminderBodyActive.add(message.name);
+        reminderBodyQueue.push({ message, kind: 'body', key });
+      }
+    }
+    pumpReminderBodies();
+  }
+
+  async function openReminder(message) {
+    const token = ++openReminderToken;
+    if (!message) return;
+    const name = message.name;
+    if (searching()) {
+      searchInput.value = '';
+      clearTimeout(searchTimer);
+      await runSearch('');
+      if (token !== openReminderToken || !frame.isConnected) return;
+    }
+    const target = viewForBox('inbox');
+    if (!target) return;
+    if (folder !== target.id) {
+      const loading = setFolder(target.id);
+      if (!listed.has(target.box)) await loading;
+      if (token !== openReminderToken || !frame.isConnected || folder !== target.id) return;
+    }
+    if (token !== openReminderToken || !frame.isConnected) return;
+    const unitFor = () => units.find((unit) =>
+      unit.latest?.box === 'inbox' && unit.latest?.name === name) ?? null;
+    let targetUnit = unitFor();
+    if (!targetUnit) {
+      const box = boxes.inbox;
+      const inBox = () => box.messages.some((item) => item.box === 'inbox' && item.name === name);
+      let found = inBox();
+      while (!found && box.hasMore && !box.listError) {
+        const before = box.messages.length;
+        const added = await box.loadMore();
+        if (token !== openReminderToken || !frame.isConnected
+          || folder !== target.id || box !== boxes.inbox) return;
+        found = inBox();
+        if (!found && !added?.length && box.messages.length === before) break;
+      }
+      if (found) {
+        syncLoadedFolderIds(box.box, box.messages, !box.hasMore && !box.listError);
+        updateNavCounts();
+        const at = box.messages.findIndex((item) => item.name === name);
+        if (at >= 0) {
+          const offset = Math.floor(at / FOLDER_WINDOW_SIZE) * FOLDER_WINDOW_SIZE;
+          if (offset !== folderOffset) {
+            clearSelection();
+            folderOffset = offset;
+          }
+        }
+        renderList();
+        if (token !== openReminderToken || !frame.isConnected || folder !== target.id) return;
+        targetUnit = unitFor();
+      }
+    }
+    if (targetUnit && !targetUnit.row) {
+      const at = units.indexOf(targetUnit);
+      if (at >= 0) {
+        const offset = Math.floor(at / FOLDER_WINDOW_SIZE) * FOLDER_WINDOW_SIZE;
+        if (offset !== folderOffset) {
+          clearSelection();
+          folderOffset = offset;
+        }
+        applyFilter();
+      }
+    }
+    if (!targetUnit) {
+      const current = boxes.inbox.messages.find((item) => item.name === name) ?? message;
+      if (!current) return;
+      targetUnit = track(makeRow(current));
+    }
+    openMessage(targetUnit);
+  }
+
   let repaintTimer = null;
   const repaintResults = () => {
     if (repaintTimer) return;
@@ -3494,6 +3796,7 @@ export function renderApp(root, ctx) {
           if (typeof patch.bodyText === 'string') rememberBody(message.name, patch.bodyText);
           remember(message);
           repaint(message);
+          scheduleReminders();
         })
         .finally(() => {
           indexRunning--;
@@ -3689,6 +3992,7 @@ export function renderApp(root, ctx) {
             : 'Load older messages to check the rest of this folder.')),
         buildMoreButton());
         syncSelection();
+        scheduleReminders();
         return;
       }
       const EMPTY = {
@@ -3710,6 +4014,7 @@ export function renderApp(root, ctx) {
           el('p.center-note', {}, String(mailbox().listError?.message ?? mailbox().listError)),
           el('button.btn.btn-small', { type: 'button', onclick: () => refresh() }, 'Retry')));
         syncSelection();
+        scheduleReminders();
         return;
       }
       const [iconName, title, note] = EMPTY[folder] ?? (view().custom
@@ -3725,6 +4030,7 @@ export function renderApp(root, ctx) {
           el('p', {}, 'No mail yet.'),
           el('p.center-note', {}, 'Messages delivered to your Puter mailbox appear here. Check back after your first message arrives.')));
       syncSelection();
+      scheduleReminders();
       return;
     }
 
@@ -3738,6 +4044,7 @@ export function renderApp(root, ctx) {
     listEl.append(filterEmpty);
     if (mailbox().hasMore) listEl.append(buildMoreButton());
     applyFilter();
+    scheduleReminders();
   };
 
   const showListLoading = () => {
@@ -3825,6 +4132,7 @@ export function renderApp(root, ctx) {
       listEl.append(filterEmpty);
       if (box.hasMore) listEl.append(buildMoreButton());
       applyFilter();
+      scheduleReminders();
       resumeFocus();
     });
     return more;
@@ -6100,6 +6408,7 @@ export function renderApp(root, ctx) {
     if (!box.listError || box.messages.length) listed.add(box.box);
     syncLoadedFolderIds(box.box, box.messages, !box.hasMore && !box.listError);
     updateNavCounts();
+    refreshReminders();
     // A listing that could not be read leaves the previous one in place, so
     // there is still something to render; the caller reports the failure.
     // Both paths carry the selection across the rebuild themselves: a
@@ -6633,6 +6942,7 @@ export function renderApp(root, ctx) {
       }
     }
     updateNavCounts();
+    refreshReminders();
     // Mail arriving under an open message, or above where the user has
     // scrolled to, needs saying out loud rather than silently inserting.
     if (added.length && (frame.classList.contains('reading') || view().box !== 'inbox' || listEl.scrollTop > 8)) {
@@ -6685,6 +6995,7 @@ export function renderApp(root, ctx) {
         if (added.length && frame.isConnected) await receive(added);
         // Read for the first time, quietly: its count is news to the folders.
         else if (unread && !boxes.inbox.unread) updateNavCounts();
+        if (frame.isConnected) scheduleReminders();
       } while (syncAgain && frame.isConnected);
     } catch {
       // A failed check is not worth reporting; the next one may succeed, and
@@ -6754,6 +7065,7 @@ export function renderApp(root, ctx) {
     } else {
       updateNavCounts();
     }
+    if (box === 'inbox') scheduleReminders();
     return true;
   };
 
@@ -7321,6 +7633,7 @@ export function renderApp(root, ctx) {
       if (!next || typeof next !== 'object' || typeof settings.replace !== 'function') return;
       settings.replace(next);
       applyDensity();
+      refreshReminders();
     },
     async refreshInbox() {
       searchInput.value = '';
