@@ -55,6 +55,13 @@ const readHostFile = async (entry) => {
 
 const hostClipboard = async () => {
   const answer = await request('clipboard.read');
+  if (answer?.kind === 'html' && typeof answer.html === 'string') {
+    return {
+      text: typeof answer.text === 'string' ? answer.text : '',
+      html: answer.html,
+      files: [],
+    };
+  }
   if (answer?.kind === 'text' && typeof answer.text === 'string') {
     return { text: answer.text, files: [] };
   }

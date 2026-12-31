@@ -1080,6 +1080,22 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     },
 
     /**
+     * Insert markup where the writer last was. A pasted worksheet arrives as a
+     * table, and inserting it as text is what turns the grid into one run of
+     * words; the markup goes through the same cleaner a draft does.
+     */
+    insertHtml(html) {
+      const value = cleanHtml(html);
+      if (!value) return false;
+      if (!restore()) caretToOwnEnd();
+      exec('styleWithCSS', 'false');
+      exec('insertHTML', value);
+      remember();
+      changed();
+      return true;
+    },
+
+    /**
      * Put an inline image at the caret (or at the end of the writer's own
      * text, when nothing is remembered). `cid` is what the sent message's
      * HTML and MIME part share; `src` is the local preview URL shown while

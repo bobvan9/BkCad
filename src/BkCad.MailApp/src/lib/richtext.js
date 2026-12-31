@@ -98,8 +98,9 @@ export const COLORS = [
  * each pair depending on the browser, and a paste can bring either.
  */
 const ELEMENTS = new Set([
-  'a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'hr', 'i', 'img', 'li',
-  'ol', 'p', 's', 'span', 'strike', 'strong', 'u', 'ul',
+  'a', 'b', 'blockquote', 'br', 'caption', 'col', 'colgroup', 'del', 'div',
+  'em', 'hr', 'i', 'img', 'li', 'ol', 'p', 's', 'span', 'strike', 'strong',
+  'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'u', 'ul',
 ]);
 
 /**
@@ -119,15 +120,17 @@ const DROP_WITH_CONTENT = new Set([
  *
  * Unwrapping them instead is what a first attempt does, and it runs a pasted
  * heading into the paragraph under it -- `<h2>Q3</h2><p>Up 4%</p>` arriving as
- * `Q3Up 4%`. A pasted table is the same problem a hundred times over. One div
- * per block costs a little nesting and keeps every line break that was on the
- * page it came from.
+ * `Q3Up 4%`. One div per block costs a little nesting and keeps every line
+ * break that was on the page it came from.
+ *
+ * Tables are deliberately not on this list: a worksheet pasted from Excel is a
+ * table, and flattening it into divs turns a grid into one long run of text.
  */
 const AS_DIV = new Set([
-  'address', 'article', 'aside', 'caption', 'center', 'dd', 'details',
+  'address', 'article', 'aside', 'center', 'dd', 'details',
   'dialog', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'h1',
   'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'main', 'nav', 'pre',
-  'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr',
+  'section', 'summary',
 ]);
 
 const COLOR_VALUE = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%/]{1,40}\)|[a-z]{3,20})$/i;
@@ -153,6 +156,59 @@ const STYLE_VALUES = {
   'background-color': COLOR_VALUE,
 };
 
+// Cell and border properties a pasted worksheet carries. They are kept apart
+// from STYLE_VALUES because they only make sense on a table, and because a
+// spreadsheet spells them with `pt` lengths and shorthand borders.
+const LENGTH = /^(0|[\d.]+(px|pt|em|%)?)$/;
+const LENGTHS = /^(0|[\d.]+(px|pt|em|%)?)( (0|[\d.]+(px|pt|em|%)?)){0,3}$/;
+const BORDER_LINE = /^(([\d.]+(px|pt)) ?)?(none|hidden|solid|dashed|dotted)( ?(#[0-9a-f]{3,8}|rgba?\([\d\s.,%/]{1,40}\)|[a-z]{3,20}))?$/i;
+const BORDER_SIDES = ['border-top', 'border-right', 'border-bottom', 'border-left'];
+const TABLE_STYLE_VALUES = {
+  border: BORDER_LINE,
+  'border-collapse': /^(collapse|separate)$/,
+  'border-spacing': /^[\d.]+(px|pt)( [\d.]+(px|pt))?$/,
+  'border-width': LENGTHS,
+  'border-style': /^(none|hidden|solid|dashed|dotted)( (none|hidden|solid|dashed|dotted)){0,3}$/,
+  'border-color': /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%/]{1,40}\)|[a-z]{3,20})( (#[0-9a-f]{3,8}|rgba?\([\d\s.,%/]{1,40}\)|[a-z]{3,20})){0,3}$/i,
+  padding: LENGTHS,
+  'padding-top': LENGTH,
+  'padding-right': LENGTH,
+  'padding-bottom': LENGTH,
+  'padding-left': LENGTH,
+  width: /^(auto|[\d.]+(px|pt|em|%)?)$/,
+  height: /^(auto|[\d.]+(px|pt|em|%)?)$/,
+  'vertical-align': /^(top|middle|bottom|baseline)$/,
+  'white-space': /^(normal|nowrap|pre|pre-wrap)$/,
+  background: COLOR_VALUE,
+};
+for (const side of BORDER_SIDES) TABLE_STYLE_VALUES[side] = BORDER_LINE;
+
+// The attributes a table keeps: how wide a cell is, how many rows or columns it
+// spans. Everything else on the element is dropped like it is everywhere else.
+const SPAN_ATTR = /^([2-9]|[1-9]\d{1,2})$/;
+const SIZE_ATTR = /^\d{1,4}(\.\d+)?(px|%)?$/;
+const ALIGN_ATTR = /^(left|right|center|justify)$/;
+const VALIGN_ATTR = /^(top|middle|bottom|baseline)$/;
+const COLOR_ATTR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
+const CELL_ATTRS = {
+  colspan: SPAN_ATTR, rowspan: SPAN_ATTR, width: SIZE_ATTR,
+  align: ALIGN_ATTR, valign: VALIGN_ATTR, bgcolor: COLOR_ATTR,
+};
+const TABLE_ATTRS = {
+  table: {
+    border: /^[01]$/, cellpadding: /^\d{1,2}$/, cellspacing: /^\d{1,2}$/,
+    width: SIZE_ATTR, align: ALIGN_ATTR, bgcolor: COLOR_ATTR,
+  },
+  thead: { align: ALIGN_ATTR, valign: VALIGN_ATTR },
+  tbody: { align: ALIGN_ATTR, valign: VALIGN_ATTR },
+  tfoot: { align: ALIGN_ATTR, valign: VALIGN_ATTR },
+  tr: { align: ALIGN_ATTR, valign: VALIGN_ATTR, bgcolor: COLOR_ATTR },
+  td: CELL_ATTRS,
+  th: CELL_ATTRS,
+  col: { span: SPAN_ATTR, width: SIZE_ATTR },
+  colgroup: { span: SPAN_ATTR, width: SIZE_ATTR },
+};
+
 /**
  * A style attribute, reduced to the declarations that are on the list and
  * whose values look like what they claim to be. Everything else -- a
@@ -175,7 +231,10 @@ const safeStyle = (value) => {
     // nothing.
     if (CSS_WIDE.test(setting)) continue;
     const shape = Object.prototype.hasOwnProperty.call(STYLE_VALUES, property)
-      && STYLE_VALUES[property];
+      ? STYLE_VALUES[property]
+      : Object.prototype.hasOwnProperty.call(TABLE_STYLE_VALUES, property)
+        ? TABLE_STYLE_VALUES[property]
+        : null;
     if (!shape || !setting || !shape.test(setting)) continue;
     kept.push(`${property}: ${setting}`);
   }
@@ -342,7 +401,21 @@ export const cleanHtml = (html) => {
       continue;
     }
 
+    // A table part keeps the few attributes that describe its shape; anything
+    // else goes the way of every other attribute.
+    const tableAttrs = TABLE_ATTRS[tag];
+    const kept = [];
+    if (tableAttrs) {
+      for (const attr of [...element.attributes]) {
+        const name = attr.name.toLowerCase();
+        const shape = Object.prototype.hasOwnProperty.call(tableAttrs, name) ? tableAttrs[name] : null;
+        const value = String(attr.value ?? '').trim();
+        if (shape && value && shape.test(value)) kept.push([name, value]);
+      }
+    }
+
     for (const attr of [...element.attributes]) element.removeAttribute(attr.name);
+    for (const [name, value] of kept) element.setAttribute(name, value);
     if (style) element.setAttribute('style', style);
     if (href) element.setAttribute('href', href);
 
@@ -367,7 +440,7 @@ export const cleanHtml = (html) => {
 const BLOCKS = new Set([
   'address', 'article', 'aside', 'div', 'dd', 'dl', 'dt', 'figure', 'footer',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'ol', 'p', 'pre',
-  'section', 'table', 'tr', 'ul',
+  'section', 'table', 'td', 'th', 'tr', 'ul',
 ]);
 
 // The plain-text form of an `<hr>`: a visible rule, since a terminal or a

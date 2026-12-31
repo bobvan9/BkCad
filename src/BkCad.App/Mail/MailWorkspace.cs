@@ -2070,6 +2070,36 @@ internal sealed class MailWorkspace : Panel
         }
         if (files.Count > 0) return new Dictionary<string, object?> { ["kind"] = "files", ["files"] = files };
 
+        // A worksheet copied in Excel sits on the clipboard as HTML as well as
+        // text. Handing the markup over is what keeps it a table; the text form
+        // is what turned rows and columns into one run of words.
+        try
+        {
+            var html = ClipboardHtml();
+            if (html.Length > 0)
+            {
+                var plain = "";
+                try
+                {
+                    if (Clipboard.ContainsText()) plain = Clipboard.GetText();
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("Mail: could not read text from the clipboard.", ex);
+                }
+                return new Dictionary<string, object?>
+                {
+                    ["kind"] = "html",
+                    ["html"] = html,
+                    ["text"] = plain,
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not read markup from the clipboard.", ex);
+        }
+
         try
         {
             if (Clipboard.ContainsText())
@@ -2115,6 +2145,35 @@ internal sealed class MailWorkspace : Panel
         }
 
         return new Dictionary<string, object?> { ["kind"] = "empty" };
+    }
+
+    /// <summary>
+    /// The markup a copied worksheet is on the clipboard as, cut down to the
+    /// fragment Windows wraps it in. Answered only when it really holds a table:
+    /// copying ordinary words from a browser also carries markup, and pasting
+    /// that as HTML would put the page's own layout into the message.
+    /// </summary>
+    private static string ClipboardHtml()
+    {
+        if (!System.Windows.Clipboard.ContainsData(System.Windows.DataFormats.Html)) return "";
+        var raw = System.Windows.Clipboard.GetData(System.Windows.DataFormats.Html) as string;
+        if (string.IsNullOrEmpty(raw)) return "";
+        const string start = "<!--StartFragment-->";
+        const string end = "<!--EndFragment-->";
+        int begin = raw.IndexOf(start, StringComparison.Ordinal);
+        int finish = raw.IndexOf(end, StringComparison.Ordinal);
+        string fragment;
+        if (begin >= 0 && finish > begin)
+        {
+            fragment = raw.Substring(begin + start.Length, finish - begin - start.Length);
+        }
+        else
+        {
+            int first = raw.IndexOf('<');
+            if (first < 0) return "";
+            fragment = raw[first..];
+        }
+        return fragment.Contains("<table", StringComparison.OrdinalIgnoreCase) ? fragment : "";
     }
 
     // Saving attachments ------------------------------------------------------

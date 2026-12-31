@@ -1575,8 +1575,16 @@ export function openCompose({
     if (pastePending || closed || discarded || sending || holding || sent) return;
     pastePending = true;
     try {
-      const { text, files } = await readClipboard();
+      const { text, html, files } = await readClipboard();
       if (closed || discarded || sending || sent) return;
+      // A worksheet copied in Excel comes over as markup; pasting it as text
+      // is what turns a grid into one long line of words.
+      if (html && editor.insertHtml(html)) {
+        clearProblem();
+        setStatus('');
+        queueSave();
+        return;
+      }
       if (text) {
         if (editor.insertText(text)) {
           clearProblem();
