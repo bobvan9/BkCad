@@ -11,7 +11,10 @@ namespace BkCad.App.Chrome;
 
 internal sealed partial class TitleBarControl
 {
-    /// <summary>Right-click on the account chip: options, the workspace switch and closing every other window.</summary>
+    /// <summary>
+    /// Right-click on the account chip: options, then the workspace switch rows
+    /// themselves (not a submenu), then closing every other window.
+    /// </summary>
     private void ShowAccountContextMenu(Region region)
     {
         Tooltips.Hide();
@@ -21,18 +24,14 @@ internal sealed partial class TitleBarControl
         {
             new() { Label = Loc.T("Settings..."), Icon = MenuIcon.FromName("settings"), Action = _host.ShowOptions },
             new() { Separator = true },
-            new()
-            {
-                Label = Loc.T("Workspace"), Icon = MenuIcon.FromName("app-window"),
-                Submenu = WorkspaceMenuItems(),
-            },
-            new() { Separator = true },
-            new()
-            {
-                Label = Loc.T("Close all"), Icon = MenuIcon.FromName("x"), Action = _host.CloseOtherWindows,
-                Disabled = AppWindows.Current is not { WindowCount: > 1 },
-            },
         };
+        items.AddRange(WorkspaceMenuItems());
+        items.Add(new() { Separator = true });
+        items.Add(new()
+        {
+            Label = Loc.T("Close all"), Icon = MenuIcon.FromName("x"), Action = _host.CloseOtherWindows,
+            Disabled = AppWindows.Current is not { WindowCount: > 1 },
+        });
         MenuPopup.ShowMenu(_host.HostForm, items, new Rectangle(p.X, p.Y, 0, 0),
             alignRight: true, theme: AppTheme.Ui());
     }
