@@ -27,17 +27,45 @@ internal sealed partial class TitleBarControl
 
     private static bool ShowSettingsButton(float w) => w > 1180;
 
-    private RectangleF SearchInputRect(float w, float chipW)
+    /// <summary>
+    /// The right-hand cluster, laid out left to right as: command search,
+    /// workspace switch, theme, settings, then the account chip last — the
+    /// avatar sits at the far right (Chrome style) instead of next to the brand.
+    /// </summary>
+    private readonly struct BarRightCluster
     {
-        var sw = SearchWidth(w);
-        var right = w - 8f;
-        right -= chipW + TbGap;       // the account chip sits between the search box and the title
-        right -= ModeSwitchWidthForPaint(null);   // workspace switch at the far right
-        right -= 6f;                  // gap before the theme/settings buttons
-        if (ShowSettingsButton(w)) right -= 30f + 2f; // settings
-        right -= 30f;                 // theme
-        right -= 6f;                  // gap before the search box
-        return new RectangleF(right - sw, 6, sw, 28);
+        public RectangleF Search { get; init; }
+        public RectangleF? Switch { get; init; }
+        public RectangleF Theme { get; init; }
+        public RectangleF? Settings { get; init; }
+        public RectangleF Chip { get; init; }
+    }
+
+    private BarRightCluster RightCluster(UiGraphics? g, float w)
+    {
+        var chipW = AccountChipWidth(g, w);
+        var chip = new RectangleF(w - 8f - chipW, 6, chipW, 28);
+        var rp = chip.X - TbGap;
+        RectangleF? settings = null;
+        if (ShowSettingsButton(w))
+        {
+            settings = new RectangleF(rp - 30f, 5, 30, 30); // settings, left of the avatar
+            rp -= 30f + 2f;
+        }
+        var theme = new RectangleF(rp - 30f, 5, 30, 30);    // theme, left of settings
+        rp -= 30f + 6f;
+        RectangleF? modeSwitch = null;
+        var switchW = ModeSwitchWidthForPaint(g);
+        if (switchW > 0f)
+        {
+            modeSwitch = new RectangleF(rp - switchW, 6, switchW, 28);
+            rp = modeSwitch.Value.X - 6f;
+        }
+        var search = new RectangleF(rp - SearchWidth(w), 6, SearchWidth(w), 28);
+        return new BarRightCluster
+        {
+            Search = search, Switch = modeSwitch, Theme = theme, Settings = settings, Chip = chip,
+        };
     }
 
     // ---- paint ----
@@ -160,11 +188,11 @@ internal sealed partial class TitleBarControl
 
         // .tb-center: document title and state, centered between the quick
         // access tools and the right-hand controls.
-        var chipW = AccountChipWidth(g, w);
-        var searchRect = SearchInputRect(w, chipW);
-        var accountRect = new RectangleF(searchRect.X - TbGap - chipW, 6, chipW, 28);
+        var cluster = RightCluster(g, w);
+        var searchRect = cluster.Search;
+        var accountRect = cluster.Chip;
         var centerLeft = x + TbGap;
-        var centerRight = accountRect.X - TbGap;
+        var centerRight = searchRect.X - TbGap;
         if (centerRight > centerLeft)
         {
             var docName = _title;
@@ -204,13 +232,11 @@ internal sealed partial class TitleBarControl
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right: command search, theme, settings and the mode switch at the far right.
-        var switchW = ModeSwitchWidthForPaint(g);
-        if (switchW > 0) ModeSwitch(g, uiTheme, w - 8f - switchW);
-        var rp = w - 8f - switchW - 6f;
-        if (ShowSettingsButton(w))
+        // .tb-right: command search, workspace switch, theme and settings, with
+        // the account chip last so the avatar sits at the far right.
+        if (cluster.Switch is { } switchRect) ModeSwitch(g, uiTheme, switchRect.X);
+        if (cluster.Settings is { } settingsRect)
         {
-            var settingsRect = new RectangleF(rp - 30, 5, 30, 30);
             if (_hot == "settings") ChromeStyle.Fill(g, settingsRect, 4, hover);
             ChromeStyle.Icon(g, "settings", new RectangleF(settingsRect.X + 6, 11, 18, 18), fg2);
             _regions.Add(new Region
@@ -219,7 +245,6 @@ internal sealed partial class TitleBarControl
                 Tip = new TipSpec(Loc.T("Options...")),
                 Click = _host.ShowOptions,
             });
-            rp -= 30f + 2f;
         }
         var themeIcon = _host.ThemePreference switch
         {
@@ -227,7 +252,7 @@ internal sealed partial class TitleBarControl
             ThemeMode.Dark => "moon",
             _ => "contrast",
         };
-        var themeRect = new RectangleF(rp - 30, 5, 30, 30);
+        var themeRect = cluster.Theme;
         if (_hot == "theme") ChromeStyle.Fill(g, themeRect, 4, hover);
         ChromeStyle.Icon(g, themeIcon, new RectangleF(themeRect.X + 6, 11, 18, 18), fg2);
         _regions.Add(new Region
