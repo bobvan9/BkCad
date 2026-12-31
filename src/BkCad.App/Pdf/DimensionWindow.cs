@@ -676,6 +676,7 @@ internal sealed class DimensionWindow : Form, ITitleHost
     bool ITitleHost.RemoteMode => false;
     void ITitleHost.SetRemoteMode(bool remote) { }
     void ITitleHost.OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint) { }
+    void ITitleHost.CloseOtherWindows() { }
     (string Label, Func<List<MenuItem>> Items)[] ITitleHost.TitleMenus() => DimensionTitleMenus();
     List<TitleQuick> ITitleHost.TitleQuick(float width)
     {

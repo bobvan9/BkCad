@@ -521,6 +521,46 @@ internal sealed class AppWindows : IDisposable
         }
     }
 
+    /// <summary>
+    /// Closes every main window except <paramref name="keep"/> (asked about unsaved documents
+    /// first), then hands the closed windows' drawing buffers back to the runtime now instead
+    /// of waiting for the next natural collection.
+    /// </summary>
+    public async void CloseOtherWindows(MainForm keep)
+    {
+        if (_closingTabs) return;
+        var others = _forms.Where(f => !f.IsDisposed && !ReferenceEquals(f, keep)).ToArray();
+        if (others.Length == 0) return;
+        _closingTabs = true;
+        AppLog.Info($"Close all other windows requested ({others.Length}).");
+        try
+        {
+            foreach (var form in others)
+                if (!await form.ConfirmCloseAsync()) return;
+            foreach (var form in others)
+                if (!form.IsDisposed) form.CloseForExit();
+            if (!keep.IsDisposed)
+            {
+                keep.RestoreFromTray();
+                RefreshWindowColors();
+            }
+            _lastActive = keep.IsDisposed ? _forms.LastOrDefault() : keep;
+            // The closed windows' canvases and document caches are unreachable now:
+            // collect them here rather than leaving that memory to pile up.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Close all other windows failed.", ex);
+        }
+        finally
+        {
+            _closingTabs = false;
+        }
+    }
+
     private IReadOnlyList<(string Label, Action Run)> WindowList() =>
         _forms.Where(f => !f.IsDisposed).Select(f => (f.Text, (Action)f.RestoreFromTray)).ToList();
 

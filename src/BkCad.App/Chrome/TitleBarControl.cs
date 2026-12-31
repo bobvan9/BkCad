@@ -34,6 +34,9 @@ internal interface ITitleHost
     /// <summary>Opens a workspace module in a window of its own at the drop point, or beside this window.</summary>
     void OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint);
 
+    /// <summary>Closes every other main window, keeping the one this bar belongs to (unsaved work is confirmed).</summary>
+    void CloseOtherWindows();
+
     /// <summary>The title-bar menus of the active workspace (File, Edit, View, Tools, Help).</summary>
     (string Label, Func<List<MenuItem>> Items)[] TitleMenus();
 
@@ -298,13 +301,19 @@ internal sealed partial class TitleBarControl : Control
         var s = ChromeStyle.Scale(this);
         var p = new PointF(e.X / s, e.Y / s);
         var region = _regions.LastOrDefault(r => r.Rect.Contains(p));
-        if (region?.Kind is not { } kind || !CanDetachModule(kind)) return;
         if (e.Button == MouseButtons.Right)
         {
-            ShowModuleMenu(region, kind);
+            if (region?.Tag == "account")
+            {
+                ShowAccountContextMenu(region);
+                return;
+            }
+            if (region?.Kind is not { } rightKind || !CanDetachModule(rightKind)) return;
+            ShowModuleMenu(region, rightKind);
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        if (region?.Kind is not { } kind || !CanDetachModule(kind)) return;
         _dragKind = kind;
         _drag.Press(0, PointToScreen(e.Location));
     }

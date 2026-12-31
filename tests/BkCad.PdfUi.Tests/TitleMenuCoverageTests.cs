@@ -98,11 +98,20 @@ public sealed class TitleMenuCoverageTests
             Assert.DoesNotContain(regions, r => r.Tag.Equals("qc:options", StringComparison.OrdinalIgnoreCase));
             var theme = regions.Single(r => r.Tag == "theme");
             var settings = regions.Single(r => r.Tag == "settings");
-            var modeLeft = regions.Where(r => r.Tag.StartsWith("mode:", StringComparison.Ordinal)).Min(r => r.Rect.X);
+            var account = regions.Single(r => r.Tag == "account");
             var search = regions.Single(r => r.Tag == "search");
+            // Chrome order: search, workspace switch, theme, settings, then the avatar last.
             Assert.True(settings.Rect.Left >= theme.Rect.Right, $"Settings {settings.Rect} must sit right of theme {theme.Rect}");
-            Assert.True(settings.Rect.Right < modeLeft, $"Settings {settings.Rect} must sit left of the mode switch at {modeLeft}");
+            Assert.True(account.Rect.Left >= settings.Rect.Right, $"The account avatar {account.Rect} must sit right of settings {settings.Rect}");
             Assert.True(search.Rect.Right < theme.Rect.X, $"Search {search.Rect} must stay left of theme {theme.Rect}");
+            var modeRegions = regions.Where(r => r.Tag.StartsWith("mode:", StringComparison.Ordinal)).ToList();
+            if (modeRegions.Count > 0)
+            {
+                var modeLeft = modeRegions.Min(r => r.Rect.X);
+                var modeRight = modeRegions.Max(r => r.Rect.Right);
+                Assert.True(modeRight <= theme.Rect.Left, $"The mode switch ending at {modeRight} must sit left of theme {theme.Rect}");
+                Assert.True(search.Rect.Right <= modeLeft, $"Search {search.Rect} must sit left of the mode switch at {modeLeft}");
+            }
             Assert.NotNull(settings.Click);
             Assert.Same(form, settings.Click!.Target);
             Assert.Contains("ShowOptions", settings.Click.Method.Name, StringComparison.Ordinal);

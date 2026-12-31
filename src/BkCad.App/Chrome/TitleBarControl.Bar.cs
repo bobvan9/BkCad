@@ -41,10 +41,12 @@ internal sealed partial class TitleBarControl
         public RectangleF Chip { get; init; }
     }
 
+    /// <summary>Width of the account chip: one Chrome-style avatar disc, no name beside it.</summary>
+    private const float AccountChipSize = 34f;
+
     private BarRightCluster RightCluster(UiGraphics? g, float w)
     {
-        var chipW = AccountChipWidth(g, w);
-        var chip = new RectangleF(w - 8f - chipW, 6, chipW, 28);
+        var chip = new RectangleF(w - 8f - AccountChipSize, 6, AccountChipSize, 28);
         var rp = chip.X - TbGap;
         RectangleF? settings = null;
         if (ShowSettingsButton(w))
@@ -280,15 +282,7 @@ internal sealed partial class TitleBarControl
             Click = _host.OpenSearch,
         });
 
-        PaintAccountChip(g, accountRect);
-    }
-
-    /// <summary>Width of the account chip: the avatar alone when narrow, avatar + name when there is room.</summary>
-    private static float AccountChipWidth(UiGraphics? g, float w)
-    {
-        if (w < 1000) return 32f;
-        float textW = g == null ? 64f : ChromeStyle.Measure(g, AccountCaption(), ChromeStyle.Ui(12)).Width;
-        return Math.Min(200f, 32f + textW + 10f);
+        PaintAccountChip(g, accountRect, hover);
     }
 
     private static string AccountCaption()
@@ -298,21 +292,15 @@ internal sealed partial class TitleBarControl
         return name.Length > 0 ? name : RoamService.Shared.Username;
     }
 
-    /// <summary>The account chip: avatar plus the signed-in name; a click opens the account menu.</summary>
-    private void PaintAccountChip(UiGraphics g, RectangleF r)
+    /// <summary>The account chip: just the avatar disc, Chrome style; a click opens the account menu.</summary>
+    private void PaintAccountChip(UiGraphics g, RectangleF r, Color hover)
     {
-        var t = ThemeManager.Active;
         bool connected = RoamService.Shared.Connected;
-        ChromeStyle.Box(g, r, 6, t.BgInput, t.BorderStrong);
+        if (_hot == "account") ChromeStyle.Fill(g, r, r.Height / 2f, hover);
 
-        var avatar = new RectangleF(r.X + 4f, r.Y + 4f, 20f, 20f);
-        AccountAvatar.Paint(g, avatar, connected ? RoamService.Shared.AvatarUrl : "", AccountCaption());
-
-        if (r.Width > 40f)
-        {
-            ChromeStyle.Text(g, AccountCaption(), ChromeStyle.Ui(12), connected ? t.Fg : t.FgMuted,
-                new RectangleF(avatar.Right + 6f, r.Y, r.Right - avatar.Right - 10f, r.Height));
-        }
+        var avatar = new RectangleF(r.X + 6f, r.Y + 3f, 22f, 22f);
+        AccountAvatar.Paint(g, avatar, connected ? RoamService.Shared.AvatarUrl : "",
+            connected ? AccountCaption() : "");
 
         _regions.Add(new Region
         {

@@ -3445,6 +3445,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// in a window of its own. When the module is the one on screen here, this window
     /// falls back to the 2D workspace.
     /// </summary>
+    void ITitleHost.CloseOtherWindows() => AppWindows.Current?.CloseOtherWindows(this);
+
     void ITitleHost.OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint)
     {
         if (kind is not (ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote)) return;

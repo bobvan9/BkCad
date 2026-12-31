@@ -271,6 +271,7 @@ public static partial class TranslationsZh
         m["Purge unused..."] = "清理未使用项...";
         m["Close all others"] = "关闭其他全部";
         m["Close all"] = "关闭所有";
+        m["Workspace"] = "工作区";
 
         // Status bar.
         m["Click to switch between absolute, relative and off"] = "单击可在绝对、相对和关闭之间切换";
