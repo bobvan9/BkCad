@@ -9,6 +9,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using BkCad.App.Account;
 using BkCad.App.Mail;
 
 namespace BkCad.App.Roam;
@@ -150,6 +151,59 @@ internal sealed class RoamService
     public string Username
     {
         get { lock (_stateLock) return _state.Username; }
+    }
+
+    /// <summary>What the title bar shows: the ERP display name, else the account name.</summary>
+    public string DisplayName
+    {
+        get
+        {
+            lock (_stateLock)
+                return _state.DisplayName.Length > 0 ? _state.DisplayName : _state.Username;
+        }
+    }
+
+    public string AvatarUrl
+    {
+        get { lock (_stateLock) return _state.AvatarUrl; }
+    }
+
+    /// <summary>
+    /// Signs in with the ERP account: the password is verified by the ERP API, and
+    /// the session it returns stays here. The ERP workspace takes the session from
+    /// BkCad, so the app - not the web page - decides who is signed in.
+    /// </summary>
+    public async Task<SignInResult> SignInAsync(string username, string password, bool remember = true,
+        CancellationToken ct = default)
+    {
+        var result = await ErpAuthClient.Shared.LoginAsync(username, password, ct).ConfigureAwait(false);
+        if (!result.Ok) return result;
+        string account = result.Username;
+        if (!IsValidUsername(account) || !IsValidToken(result.AccessToken))
+            return SignInResult.Failure("The ERP server returned a session BkCad cannot use.");
+        lock (_stateLock)
+        {
+            _state = new RoamState
+            {
+                Username = account,
+                Token = result.AccessToken,
+                DisplayName = result.DisplayName,
+                AvatarUrl = result.AvatarUrl,
+            };
+            _remember = remember;
+            _profileJson = "";
+            if (remember) RoamStateStore.Save(_state);
+            else RoamStateStore.Clear();
+        }
+        Raise(() => SessionChanged?.Invoke(true, account));
+        return result;
+    }
+
+    /// <summary>Drops the account session and the saved token.</summary>
+    public void SignOut()
+    {
+        ClearHostSession();
+        RoamStateStore.Clear();
     }
 
     /// <summary>The signed-in account's current ERP access token, or null when no session is linked.</summary>

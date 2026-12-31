@@ -1,7 +1,9 @@
 // ERP workspace: opens the company ERP web app in WebView2 like a browser tab.
 // The web app reports its session (remembered or process-only) and profile through
 // the window.__bkcadErpSession bridge injected below; the roaming service picks it
-// up, so BkCad never asks for the ERP password itself. A process-only session is
+// up, so BkCad never asks for the ERP password itself. BkCad owns the sign-in
+// (Account\LoginDialog + ERP API) and hands this web view the session it holds, so
+// the ERP pages open already signed in. A process-only session is
 // handed back to the page through window.__bkcadErpRestoreSession while BkCad runs.
 
 using System.Globalization;

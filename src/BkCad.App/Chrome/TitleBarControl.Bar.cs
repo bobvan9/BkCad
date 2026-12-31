@@ -4,6 +4,8 @@
 // app/app.ts (syncChrome) — AGPL-3.0-only. The workspaces feed their menus and
 // quick access items through ITitleHost.
 
+using BkCad.App.Account;
+using BkCad.App.Roam;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -25,10 +27,11 @@ internal sealed partial class TitleBarControl
 
     private static bool ShowSettingsButton(float w) => w > 1180;
 
-    private RectangleF SearchInputRect(float w)
+    private RectangleF SearchInputRect(float w, float chipW)
     {
         var sw = SearchWidth(w);
         var right = w - 8f;
+        right -= chipW + TbGap;       // the account chip sits between the search box and the title
         right -= ModeSwitchWidthForPaint(null);   // workspace switch at the far right
         right -= 6f;                  // gap before the theme/settings buttons
         if (ShowSettingsButton(w)) right -= 30f + 2f; // settings
@@ -157,9 +160,11 @@ internal sealed partial class TitleBarControl
 
         // .tb-center: document title and state, centered between the quick
         // access tools and the right-hand controls.
-        var searchRect = SearchInputRect(w);
+        var chipW = AccountChipWidth(g, w);
+        var searchRect = SearchInputRect(w, chipW);
+        var accountRect = new RectangleF(searchRect.X - TbGap - chipW, 6, chipW, 28);
         var centerLeft = x + TbGap;
-        var centerRight = searchRect.X - TbGap;
+        var centerRight = accountRect.X - TbGap;
         if (centerRight > centerLeft)
         {
             var docName = _title;
@@ -248,6 +253,47 @@ internal sealed partial class TitleBarControl
         {
             Rect = searchRect, Tag = "search", Tip = new TipSpec("Search commands", null, "Ctrl+K"),
             Click = _host.OpenSearch,
+        });
+
+        PaintAccountChip(g, accountRect);
+    }
+
+    /// <summary>Width of the account chip: the avatar alone when narrow, avatar + name when there is room.</summary>
+    private static float AccountChipWidth(UiGraphics? g, float w)
+    {
+        if (w < 1000) return 32f;
+        float textW = g == null ? 64f : ChromeStyle.Measure(g, AccountCaption(), ChromeStyle.Ui(12)).Width;
+        return Math.Min(200f, 32f + textW + 10f);
+    }
+
+    private static string AccountCaption()
+    {
+        if (!RoamService.Shared.Connected) return Loc.T("Sign in");
+        var name = RoamService.Shared.DisplayName;
+        return name.Length > 0 ? name : RoamService.Shared.Username;
+    }
+
+    /// <summary>The account chip: avatar plus the signed-in name; a click opens the account menu.</summary>
+    private void PaintAccountChip(UiGraphics g, RectangleF r)
+    {
+        var t = ThemeManager.Active;
+        bool connected = RoamService.Shared.Connected;
+        ChromeStyle.Box(g, r, 6, t.BgInput, t.BorderStrong);
+
+        var avatar = new RectangleF(r.X + 4f, r.Y + 4f, 20f, 20f);
+        AccountAvatar.Paint(g, avatar, connected ? RoamService.Shared.AvatarUrl : "", AccountCaption());
+
+        if (r.Width > 40f)
+        {
+            ChromeStyle.Text(g, AccountCaption(), ChromeStyle.Ui(12), connected ? t.Fg : t.FgMuted,
+                new RectangleF(avatar.Right + 6f, r.Y, r.Right - avatar.Right - 10f, r.Height));
+        }
+
+        _regions.Add(new Region
+        {
+            Rect = r, Tag = "account",
+            Tip = new TipSpec(AccountCaption(), null, null),
+            Click = ShowAccountMenu,
         });
     }
 

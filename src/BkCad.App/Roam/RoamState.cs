@@ -1,7 +1,8 @@
-// Roaming state: which ERP account this PC is linked to and the session token it
-// uses to read/write that account's cloud configuration. The token is protected
-// with DPAPI (current user) like the mail passwords; the last uploaded or
-// downloaded server revision and payload hash are recorded alongside it.
+// Account session: which ERP account this PC is signed in as, the access token it
+// uses for the ERP-backed features (roaming, translation, remote assistance,
+// WireGuard) and what the title bar shows for that account. The token is
+// protected with DPAPI (current user) like the mail passwords; the last uploaded
+// or downloaded server revision and payload hash are recorded alongside it.
 
 using System.Security.Cryptography;
 using System.Text;
@@ -14,6 +15,10 @@ internal sealed class RoamState
 {
     public string Username { get; set; } = "";
     public string Token { get; set; } = "";
+    /// <summary>The name the ERP shows for the account (empty when it did not send one).</summary>
+    public string DisplayName { get; set; } = "";
+    /// <summary>The account avatar image URL (empty when the ERP did not send one).</summary>
+    public string AvatarUrl { get; set; } = "";
     public string ServerUpdatedAt { get; set; } = "";
     public string LastHash { get; set; } = "";
 }
@@ -24,6 +29,8 @@ internal static class RoamStateStore
     {
         public string Username { get; set; } = "";
         public string Token { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string AvatarUrl { get; set; } = "";
         public string ServerUpdatedAt { get; set; } = "";
         public string LastHash { get; set; } = "";
     }
@@ -48,6 +55,8 @@ internal static class RoamStateStore
             {
                 Username = (file.Username ?? "").Trim(),
                 Token = Unprotect(file.Token),
+                DisplayName = (file.DisplayName ?? "").Trim(),
+                AvatarUrl = (file.AvatarUrl ?? "").Trim(),
                 ServerUpdatedAt = file.ServerUpdatedAt ?? "",
                 LastHash = file.LastHash ?? "",
             };
@@ -68,6 +77,8 @@ internal static class RoamStateStore
             {
                 Username = state.Username,
                 Token = Protect(state.Token),
+                DisplayName = state.DisplayName,
+                AvatarUrl = state.AvatarUrl,
                 ServerUpdatedAt = state.ServerUpdatedAt,
                 LastHash = state.LastHash,
             };
