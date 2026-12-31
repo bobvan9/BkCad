@@ -140,6 +140,16 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     private System.Windows.Media.Imaging.WriteableBitmap? _bitmap;
     private SKSurface? _surface;
+    private SKImage? _sceneImage;
+    private bool _sceneDirty = true;
+    private int _sceneW;
+    private int _sceneH;
+    private float _scenePad;
+    private double _sceneCx;
+    private double _sceneCy;
+    private double _sceneScale;
+    private long _sceneRev = -1;
+    private Doc? _sceneDoc;
 
     public MainForm(Drawing drawing, string name) : this(drawing, name, null) { }
 
@@ -874,7 +884,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         else ZoomExtentsSoon(doc);
         _editor.Attach(doc.Ed);
         RefreshAll();
-        _canvas.Invalidate();
+        InvalidateCanvas();
         SaveSession();
     }
 
@@ -2057,7 +2067,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _editor.DrawOverlay();
         _status.RefreshState();
         _ribbon.RefreshState();
-        _canvas.Invalidate();
+        InvalidateCanvas();
     }
 
     // Theme ------------------------------------------------------------------
@@ -2109,7 +2119,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _mail?.OnLanguageChanged();
         _erp?.OnLanguageChanged();
         _remote?.OnLanguageChanged();
-        _canvas.Invalidate();
+        InvalidateCanvas();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -2139,7 +2149,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _mail?.ApplyTheme(_themePref);
         _erp?.ApplyTheme(_themePref);
         _remote?.ApplyTheme(_themePref);
-        _canvas.Invalidate();
+        InvalidateCanvas();
     }
 
     private void ApplyRendererTheme(bool dark)
@@ -2335,6 +2345,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_bitmap == null || _bitmap.PixelWidth != w || _bitmap.PixelHeight != h)
             _bitmap = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96,
                 System.Windows.Media.PixelFormats.Pbgra32, null);
+        _sceneImage?.Dispose();
+        _sceneImage = null;
+        _sceneDirty = true;
     }
 
     internal void PaintCanvas(UiGraphics g, Size size)
@@ -2361,7 +2374,39 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _painter.Options.Grid = _editor.Settings.Grid;
             _painter.Options.GridSpacing = _editor.Settings.GridSpacing;
             _painter.Options.LwDisplay = _editor.Settings.LwDisplay;
-            _painter.Draw(_surface!.Canvas, _doc.Drawing, dpr, _renderer.Selection, _renderer.Hover,
+
+            // The scene (grid + geometry) is kept as an image and only rebuilt
+            // when something in it changed; a hover change repaints just the
+            // highlights over it, which keeps the cursor responsive on a big
+            // drawing. Anything that cannot prove the scene is current forces a
+            // full pass.
+            var sceneCurrent = _sceneImage != null && !_sceneDirty && ReferenceEquals(_sceneDoc, _doc) &&
+                _sceneW == wPx && _sceneH == hPx && _scenePad == _canvas.DeviceDpi &&
+                _sceneCx.Equals(_cam.Cx) && _sceneCy.Equals(_cam.Cy) &&
+                _sceneScale.Equals(_cam.Scale) && _sceneRev == _doc.Drawing.Revision;
+            if (sceneCurrent)
+            {
+                _surface!.Canvas.ResetMatrix();
+                _surface.Canvas.DrawImage(_sceneImage!, 0, 0);
+            }
+            else
+            {
+                _painter.DrawScene(_surface!.Canvas, _doc.Drawing, dpr, _renderer.Selection, _renderer.Hover,
+                    _renderer.DragMatrix, _renderer.Hidden, _doc.Ed.Index);
+                _sceneImage?.Dispose();
+                _sceneImage = _surface.Snapshot();
+                _sceneW = wPx;
+                _sceneH = hPx;
+                _scenePad = _canvas.DeviceDpi;
+                _sceneCx = _cam.Cx;
+                _sceneCy = _cam.Cy;
+                _sceneScale = _cam.Scale;
+                _sceneRev = _doc.Drawing.Revision;
+                _sceneDoc = _doc;
+                _sceneDirty = false;
+            }
+
+            _painter.DrawOverlays(_surface.Canvas, _doc.Drawing, dpr, _renderer.Selection, _renderer.Hover,
                 DrawPreviews, _renderer.DragMatrix, _renderer.Hidden);
             _editor.DrawOverlay(now: true);
             _overlay.Render(_surface.Canvas, wCss, hCss, dpr);
@@ -2467,7 +2512,20 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         g.Restore(st);
     }
 
-    internal void InvalidateCanvas() => _canvas.Invalidate();
+    internal void InvalidateCanvas()
+    {
+        _sceneDirty = true;
+        _canvas.Invalidate();
+    }
+
+    /// <summary>
+    /// The hover highlight lives above the cached scene, so moving it does not
+    /// need the geometry to be drawn again.
+    /// </summary>
+    internal void InvalidateCanvasHover()
+    {
+        _canvas.Invalidate();
+    }
 
     // Pointer ----------------------------------------------------------------
 
@@ -3122,7 +3180,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     public void FocusCanvas() => _canvas.Focus();
 
-    public void Redraw() => _canvas.Invalidate();
+    public void Redraw() => InvalidateCanvas();
 
     public void SubmitLine(string text)
     {
@@ -3826,6 +3884,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _viewTimer.Dispose();
         _toastTimer.Dispose();
         _surface?.Dispose();
+        _sceneImage?.Dispose();
+        _sceneImage = null;
         _bitmap = null;
         _propsPalette.Dispose();
         _layerManager.Dispose();
@@ -3988,8 +4048,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
         public override void SetHover(int? id)
         {
+            if (Hover == id) return;
             Hover = id;
-            _f.InvalidateCanvas();
+            _f.InvalidateCanvasHover();
         }
 
         public override void RebuildAll() => _f.InvalidateCanvas();

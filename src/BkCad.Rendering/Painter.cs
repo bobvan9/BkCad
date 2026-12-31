@@ -8,6 +8,7 @@
 // lengths are converted to world units, so what is drawn matches what the
 // exporters print.
 
+using System.Runtime.CompilerServices;
 using BkCad.Core;
 using BkCad.Geometry;
 using SkiaSharp;
@@ -78,7 +79,19 @@ public sealed class Painter
     /// </summary>
     public void Draw(SKCanvas canvas, Drawing drawing, double dpr = 1, IReadOnlySet<int>? selection = null,
         int? hover = null, Action<IDisplaySink, EmitContext>? extras = null,
-        Matrix2D? drag = null, IReadOnlySet<int>? hidden = null)
+        Matrix2D? drag = null, IReadOnlySet<int>? hidden = null, SpatialIndex? index = null)
+    {
+        DrawScene(canvas, drawing, dpr, selection, hover, drag, hidden, index);
+        DrawOverlays(canvas, drawing, dpr, selection, hover, extras, drag, hidden);
+    }
+
+    /// <summary>
+    /// Background, grid and the entities only. Split from the highlights so a
+    /// viewer can keep this frame and repaint just the highlights on top of it
+    /// when the hover or the selection changes.
+    /// </summary>
+    public void DrawScene(SKCanvas canvas, Drawing drawing, double dpr = 1, IReadOnlySet<int>? selection = null,
+        int? hover = null, Matrix2D? drag = null, IReadOnlySet<int>? hidden = null, SpatialIndex? index = null)
     {
         canvas.ResetMatrix();
         canvas.Clear(Theme.Bg);
@@ -89,21 +102,57 @@ public sealed class Painter
         canvas.Translate((float)(Camera.Width / 2), (float)(Camera.Height / 2));
         canvas.Scale((float)Camera.Scale, (float)-Camera.Scale);
 
+        // Off-screen geometry is not tessellated: a zoomed-in view of a big
+        // drawing then only pays for the objects it shows. The margin covers
+        // stroke width and the joins of objects just over the edge.
+        var view = ctx.View;
+        var margin = Camera.Pixel * 4;
         var bands = Display.DrawBands(drawing.Entities);
         var groups = new List<(int Band, List<DisplayItem> Items)>(drawing.Entities.Count);
-        var overlays = new Dictionary<int, List<DisplayItem>>();
         foreach (var e in drawing.Entities)
         {
             if (hidden?.Contains(e.Id) ?? false) continue;
+            var marked = (selection?.Contains(e.Id) ?? false) || (hover is { } hv0 && hv0 == e.Id);
+            if (!marked && index?.Bounds(e.Id) is { } box &&
+                (box[2] < view[0] - margin || box[0] > view[2] + margin ||
+                 box[3] < view[1] - margin || box[1] > view[3] + margin))
+                continue;
             if (!bands.Of.TryGetValue(e.Id, out var band)) band = 0;
             var toDraw = e;
             if (drag is { } dm && (selection?.Contains(e.Id) ?? false)) toDraw = Transform.TransformEntity(e, dm);
-            var items = RecordEntity(toDraw, ctx);
-            groups.Add((band, items));
-            if ((selection?.Contains(e.Id) ?? false) || (hover is { } h && h == e.Id)) overlays[e.Id] = items;
+            groups.Add((band, RecordEntity(toDraw, ctx)));
         }
         var sink = new CanvasSink(canvas, Camera.Scale, Options, Camera.Cx, Camera.Cy);
         sink.PaintItems(Display.BandOrder(groups));
+        sink.Flush();
+        canvas.Restore();
+    }
+
+    /// <summary>
+    /// Hover and selection highlights and whatever `extras` emits, over a scene
+    /// the caller has already put on the canvas. Only the marked objects are
+    /// emitted, so this stays cheap on a huge drawing.
+    /// </summary>
+    public void DrawOverlays(SKCanvas canvas, Drawing drawing, double dpr = 1, IReadOnlySet<int>? selection = null,
+        int? hover = null, Action<IDisplaySink, EmitContext>? extras = null,
+        Matrix2D? drag = null, IReadOnlySet<int>? hidden = null)
+    {
+        var ctx = MakeContext(drawing);
+        canvas.Save();
+        canvas.Scale((float)dpr);
+        canvas.Translate((float)(Camera.Width / 2), (float)(Camera.Height / 2));
+        canvas.Scale((float)Camera.Scale, (float)-Camera.Scale);
+
+        var overlays = new Dictionary<int, List<DisplayItem>>();
+        foreach (var id in MarkedIds(selection, hover, hidden))
+        {
+            if (drawing.Get(id) is not { } e) continue;
+            var toDraw = e;
+            if (drag is { } dm && (selection?.Contains(e.Id) ?? false)) toDraw = Transform.TransformEntity(e, dm);
+            overlays[e.Id] = RecordEntity(toDraw, ctx);
+        }
+
+        var sink = new CanvasSink(canvas, Camera.Scale, Options, Camera.Cx, Camera.Cy);
 
         // Highlights and previews, as in the reference: hover first, the
         // selection over it, previews last.
@@ -118,6 +167,7 @@ public sealed class Painter
             sink.Overlay(sel, Theme.Highlight, 1, 1);
         }
         extras?.Invoke(sink, ctx);
+        sink.Flush();
         canvas.Restore();
     }
 
@@ -184,10 +234,20 @@ public sealed class Painter
         return new SKColor(c.Red, c.Green, c.Blue, a);
     }
 
+    /// <summary>Ids whose highlight an overlay-only repaint has to redraw.</summary>
+    private static IEnumerable<int> MarkedIds(IReadOnlySet<int>? selection, int? hover, IReadOnlySet<int>? hidden)
+    {
+        if (hover is { } hv && !(selection?.Contains(hv) ?? false) && !(hidden?.Contains(hv) ?? false))
+            yield return hv;
+        if (selection is { Count: > 0 })
+            foreach (var id in selection)
+                if (!(hidden?.Contains(id) ?? false)) yield return id;
+    }
+
     /// <summary>Primitives of one entity; a malformed entity must never take the whole view down.</summary>
     public List<DisplayItem> RecordEntity(Entity ent, EmitContext ctx)
     {
-        var sink = new RecordingSink();
+        var sink = new SceneSink();
         try
         {
             Emit.EmitEntity(ent, sink, ctx);
@@ -197,6 +257,23 @@ public sealed class Painter
             Diagnostics.Report($"Paint entity {ent.Type} #{ent.Id} failed", err);
         }
         return sink.Items;
+    }
+
+    /// <summary>
+    /// Collects primitives without copying their points: Emit builds a fresh
+    /// array for every primitive and never rewrites it, so the paint loop can
+    /// hold the references. (RecordingSink clones, which exporters need because
+    /// they keep the items long after the drawing changes.)
+    /// </summary>
+    private sealed class SceneSink : IDisplaySink
+    {
+        public readonly List<DisplayItem> Items = new(4);
+
+        public void Line(double[] pts, bool closed, DisplayStyle style) =>
+            Items.Add(new LineItem { Closed = closed, Pts = pts, Style = style });
+
+        public void Fill(double[][] rings, DisplayStyle style) =>
+            Items.Add(new FillItem { Rings = rings, Style = style });
     }
 
     /// <summary>Visible extents of the drawing (construction lines excluded), or null.</summary>
@@ -235,6 +312,13 @@ public sealed class CanvasSink : IDisplaySink
     // subtracted in double first so zoomed views stay smooth far from the origin.
     private readonly double _originX;
     private readonly double _originY;
+    // The reference appends every segment of the frame into one batch and draws
+    // it in a single call (renderer.js, batch.js). Building one SKPath per item
+    // instead costs around a second per frame on a 59k-object drawing, so lines
+    // are grouped per style here — the closest CPU equivalent — and flushed in
+    // the order their style first appeared.
+    private readonly List<LineBatch> _batches = [];
+    private readonly Dictionary<StyleKey, LineBatch> _open = [];
 
     public CanvasSink(SKCanvas canvas, double scale, RenderOptions? options = null, double originX = 0, double originY = 0)
     {
@@ -247,25 +331,97 @@ public sealed class CanvasSink : IDisplaySink
 
     public void PaintItems(IEnumerable<DisplayItem> items)
     {
-        foreach (var it in items) PaintItem(it);
+        foreach (var it in items) Accumulate(it);
     }
 
-    public void PaintItem(DisplayItem item)
+    /// <summary>
+    /// Draw everything batched so far. Highlights, previews and fills call this
+    /// first, so they stay on top of the geometry they cover.
+    /// </summary>
+    public void Flush()
+    {
+        if (_batches.Count == 0) return;
+        foreach (var b in _batches) DrawBatch(b);
+        _batches.Clear();
+        _open.Clear();
+    }
+
+    private void Accumulate(DisplayItem item)
     {
         switch (item)
         {
             case FillItem f:
-                PaintFill(f.Rings, ColorOf(f.Style.Rgb, f.Style.Alpha));
+                if (f.Rings.Length == 0) break;
+                BatchFor(new StyleKey(f.Style, true), f.Style, true).Items.Add(f);
                 break;
             case LineItem l:
-                PaintLine(l.Pts, l.Closed, l.Style.Rgb, l.Style.Alpha, l.Style.Pattern, l.Style.Lw, 0);
+                if (l.Pts.Length < 4) break;
+                BatchFor(new StyleKey(l.Style, false), l.Style, false).Items.Add(l);
                 break;
         }
     }
 
+    private LineBatch BatchFor(StyleKey key, DisplayStyle style, bool fill)
+    {
+        if (_open.TryGetValue(key, out var batch)) return batch;
+        batch = new LineBatch(style, fill);
+        _open[key] = batch;
+        _batches.Add(batch);
+        return batch;
+    }
+
+    private void DrawBatch(LineBatch batch)
+    {
+        if (batch.Items.Count == 0) return;
+        if (batch.Fill)
+        {
+            // Fills of one colour share a path: bands of a wide polyline join
+            // without seams, and the even-odd rule still cuts the holes a hatch
+            // island makes inside its own item.
+            using var fillPath = new SKPath { FillType = SKPathFillType.EvenOdd };
+            var any = false;
+            foreach (var item in batch.Items)
+            {
+                foreach (var r in ((FillItem)item).Rings)
+                {
+                    if (r.Length < 6) continue;
+                    fillPath.MoveTo((float)(r[0] - _originX), (float)(r[1] - _originY));
+                    for (var i = 2; i + 1 < r.Length; i += 2)
+                        fillPath.LineTo((float)(r[i] - _originX), (float)(r[i + 1] - _originY));
+                    fillPath.Close();
+                    any = true;
+                }
+            }
+            if (!any) return;
+            using var fillPaint = new SKPaint
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Fill,
+                Color = ColorOf(batch.Style.Rgb, batch.Style.Alpha),
+            };
+            _canvas.DrawPath(fillPath, fillPaint);
+            return;
+        }
+        using var paint = MakePaint(batch.Style.Rgb, batch.Style.Alpha, batch.Style.Pattern, batch.Style.Lw, 0);
+        using var path = new SKPath();
+        foreach (var item in batch.Items)
+        {
+            var l = (LineItem)item;
+            var pts = l.Pts;
+            path.MoveTo((float)(pts[0] - _originX), (float)(pts[1] - _originY));
+            for (var i = 2; i + 1 < pts.Length; i += 2)
+                path.LineTo((float)(pts[i] - _originX), (float)(pts[i + 1] - _originY));
+            if (l.Closed) path.Close();
+        }
+        _canvas.DrawPath(path, paint);
+    }
+
+    public void PaintItem(DisplayItem item) => Accumulate(item);
+
     /// <summary>Redraw items in one color (selection/hover overlays); fills at 35% as in the reference.</summary>
     public void Overlay(IEnumerable<DisplayItem> items, Rgb color, double alpha, double widthExtraCss)
     {
+        Flush();   // highlights are drawn over the geometry they mark
         foreach (var it in items)
         {
             switch (it)
@@ -281,42 +437,78 @@ public sealed class CanvasSink : IDisplaySink
     }
 
     public void Line(double[] pts, bool closed, DisplayStyle style) =>
-        PaintLine(pts, closed, style.Rgb, style.Alpha, style.Pattern, style.Lw, 0);
+        Accumulate(new LineItem { Pts = pts, Closed = closed, Style = style });
 
-    public void Fill(double[][] rings, DisplayStyle style) => PaintFill(rings, ColorOf(style.Rgb, style.Alpha));
+    public void Fill(double[][] rings, DisplayStyle style) =>
+        Accumulate(new FillItem { Rings = rings, Style = style });
 
     public void Segs(double[] segs, DisplayStyle style)
     {
         for (var i = 0; i + 3 < segs.Length; i += 4)
-            PaintLine([segs[i], segs[i + 1], segs[i + 2], segs[i + 3]], false, style.Rgb, style.Alpha, style.Pattern, style.Lw, 0);
+            Line([segs[i], segs[i + 1], segs[i + 2], segs[i + 3]], false, style);
     }
 
     private void PaintLine(double[] pts, bool closed, Rgb rgb, double alpha, double[] pattern, double lineweight, double widthExtraCss)
     {
         if (pts.Length < 4) return;
-        var width = (WidthCss(lineweight) + widthExtraCss) / _scale;
-        using var paint = new SKPaint
-        {
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = (float)width,
-            StrokeCap = SKStrokeCap.Square,
-            StrokeJoin = SKStrokeJoin.Miter,
-            StrokeMiter = 2,
-            Color = ColorOf(rgb, alpha),
-        };
-        if (pattern.Length > 0)
-        {
-            var intervals = new float[pattern.Length];
-            for (var i = 0; i < pattern.Length; i++) intervals[i] = (float)Math.Abs(pattern[i]);
-            paint.PathEffect = SKPathEffect.CreateDash(intervals, 0);
-        }
+        using var paint = MakePaint(rgb, alpha, pattern, lineweight, widthExtraCss);
         using var path = new SKPath();
         path.MoveTo((float)(pts[0] - _originX), (float)(pts[1] - _originY));
         for (var i = 2; i + 1 < pts.Length; i += 2)
             path.LineTo((float)(pts[i] - _originX), (float)(pts[i + 1] - _originY));
         if (closed) path.Close();
         _canvas.DrawPath(path, paint);
+    }
+
+    private SKPaint MakePaint(Rgb rgb, double alpha, double[] pattern, double lineweight, double widthExtraCss)
+    {
+        var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = (float)((WidthCss(lineweight) + widthExtraCss) / _scale),
+            StrokeCap = SKStrokeCap.Square,
+            StrokeJoin = SKStrokeJoin.Miter,
+            StrokeMiter = 2,
+            Color = ColorOf(rgb, alpha),
+        };
+        if (Dashes.Intervals(pattern) is { } intervals)
+            paint.PathEffect = SKPathEffect.CreateDash(intervals, 0);
+        return paint;
+    }
+
+    /// <summary>
+    /// Style of a batch, plus whether it collects fills. Two styles draw the
+    /// same when colour, alpha, width and dash match; the dash is the
+    /// linetype's base pattern scaled by ltscale, so the shared base pattern
+    /// array identifies it.
+    /// </summary>
+    private readonly struct StyleKey(DisplayStyle s, bool fill) : IEquatable<StyleKey>
+    {
+        private readonly int _rgb = (s.Rgb.R << 16) | (s.Rgb.G << 8) | s.Rgb.B;
+        private readonly byte _alpha = (byte)Math.Round(255 * Math.Clamp(s.Alpha, 0, 1));
+        private readonly double _lw = s.Lw;
+        private readonly int _lwIndex = s.LwIndex;
+        private readonly double _lts = s.Ltscale;
+        private readonly object? _pattern = s.BasePattern;
+        private readonly bool _fill = fill;
+
+        public bool Equals(StyleKey o) =>
+            _fill == o._fill && _rgb == o._rgb && _alpha == o._alpha && _lw == o._lw &&
+            _lwIndex == o._lwIndex && _lts == o._lts && ReferenceEquals(_pattern, o._pattern);
+
+        public override bool Equals(object? obj) => obj is StyleKey k && Equals(k);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(_fill, _rgb, _alpha, _lw, _lwIndex, _lts,
+                _pattern is null ? 0 : RuntimeHelpers.GetHashCode(_pattern));
+    }
+
+    private sealed class LineBatch(DisplayStyle style, bool fill)
+    {
+        public readonly DisplayStyle Style = style;
+        public readonly bool Fill = fill;
+        public readonly List<DisplayItem> Items = [];
     }
 
     /// <summary>

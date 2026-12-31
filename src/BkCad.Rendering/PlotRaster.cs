@@ -167,9 +167,9 @@ public static class PlotRaster
                                 StrokeJoin = SKStrokeJoin.Round,
                                 IsAntialias = true,
                             };
-                            if (ds.Dash.Length > 0)
+                            if (Dashes.Intervals(ds.Dash) is { } intervals)
                             {
-                                var effect = SKPathEffect.CreateDash(ds.Dash.Select(v => (float)v).ToArray(), (float)ds.Offset);
+                                var effect = SKPathEffect.CreateDash(intervals, (float)ds.Offset);
                                 effects.Add(effect);
                                 strokePaint.PathEffect = effect;
                             }
