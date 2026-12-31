@@ -1033,7 +1033,32 @@ internal sealed class MailWorkspace : Panel
                     var session = RequireSession();
                     await session.SyncNowAsync(CancellationToken.None).ConfigureAwait(true);
                     var replied = await session.RepliedMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
-                    ReplyOk(idRaw, replied);
+                    var seen = await session.SeenMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
+                    ReplyOk(idRaw, new Dictionary<string, object?>
+                    {
+                        ["replied"] = replied,
+                        ["seen"] = seen,
+                    });
+                    break;
+                }
+                case "mail.seen":
+                {
+                    // The read flag lives on the mail server, not in this PC's
+                    // kv file, so "read at home" is read in the office too.
+                    var session = RequireSession();
+                    var messageId = ReadString(p, "id");
+                    var seenFlag = ReadBool(p, "seen");
+                    try
+                    {
+                        await session.SetSeenAsync(messageId, seenFlag, CancellationToken.None).ConfigureAwait(true);
+                    }
+                    catch (MailBackendException ex)
+                    {
+                        // Losing the server round-trip must not block reading
+                        // mail; the page keeps its local flag either way.
+                        AppLog.Warn($"Mail: could not store the read state of '{messageId}' on the server: {ex.Message}");
+                    }
+                    ReplyOk(idRaw, true);
                     break;
                 }
                 case "clipboard.read":

@@ -519,4 +519,30 @@ describe('flags against an account store', () => {
     expect(state.isRead('m1')).toBe(false);
     expect(JSON.parse(remote.values['puter-mail:read:user']).m1).toBeLessThan(0);
   });
+
+  it('tells the host about the changes the user made', () => {
+    const writes = [];
+    const state = createReadState('user', memoryStorage(), { onWrite: (id, on) => writes.push([id, on]) });
+    state.markRead('m1');
+    state.markUnread('m1');
+    expect(writes).toEqual([['m1', true], ['m1', false]]);
+  });
+
+  it('imports the server read flags without writing them back', () => {
+    const writes = [];
+    const state = createReadState('user', memoryStorage(), { onWrite: (id, on) => writes.push([id, on]) });
+    state.importSeen(['m1', 'm2', '']);
+    expect(state.isRead('m1')).toBe(true);
+    expect(state.isRead('m2')).toBe(true);
+    expect(state.isRead('m3')).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it('leaves a local unread alone when the server agrees it is unread', () => {
+    const state = createReadState('user', memoryStorage());
+    state.markUnread('m1');
+    state.importSeen(['m2']);
+    expect(state.isRead('m1')).toBe(false);
+    expect(state.isRead('m2')).toBe(true);
+  });
 });

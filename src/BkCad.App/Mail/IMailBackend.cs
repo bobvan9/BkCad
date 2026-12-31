@@ -106,4 +106,14 @@ internal interface IMailBackend : IAsyncDisposable
 
     /// <summary>Makes sure the folder for a box exists (creating it when needed); returns its full name.</summary>
     Task<string> EnsureFolderAsync(string box, CancellationToken ct);
+
+    /// <summary>
+    /// Sets or clears the server's "seen" flag. That flag, not a file on this
+    /// computer, is what makes a message read on every machine the account is
+    /// open on.
+    /// </summary>
+    Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct);
+
+    /// <summary>The UIDs the folder's server already marks as read.</summary>
+    Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct);
 }

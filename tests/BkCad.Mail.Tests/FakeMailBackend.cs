@@ -12,7 +12,9 @@ internal sealed class FakeMailBackend : IMailBackend
         public byte[] Raw = Array.Empty<byte>();
         public DateTimeOffset Date;
         public string Key = "";
-        public string Subject = "";
+            public string Subject = "";
+        /// <summary>The server's read flag, which every computer sees.</summary>
+        public bool Seen;
     }
 
     internal sealed class Box
@@ -29,6 +31,7 @@ internal sealed class FakeMailBackend : IMailBackend
     public readonly List<(string From, uint Uid, string To)> MoveCalls = new();
     public readonly List<string> SyncCalls = new();
     public readonly List<string> EnsureCalls = new();
+    public readonly List<(string Box, uint Uid, bool Seen)> SeenCalls = new();
     public readonly List<MailFolderInfo> Folders = new();
     public bool ReturnUidOnAppend = true;
     public Exception? SyncError;
@@ -213,6 +216,22 @@ internal sealed class FakeMailBackend : IMailBackend
             throw new MailBackendException("The folder cannot be created.");
         EnsureBox(box);
         return Task.FromResult(FolderOf(box));
+    }
+
+    public Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct)
+    {
+        SeenCalls.Add((box, uid, seen));
+        Find(box, uid).Seen = seen;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct)
+    {
+        var uids = new List<uint>();
+        if (Boxes.TryGetValue(box, out var bx))
+            foreach (var m in bx.Messages)
+                if (m.Seen) uids.Add(m.Uid);
+        return Task.FromResult<IReadOnlyCollection<uint>>(uids);
     }
 
     public ValueTask DisposeAsync()

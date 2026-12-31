@@ -416,7 +416,15 @@ export function renderApp(root, ctx) {
       scheduleReminders();
     },
   };
-  const readState = createReadState(scope, storage, flagOptions);
+  // The mail server's own "seen" flag is the account's read state. The host
+  // reads it at every sync (below) and writes it back whenever this page marks
+  // a message read or unread, which is what makes a message opened at home
+  // arrive already read in the office.
+  const pushSeenToHost = (id, seen) => {
+    if (ctx.sample || !hostAvailable() || !id) return;
+    hostRequest('mail.seen', { id, seen }).catch(() => {});
+  };
+  const readState = createReadState(scope, storage, { ...flagOptions, onWrite: pushSeenToHost });
   const starState = createStarState(scope, storage, flagOptions);
   const repliedState = createRepliedState(scope, storage, flagOptions);
   const reminderReadState = createReminderReadState(scope, storage, flagOptions);
@@ -478,6 +486,38 @@ export function renderApp(root, ctx) {
     refreshReminders();
   };
 
+  // The mail server's read flags, merged in as changes this device did not
+  // make. Local flags for messages the server still calls unread are left
+  // alone: an unread here is a message this device has not opened yet.
+  const applyHostSeen = (seen) => {
+    if (!seen || typeof seen !== 'object') return;
+    let changed = false;
+    for (const ids of Object.values(seen)) {
+      if (!Array.isArray(ids)) continue;
+      for (const raw of ids) {
+        const id = flagId(raw);
+        if (!id || readState.isRead(id)) continue;
+        readState.importSeen([id]);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    for (const unit of shownUnits()) if (unit.row) updateRow(unit);
+    updateMeta();
+    updateNavCounts();
+  };
+
+  // `mail.sync` answers with the replied ids and the server's read flags.
+  const applyHostSync = (answer) => {
+    if (Array.isArray(answer)) {
+      applyHostReplied(answer);
+      return;
+    }
+    if (!answer || typeof answer !== 'object') return;
+    applyHostReplied(answer.replied);
+    applyHostSeen(answer.seen);
+  };
+
   const HOST_REPLIED_SETTLE_MS = 250;
   const HOST_SYNC_MIN_MS = 30_000;
   let hostRepliedTimer = null;
@@ -523,7 +563,7 @@ export function renderApp(root, ctx) {
     if (!force && now - hostServerSyncedAt < HOST_SYNC_MIN_MS) return;
     hostServerSyncedAt = now;
     hostRequest('mail.sync')
-      .then((ids) => { if (frame.isConnected) applyHostReplied(ids); })
+      .then((answer) => { if (frame.isConnected) applyHostSync(answer); })
       .catch(() => { if (frame.isConnected) syncRepliedFromHost(); });
   };
 
@@ -7643,7 +7683,7 @@ export function renderApp(root, ctx) {
     try {
       if (!frame.isConnected) return;
       if (!failure) {
-        applyHostReplied(replied);
+        applyHostSync(replied);
         syncFolderIdsFromHost();
       }
       pullFlags(true);

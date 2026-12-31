@@ -87,8 +87,10 @@ const same = (a, b) => {
  * One flag set: local cache in front, account store behind.
  * `remote` is `{ get(key), set(key, value) }` over JSON strings, or null when
  * there is no account store to talk to (a Puter without kv, or the tests).
+ * `onWrite(id, on)` hears about changes the user made, so the host can put the
+ * same state on the mail server; a merge or an import never calls it.
  */
-function createFlagStore({ key, storage, remote = null, onChange = null }) {
+function createFlagStore({ key, storage, remote = null, onChange = null, onWrite = null }) {
   const readLocal = () => {
     try {
       return clean(JSON.parse(storage.getItem(key) || '{}'));
@@ -213,7 +215,7 @@ function createFlagStore({ key, storage, remote = null, onChange = null }) {
   return {
     has: (name) => (entries[flagId(name)] ?? 0) > 0,
 
-    set(name, on) {
+    set(name, on, notify = true) {
       const id = flagId(name);
       if (!id) return;
       const at = stamp(id);
@@ -223,6 +225,13 @@ function createFlagStore({ key, storage, remote = null, onChange = null }) {
       entries[id] = on ? at : -at;
       scheduleWrite();
       schedulePush();
+      if (notify) {
+        try {
+          onWrite?.(id, Boolean(on));
+        } catch {
+          // A failed host call must not break the toggle on screen.
+        }
+      }
     },
 
     /** Read the account store and merge. Resolves to whether anything changed. */
@@ -236,6 +245,14 @@ export function createReadState(scope, storage = window.localStorage, options = 
     isRead: (name) => store.has(name),
     markRead: (name) => store.set(name, true),
     markUnread: (name) => store.set(name, false),
+    /**
+     * The mail server's own read flags, applied without writing them back: it
+     * is the authority, and a message read on another computer arrives here
+     * already read.
+     */
+    importSeen: (ids = []) => {
+      for (const id of ids) if (id && !store.has(id)) store.set(id, true, false);
+    },
     unreadCount: (candidates) => candidates.reduce((n, id) => n + (store.has(id) ? 0 : 1), 0),
     pull: store.pull,
   };

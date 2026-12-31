@@ -300,6 +300,62 @@ internal sealed class ImapMailBackend : IMailBackend
             (await FolderPathAsync(conn.Client, box, create: true, ct).ConfigureAwait(false))!, ct);
     }
 
+    public Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct)
+    {
+        return RunAsync(async conn =>
+        {
+            try
+            {
+                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false)
+                    ?? throw MailBackendException.NotFound("The message's folder does not exist.");
+                var folder = await OpenFolderAsync(conn, path, FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+                var ids = new List<UniqueId> { new(uid) };
+                // Silent: the flag is set for the account, not to teach this
+                // client's own cache something it already knows.
+                if (seen) await folder.AddFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
+                else await folder.RemoveFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                throw MailBackendException.NotFound("The message's folder does not exist.");
+            }
+            catch (MessageNotFoundException ex)
+            {
+                throw MailBackendException.NotFound("The message is no longer on the mail server.", ex);
+            }
+        }, ct);
+    }
+
+    public Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct)
+    {
+        return RunAsync<IReadOnlyCollection<uint>>(async conn =>
+        {
+            try
+            {
+                var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false);
+                if (path == null) return Array.Empty<uint>();
+                var folder = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+                var found = await folder.SearchAsync(SearchQuery.Seen, ct).ConfigureAwait(false);
+                var uids = new List<uint>(found.Count);
+                foreach (var id in found) if (id.IsValid) uids.Add(id.Id);
+                return uids;
+            }
+            catch (FolderNotFoundException)
+            {
+                InvalidateFolderMap();
+                return Array.Empty<uint>();
+            }
+            catch (Exception ex) when (ex is ImapCommandException or FolderNotOpenException)
+            {
+                // A server that will not answer SEEN leaves the local flags in charge.
+                AppLog.Warn($"Mail: the server would not list read messages in '{box}'.", ex);
+                return Array.Empty<uint>();
+            }
+        }, ct);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;

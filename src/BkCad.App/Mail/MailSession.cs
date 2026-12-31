@@ -193,6 +193,86 @@ internal sealed class MailSession : IAsyncDisposable
         });
     }
 
+    // ---- server-read state -----------------------------------------------
+
+    /// <summary>
+    /// Marks a message read or unread on the mail server itself, so the same
+    /// account shows the same state on every computer. The message id is the
+    /// web app's id; the box and UID come from the local index.
+    /// </summary>
+    public Task SetSeenAsync(string id, bool seen, CancellationToken ct = default) =>
+        Task.Run(async () =>
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (string.IsNullOrEmpty(id)) return;
+            string? box = null;
+            uint uid = 0;
+            _index.Read(d =>
+            {
+                foreach (var pair in d.Boxes)
+                {
+                    foreach (var e in pair.Value.Entries)
+                    {
+                        if (!string.Equals(e.Id, id, StringComparison.Ordinal)) continue;
+                        box = pair.Key;
+                        uid = e.Uid;
+                        return true;
+                    }
+                }
+                return true;
+            });
+            if (box == null || uid == 0) return;
+            await _backend.SetSeenAsync(box, uid, seen, ct).ConfigureAwait(false);
+        }, ct);
+
+    /// <summary>
+    /// The ids of the messages the server already marks as read, per folder.
+    /// The page seeds its read flags from this at every sync, so a message read
+    /// on another computer does not come back unread here.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> SeenMessageIdsAsync(CancellationToken ct = default) =>
+        Task.Run<IReadOnlyDictionary<string, IReadOnlyList<string>>>(() => SeenMessageIds(ct), ct);
+
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> SeenMessageIds(CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var boxes = new List<string>();
+        _index.Read(d =>
+        {
+            foreach (var pair in d.Boxes)
+                if (pair.Value.Entries.Count > 0) boxes.Add(pair.Key);
+            return true;
+        });
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var box in boxes)
+        {
+            ct.ThrowIfCancellationRequested();
+            HashSet<uint> seen;
+            try
+            {
+                seen = new HashSet<uint>(_backend.SeenUidsAsync(box, ct).GetAwaiter().GetResult());
+            }
+            catch (Exception ex) when (ex is MailBackendException or IOException or InvalidOperationException)
+            {
+                AppLog.Warn($"Mail: read state of '{box}' could not be read from the server.", ex);
+                continue;
+            }
+            if (seen.Count == 0) continue;
+            var ids = new List<string>();
+            _index.Read(d =>
+            {
+                if (d.Boxes.TryGetValue(box, out var state))
+                {
+                    foreach (var e in state.Entries)
+                        if (!string.IsNullOrEmpty(e.Id) && seen.Contains(e.Uid)) ids.Add(e.Id);
+                }
+                return true;
+            });
+            if (ids.Count > 0) result[box] = ids;
+        }
+        return result;
+    }
+
     private IReadOnlyList<string> RepliedMessageIds(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
