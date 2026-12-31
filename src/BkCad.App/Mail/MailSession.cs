@@ -195,45 +195,56 @@ internal sealed class MailSession : IAsyncDisposable
 
     // ---- server-read state -----------------------------------------------
 
+    // ---- server flags ----------------------------------------------------
+
     /// <summary>
-    /// Marks a message read or unread on the mail server itself, so the same
-    /// account shows the same state on every computer. The message id is the
-    /// web app's id; the box and UID come from the local index.
+    /// Marks a message read, starred or answered on the mail server itself, so
+    /// the same account shows the same state on every computer. The message id
+    /// is the web app's id; the box and UID come from the local index.
     /// </summary>
-    public Task SetSeenAsync(string id, bool seen, CancellationToken ct = default) =>
+    public Task SetFlagAsync(string id, MailFlag flag, bool on, CancellationToken ct = default) =>
         Task.Run(async () =>
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (string.IsNullOrEmpty(id)) return;
-            string? box = null;
-            uint uid = 0;
-            _index.Read(d =>
-            {
-                foreach (var pair in d.Boxes)
-                {
-                    foreach (var e in pair.Value.Entries)
-                    {
-                        if (!string.Equals(e.Id, id, StringComparison.Ordinal)) continue;
-                        box = pair.Key;
-                        uid = e.Uid;
-                        return true;
-                    }
-                }
-                return true;
-            });
-            if (box == null || uid == 0) return;
-            await _backend.SetSeenAsync(box, uid, seen, ct).ConfigureAwait(false);
+            if (!Locate(id, out var box, out var uid)) return;
+            await _backend.SetFlagAsync(box, uid, flag, on, ct).ConfigureAwait(false);
         }, ct);
 
-    /// <summary>
-    /// The ids of the messages the server already marks as read, per folder.
-    /// The page seeds its read flags from this at every sync, so a message read
-    /// on another computer does not come back unread here.
-    /// </summary>
-    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> SeenMessageIdsAsync(CancellationToken ct = default) =>
-        Task.Run<IReadOnlyDictionary<string, IReadOnlyList<string>>>(() => SeenMessageIds(ct), ct);
+    private bool Locate(string id, out string box, out uint uid)
+    {
+        string? found = null;
+        uint foundUid = 0;
+        _index.Read(d =>
+        {
+            foreach (var pair in d.Boxes)
+            {
+                foreach (var e in pair.Value.Entries)
+                {
+                    if (!string.Equals(e.Id, id, StringComparison.Ordinal)) continue;
+                    found = pair.Key;
+                    foundUid = e.Uid;
+                    return true;
+                }
+            }
+            return true;
+        });
+        box = found ?? "";
+        uid = foundUid;
+        return found != null && foundUid != 0;
+    }
 
-    private IReadOnlyDictionary<string, IReadOnlyList<string>> SeenMessageIds(CancellationToken ct)
+    /// <summary>
+    /// The ids the server already carries each flag on, per folder. The page
+    /// seeds its read, starred and answered flags from this at every sync, so a
+    /// change made on another computer does not come back undone here.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyList<string>>>> FlaggedIdsAsync(
+        CancellationToken ct = default) =>
+        Task.Run<IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyList<string>>>>(
+            () => FlaggedIds(ct), ct);
+
+    private IReadOnlyDictionary<string, IReadOnlyDictionary<string, IReadOnlyList<string>>> FlaggedIds(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var boxes = new List<string>();
@@ -243,32 +254,38 @@ internal sealed class MailSession : IAsyncDisposable
                 if (pair.Value.Entries.Count > 0) boxes.Add(pair.Key);
             return true;
         });
-        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<string>>>(StringComparer.Ordinal);
         foreach (var box in boxes)
         {
             ct.ThrowIfCancellationRequested();
-            HashSet<uint> seen;
-            try
+            Dictionary<string, IReadOnlyList<string>>? flags = null;
+            foreach (var flag in Enum.GetValues<MailFlag>())
             {
-                seen = new HashSet<uint>(_backend.SeenUidsAsync(box, ct).GetAwaiter().GetResult());
-            }
-            catch (Exception ex) when (ex is MailBackendException or IOException or InvalidOperationException)
-            {
-                AppLog.Warn($"Mail: read state of '{box}' could not be read from the server.", ex);
-                continue;
-            }
-            if (seen.Count == 0) continue;
-            var ids = new List<string>();
-            _index.Read(d =>
-            {
-                if (d.Boxes.TryGetValue(box, out var state))
+                HashSet<uint> uids;
+                try
                 {
-                    foreach (var e in state.Entries)
-                        if (!string.IsNullOrEmpty(e.Id) && seen.Contains(e.Uid)) ids.Add(e.Id);
+                    uids = new HashSet<uint>(_backend.UidsWithFlagAsync(box, flag, ct).GetAwaiter().GetResult());
                 }
-                return true;
-            });
-            if (ids.Count > 0) result[box] = ids;
+                catch (Exception ex) when (ex is MailBackendException or IOException or InvalidOperationException)
+                {
+                    AppLog.Warn($"Mail: {flag} state of '{box}' could not be read from the server.", ex);
+                    continue;
+                }
+                if (uids.Count == 0) continue;
+                var ids = new List<string>();
+                _index.Read(d =>
+                {
+                    if (d.Boxes.TryGetValue(box, out var state))
+                    {
+                        foreach (var e in state.Entries)
+                            if (!string.IsNullOrEmpty(e.Id) && uids.Contains(e.Uid)) ids.Add(e.Id);
+                    }
+                    return true;
+                });
+                if (ids.Count > 0) (flags ??= new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal))[
+                    flag.ToString().ToLowerInvariant()] = ids;
+            }
+            if (flags is { Count: > 0 }) result[box] = flags;
         }
         return result;
     }
@@ -888,6 +905,51 @@ internal sealed class MailSession : IAsyncDisposable
         catch (Exception ex)
         {
             throw new MailBackendException(MailErrors.Describe(ex), null, ex);
+        }
+        await MarkAnsweredAsync(raw, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Flags the message this reply answers as answered on the server, so the
+    /// replied marker follows the account rather than the computer that sent
+    /// the reply. Best effort: a send that already went out is not a failure
+    /// because the flag could not be stored.
+    /// </summary>
+    private async Task MarkAnsweredAsync(byte[] raw, CancellationToken ct)
+    {
+        try
+        {
+            var head = raw.Length > 256 * 1024 ? raw[..(256 * 1024)] : raw;
+            var headers = MailReplied.Parse(System.Text.Encoding.Latin1.GetString(head));
+            if (headers.TargetId.Length == 0) return;
+            string? box = null;
+            uint uid = 0;
+            _index.Read(d =>
+            {
+                foreach (var pair in d.Boxes)
+                {
+                    if (string.Equals(pair.Key, "sent", StringComparison.Ordinal)
+                        || string.Equals(pair.Key, "drafts", StringComparison.Ordinal)) continue;
+                    foreach (var e in pair.Value.Entries)
+                    {
+                        if (!string.Equals(MailReplied.NormalizeId(e.Key), headers.TargetId, StringComparison.Ordinal)) continue;
+                        box = pair.Key;
+                        uid = e.Uid;
+                        return true;
+                    }
+                }
+                return true;
+            });
+            if (box == null || uid == 0) return;
+            await _backend.SetFlagAsync(box, uid, MailFlag.Answered, true, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Mail: could not flag the answered message on the server: {ex.Message}", ex);
         }
     }
 

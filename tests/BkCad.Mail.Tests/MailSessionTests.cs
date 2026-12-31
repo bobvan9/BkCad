@@ -1029,4 +1029,40 @@ public sealed class MailSessionTests : IDisposable
             () => s.OpenPartAsync(Root + "/objects/2026-12-22/nope", 0, default));
         Assert.Equal("not_found", missing.Code);
     }
+
+    [Fact]
+    public async Task SendMarksTheAnsweredMessageOnTheServer()
+    {
+        var s = NewSession((raw, ct) => Task.CompletedTask);
+        _backend.Seed("inbox", At("2026-12-17"), "question", "<q@x>");
+        await s.SyncNowAsync();
+
+        var raw = Encoding.UTF8.GetBytes(
+            "From: u@x.com\r\nTo: a@x.com\r\nSubject: Re\r\nMessage-ID: <r@x>\r\nIn-Reply-To: <q@x>\r\n\r\nbody\r\n");
+        await s.SendAsync(raw, default);
+
+        // The answered state is written to the server, which is what makes the
+        // replied marker follow the account to another computer.
+        Assert.True(_backend.Boxes["inbox"].Messages[0].Answered);
+        var flags = await s.FlaggedIdsAsync();
+        Assert.True(flags.TryGetValue("inbox", out var box));
+        Assert.Single(box!["answered"]);
+    }
+
+    [Fact]
+    public async Task ReadsAndWritesTheStarredFlagOnTheServer()
+    {
+        var s = NewSession();
+        var uid = _backend.Seed("inbox", At("2026-12-17"), "star me", "<s@x>");
+        await s.SyncNowAsync();
+        var id = (await s.FolderMessageIdsAsync())["inbox"][0];
+
+        await s.SetFlagAsync(id, MailFlag.Starred, true, default);
+        Assert.True(_backend.Boxes["inbox"].Messages[0].Starred);
+        var flags = await s.FlaggedIdsAsync();
+        Assert.Equal(new[] { id }, flags["inbox"]["starred"]);
+
+        await s.SetFlagAsync(id, MailFlag.Starred, false, default);
+        Assert.False(_backend.Boxes["inbox"].Messages[0].Starred);
+    }
 }

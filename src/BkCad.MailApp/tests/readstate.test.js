@@ -546,3 +546,25 @@ describe('flags against an account store', () => {
     expect(state.isRead('m2')).toBe(true);
   });
 });
+
+describe('createStarState', () => {
+  it('tells the host about a star and imports the server ones quietly', () => {
+    const writes = [];
+    const state = createStarState('user', memoryStorage(), { onWrite: (id, on) => writes.push([id, on]) });
+    expect(state.toggle('m1')).toBe(true);
+    state.importStarred(['m2']);
+    expect(state.isStarred('m1')).toBe(true);
+    expect(state.isStarred('m2')).toBe(true);
+    expect(writes).toEqual([['m1', true]]);
+  });
+});
+
+describe('createRepliedState', () => {
+  it('imports the server answered flags without writing them back', () => {
+    const writes = [];
+    const state = createRepliedState('user', memoryStorage(), { onWrite: (id, on) => writes.push([id, on]) });
+    state.importReplied(['m1']);
+    expect(state.isReplied('m1')).toBe(true);
+    expect(writes).toEqual([]);
+  });
+});

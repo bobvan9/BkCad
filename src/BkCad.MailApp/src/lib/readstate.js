@@ -271,6 +271,10 @@ export function createStarState(scope, storage = window.localStorage, options = 
     // A row's star can be set either way rather than only toggled, so the
     // caller says which way rather than "the other way".
     set: (name, on) => store.set(name, Boolean(on)),
+    /** The server's own stars, applied without writing them back. */
+    importStarred: (ids = []) => {
+      for (const id of ids) if (id && !store.has(id)) store.set(id, true, false);
+    },
     pull: store.pull,
   };
 }
@@ -280,6 +284,10 @@ export function createRepliedState(scope, storage = window.localStorage, options
   return {
     isReplied: (name) => store.has(name),
     markReplied: (name) => store.set(name, true),
+    /** The server's own answered flags, applied without writing them back. */
+    importReplied: (ids = []) => {
+      for (const id of ids) if (id && !store.has(id)) store.set(id, true, false);
+    },
     pull: store.pull,
   };
 }

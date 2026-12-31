@@ -108,12 +108,23 @@ internal interface IMailBackend : IAsyncDisposable
     Task<string> EnsureFolderAsync(string box, CancellationToken ct);
 
     /// <summary>
-    /// Sets or clears the server's "seen" flag. That flag, not a file on this
-    /// computer, is what makes a message read on every machine the account is
-    /// open on.
+    /// Sets or clears a flag on the mail server itself. That flag, not a file on
+    /// this computer, is what makes the same message read, starred or answered
+    /// on every machine the account is open on.
     /// </summary>
-    Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct);
+    Task SetFlagAsync(string box, uint uid, MailFlag flag, bool on, CancellationToken ct);
 
-    /// <summary>The UIDs the folder's server already marks as read.</summary>
-    Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct);
+    /// <summary>The UIDs the folder's server already carries the flag on.</summary>
+    Task<IReadOnlyCollection<uint>> UidsWithFlagAsync(string box, MailFlag flag, CancellationToken ct);
+}
+
+/// <summary>
+/// A per-message state the server keeps for the whole account (IMAP's
+/// \Seen, \Flagged and \Answered), rather than this computer keeping it.
+/// </summary>
+internal enum MailFlag
+{
+    Seen,
+    Starred,
+    Answered,
 }

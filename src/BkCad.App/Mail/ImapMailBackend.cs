@@ -300,7 +300,23 @@ internal sealed class ImapMailBackend : IMailBackend
             (await FolderPathAsync(conn.Client, box, create: true, ct).ConfigureAwait(false))!, ct);
     }
 
-    public Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct)
+    private static MessageFlags ToMessageFlags(MailFlag flag) => flag switch
+    {
+        MailFlag.Seen => MessageFlags.Seen,
+        MailFlag.Starred => MessageFlags.Flagged,
+        MailFlag.Answered => MessageFlags.Answered,
+        _ => MessageFlags.Seen,
+    };
+
+    private static SearchQuery ToSearchQuery(MailFlag flag) => flag switch
+    {
+        MailFlag.Seen => SearchQuery.Seen,
+        MailFlag.Starred => SearchQuery.Flagged,
+        MailFlag.Answered => SearchQuery.Answered,
+        _ => SearchQuery.Seen,
+    };
+
+    public Task SetFlagAsync(string box, uint uid, MailFlag flag, bool on, CancellationToken ct)
     {
         return RunAsync(async conn =>
         {
@@ -310,10 +326,11 @@ internal sealed class ImapMailBackend : IMailBackend
                     ?? throw MailBackendException.NotFound("The message's folder does not exist.");
                 var folder = await OpenFolderAsync(conn, path, FolderAccess.ReadWrite, ct).ConfigureAwait(false);
                 var ids = new List<UniqueId> { new(uid) };
+                var messageFlag = ToMessageFlags(flag);
                 // Silent: the flag is set for the account, not to teach this
                 // client's own cache something it already knows.
-                if (seen) await folder.AddFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
-                else await folder.RemoveFlagsAsync(ids, MessageFlags.Seen, true, ct).ConfigureAwait(false);
+                if (on) await folder.AddFlagsAsync(ids, messageFlag, true, ct).ConfigureAwait(false);
+                else await folder.RemoveFlagsAsync(ids, messageFlag, true, ct).ConfigureAwait(false);
                 return true;
             }
             catch (FolderNotFoundException)
@@ -328,7 +345,7 @@ internal sealed class ImapMailBackend : IMailBackend
         }, ct);
     }
 
-    public Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct)
+    public Task<IReadOnlyCollection<uint>> UidsWithFlagAsync(string box, MailFlag flag, CancellationToken ct)
     {
         return RunAsync<IReadOnlyCollection<uint>>(async conn =>
         {
@@ -337,7 +354,7 @@ internal sealed class ImapMailBackend : IMailBackend
                 var path = await FolderPathAsync(conn.Client, box, create: false, ct).ConfigureAwait(false);
                 if (path == null) return Array.Empty<uint>();
                 var folder = await OpenFolderAsync(conn, path, FolderAccess.ReadOnly, ct).ConfigureAwait(false);
-                var found = await folder.SearchAsync(SearchQuery.Seen, ct).ConfigureAwait(false);
+                var found = await folder.SearchAsync(ToSearchQuery(flag), ct).ConfigureAwait(false);
                 var uids = new List<uint>(found.Count);
                 foreach (var id in found) if (id.IsValid) uids.Add(id.Id);
                 return uids;
@@ -349,8 +366,9 @@ internal sealed class ImapMailBackend : IMailBackend
             }
             catch (Exception ex) when (ex is ImapCommandException or FolderNotOpenException)
             {
-                // A server that will not answer SEEN leaves the local flags in charge.
-                AppLog.Warn($"Mail: the server would not list read messages in '{box}'.", ex);
+                // A server that will not answer SEEN/FLAGGED/ANSWERED leaves the
+                // local flags in charge.
+                AppLog.Warn($"Mail: the server would not list {flag} messages in '{box}'.", ex);
                 return Array.Empty<uint>();
             }
         }, ct);

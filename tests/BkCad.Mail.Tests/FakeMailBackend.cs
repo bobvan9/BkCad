@@ -13,8 +13,27 @@ internal sealed class FakeMailBackend : IMailBackend
         public DateTimeOffset Date;
         public string Key = "";
             public string Subject = "";
-        /// <summary>The server's read flag, which every computer sees.</summary>
+        /// <summary>The server's flags, which every computer sees.</summary>
         public bool Seen;
+        public bool Starred;
+        public bool Answered;
+
+        public bool Flag(MailFlag flag) => flag switch
+        {
+            MailFlag.Starred => Starred,
+            MailFlag.Answered => Answered,
+            _ => Seen,
+        };
+
+        public void Flag(MailFlag flag, bool on)
+        {
+            switch (flag)
+            {
+                case MailFlag.Starred: Starred = on; break;
+                case MailFlag.Answered: Answered = on; break;
+                default: Seen = on; break;
+            }
+        }
     }
 
     internal sealed class Box
@@ -218,19 +237,19 @@ internal sealed class FakeMailBackend : IMailBackend
         return Task.FromResult(FolderOf(box));
     }
 
-    public Task SetSeenAsync(string box, uint uid, bool seen, CancellationToken ct)
+    public Task SetFlagAsync(string box, uint uid, MailFlag flag, bool on, CancellationToken ct)
     {
-        SeenCalls.Add((box, uid, seen));
-        Find(box, uid).Seen = seen;
+        SeenCalls.Add((box, uid, on));
+        Find(box, uid).Flag(flag, on);
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyCollection<uint>> SeenUidsAsync(string box, CancellationToken ct)
+    public Task<IReadOnlyCollection<uint>> UidsWithFlagAsync(string box, MailFlag flag, CancellationToken ct)
     {
         var uids = new List<uint>();
         if (Boxes.TryGetValue(box, out var bx))
             foreach (var m in bx.Messages)
-                if (m.Seen) uids.Add(m.Uid);
+                if (m.Flag(flag)) uids.Add(m.Uid);
         return Task.FromResult<IReadOnlyCollection<uint>>(uids);
     }
 

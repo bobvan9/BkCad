@@ -1033,30 +1033,32 @@ internal sealed class MailWorkspace : Panel
                     var session = RequireSession();
                     await session.SyncNowAsync(CancellationToken.None).ConfigureAwait(true);
                     var replied = await session.RepliedMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
-                    var seen = await session.SeenMessageIdsAsync(CancellationToken.None).ConfigureAwait(true);
+                    var flags = await session.FlaggedIdsAsync(CancellationToken.None).ConfigureAwait(true);
                     ReplyOk(idRaw, new Dictionary<string, object?>
                     {
                         ["replied"] = replied,
-                        ["seen"] = seen,
+                        ["flags"] = flags,
                     });
                     break;
                 }
-                case "mail.seen":
+                case "mail.flag":
                 {
-                    // The read flag lives on the mail server, not in this PC's
-                    // kv file, so "read at home" is read in the office too.
+                    // Read, starred and answered live on the mail server, not in
+                    // this PC's kv file, so a change made at home is the same in
+                    // the office.
                     var session = RequireSession();
                     var messageId = ReadString(p, "id");
-                    var seenFlag = ReadBool(p, "seen");
+                    var flag = ParseMailFlag(ReadString(p, "flag"));
+                    var on = ReadBool(p, "on", true);
                     try
                     {
-                        await session.SetSeenAsync(messageId, seenFlag, CancellationToken.None).ConfigureAwait(true);
+                        await session.SetFlagAsync(messageId, flag, on, CancellationToken.None).ConfigureAwait(true);
                     }
                     catch (MailBackendException ex)
                     {
                         // Losing the server round-trip must not block reading
                         // mail; the page keeps its local flag either way.
-                        AppLog.Warn($"Mail: could not store the read state of '{messageId}' on the server: {ex.Message}");
+                        AppLog.Warn($"Mail: could not store the {flag} state of '{messageId}' on the server: {ex.Message}");
                     }
                     ReplyOk(idRaw, true);
                     break;
@@ -2561,6 +2563,14 @@ internal sealed class MailWorkspace : Panel
         p.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? v.GetBoolean()
             : fallback;
+
+    /// <summary>The flag names the page sends: seen, starred, answered.</summary>
+    private static MailFlag ParseMailFlag(string name) => name.Trim().ToLowerInvariant() switch
+    {
+        "starred" or "star" or "flagged" => MailFlag.Starred,
+        "answered" or "replied" => MailFlag.Answered,
+        _ => MailFlag.Seen,
+    };
 
     private static long ReadLong(JsonElement p, string name, long fallback = 0) =>
         p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)

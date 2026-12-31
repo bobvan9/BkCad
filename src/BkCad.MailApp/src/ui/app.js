@@ -416,16 +416,16 @@ export function renderApp(root, ctx) {
       scheduleReminders();
     },
   };
-  // The mail server's own "seen" flag is the account's read state. The host
-  // reads it at every sync (below) and writes it back whenever this page marks
-  // a message read or unread, which is what makes a message opened at home
-  // arrive already read in the office.
-  const pushSeenToHost = (id, seen) => {
+  // The mail server's own flags (read, starred, answered) are the account's
+  // state. The host reads them at every sync (below) and writes them back
+  // whenever this page changes one, which is what makes a message opened or
+  // starred at home arrive that way in the office.
+  const pushFlagToHost = (flag) => (id, on) => {
     if (ctx.sample || !hostAvailable() || !id) return;
-    hostRequest('mail.seen', { id, seen }).catch(() => {});
+    hostRequest('mail.flag', { id, flag, on }).catch(() => {});
   };
-  const readState = createReadState(scope, storage, { ...flagOptions, onWrite: pushSeenToHost });
-  const starState = createStarState(scope, storage, flagOptions);
+  const readState = createReadState(scope, storage, { ...flagOptions, onWrite: pushFlagToHost('seen') });
+  const starState = createStarState(scope, storage, { ...flagOptions, onWrite: pushFlagToHost('starred') });
   const repliedState = createRepliedState(scope, storage, flagOptions);
   const reminderReadState = createReminderReadState(scope, storage, flagOptions);
   const reminderDeletedState = createReminderDeletedState(scope, storage, flagOptions);
@@ -486,28 +486,38 @@ export function renderApp(root, ctx) {
     refreshReminders();
   };
 
-  // The mail server's read flags, merged in as changes this device did not
-  // make. Local flags for messages the server still calls unread are left
+  // The mail server's flags, merged in as changes this device did not make.
+  // Local flags for messages the server does not carry the flag on are left
   // alone: an unread here is a message this device has not opened yet.
-  const applyHostSeen = (seen) => {
-    if (!seen || typeof seen !== 'object') return;
+  const applyHostFlags = (flags) => {
+    if (!flags || typeof flags !== 'object') return;
     let changed = false;
-    for (const ids of Object.values(seen)) {
-      if (!Array.isArray(ids)) continue;
-      for (const raw of ids) {
+    for (const box of Object.values(flags)) {
+      if (!box || typeof box !== 'object') continue;
+      const seen = Array.isArray(box.seen) ? box.seen : [];
+      const starred = Array.isArray(box.starred) ? box.starred : [];
+      const answered = Array.isArray(box.answered) ? box.answered : [];
+      for (const raw of seen) {
         const id = flagId(raw);
-        if (!id || readState.isRead(id)) continue;
-        readState.importSeen([id]);
-        changed = true;
+        if (id && !readState.isRead(id)) { readState.importSeen([id]); changed = true; }
+      }
+      for (const raw of starred) {
+        const id = flagId(raw);
+        if (id && !starState.isStarred(id)) { starState.importStarred([id]); changed = true; }
+      }
+      for (const raw of answered) {
+        const id = flagId(raw);
+        if (id && !repliedState.isReplied(id)) { repliedState.importReplied([id]); changed = true; }
       }
     }
     if (!changed) return;
     for (const unit of shownUnits()) if (unit.row) updateRow(unit);
+    currentCard?.syncReplied?.();
     updateMeta();
     updateNavCounts();
   };
 
-  // `mail.sync` answers with the replied ids and the server's read flags.
+  // `mail.sync` answers with the replied ids and the server's flags.
   const applyHostSync = (answer) => {
     if (Array.isArray(answer)) {
       applyHostReplied(answer);
@@ -515,7 +525,7 @@ export function renderApp(root, ctx) {
     }
     if (!answer || typeof answer !== 'object') return;
     applyHostReplied(answer.replied);
-    applyHostSeen(answer.seen);
+    applyHostFlags(answer.flags);
   };
 
   const HOST_REPLIED_SETTLE_MS = 250;
