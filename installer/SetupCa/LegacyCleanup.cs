@@ -7,9 +7,9 @@ namespace BkCad.SetupCa;
 
 // Removes leftovers placed by older BkCad installers that the MSI major-upgrade uninstall
 // cannot reach: stale file associations, unused culture folders, WebView2 XML docs,
-// pre-folder engine files and the old ProgramData remote runtime. Runs after
-// InstallFinalize so the old services are stopped, the old product is uninstalled and the
-// new runtime is already extracted next to the engine.
+// pre-folder engine files, the removed tunnel/remote services and the old ProgramData
+// runtimes. Runs after InstallFinalize so the old services are stopped, the old product is
+// uninstalled and the new runtime is already extracted next to the engine.
 public static class LegacyCleanup
 {
     private static readonly string[] LegacyCultureDirs =
@@ -63,6 +63,25 @@ public static class LegacyCleanup
         catch (Exception ex)
         {
             log("legacy cleanup: install folder step failed: " + ex.Message);
+        }
+        // The services go after the file sweep so an engine that was still registered cannot
+        // recreate its folder, and the version markers go last so a failed service removal
+        // stays visible on the next run.
+        try
+        {
+            LegacyServices.Clean(log);
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: service step failed: " + ex.Message);
+        }
+        try
+        {
+            LegacyServices.CleanVersionMarkers(log);
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: version marker step failed: " + ex.Message);
         }
         try
         {
