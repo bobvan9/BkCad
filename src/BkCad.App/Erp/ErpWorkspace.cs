@@ -6,6 +6,7 @@
 // the ERP pages open already signed in. A process-only session is
 // handed back to the page through window.__bkcadErpRestoreSession while BkCad runs.
 
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text.Json;
 using BkCad.App.Chrome;
@@ -20,6 +21,7 @@ namespace BkCad.App.Erp;
 internal sealed class ErpWorkspace : Panel
 {
     private const string DefaultStartUrl = "https://bkerp.cn/";
+    private const float CardRadius = 12f;
 
     private readonly string _bridgeNonce = Guid.NewGuid().ToString("N");
     private readonly string? _initialUrl;
@@ -84,7 +86,14 @@ internal sealed class ErpWorkspace : Panel
         _signRemember.Checked = true;
         _signRemember.BackColor = Color.Transparent;
         _signError = new Label { Text = "", AutoSize = false, BackColor = Color.Transparent };
-        _signOk = new Button { Text = Loc.T("Sign in") };
+        _signOk = new Button
+        {
+            Text = Loc.T("Sign in"),
+            FlatStyle = FlatStyle.Flat,
+            UseVisualStyleBackColor = false,
+            Cursor = Cursors.Hand,
+        };
+        _signOk.FlatAppearance.BorderSize = 0;
         _signOk.Click += async (_, _) => await SubmitSignInAsync();
         _signAccount.TextChanged += (_, _) => _signError.Text = "";
         _signPassword.TextChanged += (_, _) => _signError.Text = "";
@@ -108,8 +117,11 @@ internal sealed class ErpWorkspace : Panel
         _signIn.Paint += (_, e) =>
         {
             var theme = ThemeManager.Active;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using var pen = new Pen(theme.Border);
-            e.Graphics.DrawRectangle(pen, 0, 0, _signIn.Width - 1, _signIn.Height - 1);
+            using var outline = ChromeStyle.Round(
+                new RectangleF(0.5f, 0.5f, _signIn.Width - 1, _signIn.Height - 1), CardRadius);
+            e.Graphics.DrawPath(pen, outline);
         };
         Controls.Add(_signIn);
         CreateWebView();
@@ -142,24 +154,30 @@ internal sealed class ErpWorkspace : Panel
     /// <summary>Keeps the sign-in card in the middle of the workspace, the way a page would show it.</summary>
     private void LayoutSignInCard(int w, int h)
     {
-        const int cardW = 420;
-        const int cardH = 330;
-        var width = Math.Min(cardW, Math.Max(240, w - 40));
-        var height = Math.Min(cardH, Math.Max(220, h - 40));
+        const int cardW = 520;
+        const int cardH = 460;
+        var width = Math.Min(cardW, Math.Max(280, w - 40));
+        var height = Math.Min(cardH, Math.Max(260, h - 40));
         _signIn.SetBounds((w - width) / 2, (h - height) / 2, width, height);
-        const int pad = 20;
+        using (var shape = ChromeStyle.Round(new RectangleF(0, 0, width, height), CardRadius))
+        {
+            var previous = _signIn.Region;
+            _signIn.Region = new Region(shape);
+            previous?.Dispose();
+        }
+        const int pad = 36;
         var inner = width - 2 * pad;
-        _signTitle.SetBounds(pad, pad, inner, 24);
-        _signCaption.SetBounds(pad, pad + 30, inner, 20);
-        _signAccountLabel.SetBounds(pad, pad + 62, inner, 18);
-        _signAccount.SetBounds(pad, pad + 82, inner, 26);
-        _signPasswordLabel.SetBounds(pad, pad + 118, inner, 18);
-        _signPassword.SetBounds(pad, pad + 138, inner, 26);
-        _signRemember.SetBounds(pad, pad + 174, inner, 22);
-        _signError.SetBounds(pad, pad + 200, inner, 34);
-        const int buttonW = 96;
-        const int buttonH = 30;
-        _signOk.SetBounds(width - pad - buttonW, height - pad - buttonH, buttonW, buttonH);
+        const int fieldH = 36;
+        _signTitle.SetBounds(pad, pad, inner, 34);
+        _signCaption.SetBounds(pad, pad + 40, inner, 22);
+        _signAccountLabel.SetBounds(pad, pad + 84, inner, 20);
+        _signAccount.SetBounds(pad, pad + 108, inner, fieldH);
+        _signPasswordLabel.SetBounds(pad, pad + 162, inner, 20);
+        _signPassword.SetBounds(pad, pad + 186, inner, fieldH);
+        _signRemember.SetBounds(pad, pad + 238, inner, 24);
+        _signError.SetBounds(pad, pad + 268, inner, 38);
+        const int buttonH = 44;
+        _signOk.SetBounds(pad, height - pad - buttonH, inner, buttonH);
     }
 
     private static string? NormalizeWebUrl(string? url)
@@ -294,24 +312,28 @@ internal sealed class ErpWorkspace : Panel
     {
         _signIn.BackColor = theme.BgElev;
         _signTitle.ForeColor = theme.Fg;
-        _signTitle.Font = ChromeStyle.Ui(16, bold: true);
+        _signTitle.Font = ChromeStyle.Ui(21, bold: true);
         _signCaption.ForeColor = theme.FgMuted;
         _signCaption.Font = ChromeStyle.Ui(13);
-        _signAccountLabel.ForeColor = theme.Fg;
+        _signAccountLabel.ForeColor = theme.FgMuted;
         _signAccountLabel.Font = ChromeStyle.Ui(12);
-        _signPasswordLabel.ForeColor = theme.Fg;
+        _signPasswordLabel.ForeColor = theme.FgMuted;
         _signPasswordLabel.Font = ChromeStyle.Ui(12);
         _signAccount.BackColor = theme.BgInput;
         _signAccount.ForeColor = theme.Fg;
-        _signAccount.Font = ChromeStyle.Ui(13);
+        _signAccount.Font = ChromeStyle.Ui(15);
         _signPassword.BackColor = theme.BgInput;
         _signPassword.ForeColor = theme.Fg;
-        _signPassword.Font = ChromeStyle.Ui(13);
+        _signPassword.Font = ChromeStyle.Ui(15);
         _signRemember.ForeColor = theme.Fg;
-        _signRemember.Font = ChromeStyle.Ui(12);
+        _signRemember.Font = ChromeStyle.Ui(13);
         _signError.ForeColor = theme.Danger;
         _signError.Font = ChromeStyle.Ui(12);
-        _signOk.Font = ChromeStyle.Ui(13);
+        _signOk.Font = ChromeStyle.Ui(15, bold: true);
+        _signOk.BackColor = theme.Accent;
+        _signOk.ForeColor = theme.AccentFg;
+        _signOk.FlatAppearance.MouseOverBackColor = theme.Accent;
+        _signOk.FlatAppearance.MouseDownBackColor = theme.Accent;
         _signIn.Invalidate();
     }
 
