@@ -679,8 +679,8 @@ public sealed partial class MainForm
         var connected = ErpSessionUi.Connected;
         return new()
         {
-            new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: true) },
-            new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: false) },
+            new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: true) },
+            new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: false) },
         };
     }
 

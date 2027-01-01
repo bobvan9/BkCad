@@ -274,7 +274,8 @@ internal sealed class OnlineTranslateWindow : Form
     /// <summary>Shows the single translate window, or brings it to the front.</summary>
     public static void ShowWindow()
     {
-        if (!AppModules.IsEnabled(AppModule.Translate) || !TranslateAccess.IsAllowed || !ErpSessionUi.Connected) return;
+        if (!AppModules.IsEnabled(AppModule.Translate) || !TranslateAccess.IsAllowed) return;
+        if (!ErpSessionUi.RequireSignIn(null, ErpSessionUi.TranslationHintKey)) return;
         if (_instance is { IsDisposed: false } existing)
         {
             if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;

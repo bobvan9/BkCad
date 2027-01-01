@@ -49,5 +49,10 @@ public static partial class TranslationsZh
         m["Enter the account name."] = "请输入账号。";
         m["Enter the password."] = "请输入密码。";
         m["The account or the password is not correct."] = "账号或密码不正确。";
+
+        // Sign-in prompt for the entry points that need the account.
+        m["Not now"] = "暂不登录";
+        m["ERP, translation and configuration roaming need the BkCad account. Drawing, PDF, pictures and mail keep working without it."] =
+            "ERP、翻译和配置漫游需要 BkCad 账号；绘图、PDF、图片和邮件不登录也能用。";
     }
 }

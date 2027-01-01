@@ -114,9 +114,8 @@ internal static class ScreenTranslator
         }
         if (!ErpSessionUi.Connected)
         {
-            AppLog.Warn("Screenshot translate: not signed in to ERP; showing notice.");
-            ShowNotice(ErpSessionUi.TranslationHint, error: true, anchor: null);
-            return;
+            AppLog.Info("Screenshot translate: asking the user to sign in.");
+            if (!ErpSessionUi.RequireSignIn(null, ErpSessionUi.TranslationHintKey)) return;
         }
         _picking = true;
         _requestCts?.Cancel();

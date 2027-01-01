@@ -701,7 +701,7 @@ internal sealed class StartupChooserForm : Form
         if (idx != _hover)
         {
             _hover = idx;
-            Cursor = idx >= 0 && (idx != 5 || Available(5)) ? Cursors.Hand : Cursors.Default;
+            Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
         if (idx == 5 && !Available(5))
@@ -729,7 +729,6 @@ internal sealed class StartupChooserForm : Form
         _keyboardFocus = false;
         var s = ChromeStyle.Scale(this);
         var idx = HitIndex(new PointF(e.X / s, e.Y / s));
-        if (idx == 5 && !Available(5)) idx = -1;
         _pressed = idx;
         if (idx >= 0)
         {
@@ -867,6 +866,10 @@ internal sealed class StartupChooserForm : Form
         _ => true,
     };
 
+    /// <summary>The card is greyed out for a missing session but still asks for one when clicked.</summary>
+    private static bool NeedsSignIn(int idx) =>
+        idx == 5 && AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed && !ErpSessionUi.Connected;
+
     internal static StartupChoice? ButtonChoice(int idx) => idx switch
     {
         0 => new StartupChoice(StartupKind.NewPdf),
@@ -881,7 +884,7 @@ internal sealed class StartupChooserForm : Form
     private void RunAction(int idx)
     {
         if (IsDisposed) return;
-        if (!Available(idx)) return;
+        if (!Available(idx) && !NeedsSignIn(idx)) return;
         if (ButtonChoice(idx) is { } picked)
         {
             Finish(picked);
@@ -902,7 +905,15 @@ internal sealed class StartupChooserForm : Form
             _hover = -1;
             Cursor = Cursors.Default;
             if (idx == 4) QuickTools.Screenshot();
-            else if (idx == 5) QuickTools.ScreenTranslate();
+            else if (idx == 5)
+            {
+                if (!ErpSessionUi.RequireSignIn(this, ErpSessionUi.TranslationHintKey))
+                {
+                    Invalidate();
+                    return;
+                }
+                QuickTools.ScreenTranslate();
+            }
             else if (idx == 6) QuickTools.Notepad();
             else QuickTools.Calculator();
             Invalidate();

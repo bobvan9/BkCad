@@ -1,3 +1,5 @@
+using BkCad.App.Account;
+using BkCad.App.Chrome;
 using BkCad.Editor;
 
 namespace BkCad.App.Roam;
@@ -14,4 +16,17 @@ internal static class ErpSessionUi
     public static string SignInHint => Loc.T(SignInHintKey);
     public static string TranslationHint => Loc.T(TranslationHintKey);
     public static string RoamHint => Loc.T(RoamHintKey);
+
+    /// <summary>
+    /// Gate for the entry points that need the account: when nobody is signed in,
+    /// explain the requirement, sign in on the spot and let the caller continue.
+    /// Returns true when a session exists afterwards.
+    /// </summary>
+    public static bool RequireSignIn(IWin32Window? owner = null, string hintKey = SignInHintKey)
+    {
+        if (Connected) return true;
+        if (!SignInPromptDialog.Show(owner, Loc.T(hintKey))) return false;
+        LoginDialog.EnsureSignedIn(owner);
+        return Connected;
+    }
 }

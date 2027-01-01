@@ -80,11 +80,12 @@ internal sealed class LoginDialog : Form
     }
 
     /// <summary>Signs in when nobody is; returns true when the app has a session.</summary>
-    public static bool EnsureSignedIn(IWin32Window owner)
+    public static bool EnsureSignedIn(IWin32Window? owner)
     {
         if (RoamService.Shared.Connected) return true;
         using var form = new LoginDialog();
-        return form.ShowDialog(owner) == DialogResult.OK;
+        var result = owner == null ? form.ShowDialog() : form.ShowDialog(owner);
+        return result == DialogResult.OK;
     }
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)

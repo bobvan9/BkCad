@@ -2945,11 +2945,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>Manual upload/download from the ERP Tools menu and Options &gt; General.</summary>
     internal async void RunRoamManualAsync(bool upload)
     {
-        if (!ErpSessionUi.Connected)
-        {
-            NotifyRoam(ErpSessionUi.RoamHint);
-            return;
-        }
+        if (!ErpSessionUi.RequireSignIn(this, ErpSessionUi.RoamHintKey)) return;
         RoamManualResult result;
         try
         {

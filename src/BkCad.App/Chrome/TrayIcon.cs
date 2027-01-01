@@ -518,7 +518,6 @@ internal sealed class TrayIcon : IDisposable
                 Icon = MenuIcon.FromName("languages"),
                 Accent = TranslateColor,
                 Shortcut = connected ? ScreenTranslateHotkey.Current.Format() : "",
-                Disabled = !connected,
                 Hint = translateHint,
                 Action = translate,
             });
@@ -529,7 +528,6 @@ internal sealed class TrayIcon : IDisposable
                 Icon = MenuIcon.FromName("type"),
                 Accent = TranslateColor,
                 Shortcut = connected && ScreenTranslator.Enabled ? TranslateWindowHotkey.Current.Format() : "",
-                Disabled = !connected,
                 Hint = translateHint,
                 Action = onlineTranslate,
             });
