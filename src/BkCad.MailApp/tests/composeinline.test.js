@@ -266,6 +266,66 @@ describe('pasting a screenshot inline', () => {
     expect(editorOf(modal).querySelector('img')).toBeNull();
     modal.close(true);
   });
+  it('brings a copied worksheet in with the pictures its cells hold', async () => {
+    const sheet = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    serveClipboard({
+      kind: 'html',
+      html: '<table border="0"><tr><td bgcolor="#C6EFCE"><img src="bkcad-clip:p1" width="80" height="20"></td>'
+        + '<td>BK58-PC</td></tr></table>',
+      text: 'BK58-PC',
+      images: [{ id: 'p1', name: 'clip_image001.png', type: 'image/png', size: sheet.length }],
+    }, { p1: { bytes: sheet } });
+    const modal = ready();
+    rightClick(modal);
+    await pick('Paste');
+    await vi.waitFor(() => expect(editorOf(modal).querySelectorAll('img')).toHaveLength(1));
+    const markup = editorOf(modal).innerHTML;
+    // A picture in the message, not a link into a temporary folder.
+    expect(editorOf(modal).querySelector('img').getAttribute('data-inline-id')).toContain('@');
+    expect(markup).not.toContain('bkcad-clip:');
+    expect(markup).not.toContain('file:');
+    expect(editorOf(modal).querySelector('table')).not.toBeNull();
+    expect(attachChips(modal)).toHaveLength(0);
+    modal.close(true);
+  });
+
+  it('pastes the whole copied selection as one picture when asked to', async () => {
+    const shot = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
+    serveClipboard({
+      kind: 'html',
+      html: '<table><tr><td>BK58-PC</td></tr></table>',
+      text: 'BK58-PC',
+      image: { id: 'shot', name: 'image.png', type: 'image/png', size: shot.length },
+    }, { shot: { bytes: shot } });
+    const modal = ready();
+    rightClick(modal);
+    await pick('Paste as picture');
+    await vi.waitFor(() => expect(editorOf(modal).querySelectorAll('img')).toHaveLength(1));
+    expect(editorOf(modal).querySelector('table')).toBeNull();
+    modal.close(true);
+  });
+
+  it('hands a Ctrl+V carrying local files to the desktop, which can read them', async () => {
+    const sheet = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 5, 5, 5, 5]);
+    serveClipboard({
+      kind: 'html',
+      html: '<table><tr><td><img src="bkcad-clip:p2"></td></tr></table>',
+      text: '',
+      images: [{ id: 'p2', name: 'clip_image002.png', type: 'image/png', size: sheet.length }],
+    }, { p2: { bytes: sheet } });
+    const modal = ready();
+    // Office's own copy: the markup points at a temporary file the page may
+    // not open, so it cannot be pasted from the event as it stands.
+    const local = '<table><tr><td><img src="file:///C:/Users/me/AppData/Local/Temp/'
+      + 'msohtmlclip1/01/clip_image002.png"></td></tr></table>';
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    event.clipboardData = { files: [], getData: (type) => (type === 'text/html' ? local : '') };
+    editorOf(modal).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(editorOf(modal).querySelectorAll('img')).toHaveLength(1));
+    expect(editorOf(modal).innerHTML).not.toContain('file:');
+    modal.close(true);
+  });
 });
 
 describe('clearing and inline images', () => {

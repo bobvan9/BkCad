@@ -6,9 +6,13 @@
  * files over in chunks by id. A standalone browser answers from
  * `navigator.clipboard.read()`, falling back to `readText()`.
  *
- * Returns `{ text, files }`: text was copied, or files (a copied image counts
- * as `image.png`), or neither. Files carry a lazy `read()` so the compose
- * dialog can enforce its size limit before any bytes are moved.
+ * Returns `{ text, html, files, images, image }`: text was copied, or files (a
+ * copied image counts as `image.png`), or neither. `images` are the pictures a
+ * copied worksheet put in its cells -- the host hands over their bytes because
+ * the markup only carries a `file:` link the page cannot follow -- and `image`
+ * is the bitmap of the whole copied selection, for "paste as picture". Files
+ * carry a lazy `read()` so the compose dialog can enforce its size limit
+ * before any bytes are moved.
  */
 import { hostAvailable, request } from './host.js';
 
@@ -53,6 +57,14 @@ const readHostFile = async (entry) => {
   return joinParts(parts, total);
 };
 
+const hostEntry = (entry) => ({
+  id: entry.id,
+  name: entry.name || 'image.png',
+  type: entry.type || '',
+  size: Number(entry.size) || 0,
+  read: () => readHostFile(entry),
+});
+
 const hostClipboard = async () => {
   const answer = await request('clipboard.read');
   if (answer?.kind === 'html' && typeof answer.html === 'string') {
@@ -60,10 +72,12 @@ const hostClipboard = async () => {
       text: typeof answer.text === 'string' ? answer.text : '',
       html: answer.html,
       files: [],
+      images: Array.isArray(answer.images) ? answer.images.map(hostEntry) : [],
+      image: answer.image ? hostEntry(answer.image) : null,
     };
   }
   if (answer?.kind === 'text' && typeof answer.text === 'string') {
-    return { text: answer.text, files: [] };
+    return { text: answer.text, files: [], images: [], image: null };
   }
   if (answer?.kind === 'files' && Array.isArray(answer.files)) {
     return {
@@ -74,9 +88,11 @@ const hostClipboard = async () => {
         size: Number(entry.size) || 0,
         read: () => readHostFile(entry),
       })),
+      images: [],
+      image: null,
     };
   }
-  return { text: '', files: [] };
+  return { text: '', files: [], images: [], image: null };
 };
 
 const extensionFor = (type) => {
@@ -87,7 +103,7 @@ const extensionFor = (type) => {
 
 const browserClipboard = async () => {
   const clipboard = globalThis.navigator?.clipboard;
-  if (!clipboard) return { text: '', files: [] };
+  if (!clipboard) return { text: '', files: [], images: [], image: null };
   if (typeof clipboard.read === 'function') {
     const items = await clipboard.read();
     const files = [];
@@ -95,7 +111,7 @@ const browserClipboard = async () => {
       const types = [...(item.types ?? [])];
       if (types.includes('text/plain')) {
         const text = await (await item.getType('text/plain')).text();
-        if (text) return { text, files: [] };
+        if (text) return { text, files: [], images: [], image: null };
         continue;
       }
       for (const type of types) {
@@ -109,13 +125,13 @@ const browserClipboard = async () => {
         });
       }
     }
-    if (files.length) return { text: '', files };
+    if (files.length) return { text: '', files, images: [], image: null };
   }
   if (typeof clipboard.readText === 'function') {
     const text = await clipboard.readText();
-    if (text) return { text, files: [] };
+    if (text) return { text, files: [], images: [], image: null };
   }
-  return { text: '', files: [] };
+  return { text: '', files: [], images: [], image: null };
 };
 
 export const readClipboard = () => (hostAvailable() ? hostClipboard() : browserClipboard());

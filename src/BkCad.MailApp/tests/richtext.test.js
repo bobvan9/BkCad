@@ -360,3 +360,54 @@ describe('inline images', () => {
     expect(replyQuoteHtml('x', '<script>only</script>')).toBe('');
   });
 });
+
+describe('cleanHtml: a worksheet pasted from Excel', () => {
+  // Excel hands a copied range over as `class=xl65` on each cell plus a
+  // `<style>` block that holds the fill and the grid line. The style block
+  // itself is never kept; what a paste asks for is the declarations folded
+  // into the cells, which is what makes the grid visible in the message.
+  const worksheet = '<html><head><style><!--table'
+    + '{mso-displayed-decimal-separator:"\\.";}'
+    + '.xl65{mso-style-parent:style0;background:#C6EFCE;mso-pattern:black none;'
+    + 'border:.5pt solid windowtext;}'
+    + '.xl66{background:#FFEB9C;border:.5pt solid windowtext;}'
+    + '--></style></head><body>'
+    + '<table border=0 cellpadding=0 cellspacing=0 width=300>'
+    + '<tr><td class=xl65 width=100>58</td><td class=xl66 width=100>BK58-PC</td></tr>'
+    + '</table></body></html>';
+
+  it('keeps the grid and the fill of the class a cell came with', () => {
+    const out = cleanHtml(worksheet, { inlineStyles: true });
+    expect(out).toContain('background: #C6EFCE');
+    expect(out).toContain('background: #FFEB9C');
+    // Half a point is under one device pixel and windowtext is a colour a
+    // reader's client may not know: the grid goes out as pixels and as black.
+    expect(out).toContain('border: 1px solid #000000');
+    expect(out).toContain('bgcolor="#C6EFCE"');
+    expect(out).not.toContain('windowtext');
+    expect(out).not.toContain('xl65');
+    expect(out).not.toContain('mso-');
+  });
+
+  it('leaves the style block out of anything that is not a paste', () => {
+    const out = cleanHtml(worksheet);
+    expect(out).toContain('58');
+    expect(out).not.toContain('background');
+    expect(out).not.toContain('border:');
+  });
+
+  it('lets the cell override one property of its class', () => {
+    const out = cleanHtml('<style>.xl1{background:#C6EFCE;text-align:center}</style>'
+      + '<table><tr><td class=xl1 style="background:#FFEB9C">x</td></tr></table>',
+    { inlineStyles: true });
+    expect(out).toContain('background: #C6EFCE; text-align: center; background: #FFEB9C');
+  });
+
+  it('matches a rule that names the tag as well as the class', () => {
+    const out = cleanHtml('<style>td.money{text-align:right}</style>'
+      + '<table><tr><td class=money>1</td><td>2</td></tr></table>',
+    { inlineStyles: true });
+    expect(out).toContain('<td style="text-align: right">1</td>');
+    expect(out).toContain('<td>2</td>');
+  });
+});

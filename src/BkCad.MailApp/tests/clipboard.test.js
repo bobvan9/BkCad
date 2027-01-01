@@ -78,8 +78,39 @@ describe('the desktop host clipboard', () => {
 
   it('reads copied text', async () => {
     serveClipboard({ kind: 'text', text: 'Hello there' });
-    expect(await readClipboard()).toEqual({ text: 'Hello there', files: [] });
+    expect(await readClipboard()).toEqual({ text: 'Hello there', files: [], images: [], image: null });
     expect(posted.map((message) => message.type)).toEqual(['clipboard.read']);
+  });
+
+  it('reads a copied worksheet with the pictures its cells hold', async () => {
+    const cell = new Uint8Array([1, 2, 3, 4]);
+    const whole = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]);
+    serveClipboard({
+      kind: 'html',
+      html: '<table><tr><td><img src="bkcad-clip:1"></td></tr></table>',
+      text: '58\tBK58-PC',
+      images: [{ id: 'p1', name: 'clip_image001.png', type: 'image/png', size: cell.length }],
+      image: { id: 'b2', name: 'image.png', type: 'image/png', size: whole.length },
+    }, { p1: { bytes: cell }, b2: { bytes: whole } });
+
+    const { html, text, images, image } = await readClipboard();
+    expect(html).toContain('bkcad-clip:1');
+    expect(text).toBe('58\tBK58-PC');
+    // Listing the pictures still asks for no bytes.
+    expect(posted.map((message) => message.type)).toEqual(['clipboard.read']);
+    expect(images).toHaveLength(1);
+    expect(images[0].id).toBe('p1');
+    expect(images[0].name).toBe('clip_image001.png');
+    expect(await images[0].read()).toEqual(cell);
+    expect(image.name).toBe('image.png');
+    expect(await image.read()).toEqual(whole);
+  });
+
+  it('has no pictures when the copied markup carried none', async () => {
+    serveClipboard({ kind: 'html', html: '<table><tr><td>58</td></tr></table>', text: '58' });
+    const { images, image } = await readClipboard();
+    expect(images).toEqual([]);
+    expect(image).toBe(null);
   });
 
   it('describes copied files without moving their bytes, then reads and releases them in chunks', async () => {
@@ -130,7 +161,7 @@ describe('the desktop host clipboard', () => {
 
   it('reads nothing when the clipboard holds nothing', async () => {
     serveClipboard({ kind: 'empty' });
-    expect(await readClipboard()).toEqual({ text: '', files: [] });
+    expect(await readClipboard()).toEqual({ text: '', files: [], images: [], image: null });
   });
 });
 
@@ -150,7 +181,7 @@ describe('the browser clipboard', () => {
         return [{ types: ['text/plain'], getType: async () => new Blob(['copied words'], { type: 'text/plain' }) }];
       },
     });
-    expect(await readClipboard()).toEqual({ text: 'copied words', files: [] });
+    expect(await readClipboard()).toEqual({ text: 'copied words', files: [], images: [], image: null });
   });
 
   it('reads a copied image as a lazily read file named after its type', async () => {
@@ -171,14 +202,14 @@ describe('the browser clipboard', () => {
 
   it('falls back to readText when read() is not there', async () => {
     withClipboard({ readText: async () => 'plain words' });
-    expect(await readClipboard()).toEqual({ text: 'plain words', files: [] });
+    expect(await readClipboard()).toEqual({ text: 'plain words', files: [], images: [], image: null });
   });
 
   it('reads nothing when the clipboard API is missing or empty', async () => {
     withClipboard(undefined);
-    expect(await readClipboard()).toEqual({ text: '', files: [] });
+    expect(await readClipboard()).toEqual({ text: '', files: [], images: [], image: null });
     withClipboard({ readText: async () => '' });
-    expect(await readClipboard()).toEqual({ text: '', files: [] });
+    expect(await readClipboard()).toEqual({ text: '', files: [], images: [], image: null });
   });
 
   it('lets a refused read fail so the caller can say so', async () => {

@@ -77,16 +77,21 @@ const sameColor = (computed, hex) => {
 };
 
 /**
- * createEditor({ label, placeholder, onInput, onFiles, onImages }) ->
+ * createEditor({ label, placeholder, onInput, onFiles, onImages, onLocalFilePaste }) ->
  *   { root, body, getHtml, setHtml, focusStart, focusEnd }
  *
  * `onInput` fires whenever the content changes, from typing or from the
  * toolbar; the compose dialog uses it to autosave. `onImages` receives pasted
  * raster image files (a Windows screenshot, a copied picture) so they can be
  * placed in the body; `onFiles` receives every other pasted file, and all
- * pasted files when no `onImages` handler is given.
+ * pasted files when no `onImages` handler is given. `onLocalFilePaste` is
+ * called instead of inserting a paste whose markup names `file:` URLs -- the
+ * desktop reads those from the clipboard, this page may not -- see the paste
+ * listener below.
  */
-export function createEditor({ label = 'Message', placeholder = '', onInput, onFiles, onImages } = {}) {
+export function createEditor({
+  label = 'Message', placeholder = '', onInput, onFiles, onImages, onLocalFilePaste,
+} = {}) {
   const body = el('div.rte-body', {
     contenteditable: 'true',
     role: 'textbox',
@@ -677,7 +682,7 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     // words were copied; a copied image or a screenshot carries none.
     const words = () => {
       const probe = document.createElement('template');
-      probe.innerHTML = cleanHtml(html);
+      probe.innerHTML = cleanHtml(html, { inlineStyles: true });
       return probe.content.textContent.trim() !== '';
     };
     if (files.length && !(html && words())) {
@@ -707,14 +712,26 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
       selection?.removeAllRanges();
       selection?.addRange(at);
     }
-    if (html) exec('insertHTML', cleanHtml(html));
+    if (html) exec('insertHTML', cleanHtml(html, { inlineStyles: true }));
     else exec('insertText', text);
     remember();
     changed();
     return true;
   };
 
+  // Office puts a copied worksheet's pictures on the clipboard as `file:`
+  // links into the temporary folder it unpacked them into, and this page is
+  // not allowed to follow those, so the table would arrive with empty cells.
+  // The desktop can read them, so such a paste is handed over instead of being
+  // inserted as it stands.
+  const namesLocalFile = (html) => /<img\b[^>]*\bsrc\s*=\s*["']?file:/i.test(html);
+
   body.addEventListener('paste', (event) => {
+    if (onLocalFilePaste && namesLocalFile(event.clipboardData?.getData?.('text/html') ?? '')) {
+      event.preventDefault();
+      onLocalFilePaste();
+      return;
+    }
     if (receive(event.clipboardData)) event.preventDefault();
   });
 
@@ -1082,14 +1099,38 @@ export function createEditor({ label = 'Message', placeholder = '', onInput, onF
     /**
      * Insert markup where the writer last was. A pasted worksheet arrives as a
      * table, and inserting it as text is what turns the grid into one run of
-     * words; the markup goes through the same cleaner a draft does.
+     * words; the markup goes through the same cleaner a draft does. Where the
+     * platform has no `insertHTML` (the test DOM) the nodes are placed by hand,
+     * so a table still lands in the body rather than in nothing.
      */
     insertHtml(html) {
       const value = cleanHtml(html);
       if (!value) return false;
       if (!restore()) caretToOwnEnd();
+      const insertHere = () => {
+        const selection = document.getSelection?.();
+        if (!selection?.rangeCount) return false;
+        const range = selection.getRangeAt(0);
+        if (!body.contains(range.commonAncestorContainer)) return false;
+        const holder = document.createElement('div');
+        holder.innerHTML = value;
+        const fragment = document.createDocumentFragment();
+        while (holder.firstChild) fragment.appendChild(holder.firstChild);
+        if (!fragment.childNodes.length) return false;
+        const last = fragment.lastChild;
+        range.deleteContents();
+        range.insertNode(fragment);
+        try {
+          const after = document.createRange();
+          after.setStartAfter(last);
+          after.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(after);
+        } catch { /* keep whatever selection the platform left */ }
+        return true;
+      };
       exec('styleWithCSS', 'false');
-      exec('insertHTML', value);
+      if (!exec('insertHTML', value) && !insertHere()) return false;
       remember();
       changed();
       return true;

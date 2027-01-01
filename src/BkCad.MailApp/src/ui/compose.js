@@ -798,6 +798,9 @@ export function openCompose({
       filename: file.name, type: file.type, size: file.size, read: () => readBlob(file),
     }))),
     onFiles: (files) => addFiles(files),
+    // A worksheet's pictures reach the clipboard as `file:` links this page may
+    // not follow; the desktop reads the clipboard itself, pictures and all.
+    onLocalFilePaste: () => pasteClipboard(),
   });
 
   // A draft written before there was an editor -- and a reply or forward
@@ -1264,6 +1267,75 @@ export function openCompose({
     return inserted;
   };
 
+  /**
+   * Take over the pictures a pasted worksheet carried in its cells. The desktop
+   * cannot hand them over as links -- they point into a temporary folder the
+   * page may not read, and which is gone by the time the message is read -- so
+   * it rewrote each one to `bkcad-clip:<id>` and holds its bytes. Here each
+   * becomes an inline picture like any other pasted image: re-sent with the
+   * message, drawn in the cell it came from. A picture whose bytes cannot be
+   * had is dropped from the markup rather than left as a broken image.
+   *
+   * Answers the markup to paste, and the previews to resolve once it is in the
+   * body; `records` are the pictures added, for undo on a failed paste.
+   */
+  const adoptPastedImages = async (html, images) => {
+    if (!images?.length || !String(html).includes('bkcad-clip:')) {
+      return { html, previews: [], records: [] };
+    }
+    let markup = String(html);
+    const previews = [];
+    const records = [];
+    for (const entry of images) {
+      if (closed || sending || sent || discarded) break;
+      const token = `bkcad-clip:${entry.id}`;
+      if (!entry.id || !markup.includes(token)) continue;
+      const filename = safeFilename(entry.name || 'image.png');
+      const declared = String(entry.type || '');
+      const size = Number(entry.size) || 0;
+      if (size > MAX_ATTACHMENT_BYTES || reservedFileBytes() + size > MAX_ATTACHMENT_BYTES) {
+        setStatus(tf('Attachments exceed {x}. Remove a file to continue.', formatSize(MAX_ATTACHMENT_BYTES)), 'error');
+        continue;
+      }
+      let raw;
+      try {
+        raw = await entry.read();
+      } catch {
+        continue;
+      }
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw ?? []);
+      const type = inlineMime(declared, bytes, filename);
+      if (!type) {
+        // Not something a message can show inline -- attached instead, so the
+        // picture is not simply gone.
+        attach({ filename, type: declared || 'application/octet-stream', size: bytes.length, read: async () => bytes });
+        markup = markup.split(token).join('');
+        continue;
+      }
+      const image = inlineRecord({ cid: newInlineCid(), filename, type, bytes });
+      if (!image) continue;
+      records.push(image);
+      previews.push({ cid: image.cid, src: inlineSrc(image) });
+      markup = markup.split(token).join(`cid:${image.cid}`);
+    }
+    if (records.length) {
+      ++filesRevision;
+      filesSaving = false;
+      filesSaved = false;
+      updateSaveState();
+      saveFiles();
+    }
+    return { html: markup, previews, records };
+  };
+
+  const dropInlineRecords = (records) => {
+    for (const image of records) {
+      const at = inlineImages.indexOf(image);
+      if (at >= 0) inlineImages.splice(at, 1);
+      releaseInline(image);
+    }
+  };
+
   // Replies, Undo Send and Reopen draft hand inline bytes back through a
   // prefill, with the body HTML already referring to their Content-IDs. Reply
   // bytes are already decoded and are adopted at once; stored snapshots arrive
@@ -1571,19 +1643,44 @@ export function openCompose({
   };
 
   let pastePending = false;
-  const pasteClipboard = async () => {
+  const pasteClipboard = async ({ asImage = false } = {}) => {
     if (pastePending || closed || discarded || sending || holding || sent) return;
     pastePending = true;
     try {
-      const { text, html, files } = await readClipboard();
+      const { text, html, files, images, image } = await readClipboard();
       if (closed || discarded || sending || sent) return;
+      // "Paste as picture": the selection as one picture, which keeps a grid
+      // exactly as the spreadsheet drew it -- merged cells and all. What that
+      // costs is that it is a picture: not selectable, not searchable, softer
+      // on a high-resolution screen, and empty in a client that shows plain
+      // text. Hence the separate entry rather than the default.
+      if (asImage) {
+        if (image) {
+          const inserted = await addInlineImages([{
+            filename: image.name, type: image.type, size: image.size, read: image.read,
+          }]);
+          if (inserted) return;
+        }
+        if (!html && !text) {
+          setStatus(t('The clipboard holds no picture to paste.'));
+          return;
+        }
+        // Nothing to paste as a picture: the table is still the better answer.
+      }
       // A worksheet copied in Excel comes over as markup; pasting it as text
-      // is what turns a grid into one long line of words.
-      if (html && editor.insertHtml(html)) {
-        clearProblem();
-        setStatus('');
-        queueSave();
-        return;
+      // is what turns a grid into one long line of words. The pictures inside
+      // those cells are not in the markup, only tokens for them.
+      if (html) {
+        const pasted = await adoptPastedImages(html, images);
+        if (closed || discarded || sending || sent) return;
+        if (editor.insertHtml(pasted.html)) {
+          if (pasted.previews.length) editor.resolveInlineImages(pasted.previews);
+          clearProblem();
+          setStatus('');
+          queueSave();
+          return;
+        }
+        dropInlineRecords(pasted.records);
       }
       if (text) {
         if (editor.insertText(text)) {
@@ -1695,6 +1792,10 @@ export function openCompose({
   const openComposeMenu = (event) => {
     composeMenu = openContextMenu([
       { label: 'Paste', icon: 'paste', onSelect: () => pasteClipboard() },
+      // For when the grid itself is the message and its words are not what the
+      // reader needs to copy out: the whole selection arrives looking exactly
+      // as it does in the spreadsheet, as one picture.
+      { label: 'Paste as picture', icon: 'image', onSelect: () => pasteClipboard({ asImage: true }) },
       { label: 'Clear body', icon: 'eraser', danger: true, onSelect: () => clearBody() },
       { label: 'Clear attachments', icon: 'trash', danger: true, onSelect: () => clearAttachments() },
       { label: 'Save as draft', icon: 'save', onSelect: () => saveDraft() },

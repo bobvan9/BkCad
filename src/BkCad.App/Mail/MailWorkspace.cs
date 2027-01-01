@@ -9,6 +9,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using BkCad.App.Chrome;
 using BkCad.App.Pdf;
 using BkCad.App.Translate;
@@ -24,6 +25,11 @@ internal sealed class MailWorkspace : Panel
     private const int MaxUploadBytes = 128 * 1024 * 1024;
     private const int MaxClipboardChunk = 256 * 1024;
     private const int MaxRemoteImageBytes = 32 * 1024 * 1024;
+    // One picture copied inside a worksheet, and all of them together: a
+    // business table holds a logo or two, not a photo album.
+    private const int MaxClipboardImageBytes = 10 * 1024 * 1024;
+    private const int MaxClipboardImageTotal = 40 * 1024 * 1024;
+    private const int MaxClipboardImages = 20;
 
     private sealed class Upload
     {
@@ -2114,12 +2120,19 @@ internal sealed class MailWorkspace : Panel
                 {
                     AppLog.Warn("Mail: could not read text from the clipboard.", ex);
                 }
-                return new Dictionary<string, object?>
+                var images = new List<Dictionary<string, object?>>();
+                var payload = new Dictionary<string, object?>
                 {
                     ["kind"] = "html",
-                    ["html"] = html,
+                    ["html"] = RewriteClipboardImages(html, images),
                     ["text"] = plain,
                 };
+                if (images.Count > 0) payload["images"] = images;
+                // The picture of the whole selection Excel puts on the
+                // clipboard beside the markup, for "paste as picture".
+                var bitmap = ClipboardBitmap();
+                if (bitmap != null) payload["image"] = bitmap;
+                return payload;
             }
         }
         catch (Exception ex)
@@ -2172,6 +2185,152 @@ internal sealed class MailWorkspace : Panel
         }
 
         return new Dictionary<string, object?> { ["kind"] = "empty" };
+    }
+
+    /// <summary>An `<img src="…">` in copied markup, quoted either way.</summary>
+    private static readonly Regex ClipboardImageSource = new(
+        "(?<lead>\\bsrc\\s*=\\s*)(?<quote>[\"'])(?<src>file:[^\"'>\\s]+|data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\\k<quote>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// The pictures a copied worksheet carries. Office does not put their bytes
+    /// on the clipboard: it unpacks them into a temporary folder and links to
+    /// them with a `file:` URL, which the page is not allowed to follow -- so a
+    /// pasted table had an empty cell where the picture had been. Each link is
+    /// read here and handed to the page as a clipboard file; the markup is
+    /// rewritten to a token the page turns into an inline picture, which is
+    /// what makes the picture travel with the message instead of arriving as a
+    /// dead link.
+    /// </summary>
+    private string RewriteClipboardImages(string fragment, List<Dictionary<string, object?>> images)
+    {
+        if (fragment.IndexOf("src", StringComparison.OrdinalIgnoreCase) < 0) return fragment;
+        if (fragment.IndexOf("file:", StringComparison.OrdinalIgnoreCase) < 0
+            && fragment.IndexOf("data:image/", StringComparison.OrdinalIgnoreCase) < 0) return fragment;
+        var total = 0;
+        return ClipboardImageSource.Replace(fragment, match =>
+        {
+            if (images.Count >= MaxClipboardImages) return match.Value;
+            var quote = match.Groups["quote"].Value;
+            var (bytes, type, name) = ReadClipboardImage(match.Groups["src"].Value);
+            if (bytes is not { Length: > 0 }) return match.Value;
+            if (bytes.Length > MaxClipboardImageBytes || total + bytes.Length > MaxClipboardImageTotal)
+                return match.Value;
+            total += bytes.Length;
+            var id = Guid.NewGuid().ToString("N");
+            _clipboardFiles[id] = new ClipboardFile { Bytes = bytes };
+            images.Add(new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["name"] = name,
+                ["type"] = type,
+                ["size"] = bytes.Length,
+            });
+            return $"{match.Groups["lead"].Value}{quote}bkcad-clip:{id}{quote}";
+        });
+    }
+
+    /// <summary>
+    /// The bytes behind one `<img src>` in copied markup, when it points at a
+    /// file on this machine or at an inline `data:` image. Anything else --
+    /// a web link, a Content-ID from another message -- is not this method's
+    /// business and answers with nothing.
+    /// </summary>
+    private static (byte[]? Bytes, string Type, string Name) ReadClipboardImage(string src)
+    {
+        if (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            var comma = src.IndexOf(',');
+            if (comma < 0) return (null, "", "");
+            var header = src[5..comma];
+            var semicolon = header.IndexOf(';');
+            var media = (semicolon < 0 ? header : header[..semicolon]).Trim();
+            if (!media.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return (null, "", "");
+            if (!header.Contains("base64", StringComparison.OrdinalIgnoreCase)) return (null, "", "");
+            try
+            {
+                return (Convert.FromBase64String(src[(comma + 1)..]), media, $"image.{ExtensionForType(media)}");
+            }
+            catch (FormatException)
+            {
+                return (null, "", "");
+            }
+        }
+
+        if (!src.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return (null, "", "");
+        var path = Uri.UnescapeDataString(src);
+        path = path.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) ? path["file:///".Length..]
+            : path.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ? path["file://".Length..]
+            : path["file:".Length..];
+        path = path.Replace('/', '\\');
+        try
+        {
+            if (!File.Exists(path)) return (null, "", "");
+            var info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxClipboardImageBytes) return (null, "", "");
+            var bytes = File.ReadAllBytes(path);
+            return (bytes, ImageMediaType(TypeForExtension(path), bytes), info.Name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"Mail: could not read the copied picture '{path}'.", ex);
+            return (null, "", "");
+        }
+    }
+
+    private static string TypeForExtension(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".bmp" => "image/bmp",
+        ".webp" => "image/webp",
+        ".tif" or ".tiff" => "image/tiff",
+        ".ico" => "image/x-icon",
+        ".emf" => "image/emf",
+        ".wmf" => "image/wmf",
+        ".svg" => "image/svg+xml",
+        _ => "",
+    };
+
+    private static string ExtensionForType(string media) => media.ToLowerInvariant() switch
+    {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/bmp" => "bmp",
+        "image/webp" => "webp",
+        "image/tiff" => "tif",
+        _ => "png",
+    };
+
+    /// <summary>
+    /// The bitmap a copied selection sits on the clipboard as, for "paste as
+    /// picture": the whole grid as one picture, exactly as the spreadsheet drew
+    /// it, at the cost of being a picture rather than text.
+    /// </summary>
+    private Dictionary<string, object?>? ClipboardBitmap()
+    {
+        try
+        {
+            if (!Clipboard.ContainsImage()) return null;
+            var png = Clipboard.GetPngBytes();
+            if (png is not { Length: > 0 }) return null;
+            var id = Guid.NewGuid().ToString("N");
+            _clipboardFiles[id] = new ClipboardFile { Bytes = png };
+            return new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["name"] = "image.png",
+                ["type"] = "image/png",
+                ["size"] = png.Length,
+            };
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mail: could not read the copied picture from the clipboard.", ex);
+            return null;
+        }
     }
 
     /// <summary>

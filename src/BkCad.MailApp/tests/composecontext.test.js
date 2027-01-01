@@ -139,7 +139,7 @@ afterEach(() => {
 });
 
 describe('the compose context menu', () => {
-  it('opens beside the pointer inside the dialog with Paste, Clear body, Clear attachments and Save as draft', () => {
+  it('opens beside the pointer inside the dialog with Paste, Paste as picture, Clear body, Clear attachments and Save as draft', () => {
     const modal = open();
     const event = rightClick(modal);
     expect(event.defaultPrevented).toBe(true);
@@ -151,7 +151,7 @@ describe('the compose context menu', () => {
     expect(menu.style.left).toBe('120px');
     expect(menu.style.top).toBe('90px');
     expect(menuItems().map((node) => node.textContent.trim()))
-      .toEqual(['Paste', 'Clear body', 'Clear attachments', 'Save as draft']);
+      .toEqual(['Paste', 'Paste as picture', 'Clear body', 'Clear attachments', 'Save as draft']);
     expect(document.activeElement).toBe(menuItems()[0]);
     modal.close(true);
   });

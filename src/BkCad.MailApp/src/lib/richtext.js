@@ -210,6 +210,44 @@ const TABLE_ATTRS = {
 };
 
 /**
+ * The Windows system colours Office spells its grid in. `windowtext` is not a
+ * colour a reader's client is obliged to know, and one that does not know it
+ * throws the whole declaration away -- which is how a pasted worksheet arrives
+ * with no lines at all. Each is turned into the colour it stands for.
+ */
+const SYSTEM_COLORS = {
+  activeborder: '#000000', activecaption: '#000000',
+  appworkspace: '#ffffff', buttonface: '#f0f0f0', buttonhighlight: '#ffffff',
+  buttonshadow: '#a0a0a0', buttontext: '#000000', captiontext: '#000000',
+  graytext: '#808080', highlight: '#3399ff', highlighttext: '#ffffff',
+  inactiveborder: '#808080', inactivecaption: '#808080', infobackground: '#ffffe1',
+  infotext: '#000000', menu: '#f0f0f0', menutext: '#000000', scrollbar: '#f0f0f0',
+  threeddarkshadow: '#808080', threedface: '#f0f0f0', threedhighlight: '#ffffff',
+  threedlightshadow: '#d0d0d0', threedshadow: '#a0a0a0', window: '#ffffff',
+  windowframe: '#808080', windowtext: '#000000',
+};
+
+const BORDER_PROPERTY = /^border(-top|-right|-bottom|-left|-color|-width)?$/;
+
+/**
+ * A border as a reader's client can actually draw it. Office measures its grid
+ * in points, and half a point is under one device pixel: the line arrives
+ * thinner than whatever draws it, or not at all. Points become pixels, nothing
+ * thinner than a pixel stays thinner than a pixel, and a system colour becomes
+ * the colour it names. Anything else in the value is left exactly as it was.
+ */
+const borderPixels = (value) => value
+  .split(' ')
+  .map((part) => {
+    const length = /^(-?[\d.]+)pt$/.exec(part);
+    if (!length) return SYSTEM_COLORS[part.toLowerCase()] ?? part;
+    const pixels = Number(length[1]) * (96 / 72);
+    if (!(pixels > 0)) return '0';
+    return `${pixels < 1 ? 1 : Math.round(pixels * 100) / 100}px`;
+  })
+  .join(' ');
+
+/**
  * A style attribute, reduced to the declarations that are on the list and
  * whose values look like what they claim to be. Everything else -- a
  * `position`, a `url()`, an `expression()`, a stray closing brace -- is simply
@@ -236,7 +274,7 @@ const safeStyle = (value) => {
         ? TABLE_STYLE_VALUES[property]
         : null;
     if (!shape || !setting || !shape.test(setting)) continue;
-    kept.push(`${property}: ${setting}`);
+    kept.push(`${property}: ${BORDER_PROPERTY.test(property) ? borderPixels(setting) : setting}`);
   }
   return kept.join('; ');
 };
@@ -340,17 +378,75 @@ const imageSizeAttribute = (value) => {
 };
 
 /**
- * cleanHtml(html) -> the same content, reduced to the editor's vocabulary.
+ * Excel and Word hand a copied range over with its formatting in a `<style>`
+ * block rather than on the cells: each cell carries `class=xl65`, and the rule
+ * for `.xl65` is where the fill and the grid line live. This module drops
+ * `<style>` wholesale -- a paste must not be able to restyle the page -- so a
+ * worksheet pasted in used to arrive as bare columns of words with no grid and
+ * no colour. Reading those rules and folding the declarations they carry into
+ * the element is what keeps the grid, and nothing reaches the message but the
+ * properties `safeStyle` was going to keep anyway.
+ */
+const CLASS_SELECTOR = /^([a-z][a-z0-9-]*|\*)?((?:\.[A-Za-z0-9_-]+)*)$/i;
+
+const parseSelector = (text) => {
+  const match = CLASS_SELECTOR.exec(text.trim());
+  if (!match) return null;
+  const tag = (match[1] ?? '').toLowerCase();
+  const classes = match[2] ? match[2].split('.').filter(Boolean) : [];
+  if (!tag && !classes.length) return null;
+  return { tag: tag === '*' ? '' : tag, classes };
+};
+
+/** Every rule a `<style>` block holds, as far as a plain class selector goes. */
+const collectStyleRules = (doc) => {
+  const rules = [];
+  for (const style of [...(doc.querySelectorAll?.('style') ?? [])]) {
+    // Excel wraps the block in an HTML comment, and with the markers left in
+    // every rule reads as part of one selector.
+    const css = String(style.textContent ?? '').replace(/<!--|-->|<!\[CDATA\[|\]\]>/g, '');
+    for (const block of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      for (const part of block[1].split(',')) {
+        const selector = parseSelector(part);
+        if (!selector) continue;
+        rules.push({ ...selector, declarations: block[2] });
+      }
+    }
+  }
+  return rules;
+};
+
+/** The declarations of every rule that matches this element, in source order. */
+const classDeclarations = (element, tag, rules) => {
+  if (!rules?.length) return '';
+  const classes = new Set((element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean));
+  const kept = [];
+  for (const rule of rules) {
+    if (rule.tag && rule.tag !== tag) continue;
+    if (rule.classes.some((name) => !classes.has(name))) continue;
+    kept.push(rule.declarations);
+  }
+  return kept.join(';');
+};
+
+/**
+ * cleanHtml(html, { inlineStyles }) -> the same content, reduced to the
+ * editor's vocabulary.
  *
  * Runs on paste, on every read of the editor, and over a draft coming back
  * from storage. Attributes are not filtered one by one but dropped wholesale
  * and the ones that are allowed -- `style`, `href` on a link, and a
  * Content-ID `src`, `alt` and display size on an inline image -- put back,
  * so an attribute nobody thought of cannot survive by not being on a list.
+ *
+ * `inlineStyles` is for a paste, where the source may have kept its formatting
+ * in a class the way a spreadsheet does; everywhere else the `<style>` block is
+ * simply gone.
  */
-export const cleanHtml = (html) => {
+export const cleanHtml = (html, { inlineStyles = false } = {}) => {
   const doc = new DOMParser().parseFromString(html == null ? '' : String(html), 'text/html');
   if (!doc.body) return '';
+  const rules = inlineStyles ? collectStyleRules(doc) : null;
 
   // A comment can hide markup from a naive parser, and there is nothing a
   // comment could be doing in a message being written here.
@@ -390,7 +486,9 @@ export const cleanHtml = (html) => {
       continue;
     }
 
-    const style = safeStyle(element.getAttribute('style'));
+    // What the element says about itself comes after what its class said, so a
+    // cell that overrides one property of its rule keeps the override.
+    const style = safeStyle(`${classDeclarations(element, tag, rules)};${element.getAttribute('style') ?? ''}`);
     const href = tag === 'a' ? safeHref(element.getAttribute('href')) : '';
 
     if (!ELEMENTS.has(tag)) {
@@ -412,6 +510,14 @@ export const cleanHtml = (html) => {
         const value = String(attr.value ?? '').trim();
         if (shape && value && shape.test(value)) kept.push([name, value]);
       }
+    }
+
+    // A fill a reader's client paints from the older attribute vocabulary
+    // rather than from CSS -- Outlook among them -- is also given as
+    // `bgcolor`, which needs no style support at all.
+    const fill = /(?:^|;)\s*background(?:-color)?:\s*(#[0-9a-f]{3,8})\s*(?:;|$)/i.exec(style)?.[1];
+    if (fill && tableAttrs?.bgcolor && !kept.some(([name]) => name === 'bgcolor')) {
+      kept.push(['bgcolor', fill.toUpperCase()]);
     }
 
     for (const attr of [...element.attributes]) element.removeAttribute(attr.name);
