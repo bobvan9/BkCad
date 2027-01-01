@@ -10,7 +10,13 @@ namespace BkCad.App.Pdf;
 
 internal sealed class PdfWebView : Control
 {
+    // Large enough that Chromium cannot round it away, small enough that the single
+    // frame it lasts is invisible.
+    private const double SurfaceNudge = 4;
+
     private readonly WebView2 _view = new();
+    private bool _nudgeSurface;
+    private bool _surfaceRefreshPending;
 
     public PdfWebView()
     {
@@ -31,6 +37,32 @@ internal sealed class PdfWebView : Control
 
     public new bool Focus() => _view.Focus();
 
+    /// <summary>
+    /// Rebuilds the compositing surface of the view. A WebView2 can lose its surface
+    /// (GPU reset, display change) while its page keeps running and its window keeps
+    /// its size: nothing then asks Chromium for a new surface and the whole area paints
+    /// as a flat background until the app is restarted. Resizing the view and back makes
+    /// it build one, the same way resizing the window does by accident. The page and its
+    /// state are untouched, because it is never reloaded.
+    /// </summary>
+    public void RefreshSurface()
+    {
+        if (_surfaceRefreshPending || _view.CoreWebView2 == null) return;
+        _surfaceRefreshPending = true;
+        // Two sizes in two layout turns, so WebView2 sees a real resize each time and
+        // rebuilds the surface; the restore runs before the next frame is drawn.
+        _nudgeSurface = true;
+        InvalidateArrange();
+        UpdateLayout();
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _nudgeSurface = false;
+            _surfaceRefreshPending = false;
+            InvalidateArrange();
+            UpdateLayout();
+        }));
+    }
+
     protected override WpfSize MeasureOverride(WpfSize availableSize)
     {
         _view.Measure(availableSize);
@@ -41,7 +73,8 @@ internal sealed class PdfWebView : Control
 
     protected override WpfSize ArrangeOverride(WpfSize finalSize)
     {
-        _view.Arrange(new WpfRect(0, 0, finalSize.Width, finalSize.Height));
+        var height = _nudgeSurface ? Math.Max(1, finalSize.Height - SurfaceNudge) : finalSize.Height;
+        _view.Arrange(new WpfRect(0, 0, finalSize.Width, height));
         return finalSize;
     }
 

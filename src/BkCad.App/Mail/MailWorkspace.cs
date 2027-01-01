@@ -80,6 +80,12 @@ internal sealed class MailWorkspace : Panel
     private Dictionary<string, string> _shortcuts;
     private MailSession? _session;
     private string _sessionKey = "";
+    // Sessions dropped while a request still runs on them: disposing them straight
+    // away pulls the connection out from under that request, so they wait until the
+    // last request that started before the drop has finished.
+    private readonly List<MailSession> _retiringSessions = new();
+    private readonly object _retireLock = new();
+    private int _requestsInFlight;
     private ThemeMode _theme = ThemeMode.System;
     private bool _started;
     private bool _starting;
@@ -254,6 +260,10 @@ internal sealed class MailWorkspace : Panel
     public void Activate()
     {
         LayoutChrome();
+        // Coming back to the page re-establishes the WebView2 surface: after a GPU
+        // reset the view can keep its page running but paint nothing, and the resize
+        // that would rebuild the surface never happens because the size is unchanged.
+        if (_started) _webView.RefreshSurface();
         if (_pendingNotice is { } notice)
         {
             _pendingNotice = null;
@@ -266,7 +276,13 @@ internal sealed class MailWorkspace : Panel
     /// <summary>Reloads the mail app; it lists from the local store while background sync keeps that store current.</summary>
     public void Reload()
     {
-        if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
+        if (_webView.CoreWebView2 != null)
+        {
+            // Refresh before reloading so the refresh command also cures a page that
+            // still runs but paints nothing.
+            _webView.RefreshSurface();
+            _webView.CoreWebView2.Reload();
+        }
         else _ = EnsureStartedAsync();
     }
 
@@ -553,6 +569,7 @@ internal sealed class MailWorkspace : Panel
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.NewWindowRequested += OnNewWindowRequested;
                 core.DownloadStarting += OnDownloadStarting;
+                core.ProcessFailed += OnWebViewProcessFailed;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(BootScript());
                 if (IsDisposed) return;
                 ApplyTheme(_theme);
@@ -577,6 +594,18 @@ internal sealed class MailWorkspace : Panel
         {
             _starting = false;
         }
+    }
+
+    private void OnWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        AppLog.Warn($"Mail: WebView2 process failure ({e.ProcessFailedKind}).");
+        if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.GpuProcessExited) return;
+        // The page survives a GPU process exit but the view usually comes back blank;
+        // rebuild its surface rather than waiting for the next workspace switch.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!IsDisposed) _webView.RefreshSurface();
+        }));
     }
 
     private void ShowFallback(string message)
@@ -762,6 +791,9 @@ internal sealed class MailWorkspace : Panel
     {
         FlushPendingNotices();
         _ = EnforceQuotaAsync();
+        // A session dropped while this request is still using it waits for this
+        // counter to come back to zero before it is disposed.
+        Interlocked.Increment(ref _requestsInFlight);
         try
         {
             switch (type)
@@ -1179,10 +1211,21 @@ internal sealed class MailWorkspace : Panel
         {
             ReplyError(idRaw, backend.Message, backend.Code);
         }
+        catch (ObjectDisposedException)
+        {
+            // The session was retired while this request ran (account switch, storage
+            // move, roamed settings). The page simply asks again.
+            AppLog.Info($"Mail request '{type}' reached a mailbox session that was being retired; the page retries it.");
+            ReplyError(idRaw, Loc.T("The mailbox is being switched. Please try again."), "retry");
+        }
         catch (Exception ex)
         {
             AppLog.Error($"Mail request '{type}' failed.", ex);
             ReplyError(idRaw, MailErrors.Describe(ex));
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _requestsInFlight) == 0) DisposeRetiredSessions();
         }
     }
 
@@ -1723,10 +1766,31 @@ internal sealed class MailWorkspace : Panel
         var old = _session;
         _session = null;
         _sessionKey = "";
-        if (old != null) _ = Task.Run(async () =>
+        if (old == null) return;
+        lock (_retireLock) _retiringSessions.Add(old);
+        // Dropped from outside a request, nothing can still hold it; dropped from
+        // inside one (account switch, storage move, roamed settings), it waits for
+        // that request to finish, because disposing it mid-flight fails the request.
+        if (Volatile.Read(ref _requestsInFlight) == 0) DisposeRetiredSessions();
+    }
+
+    /// <summary>Disposes the sessions no running request can reach any more.</summary>
+    private void DisposeRetiredSessions()
+    {
+        MailSession[] retired;
+        lock (_retireLock)
         {
-            try { await old.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception ex) { AppLog.Warn("Mail: session dispose failed.", ex); }
+            if (_retiringSessions.Count == 0) return;
+            retired = _retiringSessions.ToArray();
+            _retiringSessions.Clear();
+        }
+        _ = Task.Run(async () =>
+        {
+            foreach (var session in retired)
+            {
+                try { await session.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex) { AppLog.Warn("Mail: session dispose failed.", ex); }
+            }
         });
     }
 

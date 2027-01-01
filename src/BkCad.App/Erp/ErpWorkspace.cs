@@ -200,6 +200,9 @@ internal sealed class ErpWorkspace : Panel
     {
         LayoutChrome();
         if (!RequireAccount()) return;
+        // A view that lost its compositing surface paints nothing while its page keeps
+        // running, and the unchanged size never makes WebView2 rebuild that surface.
+        if (_started) _webView.RefreshSurface();
         _ = EnsureStartedAsync();
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
@@ -207,7 +210,11 @@ internal sealed class ErpWorkspace : Panel
     public void Reload()
     {
         if (!RequireAccount()) return;
-        if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
+        if (_webView.CoreWebView2 != null)
+        {
+            _webView.RefreshSurface();
+            _webView.CoreWebView2.Reload();
+        }
         else _ = EnsureStartedAsync();
     }
 

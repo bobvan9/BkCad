@@ -181,6 +181,9 @@ internal sealed class PdfWorkspace : Panel
     {
         _wantFocus = true;
         EnsureStarted();
+        // A view that lost its compositing surface paints nothing while its page keeps
+        // running, and the unchanged size never makes WebView2 rebuild that surface.
+        if (_webView.CoreWebView2 != null) _webView.RefreshSurface();
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
 
