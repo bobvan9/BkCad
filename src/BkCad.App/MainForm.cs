@@ -1315,7 +1315,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public void SetErpMode(bool erp)
     {
         if (erp && !RequireModule(AppModule.Erp)) return;
-        if (erp && !RequireErpAccount()) return;
         if (_erpMode == erp) return;
         _erpMode = erp;
         if (erp)
@@ -1327,6 +1326,8 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         ArrangeChrome();
         if (erp)
         {
+            // The workspace itself asks for the BkCad account, with its own sign-in card
+            // in the middle of the page; the ERP site's login form never runs here.
             _erp.Activate();
             UpdateTitle();
             AppLog.Info("Workspace: ERP");
@@ -1337,18 +1338,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _canvas.Focus();
             _title.Invalidate();
         }
-    }
-
-    /// <summary>
-    /// The ERP workspace opens only for a signed-in BkCad account: BkCad asks for the
-    /// password, so the web page must never be the one showing a login form.
-    /// </summary>
-    private bool RequireErpAccount()
-    {
-        if (ErpSessionUi.Connected) return true;
-        if (LoginDialog.EnsureSignedIn(this)) return true;
-        ShowToast(Loc.T("Sign in to BkCad to open the ERP workspace."), error: true);
-        return false;
     }
 
     internal void OnErpSessionChanged(bool active)

@@ -39,5 +39,15 @@ public static partial class TranslationsZh
         m["The Microsoft Edge WebView2 runtime is not installed. Install it from https://aka.ms/webview2 to use the ERP workspace."] =
             "未安装 Microsoft Edge WebView2 运行时，请从 https://aka.ms/webview2 安装后使用 ERP 工作区。";
         m["The ERP workspace could not start. {0}"] = "ERP 工作区无法启动。{0}";
+
+        // BkCad's own sign-in card, shown in the middle of the ERP workspace.
+        m["Sign in to BkCad"] = "登录 BkCad";
+        m["Sign in with your ERP account."] = "使用 ERP 账号登录。";
+        m["Keep me signed in on this PC"] = "在本机保持登录";
+        m["Sign in"] = "登录";
+        m["Signing in..."] = "正在登录...";
+        m["Enter the account name."] = "请输入账号。";
+        m["Enter the password."] = "请输入密码。";
+        m["The account or the password is not correct."] = "账号或密码不正确。";
     }
 }

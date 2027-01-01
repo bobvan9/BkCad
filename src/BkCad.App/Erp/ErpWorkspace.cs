@@ -26,6 +26,17 @@ internal sealed class ErpWorkspace : Panel
     private PdfWebView _webView;
     private readonly Label _fallback;
     private Func<string>? _fallbackText;
+    private readonly Panel _signIn;
+    private readonly Label _signTitle;
+    private readonly Label _signCaption;
+    private readonly Label _signAccountLabel;
+    private readonly TextBox _signAccount = new();
+    private readonly Label _signPasswordLabel;
+    private readonly TextBox _signPassword = new();
+    private readonly CheckBox _signRemember = new();
+    private readonly Label _signError;
+    private readonly Button _signOk;
+    private bool _signBusy;
     private ThemeMode _theme = ThemeMode.System;
     private ErpThemeSettings _erpTheme;
     private Dictionary<string, string> _shortcuts;
@@ -60,6 +71,47 @@ internal sealed class ErpWorkspace : Panel
             Padding = new Padding(32),
         };
         Controls.Add(_fallback);
+        _signIn = new Panel { Visible = false };
+        _signTitle = new Label { Text = Loc.T("Sign in to BkCad"), AutoSize = false, BackColor = Color.Transparent };
+        _signCaption = new Label { Text = Loc.T("Sign in with your ERP account."), AutoSize = false, BackColor = Color.Transparent };
+        _signAccountLabel = new Label { Text = Loc.T("Account"), AutoSize = false, BackColor = Color.Transparent };
+        _signPasswordLabel = new Label { Text = Loc.T("Password"), AutoSize = false, BackColor = Color.Transparent };
+        _signAccount.BorderStyle = BorderStyle.FixedSingle;
+        _signPassword.BorderStyle = BorderStyle.FixedSingle;
+        _signPassword.UseSystemPasswordChar = true;
+        _signRemember.Text = Loc.T("Keep me signed in on this PC");
+        _signRemember.AutoSize = false;
+        _signRemember.Checked = true;
+        _signRemember.BackColor = Color.Transparent;
+        _signError = new Label { Text = "", AutoSize = false, BackColor = Color.Transparent };
+        _signOk = new Button { Text = Loc.T("Sign in") };
+        _signOk.Click += async (_, _) => await SubmitSignInAsync();
+        _signAccount.TextChanged += (_, _) => _signError.Text = "";
+        _signPassword.TextChanged += (_, _) => _signError.Text = "";
+        _signAccount.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            _signPassword.Focus();
+        };
+        _signPassword.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            _ = SubmitSignInAsync();
+        };
+        _signIn.Controls.AddRange(new Control[]
+        {
+            _signTitle, _signCaption, _signAccountLabel, _signAccount, _signPasswordLabel, _signPassword,
+            _signRemember, _signError, _signOk,
+        });
+        _signIn.Paint += (_, e) =>
+        {
+            var theme = ThemeManager.Active;
+            using var pen = new Pen(theme.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _signIn.Width - 1, _signIn.Height - 1);
+        };
+        Controls.Add(_signIn);
         CreateWebView();
         Resize += (_, _) => LayoutChrome();
         ApplyTheme(_theme);
@@ -74,6 +126,7 @@ internal sealed class ErpWorkspace : Panel
         };
         Controls.Add(_webView);
         _fallback.BringToFront();
+        _signIn.BringToFront();
     }
 
     private void LayoutChrome()
@@ -83,6 +136,30 @@ internal sealed class ErpWorkspace : Panel
         if (w <= 0 || h <= 0) return;
         _webView.SetBounds(0, 0, w, h);
         _fallback.SetBounds(0, 0, w, h);
+        LayoutSignInCard(w, h);
+    }
+
+    /// <summary>Keeps the sign-in card in the middle of the workspace, the way a page would show it.</summary>
+    private void LayoutSignInCard(int w, int h)
+    {
+        const int cardW = 420;
+        const int cardH = 330;
+        var width = Math.Min(cardW, Math.Max(240, w - 40));
+        var height = Math.Min(cardH, Math.Max(220, h - 40));
+        _signIn.SetBounds((w - width) / 2, (h - height) / 2, width, height);
+        const int pad = 20;
+        var inner = width - 2 * pad;
+        _signTitle.SetBounds(pad, pad, inner, 24);
+        _signCaption.SetBounds(pad, pad + 30, inner, 20);
+        _signAccountLabel.SetBounds(pad, pad + 62, inner, 18);
+        _signAccount.SetBounds(pad, pad + 82, inner, 26);
+        _signPasswordLabel.SetBounds(pad, pad + 118, inner, 18);
+        _signPassword.SetBounds(pad, pad + 138, inner, 26);
+        _signRemember.SetBounds(pad, pad + 174, inner, 22);
+        _signError.SetBounds(pad, pad + 200, inner, 34);
+        const int buttonW = 96;
+        const int buttonH = 30;
+        _signOk.SetBounds(width - pad - buttonW, height - pad - buttonH, buttonW, buttonH);
     }
 
     private static string? NormalizeWebUrl(string? url)
@@ -124,8 +201,8 @@ internal sealed class ErpWorkspace : Panel
 
     /// <summary>
     /// The page runs only while BkCad holds an account: the ERP web app never asks for
-    /// the password inside the workspace, so without a session it would show its own
-    /// login form, which is what this panel replaces.
+    /// the password inside the workspace, so without a session the panel shows BkCad's
+    /// own sign-in card instead of loading the site's login page.
     /// </summary>
     private bool RequireAccount()
     {
@@ -134,16 +211,108 @@ internal sealed class ErpWorkspace : Panel
             RevealPage();
             return true;
         }
-        ShowFallback(() => Loc.T("Sign in to BkCad to open the ERP workspace."));
+        ShowSignIn();
         return false;
     }
 
     private void RevealPage()
     {
-        if (!_fallback.Visible) return;
+        _signIn.Visible = false;
         _fallback.Visible = false;
         _webView.Visible = true;
         _webView.BringToFront();
+    }
+
+    private void ShowSignIn()
+    {
+        _fallbackText = null;
+        _fallback.Visible = false;
+        _webView.Visible = false;
+        ApplySignInTheme(ThemeManager.Active);
+        LayoutSignInCard(ClientSize.Width, ClientSize.Height);
+        _signIn.Visible = true;
+        _signIn.BringToFront();
+        if (_signAccount.Text.Length == 0) _signAccount.Focus();
+        else if (!_signBusy) _signPassword.Focus();
+    }
+
+    private async Task SubmitSignInAsync()
+    {
+        if (_signBusy) return;
+        var account = _signAccount.Text.Trim();
+        var password = _signPassword.Text;
+        if (account.Length == 0)
+        {
+            _signError.Text = Loc.T("Enter the account name.");
+            _signAccount.Focus();
+            return;
+        }
+        if (password.Length == 0)
+        {
+            _signError.Text = Loc.T("Enter the password.");
+            _signPassword.Focus();
+            return;
+        }
+        SetSignInBusy(true);
+        try
+        {
+            var result = await RoamService.Shared.SignInAsync(account, password, _signRemember.Checked).ConfigureAwait(true);
+            if (result.Ok)
+            {
+                _signPassword.Text = "";
+                _signError.Text = "";
+                SetSignInBusy(false);
+                RevealPage();
+                _ = EnsureStartedAsync();
+                return;
+            }
+            _signError.Text = result.Error.Length > 0 ? result.Error : Loc.T("The account or the password is not correct.");
+            _signPassword.SelectAll();
+            _signPassword.Focus();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            _signError.Text = ex.Message;
+        }
+        finally
+        {
+            SetSignInBusy(false);
+        }
+    }
+
+    private void SetSignInBusy(bool busy)
+    {
+        _signBusy = busy;
+        _signOk.Enabled = !busy;
+        _signAccount.Enabled = !busy;
+        _signPassword.Enabled = !busy;
+        _signRemember.Enabled = !busy;
+        _signOk.Text = busy ? Loc.T("Signing in...") : Loc.T("Sign in");
+    }
+
+    private void ApplySignInTheme(UiTheme theme)
+    {
+        _signIn.BackColor = theme.BgElev;
+        _signTitle.ForeColor = theme.Fg;
+        _signTitle.Font = ChromeStyle.Ui(16, bold: true);
+        _signCaption.ForeColor = theme.FgMuted;
+        _signCaption.Font = ChromeStyle.Ui(13);
+        _signAccountLabel.ForeColor = theme.Fg;
+        _signAccountLabel.Font = ChromeStyle.Ui(12);
+        _signPasswordLabel.ForeColor = theme.Fg;
+        _signPasswordLabel.Font = ChromeStyle.Ui(12);
+        _signAccount.BackColor = theme.BgInput;
+        _signAccount.ForeColor = theme.Fg;
+        _signAccount.Font = ChromeStyle.Ui(13);
+        _signPassword.BackColor = theme.BgInput;
+        _signPassword.ForeColor = theme.Fg;
+        _signPassword.Font = ChromeStyle.Ui(13);
+        _signRemember.ForeColor = theme.Fg;
+        _signRemember.Font = ChromeStyle.Ui(12);
+        _signError.ForeColor = theme.Danger;
+        _signError.Font = ChromeStyle.Ui(12);
+        _signOk.Font = ChromeStyle.Ui(13);
+        _signIn.Invalidate();
     }
 
     /// <summary>Follows the app session: the page clears on sign-out and boots afresh on sign-in.</summary>
@@ -216,6 +385,12 @@ internal sealed class ErpWorkspace : Panel
             _fallback.Font = ChromeStyle.Ui(13);
             _fallback.Text = _fallbackText();
         }
+        _signTitle.Text = Loc.T("Sign in to BkCad");
+        _signCaption.Text = Loc.T("Sign in with your ERP account.");
+        _signAccountLabel.Text = Loc.T("Account");
+        _signPasswordLabel.Text = Loc.T("Password");
+        _signRemember.Text = Loc.T("Keep me signed in on this PC");
+        _signOk.Text = _signBusy ? Loc.T("Signing in...") : Loc.T("Sign in");
     }
 
     public void ApplyTheme(ThemeMode mode)
@@ -226,6 +401,7 @@ internal sealed class ErpWorkspace : Panel
         _fallback.BackColor = theme.BgApp;
         _fallback.ForeColor = theme.FgMuted;
         _webView.DefaultBackgroundColor = theme.BgApp;
+        ApplySignInTheme(ThemeManager.Active);
         var dark = ThemeManager.Active.IsDark;
         var changed = _lastDark is bool previous && previous != dark;
         _lastDark = dark;
@@ -538,6 +714,7 @@ internal sealed class ErpWorkspace : Panel
     {
         _fallbackText = text;
         var theme = ThemeManager.Active;
+        _signIn.Visible = false;
         _webView.Visible = false;
         _fallback.Text = text();
         _fallback.Font = ChromeStyle.Ui(13);
