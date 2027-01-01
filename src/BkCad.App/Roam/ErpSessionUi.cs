@@ -20,13 +20,25 @@ internal static class ErpSessionUi
     /// <summary>
     /// Gate for the entry points that need the account: when nobody is signed in,
     /// explain the requirement, sign in on the spot and let the caller continue.
-    /// Returns true when a session exists afterwards.
+    /// Returns true when a session exists afterwards. A second shortcut press while
+    /// the prompt is open does not stack another one.
     /// </summary>
     public static bool RequireSignIn(IWin32Window? owner = null, string hintKey = SignInHintKey)
     {
         if (Connected) return true;
-        if (!SignInPromptDialog.Show(owner, Loc.T(hintKey))) return false;
-        LoginDialog.EnsureSignedIn(owner);
-        return Connected;
+        if (_prompting) return false;
+        _prompting = true;
+        try
+        {
+            if (!SignInPromptDialog.Show(owner, Loc.T(hintKey))) return false;
+            LoginDialog.EnsureSignedIn(owner);
+            return Connected;
+        }
+        finally
+        {
+            _prompting = false;
+        }
     }
+
+    private static bool _prompting;
 }

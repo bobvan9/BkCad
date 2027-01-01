@@ -28,7 +28,9 @@ internal static class ScreenTranslator
 
     private static void ApplyHotkeys()
     {
-        var active = Enabled && ModuleOn;
+        // Registered even while signed out: the shortcut then explains that the
+        // feature needs the account instead of doing nothing at all.
+        var active = _enabled && ModuleOn && TranslateAccess.IsAllowed;
         ScreenTranslateHotkey.SetEnabled(active);
         TranslateWindowHotkey.SetEnabled(active);
     }
@@ -87,14 +89,14 @@ internal static class ScreenTranslator
     /// <summary>Entry point from the global shortcut: only while the feature switch is on.</summary>
     public static void StartFromHotkey()
     {
-        if (!Enabled) return;
+        if (!_enabled || !ModuleOn) return;
         Start();
     }
 
     /// <summary>Entry point from the translation window shortcut: only while the feature switch is on.</summary>
     public static void OpenWindowFromHotkey()
     {
-        if (!Enabled) return;
+        if (!_enabled || !ModuleOn) return;
         OnlineTranslateWindow.ShowWindow();
     }
 

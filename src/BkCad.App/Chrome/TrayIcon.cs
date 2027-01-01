@@ -517,7 +517,7 @@ internal sealed class TrayIcon : IDisposable
                 Label = Loc.T("Screen translate"),
                 Icon = MenuIcon.FromName("languages"),
                 Accent = TranslateColor,
-                Shortcut = connected ? ScreenTranslateHotkey.Current.Format() : "",
+                Shortcut = ScreenTranslator.EnabledByUser ? ScreenTranslateHotkey.Current.Format() : "",
                 Hint = translateHint,
                 Action = translate,
             });
@@ -527,7 +527,7 @@ internal sealed class TrayIcon : IDisposable
                 Label = Loc.T("Online translation"),
                 Icon = MenuIcon.FromName("type"),
                 Accent = TranslateColor,
-                Shortcut = connected && ScreenTranslator.Enabled ? TranslateWindowHotkey.Current.Format() : "",
+                Shortcut = ScreenTranslator.EnabledByUser ? TranslateWindowHotkey.Current.Format() : "",
                 Hint = translateHint,
                 Action = onlineTranslate,
             });
