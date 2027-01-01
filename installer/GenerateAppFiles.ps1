@@ -89,7 +89,6 @@ Get-ChildItem -LiteralPath $publishRoot -Recurse -File -ErrorAction Stop | ForEa
     if ($excludedTopDirs -contains $top) { return }
     if ($parts.Length -gt 1) {
         if ($excludedCultureDirs -contains $top) { return }
-        if ($top -eq 'third-party' -and $parts.Length -gt 2 -and $parts[1] -eq 'wireguard') { return }
         $dir = ($parts[0..($parts.Length - 2)] -join '/')
     }
     else {
