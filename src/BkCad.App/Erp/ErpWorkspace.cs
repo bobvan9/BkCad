@@ -45,6 +45,7 @@ internal sealed class ErpWorkspace : Panel
     private bool? _lastDark;
     private bool _started;
     private bool _starting;
+    private bool _pageReportedSession;
 
     private static readonly object EnvGate = new();
     private static string? _envDir;
@@ -352,7 +353,16 @@ internal sealed class ErpWorkspace : Panel
             return;
         }
         if (!RequireAccount()) return;
-        if (_webView.CoreWebView2 is not { } page) return;
+        if (_webView.CoreWebView2 is not { } page)
+        {
+            _ = EnsureStartedAsync();
+            return;
+        }
+        // The page hands over its session every time it loads. Reopening the entry at that
+        // moment starts a loop - load, report, reload, report - and the panel flashes. Only
+        // reopen it when the session did not come from the page that is already on screen,
+        // i.e. when BkCad itself signed the account in.
+        if (_pageReportedSession) return;
         // The page is either blanked or parked on its own login form: open the entry again
         // so it asks the host for the session BkCad just obtained.
         try { page.Navigate(EntryUrl); }
@@ -707,6 +717,7 @@ internal sealed class ErpWorkspace : Panel
                 settings.AreHostObjectsAllowed = false;
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.NewWindowRequested += OnNewWindowRequested;
+                core.NavigationStarting += OnNavigationStarting;
                 core.NavigationCompleted += OnNavigationCompleted;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(HostScript());
                 if (IsDisposed) return;
@@ -771,6 +782,9 @@ internal sealed class ErpWorkspace : Panel
         {
             case "bkcad.erp.session":
             {
+                // Remember that this document already told us who is signed in: the handler
+                // below must not reopen the entry and reload the very page that just spoke.
+                _pageReportedSession = true;
                 var username = ReadString(root, "username");
                 var token = ReadString(root, "accessToken");
                 var remember = !root.TryGetProperty("remember", out var rem) || rem.ValueKind != JsonValueKind.False;
@@ -833,6 +847,12 @@ internal sealed class ErpWorkspace : Panel
 
     private static string ReadString(JsonElement o, string name) =>
         o.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
+
+    /// <summary>A new document is loading, so it has not reported a session yet.</summary>
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        _pageReportedSession = false;
+    }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {

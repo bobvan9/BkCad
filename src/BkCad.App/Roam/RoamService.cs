@@ -319,18 +319,25 @@ internal sealed class RoamService
         }
         try
         {
+            bool changed;
             lock (_stateLock)
             {
-                if (!string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase))
-                    _state = new RoamState { Username = username, Token = accessToken };
-                else
-                    _state.Token = accessToken;
+                var sameAccount = string.Equals(_state.Username, username, StringComparison.OrdinalIgnoreCase);
+                changed = !sameAccount ||
+                          !string.Equals(_state.Token, accessToken, StringComparison.Ordinal) ||
+                          _remember != remember ||
+                          !string.Equals(_profileJson, profile, StringComparison.Ordinal);
+                if (!sameAccount) _state = new RoamState { Username = username, Token = accessToken };
+                else _state.Token = accessToken;
                 _remember = remember;
                 _profileJson = profile;
                 if (remember) RoamStateStore.Save(_state);
                 else RoamStateStore.Clear();
             }
-            Raise(() => SessionChanged?.Invoke(true, username));
+            // The ERP page repeats the handshake on every load, so an identical session is not
+            // news: raising it again would reload the workspace and send the UI round the same
+            // page again and again (that is the flashing ERP panel).
+            if (changed) Raise(() => SessionChanged?.Invoke(true, username));
         }
         catch (Exception ex)
         {
