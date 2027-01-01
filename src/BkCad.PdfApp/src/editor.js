@@ -2599,6 +2599,13 @@ export function createEditor({
             title: 'Recognize',
             items: [
               {
+                id: 'dimension-editor',
+                label: 'Open dimension editor',
+                icon: 'measure',
+                disabled: () => busy || !pdf,
+                run: () => pageDialog(openDimensionEditorDialog)(),
+              },
+              {
                 id: 'dimension-recognize',
                 label: 'Recognize dimensions',
                 icon: 'ocr',
@@ -3806,6 +3813,17 @@ export function createEditor({
     'btn primary viewer-edit',
     { title: 'Edit PDF', 'aria-label': 'Edit PDF' },
   );
+  // Opens the drawing in the dimension editor with an empty list, so the drawing is numbered by
+  // hand without sending it to the vision model.
+  const dimensionEditorButton = button(
+    'Open dimension editor',
+    toolIcon('measure', 18),
+    () => {
+      pageDialog(openDimensionEditorDialog)();
+    },
+    'btn viewer-dimension-editor',
+    { title: 'Open dimension editor', 'aria-label': 'Open dimension editor' },
+  );
   const recognizeButton = button(
     'Recognize dimensions',
     toolIcon('ocr', 18),
@@ -3820,6 +3838,7 @@ export function createEditor({
     { class: 'viewer-actions' },
     rotateLeftButton,
     rotateRightButton,
+    dimensionEditorButton,
     recognizeButton,
     editButton,
   );
@@ -10195,6 +10214,14 @@ export function createEditor({
         run: () => pageDialog(compareDialog)(),
       },
       {
+        id: 'dimension-editor',
+        label: 'Open dimension editor',
+        icon: 'measure',
+        description: 'Number a drawing by hand in the dimension editor, without the vision model.',
+        keywords: 'dimension size drawing editor number annotation inspection qc bk2d manual',
+        run: () => pageDialog(openDimensionEditorDialog)(),
+      },
+      {
         id: 'dimension-recognize',
         label: 'Recognize dimensions',
         icon: 'ocr',
@@ -12569,6 +12596,97 @@ export function createEditor({
       parts.push(`${name} (${t(`${count} items`)})`);
     }
     return parts.length ? t(`Received so far: ${parts.join('、')}`) : '';
+  }
+
+  /**
+   * Open the standalone dimension editor straight from this PDF, without calling the vision
+   * model: the pages are rendered as previews and the editor starts with an empty list, so
+   * every number is placed by hand.
+   */
+  async function openDimensionEditorDialog() {
+    if (destroyed || busy || !pdf) return;
+    if (!hostAvailable())
+      throw new Error('The dimension editor is available in the BkCad desktop app.');
+    requireAccess('copy');
+    const thisPdf = pdf;
+    const totalPages = Math.max(1, thisPdf.numPages);
+    const controller = new AbortController();
+    const bar = el('progress', { 'aria-label': 'Open dimension editor' });
+    const progress = el(
+      'p',
+      { class: 'muted', role: 'status' },
+      t(`Rendering page ${totalPages > 1 ? `1 of ${totalPages}` : '1'}…`),
+    );
+    const hint = el(
+      'p',
+      { class: 'muted' },
+      'The editor opens with an empty list; add every dimension by hand.',
+    );
+    const progressDialog = modal(
+      'Open dimension editor',
+      el('div', { class: 'stack dimension-wait' }, bar, progress, hint),
+      [button('Cancel', null, () => controller.abort())],
+      dialogOptions,
+    );
+    let finished = false;
+    progressDialog.addEventListener('close', () => {
+      if (!finished) controller.abort();
+    });
+    busy = readingOnly = true;
+    updateStatus();
+    let failure = null;
+    try {
+      const frames = [];
+      const previews = [];
+      for (let pageNumber = 1; pageNumber <= totalPages; pageNumber++) {
+        controller.signal.throwIfAborted();
+        progress.textContent = t(
+          totalPages > 1
+            ? `Rendering page ${pageNumber} of ${totalPages}…`
+            : `Rendering page ${pageNumber}…`,
+        );
+        const page = await waitFor(() => thisPdf.getPage(pageNumber), controller.signal);
+        controller.signal.throwIfAborted();
+        const natural = page.getViewport({ scale: 1 });
+        const frame = { width: natural.width, height: natural.height };
+        const blob = await renderDimensionImage(thisPdf, pageNumber - 1, frame, controller.signal);
+        controller.signal.throwIfAborted();
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        frames.push({ pageNumber, frame });
+        previews.push(bytes);
+      }
+      const first = frames[0];
+      const snapshot = {
+        version: 2,
+        pageNumber: first.pageNumber,
+        frame: first.frame,
+        pages: frames,
+        name,
+        path: path || null,
+        initialItems: [],
+        blank: true,
+        truncated: false,
+        elapsedMs: 0,
+        defaultTolerance: null,
+      };
+      controller.signal.throwIfAborted();
+      progress.textContent = t('Opening the dimension editor…');
+      await hostOpenDimensionWindow(snapshot, previews, { signal: controller.signal });
+    } catch (error) {
+      if (
+        !controller.signal.aborted &&
+        !['AbortError', 'RenderingCancelledException'].includes(error?.name)
+      )
+        failure = error;
+    } finally {
+      finished = true;
+      if (progressDialog.open) progressDialog.close();
+      busy = readingOnly = false;
+      if (!destroyed) updateStatus();
+    }
+    if (destroyed) return;
+    if (failure)
+      toast(failure.message || 'The dimension editor could not be opened.', { error: true });
   }
 
   async function recognizeDimensionsDialog() {

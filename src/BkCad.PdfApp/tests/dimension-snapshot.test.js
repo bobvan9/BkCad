@@ -107,8 +107,27 @@ describe('dimension window snapshot', () => {
         [bytes(1)],
       ),
     ).toThrow('dimension window data is invalid');
-    expect(() => readDimensionSnapshot({ ...base, initialItems: [] }, [bytes(1)])).toThrow(
+    expect(() => readDimensionSnapshot({ ...base, initialItems: null }, [bytes(1)])).toThrow(
       'dimension window data is invalid',
     );
+    expect(() => readDimensionSnapshot({ ...base, initialItems: [null] }, [bytes(1)])).toThrow(
+      'dimension window data is invalid',
+    );
+  });
+
+  it('accepts an empty dimension list, opened without recognition', () => {
+    const meta = {
+      version: 2,
+      pageNumber: 1,
+      frame: { width: 100, height: 200 },
+      pages: [{ pageNumber: 1, frame: { width: 100, height: 200 } }],
+      name: 'part.pdf',
+      initialItems: [],
+      blank: true,
+    };
+    const snapshot = readDimensionSnapshot(meta, [bytes(1)]);
+    expect(snapshot.initialItems).toEqual([]);
+    expect(snapshot.blank).toBe(true);
+    expect(readDimensionSnapshot({ ...meta, blank: undefined }, [bytes(1)]).blank).toBe(false);
   });
 });

@@ -1770,6 +1770,18 @@ const STRINGS = {
   "Scroll the ribbon right": "向右滚动功能区",
   // Drawing dimension recognition.
   "Recognize": "识别",
+  "Open dimension editor": "打开尺寸编辑器",
+  "Opening the dimension editor…": "正在打开尺寸编辑器…",
+  "Dimension editor": "尺寸编辑器",
+  "The editor opens with an empty list; add every dimension by hand.":
+    "编辑器将以空白清单打开，请手工逐个添加尺寸。",
+  "The dimension editor is available in the BkCad desktop app.":
+    "请在 BkCad 桌面端使用尺寸编辑器。",
+  "The dimension editor could not be opened.": "无法打开尺寸编辑器。",
+  "User {x} opened the dimension editor: page 1, all dimensions placed by hand.":
+    "用户 {x} 打开尺寸编辑器：第 1 页，尺寸全部手工标注。",
+  "User {x} opened the dimension editor: {x} pages, all dimensions placed by hand.":
+    "用户 {x} 打开尺寸编辑器：共 {x} 页，尺寸全部手工标注。",
   "Recognize dimensions": "尺寸识别",
   "Confirm recognized dimensions": "确认识别到的尺寸",
   "Rendering page {x}…": "正在渲染第 {x} 页…",

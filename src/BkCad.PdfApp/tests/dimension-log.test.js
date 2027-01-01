@@ -34,6 +34,16 @@ function sampleItem(overrides = {}) {
 }
 
 describe('bk2d modification log', () => {
+  it('records an editor opened by hand as a manual creation', () => {
+    const log = createDimensionLog({ pageCount: 1, itemCount: 0, manual: true, user: 'alice' });
+    expect(log.events[0]).toMatchObject({
+      action: 'create-manual',
+      user: 'alice',
+      pages: 1,
+      dimensions: 0,
+    });
+  });
+
   it('starts with a creation event carrying source metadata', () => {
     const now = new Date('2026-12-26T10:00:00.000Z');
     const log = createDimensionLog({

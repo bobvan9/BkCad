@@ -87,6 +87,12 @@ describe('dimension modification log descriptions', () => {
     );
     expect(dimensionLogDescription({ action: 'add', seqNo: 3 })).toBe('添加编号 #3');
     expect(dimensionLogDescription({ action: 'delete', seqNo: 3 })).toBe('删除编号 #3');
+    expect(dimensionLogDescription({ action: 'create-manual', user: 'alice', pages: 1 })).toBe(
+      '用户 alice 打开尺寸编辑器：第 1 页，尺寸全部手工标注。',
+    );
+    expect(dimensionLogDescription({ action: 'create-manual', user: 'alice', pages: 3 })).toBe(
+      '用户 alice 打开尺寸编辑器：共 3 页，尺寸全部手工标注。',
+    );
   });
 
   it('only describes file-level events', () => {

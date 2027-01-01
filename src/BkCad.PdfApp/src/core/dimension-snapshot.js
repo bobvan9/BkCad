@@ -11,9 +11,10 @@ import {
 export function readDimensionSnapshot(meta, buffers) {
   const invalid = () => new Error('The dimension window data is invalid.');
   if (!meta || typeof meta !== 'object') throw invalid();
+  // An empty list is valid: the editor is also opened directly, before anything was recognized,
+  // so every number is placed by hand there.
   if (
     !Array.isArray(meta.initialItems) ||
-    !meta.initialItems.length ||
     !meta.initialItems.every((item) => item && typeof item === 'object')
   )
     throw invalid();
@@ -62,6 +63,7 @@ export function readDimensionSnapshot(meta, buffers) {
     name: safeName(typeof meta.name === 'string' ? meta.name : 'drawing.pdf'),
     drawingPath: typeof meta.path === 'string' && meta.path.trim() ? meta.path : null,
     initialItems: meta.initialItems,
+    blank: meta.blank === true,
     truncated: !!meta.truncated,
     elapsedMs: Number(meta.elapsedMs) || 0,
     defaultTolerance: readDefaultTolerance(meta.defaultTolerance),

@@ -180,6 +180,7 @@ async function start() {
       startNumber: snapshot.startNumber,
       increment: snapshot.increment,
       user: snapshot.user,
+      blank: snapshot.blank === true,
     };
     sourcePath = snapshot.drawingPath;
     name = snapshot.name;
@@ -209,6 +210,7 @@ async function start() {
     startNumber: data.startNumber,
     increment: data.increment,
     user: data.user ?? '',
+    manual: data.blank === true,
     log: data.log ?? null,
     savedPath,
     savedName,

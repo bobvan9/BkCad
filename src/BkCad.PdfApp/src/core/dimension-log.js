@@ -69,13 +69,14 @@ export function createDimensionLog({
   elapsedMs = 0,
   defaultTolerance = null,
   user = '',
+  manual = false,
   now = new Date(),
 } = {}) {
   const time = isoTime(now);
   const event = {
     seq: 1,
     time,
-    action: 'create',
+    action: manual ? 'create-manual' : 'create',
     user: String(user ?? '').trim().slice(0, 128),
     pages: Math.max(0, Math.trunc(Number(pageCount) || 0)),
     dimensions: Math.max(0, Math.trunc(Number(itemCount) || 0)),

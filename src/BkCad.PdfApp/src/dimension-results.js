@@ -252,7 +252,7 @@ function formatLogTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-const FILE_LOG_ACTIONS = new Set(['create', 'add', 'delete']);
+const FILE_LOG_ACTIONS = new Set(['create', 'create-manual', 'add', 'delete']);
 
 /** Human-readable description of a file-level event from the `.bk2d` modification log. */
 export function dimensionLogDescription(event) {
@@ -281,6 +281,15 @@ export function dimensionLogDescription(event) {
             `User ${user} called dimension recognition: page 1, ${dimensions} dimensions recognized. Default drawing tolerance: ${tolerance}, ${filled} items filled.`,
           );
     }
+    case 'create-manual': {
+      const pages = Math.max(0, Math.trunc(Number(event.pages) || 0));
+      const user = String(event.user ?? '').trim().slice(0, 128) || t('Unknown user');
+      return pages > 1
+        ? t(
+            `User ${user} opened the dimension editor: ${pages} pages, all dimensions placed by hand.`,
+          )
+        : t(`User ${user} opened the dimension editor: page 1, all dimensions placed by hand.`);
+    }
     case 'add':
       return number == null ? t('Added number') : t(`Added number #${number}`);
     case 'delete':
@@ -305,6 +314,7 @@ export function openDimensionResultsDialog({
   startNumber: initialStartNumber = DEFAULT_START_NUMBER,
   increment: initialIncrement = DEFAULT_INCREMENT,
   user = '',
+  manual = false,
   log: inputLog = null,
   savedPath: initialSavedPath = null,
   savedName: initialSavedName = null,
@@ -398,6 +408,7 @@ export function openDimensionResultsDialog({
             elapsedMs,
             defaultTolerance,
             user,
+            manual,
           });
   const stateSnapshot = () =>
     JSON.stringify({
@@ -584,7 +595,10 @@ export function openDimensionResultsDialog({
   const summary = el('span', { class: 'dimension-summary', role: 'status' });
   const actions = el('div', { class: 'dimension-actions-inner' }, summary);
 
-  dialog = modal('Confirm recognized dimensions', body, [actions], dialogOptions);
+  // The window is also opened straight from a PDF, with nothing recognized: then it is a plain
+  // dimension editor and every number is placed by hand.
+  const dialogTitle = manual ? 'Dimension editor' : 'Confirm recognized dimensions';
+  dialog = modal(dialogTitle, body, [actions], dialogOptions);
   dialog.classList.add('dimension-dialog');
   const closeBtn = dialog.querySelector('.dialog-head .icon-btn');
 
@@ -672,7 +686,7 @@ export function openDimensionResultsDialog({
   function updateTitle() {
     if (!dialog) return;
     const heading = dialog.querySelector('.dialog-head h2');
-    if (heading) heading.textContent = savedName || t('Confirm recognized dimensions');
+    if (heading) heading.textContent = savedName || t(dialogTitle);
     const base = savedName || dimensionFileName(name);
     document.title = `${dirty ? '* ' : ''}${base}`;
   }
