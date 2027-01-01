@@ -18,6 +18,9 @@ internal static class AccountAvatar
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Image> Images = new();
     private static readonly HashSet<string> Pending = new();
+    // Links that produced an unusable picture: not retried, so a broken one cannot loop.
+    private static readonly HashSet<string> Broken = new();
+    private const int AvatarPixels = 128;
 
     /// <summary>Raised on a worker thread once a newly downloaded avatar is ready to paint.</summary>
     public static event Action? Arrived;
@@ -31,11 +34,23 @@ internal static class AccountAvatar
         {
             path.AddEllipse(r);
             g.SetClip(path);
+            var painted = false;
             if (image != null)
             {
-                g.DrawImage(image, r);
+                try
+                {
+                    g.DrawImage(image, r);
+                    painted = true;
+                }
+                catch (Exception ex)
+                {
+                    // An unusable picture must not leave the disc blank: drop it and paint
+                    // the initial instead of failing again on every repaint.
+                    AppLog.Warn("Account: the avatar image could not be painted.", ex);
+                    Forget(url);
+                }
             }
-            else
+            if (!painted)
             {
                 ChromeStyle.Fill(g, r, 0, t.BorderStrong);
                 string initial = InitialOf(caption);
@@ -65,6 +80,7 @@ internal static class AccountAvatar
         lock (Gate)
         {
             if (Images.TryGetValue(url, out var cached)) return cached;
+            if (Broken.Contains(url)) return null;
             if (!Pending.Add(url)) return null;
         }
         _ = DownloadAsync(url);
@@ -78,8 +94,16 @@ internal static class AccountAvatar
             byte[]? bytes = await ErpAuthClient.Shared.FetchAvatarAsync(url).ConfigureAwait(false);
             if (bytes is { Length: > 0 })
             {
-                using var stream = new MemoryStream(bytes);
-                var image = Image.FromStream(stream);
+                // GDI+ keeps the source stream under a JPEG: decoding straight from a
+                // MemoryStream that is then disposed yields an image whose pixels can no
+                // longer be read ("A generic error occurred in GDI+" when saving, nothing
+                // drawn on screen). Decode into a bitmap that owns its pixels instead.
+                Image? image = Decode(bytes);
+                if (image == null)
+                {
+                    lock (Gate) Broken.Add(url);
+                    return;
+                }
                 lock (Gate)
                 {
                     Images[url] = image;
@@ -102,6 +126,44 @@ internal static class AccountAvatar
         finally
         {
             lock (Gate) Pending.Remove(url);
+        }
+    }
+
+    internal static Bitmap? Decode(byte[] bytes)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes);
+            using var decoded = Image.FromStream(stream);
+            return Scaled(decoded, AvatarPixels);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or OutOfMemoryException)
+        {
+            AppLog.Warn("Account: the avatar image could not be decoded.", ex);
+            return null;
+        }
+    }
+
+    /// <summary>A disc-sized copy that owns its pixels, so it stays paintable after the stream is gone.</summary>
+    private static Bitmap Scaled(Image source, int maxPixels)
+    {
+        int w = Math.Max(1, source.Width), h = Math.Max(1, source.Height);
+        double scale = Math.Min(1d, (double)maxPixels / Math.Max(w, h));
+        var target = new Bitmap(Math.Max(1, (int)Math.Round(w * scale)), Math.Max(1, (int)Math.Round(h * scale)));
+        using var graphics = Graphics.FromImage(target);
+        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        graphics.SmoothingMode = SmoothingMode.HighQuality;
+        graphics.DrawImage(source, new Rectangle(0, 0, target.Width, target.Height));
+        return target;
+    }
+
+    private static void Forget(string url)
+    {
+        lock (Gate)
+        {
+            Images.Remove(url);
+            Broken.Add(url);
         }
     }
 }
