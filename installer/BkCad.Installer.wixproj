@@ -1,7 +1,7 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
   <Import Project="..\src\BkCad.UpdateHost\UpdateEngineVersion.props" />
   <PropertyGroup>
-    <BkCadVersion>1.0.6.58</BkCadVersion>
+    <BkCadVersion>1.0.6.59</BkCadVersion>
     <BkCadPublishDir Condition="'$(BkCadPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</BkCadPublishDir>
     <UpdateEnginePublishDir>$(BkCadPublishDir)\Update</UpdateEnginePublishDir>
     <SetupCaProject>$(MSBuildThisFileDirectory)SetupCa\BkCad.SetupCa.csproj</SetupCaProject>
