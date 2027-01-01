@@ -12,6 +12,7 @@ using System.Drawing.Printing;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using BkCad.App.Account;
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
 using BkCad.App.Mail;
@@ -1314,6 +1315,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public void SetErpMode(bool erp)
     {
         if (erp && !RequireModule(AppModule.Erp)) return;
+        if (erp && !RequireErpAccount()) return;
         if (_erpMode == erp) return;
         _erpMode = erp;
         if (erp)
@@ -1337,9 +1339,22 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
     }
 
-    internal void OnErpSessionChanged()
+    /// <summary>
+    /// The ERP workspace opens only for a signed-in BkCad account: BkCad asks for the
+    /// password, so the web page must never be the one showing a login form.
+    /// </summary>
+    private bool RequireErpAccount()
+    {
+        if (ErpSessionUi.Connected) return true;
+        if (LoginDialog.EnsureSignedIn(this)) return true;
+        ShowToast(Loc.T("Sign in to BkCad to open the ERP workspace."), error: true);
+        return false;
+    }
+
+    internal void OnErpSessionChanged(bool active)
     {
         if (IsDisposed) return;
+        _erp.OnSessionChanged(active);
         _title.Invalidate();
         _canvas.Invalidate();
     }

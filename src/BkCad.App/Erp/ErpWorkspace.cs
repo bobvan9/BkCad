@@ -103,20 +103,69 @@ internal sealed class ErpWorkspace : Panel
     public void Activate()
     {
         LayoutChrome();
+        if (!RequireAccount()) return;
         _ = EnsureStartedAsync();
         if (_webView.CoreWebView2 != null) _webView.Focus();
     }
 
     public void Reload()
     {
+        if (!RequireAccount()) return;
         if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Reload();
         else _ = EnsureStartedAsync();
     }
 
     public void GoHome()
     {
+        if (!RequireAccount()) return;
         if (_webView.CoreWebView2 != null) _webView.CoreWebView2.Navigate(StartUrl);
         else _ = EnsureStartedAsync();
+    }
+
+    /// <summary>
+    /// The page runs only while BkCad holds an account: the ERP web app never asks for
+    /// the password inside the workspace, so without a session it would show its own
+    /// login form, which is what this panel replaces.
+    /// </summary>
+    private bool RequireAccount()
+    {
+        if (RoamService.Shared.Connected)
+        {
+            RevealPage();
+            return true;
+        }
+        ShowFallback(() => Loc.T("Sign in to BkCad to open the ERP workspace."));
+        return false;
+    }
+
+    private void RevealPage()
+    {
+        if (!_fallback.Visible) return;
+        _fallback.Visible = false;
+        _webView.Visible = true;
+        _webView.BringToFront();
+    }
+
+    /// <summary>Follows the app session: the page clears on sign-out and boots afresh on sign-in.</summary>
+    internal void OnSessionChanged(bool active)
+    {
+        if (IsDisposed) return;
+        if (!active)
+        {
+            if (_webView.CoreWebView2 is { } core)
+            {
+                try { core.Navigate("about:blank"); }
+                catch (Exception ex) { AppLog.Warn("ERP: the page could not be cleared after signing out.", ex); }
+            }
+            RequireAccount();
+            return;
+        }
+        if (!RequireAccount()) return;
+        if (_webView.CoreWebView2 is not { } page) return;
+        // The page is either blanked or parked on its own login form: open the entry again
+        // so it asks the host for the session BkCad just obtained.
+        try { page.Navigate(EntryUrl); }
+        catch (Exception ex) { AppLog.Warn("ERP: the page could not be reopened after signing in.", ex); }
     }
 
     /// <summary>Opens the current ERP page (or the start page) in the system browser.</summary>
@@ -432,6 +481,7 @@ internal sealed class ErpWorkspace : Panel
     private async Task EnsureStartedAsync()
     {
         if (_started || _starting) return;
+        if (!RequireAccount()) return;
         _starting = true;
         try
         {

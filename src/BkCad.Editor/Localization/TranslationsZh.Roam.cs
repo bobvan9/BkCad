@@ -24,11 +24,12 @@ public static partial class TranslationsZh
         // Roaming notices.
         m["Configuration uploaded to the cloud."] = "配置已上传到云端。";
         m["Configuration downloaded from the cloud."] = "已从云端下载配置。";
-        m["Sign in to the ERP workspace first."] = "请先在 ERP 工作区登录。";
-        m["Sign in to the ERP workspace first to use translation."] = "请先在 ERP 工作区登录后再使用翻译。";
-        m["Sign in to the ERP workspace first to use dimension recognition."] = "请先在 ERP 工作区登录后再使用尺寸识别。";
-        m["Sign in to the ERP workspace first to upload or download the configuration."] = "请先在 ERP 工作区登录后再上传或下载配置。";
-        m["The ERP sign-in has expired. Sign in again in the ERP workspace."] = "ERP 登录已失效，请在 ERP 工作区重新登录。";
+        m["Sign in to BkCad first."] = "请先登录 BkCad。";
+        m["Sign in to BkCad first to use translation."] = "请先登录 BkCad 后再使用翻译。";
+        m["Sign in to BkCad first to use dimension recognition."] = "请先登录 BkCad 后再使用尺寸识别。";
+        m["Sign in to BkCad first to upload or download the configuration."] = "请先登录 BkCad 后再上传或下载配置。";
+        m["The BkCad sign-in has expired. Sign in again."] = "BkCad 登录已失效，请重新登录。";
+        m["Sign in to BkCad to open the ERP workspace."] = "请先登录 BkCad 再打开 ERP 工作区。";
         m["No configuration is saved in the cloud yet."] = "云端还没有保存的配置。";
         m["Could not upload or download the configuration. Check the network and try again."] = "上传或下载配置失败，请检查网络后重试。";
         m["Signed in to ERP as {0}."] = "已登录 ERP：{0}";

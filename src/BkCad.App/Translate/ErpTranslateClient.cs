@@ -240,7 +240,7 @@ internal sealed class ErpTranslateClient
         var token = _token();
         if (string.IsNullOrEmpty(token))
             throw new TranslateApiException("not_signed_in",
-                Loc.T("Sign in to the ERP workspace first to use dimension recognition."));
+                Loc.T("Sign in to BkCad first to use dimension recognition."));
 
         try
         {
@@ -421,8 +421,8 @@ internal sealed class ErpTranslateClient
         if (string.IsNullOrEmpty(token))
             throw new TranslateApiException("not_signed_in",
                 Loc.T(service == "dimension"
-                    ? "Sign in to the ERP workspace first to use dimension recognition."
-                    : "Sign in to the ERP workspace first to use translation."));
+                    ? "Sign in to BkCad first to use dimension recognition."
+                    : "Sign in to BkCad first to use translation."));
 
         try
         {
@@ -475,7 +475,7 @@ internal sealed class ErpTranslateClient
 
     private static TranslateApiException SessionExpired() =>
         new("unauthorized",
-            Loc.T("The ERP sign-in has expired. Sign in again in the ERP workspace."));
+            Loc.T("The BkCad sign-in has expired. Sign in again."));
 
     private static bool TryReadError(string body, out string code, out string message)
     {

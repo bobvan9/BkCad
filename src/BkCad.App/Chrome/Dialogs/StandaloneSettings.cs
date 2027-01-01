@@ -231,7 +231,7 @@ internal static class StandaloneSettings
         var text = result switch
         {
             RoamManualResult.Ok => Loc.T(upload ? "Configuration uploaded to the cloud." : "Configuration downloaded from the cloud."),
-            RoamManualResult.NotConnected => Loc.T("Sign in to the ERP workspace first to upload or download the configuration."),
+            RoamManualResult.NotConnected => Loc.T("Sign in to BkCad first to upload or download the configuration."),
             RoamManualResult.NoCloudConfig => Loc.T("No configuration is saved in the cloud yet."),
             _ => Loc.T("Could not upload or download the configuration. Check the network and try again."),
         };
