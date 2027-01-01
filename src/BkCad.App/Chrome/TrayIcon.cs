@@ -4,7 +4,6 @@
 
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -493,7 +492,6 @@ internal sealed class TrayIcon : IDisposable
         Add(ModuleKind.Pdf, "PDF", "file-text", AppModule.Pdf);
         Add(ModuleKind.Pic, "PIC", "image", AppModule.Pic);
         Add(ModuleKind.TwoD, "2D", "pencil", null);
-        if (RemoteComponent.IsInstalled) Add(ModuleKind.Remote, "REMOTE", "app-window", AppModule.Remote);
         return items;
     }
 

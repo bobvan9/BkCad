@@ -2,8 +2,6 @@
 // opens on a double-click; leaving none selected keeps the single-click
 // behaviour of showing the most recent window.
 
-using BkCad.App.Remote;
-
 namespace BkCad.App.Chrome;
 
 internal static class TrayDoubleClick
@@ -11,7 +9,6 @@ internal static class TrayDoubleClick
     private static readonly ModuleKind[] Order =
     {
         ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
-        ModuleKind.Remote,
     };
 
     private static ModuleKind? _target;
@@ -27,7 +24,6 @@ internal static class TrayDoubleClick
         ModuleKind.Pic => "pic",
         ModuleKind.TwoD => "2d",
         ModuleKind.Mail => "mail",
-        _ => "remote",
     };
 
     public static string Label(ModuleKind kind) => kind switch
@@ -37,7 +33,6 @@ internal static class TrayDoubleClick
         ModuleKind.Pic => "PIC",
         ModuleKind.TwoD => "2D",
         ModuleKind.Mail => "EMAIL",
-        _ => "REMOTE",
     };
 
     public static AppModule? ModuleOf(ModuleKind kind) => kind switch
@@ -46,14 +41,12 @@ internal static class TrayDoubleClick
         ModuleKind.Pdf => AppModule.Pdf,
         ModuleKind.Pic => AppModule.Pic,
         ModuleKind.Mail => AppModule.Mail,
-        ModuleKind.Remote => AppModule.Remote,
         _ => null,
     };
 
     public static bool IsAvailable(ModuleKind kind)
     {
         if (Array.IndexOf(Order, kind) < 0) return false;
-        if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled) return false;
         return ModuleOf(kind) is not { } module || AppModules.IsEnabled(module);
     }
 

@@ -17,10 +17,6 @@ public static class EngineHostActions
     private const int ServiceCommandTimeoutMs = 120000;
     private const int RelaunchTimeoutMs = 15000;
 
-    private const string TunnelFolder = "TunnelEngine";
-    private const string TunnelExe = "BkCad.TunnelHost.exe";
-    private const string RemoteFolder = "Remote";
-    private const string RemoteExe = "BkCad.RemoteHost.exe";
     private const string UpdateFolder = "Update";
     private const string UpdateExe = "BkCad.UpdateHost.exe";
 
@@ -47,50 +43,6 @@ public static class EngineHostActions
         }
         return ActionResult.Success;
     }
-
-    [CustomAction]
-    public static ActionResult StopTunnelServicesBeforeInstall(Session session) =>
-        RunHost(session, TunnelFolder, TunnelExe, "--uninstall-service --keep-config", false, "stop tunnel services");
-
-    [CustomAction]
-    public static ActionResult InstallTunnelService(Session session) =>
-        RunHost(session, TunnelFolder, TunnelExe, "--install-service", true, "install tunnel service");
-
-    [CustomAction]
-    public static ActionResult UninstallTunnelServiceClean(Session session) =>
-        RunHost(session, TunnelFolder, TunnelExe, "--uninstall-service", false, "uninstall tunnel service");
-
-    [CustomAction]
-    public static ActionResult UninstallTunnelServiceForRemovedFeature(Session session) =>
-        RunHost(session, TunnelFolder, TunnelExe, "--uninstall-service --keep-config --forget-version", false, "remove tunnel service for removed feature");
-
-    [CustomAction]
-    public static ActionResult RemoveTunnelEngineFiles(Session session) => RemoveEngineFolder(session, TunnelFolder);
-
-    [CustomAction]
-    public static ActionResult ClearTunnelEngineVersion(Session session) => ClearEngineVersion(session, "TunnelEngineVersion");
-
-    [CustomAction]
-    public static ActionResult StopRemoteHostBeforeInstall(Session session) =>
-        RunHost(session, RemoteFolder, RemoteExe, "--uninstall-service --keep-config", false, "stop remote host");
-
-    [CustomAction]
-    public static ActionResult InstallRemoteService(Session session) =>
-        RunHost(session, RemoteFolder, RemoteExe, "--install-service", true, "install remote service");
-
-    [CustomAction]
-    public static ActionResult UninstallRemoteServiceClean(Session session) =>
-        RunHost(session, RemoteFolder, RemoteExe, "--uninstall-service", false, "uninstall remote service");
-
-    [CustomAction]
-    public static ActionResult UninstallRemoteServiceForRemovedFeature(Session session) =>
-        RunHost(session, RemoteFolder, RemoteExe, "--uninstall-service --keep-config --forget-version", false, "remove remote service for removed feature");
-
-    [CustomAction]
-    public static ActionResult RemoveRemoteFiles(Session session) => RemoveEngineFolder(session, RemoteFolder);
-
-    [CustomAction]
-    public static ActionResult ClearRemoteEngineVersion(Session session) => ClearEngineVersion(session, "RemoteEngineVersion");
 
     [CustomAction]
     public static ActionResult StopUpdateServiceBeforeInstall(Session session) =>
@@ -259,8 +211,6 @@ public static class EngineHostActions
         foreach (var (serviceName, folder, exeName) in new[]
         {
             ("BKUpdateService", UpdateFolder, UpdateExe),
-            ("BKTunnelManager", TunnelFolder, TunnelExe),
-            ("BKRemoteHost", RemoteFolder, RemoteExe),
         })
         {
             string? exe = TryGetServiceExecutable(serviceName);

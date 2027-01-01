@@ -18,7 +18,6 @@ using BkCad.App.Mail;
 using BkCad.App.Paint;
 using BkCad.App.Panels;
 using BkCad.App.Pdf;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Core;
@@ -102,8 +101,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     private string _mailTitle = "Mail";
     private bool _erpMode;
     private ErpWorkspace _erp = null!;
-    private bool _remoteMode;
-    private RemoteWorkspace _remote = null!;
     private Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>> _shortcuts = null!;
     private bool _closeConfirmed;
     private readonly StartupChoice? _startup;
@@ -235,12 +232,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         Controls.Add(_mail);
         _erp = new ErpWorkspace(initialErpUrl) { Visible = false };
         Controls.Add(_erp);
-        _remote = new RemoteWorkspace { Visible = false };
-        _remote.StateChanged += () =>
-        {
-            if (_remoteMode) _title.Invalidate();
-        };
-        Controls.Add(_remote);
         ApplyModuleShortcuts(AppStore.LoadModuleShortcuts());
 
         _refreshTimer.Tick += (_, _) =>
@@ -442,7 +433,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_paintMode) SetPaintMode(false);
         if (_mailMode) SetMailMode(false);
         if (_erpMode) SetErpMode(false);
-        if (_remoteMode) SetRemoteMode(false);
     }
 
     internal ModuleKind ActiveModule =>
@@ -450,7 +440,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         : _paintMode ? ModuleKind.Pic
         : _mailMode ? ModuleKind.Mail
         : _erpMode ? ModuleKind.Erp
-        : _remoteMode ? ModuleKind.Remote
         : ModuleKind.TwoD;
 
     internal void EnterWorkspace(ModuleKind kind)
@@ -462,7 +451,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             case ModuleKind.Pic: SetPaintMode(true); break;
             case ModuleKind.Mail: SetMailMode(true); break;
             case ModuleKind.Erp: SetErpMode(true); break;
-            case ModuleKind.Remote: SetRemoteMode(true); break;
         }
     }
 
@@ -486,7 +474,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         if (_paintMode && !AppModules.IsEnabled(AppModule.Pic)) SetPaintMode(false);
         if (_mailMode && !AppModules.IsEnabled(AppModule.Mail)) SetMailMode(false);
         if (_erpMode && !AppModules.IsEnabled(AppModule.Erp)) SetErpMode(false);
-        if (_remoteMode && (!AppModules.IsEnabled(AppModule.Remote) || !RemoteComponent.IsInstalled)) SetRemoteMode(false);
         _title.Invalidate();
     }
 
@@ -585,10 +572,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         {
             if (!RequireModule(AppModule.Erp)) return;
             SetErpMode(true);
-        }
-        else if (startup.Kind == StartupKind.Remote)
-        {
-            SetRemoteMode(true);
         }
     }
 
@@ -1198,14 +1181,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             Text = "ERP - BkCad";
             return;
         }
-        if (_remoteMode)
-        {
-            _title.SetTitle("REMOTE", false);
-            Text = "REMOTE - BkCad";
-            return;
-        }
-        var name = _doc?.Name ?? "";
-        var modified = _doc?.Drawing.Modified ?? false;
+        var name = _doc?.Name ?? "";        var modified = _doc?.Drawing.Modified ?? false;
         _title.SetTitle(name.Length > 0 ? name : "BkCad", modified);
         Text = _doc != null ? (modified ? "* " : "") + _doc.Name + " - BkCad" : "BkCad";
     }
@@ -1241,7 +1217,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     public bool PaintMode => _paintMode;
     public bool MailMode => _mailMode;
     public bool ErpMode => _erpMode;
-    public bool RemoteMode => _remoteMode;
     public int WindowColorIndex { get; internal set; }
     bool ITitleHost.ShowWindowColor => AppWindows.Current is { WindowCount: > 1 };
     int ITitleHost.WindowColorIndex => WindowColorIndex;
@@ -1268,7 +1243,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _paintMode = false;
             _mailMode = false;
             _erpMode = false;
-            _remoteMode = false;
         }
         ArrangeChrome();
         if (pdf)
@@ -1295,7 +1269,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _mailMode = false;
             _erpMode = false;
-            _remoteMode = false;
         }
         ArrangeChrome();
         if (paint)
@@ -1322,7 +1295,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _paintMode = false;
             _erpMode = false;
-            _remoteMode = false;
         }
         ArrangeChrome();
         if (mail)
@@ -1349,7 +1321,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _pdfMode = false;
             _paintMode = false;
             _mailMode = false;
-            _remoteMode = false;
         }
         ArrangeChrome();
         if (erp)
@@ -1366,47 +1337,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         }
     }
 
-    public void SetRemoteMode(bool remote)
-    {
-        if (remote && !RequireModule(AppModule.Remote)) return;
-        if (remote && !RemoteComponent.IsInstalled)
-        {
-            ShowToast(Loc.T("The remote component is not installed."), error: true);
-            return;
-        }
-        if (_remoteMode == remote) return;
-        _remoteMode = remote;
-        if (remote)
-        {
-            _pdfMode = false;
-            _paintMode = false;
-            _mailMode = false;
-            _erpMode = false;
-        }
-        ArrangeChrome();
-        if (remote)
-        {
-            _remote.Activate();
-            UpdateTitle();
-            AppLog.Info("Workspace: REMOTE");
-        }
-        else
-        {
-            UpdateTitle();
-            _canvas.Focus();
-            _title.Invalidate();
-        }
-    }
-
-    internal void RefreshRemoteWorkspace()
-    {
-        if (_remoteMode) _remote.Reload();
-    }
-
     internal void OnErpSessionChanged()
     {
         if (IsDisposed) return;
-        _remote.OnErpSessionChanged();
         _title.Invalidate();
         _canvas.Invalidate();
     }
@@ -2118,7 +2051,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _paint?.OnLanguageChanged();
         _mail?.OnLanguageChanged();
         _erp?.OnLanguageChanged();
-        _remote?.OnLanguageChanged();
         InvalidateCanvas();
     }
 
@@ -2148,7 +2080,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         _paint?.OnAppThemeChanged();
         _mail?.ApplyTheme(_themePref);
         _erp?.ApplyTheme(_themePref);
-        _remote?.ApplyTheme(_themePref);
         InvalidateCanvas();
     }
 
@@ -2186,7 +2117,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
         var w = ClientSize.Width;
         var h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
-        _remote.Visible = false;
 
         if (_pdfMode)
         {
@@ -2257,21 +2187,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             return;
         }
         _erp.Visible = false;
-
-        if (_remoteMode)
-        {
-            var titleH = (int)Math.Ceiling(40 * s);
-            _title.Visible = true;
-            _ribbon.Visible = false;
-            _docBar.Visible = false;
-            _status.Visible = false;
-            _workspace.Visible = false;
-            _title.SetBounds(0, 0, w, titleH);
-            _remote.Visible = true;
-            _remote.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            _remote.BringToFront();
-            return;
-        }
 
         _status.Visible = true;
         _workspace.Visible = true;
@@ -2669,16 +2584,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
             return base.ProcessCmdKey(ref msg, keyData);
         }
-        if (_remoteMode)
-        {
-            if (_remote.HandleKey(keyData)) return true;
-            var pk = keyData & Keys.KeyCode;
-            var pc = (keyData & Keys.Control) != 0;
-            var pa = (keyData & Keys.Alt) != 0;
-            if (pc && !pa && pk == Keys.K) { OpenSearch(); return true; }
-            if (!pc && !pa && pk == Keys.F1) { ShowHelp(); return true; }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
         var key = keyData & Keys.KeyCode;
         var ctrl = (keyData & Keys.Control) != 0;
         var shift = (keyData & Keys.Shift) != 0;
@@ -3030,11 +2935,6 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             _erp.ShowNotice(text);
             return;
         }
-        if (_remoteMode)
-        {
-            _remote.ShowNotice(text);
-            return;
-        }
         Toast(text);
     }
 
@@ -3068,60 +2968,9 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
             result == RoamManualResult.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
-    /// <summary>Manual "Get WireGuard config for this PC" from every workspace's Tools menu.</summary>
-    internal async void RunWireGuardProvisionAsync()
-    {
-        if (!ErpSessionUi.Connected)
-        {
-            NotifyRoam(ErpSessionUi.WireGuardHint);
-            return;
-        }
-        WireGuardProvisionResult? result;
-        try
-        {
-            result = await WireGuardProvisioner.Shared.TryRunAsync(manual: true);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Manual WireGuard provisioning failed.", ex);
-            result = null;
-        }
-        if (IsDisposed) return;
-        if (result is not null) AppWindows.Current?.ObserveManualWireGuardProvision(result);
-        NotifyRoam(result?.Message ?? Loc.T("WireGuard provisioning failed. Check the network and try again."));
-    }
-
-    /// <summary>Manual reconnect/disconnect of the built-in tunnel from every workspace's Tools menu.</summary>
-    internal async void RunWireGuardTunnelAsync(bool connect)
-    {
-        string message;
-        try
-        {
-            if (connect)
-            {
-                var saved = WireGuardSavedConfig.Latest();
-                message = saved == null
-                    ? Loc.T("No saved WireGuard configuration was found for this PC. Use \"Get WireGuard config for this PC\" first.")
-                    : (await WireGuardTunnelController.Shared.ApplyAsync(saved.Value.Name, saved.Value.Config)).Message;
-            }
-            else
-            {
-                message = (await WireGuardTunnelController.Shared.DisconnectAllAsync()).Message;
-            }
-            AppWindows.Current?.SetWireGuardManualPause(!connect);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Manual WireGuard tunnel action failed.", ex);
-            message = Loc.T("The BkCad tunnel operation failed. Try again.");
-        }
-        if (IsDisposed) return;
-        NotifyRoam(message);
-    }
-
     public void OpenSearch()
     {
-        if (_pdfMode || _paintMode || _mailMode || _erpMode || _remoteMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();
@@ -3135,7 +2984,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     /// <summary>The title bar's help button (F1): help for the active workspace.</summary>
     public void ShowHelp()
     {
-        if (_pdfMode || _paintMode || _mailMode || _erpMode || _remoteMode)
+        if (_pdfMode || _paintMode || _mailMode || _erpMode)
         {
             var action = CommandPaletteForm.ShowMenuCommands(this, FlattenTitleMenus());
             action?.Invoke();
@@ -3441,7 +3290,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
     }
 
     /// <summary>
-    /// Opens a workspace module that keeps no per-window documents (ERP, MAIL, REMOTE)
+    /// Opens a workspace module that keeps no per-window documents (ERP, MAIL)
     /// in a window of its own. When the module is the one on screen here, this window
     /// falls back to the 2D workspace.
     /// </summary>
@@ -3449,7 +3298,7 @@ public sealed partial class MainForm : Form, IPropertiesHost, IRibbonHost, ITitl
 
     void ITitleHost.OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint)
     {
-        if (kind is not (ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote)) return;
+        if (kind is not (ModuleKind.Erp or ModuleKind.Mail)) return;
         if (AppWindows.Current is not { } windows) return;
         try
         {

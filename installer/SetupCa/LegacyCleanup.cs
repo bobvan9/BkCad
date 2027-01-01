@@ -119,6 +119,11 @@ public static class LegacyCleanup
         foreach (string name in LegacyCultureDirs)
             DeleteDirectory(Path.Combine(root, name), "legacy culture folder " + name, log);
 
+        // The tunnel and remote-assistance engines are no longer part of BkCad; remove the
+        // folders left behind by earlier versions together with their configs.
+        DeleteDirectory(Path.Combine(root, "TunnelEngine"), "removed tunnel engine folder", log);
+        DeleteDirectory(Path.Combine(root, "Remote"), "removed remote assistance folder", log);
+
         foreach (string name in LegacyRootFiles)
         {
             string path = Path.Combine(root, name);
@@ -157,6 +162,8 @@ public static class LegacyCleanup
             return;
         string legacyRuntime = Path.Combine(commonDirectory, "BkCad", "Remote", "runtime");
         DeleteDirectory(legacyRuntime, "legacy remote runtime", log);
+        DeleteDirectory(Path.Combine(commonDirectory, "BkCad", "Remote"), "removed remote state", log);
+        DeleteDirectory(Path.Combine(commonDirectory, "BkCad", "WireGuard"), "removed tunnel configs", log);
     }
 
     [CustomAction]

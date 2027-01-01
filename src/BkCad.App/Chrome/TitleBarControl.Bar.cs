@@ -21,7 +21,7 @@ internal sealed partial class TitleBarControl
     private int _menuClosedIndex = -1;
     private long _menuClosedTick;
 
-    private string ModeName() => _modeName ?? (_host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : _host.RemoteMode ? "REMOTE" : "2D");
+    private string ModeName() => _modeName ?? (_host.PdfMode ? "PDF" : _host.PaintMode ? "PIC" : _host.MailMode ? "MAIL" : _host.ErpMode ? "ERP" : "2D");
 
     private static float SearchWidth(float w) => w > 1180 ? 190f : 130f;
 

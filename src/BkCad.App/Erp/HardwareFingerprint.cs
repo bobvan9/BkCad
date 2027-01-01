@@ -33,7 +33,7 @@ internal static class HardwareFingerprint
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            AppLog.Warn("WireGuard: could not read the SMBIOS firmware table.", ex);
+            AppLog.Warn("Hardware fingerprint: could not read the SMBIOS firmware table.", ex);
             return "";
         }
     }

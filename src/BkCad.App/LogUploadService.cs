@@ -121,7 +121,7 @@ internal static class LogUploadService
             }
 
             var machine = Sanitize(Environment.MachineName, "PC");
-            var machineId = Sanitize(WireGuardMachine.MachineId(), "");
+            var machineId = Sanitize(HardwareFingerprint.Current(), "");
             if (machineId.Length == 0) machineId = "unknown";
             var user = Sanitize(Environment.UserName, "user");
             var baseUrl = RoamClient.DefaultBaseUrl.TrimEnd('/');

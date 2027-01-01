@@ -5,7 +5,6 @@
 // Ported from reference/everything/src/cad/src/ui/shell.js and app.js
 // (AGPL-3.0-only).
 
-using BkCad.App.Remote;
 using BkCad.Editor;
 
 namespace BkCad.App.Chrome;
@@ -28,8 +27,6 @@ internal interface ITitleHost
     void SetMailMode(bool mail);
     bool ErpMode { get; }
     void SetErpMode(bool erp);
-    bool RemoteMode { get; }
-    void SetRemoteMode(bool remote);
 
     /// <summary>Opens a workspace module in a window of its own at the drop point, or beside this window.</summary>
     void OpenModuleInNewWindow(ModuleKind kind, Point? screenPoint);
@@ -103,7 +100,7 @@ internal sealed partial class TitleBarControl : Control
     // Only the modules that keep no per-window documents detach as a whole; PDF,
     // PIC and 2D keep their document tabs in the current window.
     private static bool CanDetachModule(ModuleKind kind) =>
-        kind is ModuleKind.Erp or ModuleKind.Mail or ModuleKind.Remote;
+        kind is ModuleKind.Erp or ModuleKind.Mail;
 
     public void SetTitle(string name, bool modified)
     {
@@ -136,7 +133,6 @@ internal sealed partial class TitleBarControl : Control
         if (AppModules.IsEnabled(AppModule.Pdf)) labels.Add("PDF");
         if (AppModules.IsEnabled(AppModule.Pic)) labels.Add("PIC");
         labels.Add("2D");
-        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) labels.Add("REMOTE");
         return labels;
     }
 
@@ -157,7 +153,6 @@ internal sealed partial class TitleBarControl : Control
         : _host.PaintMode ? ModuleKind.Pic
         : _host.MailMode ? ModuleKind.Mail
         : _host.ErpMode ? ModuleKind.Erp
-        : _host.RemoteMode ? ModuleKind.Remote
         : ModuleKind.TwoD);
 
     private float ModeSwitchWidthForPaint(UiGraphics? g) => _standalone ? 0f : ModeSwitchWidth(g);
@@ -170,7 +165,6 @@ internal sealed partial class TitleBarControl : Control
         var pic = _host.PaintMode;
         var mail = _host.MailMode;
         var erp = _host.ErpMode;
-        var remote = _host.RemoteMode;
         var segs = new List<(string Label, bool Active, string Tag, string Tip, Action Click, ModuleKind Kind)>();
         if (AppModules.IsEnabled(AppModule.Erp))
             segs.Add(("ERP", erp, "mode:erp", "Switch to ERP", () => _host.SetErpMode(true), ModuleKind.Erp));
@@ -180,17 +174,14 @@ internal sealed partial class TitleBarControl : Control
             segs.Add(("PDF", pdfMode, "mode:pdf", "Switch to PDF", () => _host.SetPdfMode(true), ModuleKind.Pdf));
         if (AppModules.IsEnabled(AppModule.Pic))
             segs.Add(("PIC", pic, "mode:pic", "Switch to PIC", () => _host.SetPaintMode(true), ModuleKind.Pic));
-        segs.Add(("2D", !pdfMode && !pic && !mail && !erp && !remote, "mode:2d", "Switch to 2D",
+        segs.Add(("2D", !pdfMode && !pic && !mail && !erp, "mode:2d", "Switch to 2D",
             () =>
             {
                 if (pdfMode) _host.SetPdfMode(false);
                 else if (pic) _host.SetPaintMode(false);
                 else if (mail) _host.SetMailMode(false);
                 else if (erp) _host.SetErpMode(false);
-                else if (remote) _host.SetRemoteMode(false);
             }, ModuleKind.TwoD));
-        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled)
-            segs.Add(("REMOTE", remote, "mode:remote", "Switch to REMOTE", () => _host.SetRemoteMode(true), ModuleKind.Remote));
         var widths = segs.Select(s => SegW(s.Label)).ToArray();
         var box = new RectangleF(x, 6, widths.Sum() + 4, 28);
         ChromeStyle.Box(g, box, 6, theme.BgInput, theme.Border);

@@ -102,7 +102,6 @@ static class Program
         StartupKind.NewPaint or StartupKind.OpenPaint => AppModule.Pic,
         StartupKind.Mail => AppModule.Mail,
         StartupKind.Erp => AppModule.Erp,
-        StartupKind.Remote => AppModule.Remote,
         _ => null,
     };
 

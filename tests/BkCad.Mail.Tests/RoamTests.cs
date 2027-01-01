@@ -83,7 +83,7 @@ public sealed class RoamTests
         Content = new StringContent(json, Encoding.UTF8, "application/json"),
     };
 
-    private static HttpResponseMessage Remote(string updatedAt, JsonObject config) =>
+    private static HttpResponseMessage Cloud(string updatedAt, JsonObject config) =>
         Json(HttpStatusCode.OK, new JsonObject
         {
             ["updatedAt"] = updatedAt,
@@ -1147,7 +1147,7 @@ public sealed class RoamTests
         });
         var handler = new FakeErpHandler
         {
-            Respond = c => c.Method == "GET" ? Remote("t1", cloud) : Saved("nope"),
+            Respond = c => c.Method == "GET" ? Cloud("t1", cloud) : Saved("nope"),
         };
         var service = NewService(handler);
         var appliedResults = new List<RoamApplyResult>();
@@ -1201,7 +1201,7 @@ public sealed class RoamTests
         // Replace the theme file with a directory so the cloud theme cannot be written.
         File.Delete(Path.Combine(scope.Dir, "theme.txt"));
         Directory.CreateDirectory(Path.Combine(scope.Dir, "theme.txt"));
-        var handler = new FakeErpHandler { Respond = _ => Remote("t2", cloud) };
+        var handler = new FakeErpHandler { Respond = _ => Cloud("t2", cloud) };
         var service = NewService(handler);
         var appliedResults = new List<RoamApplyResult>();
         service.Applied += r => appliedResults.Add(r);
@@ -1301,7 +1301,7 @@ public sealed class RoamTests
         });
         var handler = new FakeErpHandler
         {
-            Respond = c => c.Method == "GET" ? Remote("t1", cloud) : Saved("should-not-save"),
+            Respond = c => c.Method == "GET" ? Cloud("t1", cloud) : Saved("should-not-save"),
         };
         var service = NewService(handler);
         var sessions = new List<(bool On, string User)>();
@@ -1344,7 +1344,7 @@ public sealed class RoamTests
         });
         var handler = new FakeErpHandler
         {
-            Respond = c => c.Method == "GET" ? Remote("t2", cloud) : Saved("t9"),
+            Respond = c => c.Method == "GET" ? Cloud("t2", cloud) : Saved("t9"),
         };
         var service = NewService(handler);
         var appliedResults = new List<RoamApplyResult>();
@@ -1412,7 +1412,7 @@ public sealed class RoamTests
                         ? Json(HttpStatusCode.OK, $"{{\"accessToken\":\"{Tok2}\",\"username\":\"alice\"}}")
                         : Json(HttpStatusCode.Unauthorized, "{}");
                 if (c.Path == "/BkCad/Get/Config")
-                    return c.Token == Tok2 ? Remote("t1", local) : Json(HttpStatusCode.Unauthorized, "{}");
+                    return c.Token == Tok2 ? Cloud("t1", local) : Json(HttpStatusCode.Unauthorized, "{}");
                 return Json(HttpStatusCode.BadRequest, "{}");
             },
         };
@@ -1551,7 +1551,7 @@ public sealed class RoamTests
             AppStore.SaveTheme(ThemeMode.Light);
             AppStore.SaveHotkey("Ctrl+Alt+M");
         });
-        handler.Respond = c => Remote("t6", cloud);
+        handler.Respond = c => Cloud("t6", cloud);
         var appliedResults = new List<RoamApplyResult>();
         service.Applied += r => appliedResults.Add(r);
         Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
@@ -1587,7 +1587,7 @@ public sealed class RoamTests
 
         // Download and upload update the memory watermark only.
         var local = RoamPayload.Build();
-        handler.Respond = c => c.Method == "GET" ? Remote("t1", local) : Saved("t1");
+        handler.Respond = c => c.Method == "GET" ? Cloud("t1", local) : Saved("t1");
         Assert.Equal(RoamManualResult.Ok, await service.DownloadNowAsync());
         Assert.Equal(RoamManualResult.Ok, await service.UploadNowAsync());
         Assert.False(File.Exists(RoamStateStore.FilePath));

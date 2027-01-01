@@ -4,7 +4,6 @@
 using System.Globalization;
 using BkCad.App.Erp;
 using BkCad.App.Mail;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -211,7 +210,6 @@ internal sealed class SettingsDialog : ShellDialog
         var moduleIndex = 0;
         foreach (var module in AppModules.All)
         {
-            if (module == AppModule.Remote && !RemoteComponent.IsInstalled) continue;
             var check = Dlg.Check(AppModules.Label(module), AppModules.IsEnabled(module));
             check.Margin = new Padding(0, 2, 8, 2);
             _modules[module] = check;
@@ -271,7 +269,6 @@ internal sealed class SettingsDialog : ShellDialog
         var singleClickTarget = TraySingleClick.ResolveTarget();
         foreach (var target in TraySingleClick.All)
         {
-            if (TraySingleClick.WorkspaceOf(target) == ModuleKind.Remote && !RemoteComponent.IsInstalled) continue;
             var available = TraySingleClick.IsAvailable(target);
             var radio = Dlg.Radio(TraySingleClick.Label(target), available && target == singleClickTarget);
             radio.Enabled = available;
@@ -305,7 +302,6 @@ internal sealed class SettingsDialog : ShellDialog
         targetIndex++;
         foreach (var kind in TrayDoubleClick.All)
         {
-            if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled) continue;
             var available = TrayDoubleClick.IsAvailable(kind);
             var radio = Dlg.Radio(TrayDoubleClick.Label(kind), available && doubleClickTarget == kind);
             radio.Enabled = available;
@@ -565,8 +561,7 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var (target, radio) in _singleClickTargets)
         {
             if (TraySingleClick.ModuleOf(target) != module) continue;
-            var enabled = moduleCheck.Checked &&
-                          (target != TraySingleClickTarget.Remote || RemoteComponent.IsInstalled);
+            var enabled = moduleCheck.Checked;
             radio.Enabled = enabled;
             if (!enabled && radio.Checked &&
                 _singleClickTargets.TryGetValue(TraySingleClickTarget.RecentWindow, out var recent))
@@ -580,7 +575,7 @@ internal sealed class SettingsDialog : ShellDialog
         foreach (var (key, radio) in _doubleClickTargets)
         {
             if (!Enum.TryParse<ModuleKind>(key, out var target) || TrayDoubleClick.ModuleOf(target) != module) continue;
-            var enabled = moduleCheck.Checked && (target != ModuleKind.Remote || RemoteComponent.IsInstalled);
+            var enabled = moduleCheck.Checked;
             radio.Enabled = enabled;
             if (!enabled && radio.Checked &&
                 _doubleClickTargets.TryGetValue(DoubleClickMainWindow, out var main))
@@ -1279,8 +1274,6 @@ internal sealed class SettingsDialog : ShellDialog
             break;
         }
         if (TraySingleClick.ModuleOf(singleClick) is { } singleModule && disabledModules.Contains(singleModule))
-            singleClick = TraySingleClickTarget.RecentWindow;
-        if (singleClick == TraySingleClickTarget.Remote && !RemoteComponent.IsInstalled)
             singleClick = TraySingleClickTarget.RecentWindow;
         TraySingleClick.Save(singleClick);
         ModuleKind? doubleClick = null;

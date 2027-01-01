@@ -11,7 +11,6 @@ internal enum AppModule
     Pic,
     Mail,
     Erp,
-    Remote,
     Translate,
 }
 
@@ -19,7 +18,7 @@ internal static class AppModules
 {
     private static readonly AppModule[] Order =
     {
-        AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote, AppModule.Translate,
+        AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Translate,
     };
 
     private static HashSet<AppModule> _disabled = new();
@@ -35,7 +34,6 @@ internal static class AppModules
         AppModule.Pic => "pic",
         AppModule.Mail => "mail",
         AppModule.Erp => "erp",
-        AppModule.Remote => "remote",
         _ => "translate",
     };
 
@@ -45,7 +43,6 @@ internal static class AppModules
         AppModule.Pic => "PIC",
         AppModule.Mail => "MAIL",
         AppModule.Erp => "ERP",
-        AppModule.Remote => "REMOTE",
         _ => "Screen translate",
     };
 

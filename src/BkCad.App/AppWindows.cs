@@ -8,7 +8,6 @@
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
 using BkCad.App.Pdf;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -21,17 +20,11 @@ internal sealed class AppWindows : IDisposable
     private readonly System.Windows.Application _app;
     private readonly Control _marshal;
     private readonly TrayIcon _tray;
-    private readonly WireGuardConnectionMonitor _wgMonitor;
-    private readonly RemoteAutoNoticeTracker _remoteAutoNotices = new();
     private readonly List<MainForm> _forms = new();
     private readonly Dictionary<MainForm, int> _mailUnreadCounts = new();
     private bool _mailTrayBadgeEnabled = true;
     private MainForm? _lastActive;
     private StartupChooserForm? _chooser;
-    private CancellationTokenSource? _wgWatchCts;
-    private Task? _wgWatchTask;
-    private CancellationTokenSource? _remoteWatchCts;
-    private Task? _remoteWatchTask;
     private bool _hintShown;
     private bool _trayOnly;
     private ModuleKind? _pendingWorkspace;
@@ -62,9 +55,6 @@ internal sealed class AppWindows : IDisposable
         // while the app runs; bind it before the tray window attaches them.
         TranslateBackgroundService.EnsureInitialized();
         TranslateBackgroundService.StartHost();
-        _wgMonitor = new WireGuardConnectionMonitor(
-            WireGuardTunnelController.Shared,
-            ct => WireGuardProvisioner.Shared.TryRunAsync(manual: false, ct));
         _tray = new TrayIcon(ShowLast, ShowMain, CloseAllTabs, ShowWorkspace, ExitAll, WindowList, ActiveModule, MainDiffersFromRecent, ShowSettings);
         AppModules.Changed += OnModulesChanged;
         TranslateAccess.Changed += OnTranslateAccessChanged;
@@ -72,10 +62,6 @@ internal sealed class AppWindows : IDisposable
         RoamService.Shared.Applied += OnRoamApplied;
         if (RoamService.Shared.Connected)
         {
-            StartWireGuardMonitor();
-            StartRemoteWatch();
-            _ = AutoProvisionWireGuardAsync();
-            _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
         }
         UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
@@ -234,7 +220,7 @@ internal sealed class AppWindows : IDisposable
             StartupKind.OpenPdf or StartupKind.OpenDimension => _forms.LastOrDefault(f => f.PdfMode),
             StartupKind.OpenPaint => _forms.LastOrDefault(f => f.PaintMode),
             StartupKind.Open2D => _forms.LastOrDefault(f =>
-                !f.PdfMode && !f.PaintMode && !f.MailMode && !f.ErpMode && !f.RemoteMode),
+                !f.PdfMode && !f.PaintMode && !f.MailMode && !f.ErpMode),
             _ => null,
         };
         return preferred ?? _lastActive ?? _forms.LastOrDefault();
@@ -571,14 +557,6 @@ internal sealed class AppWindows : IDisposable
     private void ShowWorkspace(ModuleKind kind)
     {
         if (WorkspaceModule(kind) is { } module && !AppModules.IsEnabled(module)) return;
-        if (kind == ModuleKind.Remote && !RemoteComponent.IsInstalled)
-        {
-            var text = Loc.T("The remote component is not installed.");
-            var owner = _lastActive ?? _forms.LastOrDefault(f => !f.IsDisposed);
-            if (owner != null) MessageBox.Show(owner, text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else MessageBox.Show(text, "BkCad", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
         if (_chooser is { IsDisposed: false } chooser)
         {
             _pendingWorkspace = kind;
@@ -603,7 +581,6 @@ internal sealed class AppWindows : IDisposable
         ModuleKind.Pdf => AppModule.Pdf,
         ModuleKind.Pic => AppModule.Pic,
         ModuleKind.Mail => AppModule.Mail,
-        ModuleKind.Remote => AppModule.Remote,
         _ => null,
     };
 
@@ -742,7 +719,6 @@ internal sealed class AppWindows : IDisposable
 
     private void OnRoamSessionChanged(bool active, string username)
     {
-        _remoteAutoNotices.Reset();
         RunOnUi(() =>
         {
             TranslateBackgroundService.SyncSession();
@@ -754,168 +730,10 @@ internal sealed class AppWindows : IDisposable
                 ? Loc.F("Signed in to ERP as {0}.", username)
                 : Loc.T("Signed out of ERP.");
             RoamTarget()?.NotifyRoam(text);
-            if (active) StartWireGuardMonitor();
-            else StopWireGuardMonitor();
-            if (active) StartRemoteWatch();
-            else StopRemoteWatch();
         });
         if (active)
         {
-            _ = AutoProvisionWireGuardAsync();
-            _ = AutoProvisionRemoteAsync();
             _ = RefreshTranslateAccessAsync();
-        }
-    }
-
-    private async Task AutoProvisionRemoteAsync()
-    {
-        if (!RemoteComponent.IsInstalled) return;
-        RemoteProvisionResult? result;
-        try
-        {
-            result = await RemoteHostProvisioner.Shared.TryEnsureRegisteredAsync().ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Remote: automatic provisioning failed.", ex);
-            return;
-        }
-        NotifyAutoRemoteResult(result);
-    }
-
-    private void NotifyAutoRemoteResult(RemoteProvisionResult? result)
-    {
-        if (_disposed || !_remoteAutoNotices.ShouldNotify(result)) return;
-        string message = result!.Message;
-        RunOnUi(() =>
-        {
-            RoamTarget()?.NotifyRoam(message);
-            RoamTarget()?.RefreshRemoteWorkspace();
-        });
-    }
-
-    private static readonly TimeSpan RemoteHeartbeatInterval = TimeSpan.FromSeconds(45);
-
-    private void StartRemoteWatch()
-    {
-        if (_disposed || _remoteWatchTask is { IsCompleted: false }) return;
-        if (!RemoteComponent.IsInstalled) return;
-        var cts = new CancellationTokenSource();
-        _remoteWatchCts = cts;
-        _remoteWatchTask = RunRemoteWatchAsync(cts.Token);
-    }
-
-    private void StopRemoteWatch()
-    {
-        CancellationTokenSource? cts = _remoteWatchCts;
-        _remoteWatchCts = null;
-        _remoteWatchTask = null;
-        if (cts is null) return;
-        try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        cts.Dispose();
-    }
-
-    private async Task RunRemoteWatchAsync(CancellationToken ct)
-    {
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                await Task.Delay(RemoteHeartbeatInterval, ct).ConfigureAwait(false);
-                if (_disposed) return;
-                var provisioner = RemoteHostProvisioner.Shared;
-                if (provisioner.LastResult is not { Status: RemoteProvisionStatus.Registered })
-                {
-                    var provisioned = await provisioner.TryEnsureRegisteredAsync(ct).ConfigureAwait(false);
-                    NotifyAutoRemoteResult(provisioned);
-                    continue;
-                }
-                var outcome = await provisioner.HeartbeatAsync(ct).ConfigureAwait(false);
-                if (outcome != RemoteHeartbeatOutcome.RegistrationLost) continue;
-                _remoteAutoNotices.Reset();
-                var recovered = await provisioner.TryEnsureRegisteredAsync(ct).ConfigureAwait(false);
-                NotifyAutoRemoteResult(recovered);
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Remote: host heartbeat stopped.", ex);
-        }
-    }
-
-    private async Task AutoProvisionWireGuardAsync()
-    {
-        if (!RemoteComponent.TunnelInstalled) return;
-        WireGuardProvisionResult? result;
-        try
-        {
-            result = await WireGuardProvisioner.Shared.TryRunAsync(manual: false).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("WireGuard: automatic provisioning failed.", ex);
-            return;
-        }
-        if (result is not null) _wgMonitor.Observe(result);
-        if (result is not { AutoNotify: true } || _disposed) return;
-        RunOnUi(() => RoamTarget()?.NotifyRoam(result.Message));
-    }
-
-    /// <summary>Manual provisioning/reconnect keeps the connection monitor aligned with the new result.</summary>
-    internal void ObserveManualWireGuardProvision(WireGuardProvisionResult? result)
-    {
-        if (result is null) return;
-        _wgMonitor.Resume();
-        _wgMonitor.Observe(result);
-    }
-
-    /// <summary>An explicit disconnect pauses auto-repair until a manual fetch or reconnect.</summary>
-    internal void SetWireGuardManualPause(bool paused)
-    {
-        if (paused) _wgMonitor.Pause();
-        else _wgMonitor.Resume();
-    }
-
-    private void StartWireGuardMonitor()
-    {
-        if (_disposed || _wgWatchTask is { IsCompleted: false }) return;
-        if (!RemoteComponent.TunnelInstalled) return;
-        var cts = new CancellationTokenSource();
-        _wgWatchCts = cts;
-        _wgWatchTask = RunWireGuardMonitorAsync(cts.Token);
-    }
-
-    private void StopWireGuardMonitor()
-    {
-        CancellationTokenSource? cts = _wgWatchCts;
-        _wgWatchCts = null;
-        _wgWatchTask = null;
-        if (cts is null) return;
-        try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        cts.Dispose();
-    }
-
-    private async Task RunWireGuardMonitorAsync(CancellationToken ct)
-    {
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                await Task.Delay(WireGuardConnectionMonitor.DefaultProbeInterval, ct).ConfigureAwait(false);
-                WireGuardProvisionResult? result = await _wgMonitor.TickAsync(DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-                if (result is not { AutoNotify: true } || _disposed) continue;
-                RunOnUi(() => RoamTarget()?.NotifyRoam(result.Message));
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("WireGuard: connection monitor stopped.", ex);
         }
     }
 
@@ -1000,8 +818,6 @@ internal sealed class AppWindows : IDisposable
         pendingScreenshot?.Dispose();
         UpdateService.StopAutoUpdater();
         LogUploadService.StopAutoUploader();
-        StopWireGuardMonitor();
-        StopRemoteWatch();
         AppModules.Changed -= OnModulesChanged;
         TranslateAccess.Changed -= OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged -= OnRoamSessionChanged;

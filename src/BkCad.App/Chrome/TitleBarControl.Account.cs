@@ -3,7 +3,6 @@
 // out both happen in the app - the ERP workspace only follows the session.
 
 using BkCad.App.Account;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.Editor;
 
@@ -47,17 +46,14 @@ internal sealed partial class TitleBarControl
         if (AppModules.IsEnabled(AppModule.Mail)) Add("MAIL", _host.MailMode, () => _host.SetMailMode(true));
         if (AppModules.IsEnabled(AppModule.Pdf)) Add("PDF", _host.PdfMode, () => _host.SetPdfMode(true));
         if (AppModules.IsEnabled(AppModule.Pic)) Add("PIC", _host.PaintMode, () => _host.SetPaintMode(true));
-        Add("2D", !_host.PdfMode && !_host.PaintMode && !_host.MailMode && !_host.ErpMode && !_host.RemoteMode,
+        Add("2D", !_host.PdfMode && !_host.PaintMode && !_host.MailMode && !_host.ErpMode,
             () =>
             {
                 if (_host.PdfMode) _host.SetPdfMode(false);
                 else if (_host.PaintMode) _host.SetPaintMode(false);
                 else if (_host.MailMode) _host.SetMailMode(false);
                 else if (_host.ErpMode) _host.SetErpMode(false);
-                else if (_host.RemoteMode) _host.SetRemoteMode(false);
             });
-        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled)
-            Add("REMOTE", _host.RemoteMode, () => _host.SetRemoteMode(true));
         return items;
     }
 

@@ -7,10 +7,6 @@
     <Project Path="src/BkCad.Io/BkCad.Io.csproj" />
     <Project Path="src/BkCad.Rendering/BkCad.Rendering.csproj" />
     <Project Path="src/BkCad.Imaging/BkCad.Imaging.csproj" />
-    <Project Path="src/BkCad.Tunnel/BkCad.Tunnel.csproj" />
-    <Project Path="src/BkCad.TunnelHost/BkCad.TunnelHost.csproj" />
-    <Project Path="src/BkCad.Remote/BkCad.Remote.csproj" />
-    <Project Path="src/BkCad.RemoteHost/BkCad.RemoteHost.csproj" />
     <Project Path="src/BkCad.Update/BkCad.Update.csproj" />
     <Project Path="src/BkCad.UpdateHost/BkCad.UpdateHost.csproj" />
   </Folder>

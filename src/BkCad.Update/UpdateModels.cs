@@ -30,9 +30,8 @@ public static class UpdateFeedDefaults
 }
 
 /// <summary>
-/// Naming of the BkCad update service. Every Windows service BkCad installs
-/// starts with "BK" so they can be found together (BKTunnelManager,
-/// BKTunnel$..., BKRemoteHost, BKUpdateService).
+/// Naming of the BkCad update service. The Windows service BkCad installs
+/// starts with "BK" (BKUpdateService).
 /// </summary>
 public static class UpdateServiceDefaults
 {

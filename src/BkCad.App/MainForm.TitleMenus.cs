@@ -20,7 +20,6 @@ public sealed partial class MainForm
         if (_paintMode) return PicTitleMenus();
         if (_mailMode) return MailTitleMenus();
         if (_erpMode) return ErpTitleMenus();
-        if (_remoteMode) return RemoteTitleMenus();
         return CadTitleMenus();
     }
 
@@ -30,7 +29,6 @@ public sealed partial class MainForm
         if (_paintMode) return PicTitleQuick(width);
         if (_mailMode) return MailTitleQuick(width);
         if (_erpMode) return ErpTitleQuick(width);
-        if (_remoteMode) return RemoteTitleQuick(width);
         return CadTitleQuick(width);
     }
 
@@ -42,7 +40,6 @@ public sealed partial class MainForm
             if (_paintMode) return _paintDirty ? "Edited" : _paint.FilePath != null ? "Saved" : "";
             if (_mailMode) return "";
             if (_erpMode) return "";
-            if (_remoteMode) return "";
             if (_doc == null) return "";
             return _doc.Drawing.Modified ? "Edited" : _doc.Ed.File != null ? "Saved" : "";
         }
@@ -684,9 +681,6 @@ public sealed partial class MainForm
         {
             new() { Label = "Upload local config to cloud", Icon = MenuIcon.FromName("upload"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: true) },
             new() { Label = "Download cloud config", Icon = MenuIcon.FromName("download"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.RoamHint, Action = () => RunRoamManualAsync(upload: false) },
-            new() { Label = "Get WireGuard config for this PC", Icon = MenuIcon.FromName("shield"), Disabled = !connected, Hint = connected ? null : ErpSessionUi.WireGuardHint, Action = RunWireGuardProvisionAsync },
-            new() { Label = "Reconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("refresh"), Action = () => RunWireGuardTunnelAsync(connect: true) },
-            new() { Label = "Disconnect BkCad WireGuard tunnel", Icon = MenuIcon.FromName("log-out"), Action = () => RunWireGuardTunnelAsync(connect: false) },
         };
     }
 
@@ -1023,47 +1017,4 @@ public sealed partial class MainForm
         return items;
     }
 
-    // REMOTE -----------------------------------------------------------------
-
-    private (string Label, Func<List<MenuItem>> Items)[] RemoteTitleMenus()
-    {
-        return new (string, Func<List<MenuItem>>)[]
-        {
-            ("File", () => new List<MenuItem>
-            {
-                new() { Label = "Register this PC", Icon = MenuIcon.FromName("monitor"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RegisterThisPc() },
-                new() { Label = "Rebind this PC", Icon = MenuIcon.FromName("share"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RebindThisPc() },
-                new() { Label = "Repair remote config", Icon = MenuIcon.FromName("sliders"), Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.RepairRemoteConfig() },
-                new() { Label = "Refresh", Icon = MenuIcon.FromName("refresh"), Shortcut = "F5", Disabled = !ErpSessionUi.Connected, Hint = ErpSessionUi.Connected ? null : ErpSessionUi.RemoteHint, Action = () => _remote.Reload() },
-            }),
-            ("Tools", () =>
-            {
-                var items = RoamConfigItems();
-                items.Add(Sep());
-                items.Add(OptionsItem());
-                return items;
-            }),
-            ("Help", () =>
-            {
-                var items = new List<MenuItem>();
-                items.AddRange(AppHelpItems());
-                items.Add(new() { Label = "Source code on GitHub", Icon = MenuIcon.FromName("github"), Action = () => AppInfo.OpenUrl(AppInfo.RepoUrl) });
-                return items;
-            }),
-        };
-    }
-
-    private List<TitleQuick> RemoteTitleQuick(float width)
-    {
-        var connected = ErpSessionUi.Connected;
-        var hint = connected ? null : ErpSessionUi.RemoteHint;
-        var items = new List<TitleQuick>
-        {
-            new("REGISTER", "monitor", "Register this PC", null, connected, () => _remote.RegisterThisPc(), Desc: hint),
-            new("REBIND", "share", "Rebind this PC", null, connected, () => _remote.RebindThisPc(), Desc: hint),
-            new("REPAIR", "sliders", "Repair remote config", null, connected, () => _remote.RepairRemoteConfig(), Desc: hint),
-            new("REFRESH", "refresh", "Refresh", "F5", connected, () => _remote.Reload(), Desc: hint),
-        };
-        return items;
-    }
 }

@@ -1,6 +1,6 @@
 // Account session: which ERP account this PC is signed in as, the access token it
-// uses for the ERP-backed features (roaming, translation, remote assistance,
-// WireGuard) and what the title bar shows for that account. The token is
+// uses for the ERP-backed features (roaming, translation, dimension recognition)
+// and what the title bar shows for that account. The token is
 // protected with DPAPI (current user) like the mail passwords; the last uploaded
 // or downloaded server revision and payload hash are recorded alongside it.
 

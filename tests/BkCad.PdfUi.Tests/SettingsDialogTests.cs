@@ -3,7 +3,6 @@ using System.Windows.Threading;
 using BkCad.App;
 using BkCad.App.Chrome;
 using BkCad.App.Mail;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -31,7 +30,6 @@ public sealed class SettingsDialogTests
                 Loc.Set(Lang.En);
                 AppModules.SetKeys(Array.Empty<string>());
                 TrayDoubleClick.SetForTests(null);
-                RemoteComponent.SetInstalledForTests(true);
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
                 var targetsField = typeof(SettingsDialog).GetField("_doubleClickTargets", AnyInstance)!;
@@ -42,9 +40,9 @@ public sealed class SettingsDialogTests
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
                 {
                     var targets = CheckMap(dialog, targetsField);
-                    Assert.Equal(new[] { "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "Remote" },
+                    Assert.Equal(new[] { "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD" },
                         targets.Keys);
-                    Assert.Equal(new[] { "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE" },
+                    Assert.Equal(new[] { "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D" },
                         targets.Values.Select(c => c.Text));
                     Assert.True(targets["MainWindow"].Checked);
                     Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
@@ -89,21 +87,11 @@ public sealed class SettingsDialogTests
                     Assert.Null(TrayDoubleClick.Target);
                     Assert.Equal("", File.ReadAllText(Path.Combine(dataDir, "tray-double-click.txt")));
                 }
-
-                // REMOTE is offered only when its component is installed.
-                RemoteComponent.SetInstalledForTests(false);
-                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
-                {
-                    var targets = CheckMap(dialog, targetsField);
-                    Assert.False(targets.ContainsKey("Remote"));
-                    Assert.Equal(6, targets.Count);
-                }
             }
             finally
             {
                 TrayDoubleClick.SetForTests(null);
                 AppModules.SetKeys(Array.Empty<string>());
-                RemoteComponent.SetInstalledForTests(null);
                 Loc.Set(previousLang);
                 Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
                 try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -128,7 +116,6 @@ public sealed class SettingsDialogTests
                 AppModules.SetKeys(Array.Empty<string>());
                 TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
                 TrayDoubleClick.SetForTests(null);
-                RemoteComponent.SetInstalledForTests(true);
                 var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
                 var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
                 var targetsField = typeof(SettingsDialog).GetField("_singleClickTargets", AnyInstance)!;
@@ -141,11 +128,11 @@ public sealed class SettingsDialogTests
                     var targets = CheckMap(dialog, targetsField);
                     Assert.Equal(new[]
                     {
-                        "RecentWindow", "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD", "Remote",
+                        "RecentWindow", "MainWindow", "Erp", "Mail", "Pdf", "Pic", "TwoD",
                     }, targets.Keys);
                     Assert.Equal(new[]
                     {
-                        "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE",
+                        "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D",
                     }, targets.Values.Select(c => c.Text));
                     Assert.True(targets["RecentWindow"].Checked);
                     Assert.All(targets.Values.Skip(1), c => Assert.False(c.Checked));
@@ -193,17 +180,7 @@ public sealed class SettingsDialogTests
                     Assert.Equal("main", File.ReadAllText(Path.Combine(dataDir, "tray-single-click.txt")));
                 }
 
-                // REMOTE is offered only when its component is installed.
-                RemoteComponent.SetInstalledForTests(false);
-                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
-                {
-                    var targets = CheckMap(dialog, targetsField);
-                    Assert.False(targets.ContainsKey("Remote"));
-                    Assert.Equal(7, targets.Count);
-                }
-
                 // A stored workspace whose module is off starts on the recent-window fallback.
-                RemoteComponent.SetInstalledForTests(true);
                 AppModules.Save(new[] { AppModule.Mail });
                 TraySingleClick.SetForTests(TraySingleClickTarget.Mail);
                 using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
@@ -223,7 +200,6 @@ public sealed class SettingsDialogTests
                 TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
                 TrayDoubleClick.SetForTests(null);
                 AppModules.SetKeys(Array.Empty<string>());
-                RemoteComponent.SetInstalledForTests(null);
                 Loc.Set(previousLang);
                 Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
                 try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -247,7 +223,6 @@ public sealed class SettingsDialogTests
             {
                 Loc.Set(Lang.En);
                 AppModules.SetKeys(Array.Empty<string>());
-                RemoteComponent.SetInstalledForTests(true);
                 var actions = new SettingsDialogActions(
                     (_, _) => { }, _ => { }, _ => { }, _ => { },
                     new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
@@ -289,7 +264,6 @@ public sealed class SettingsDialogTests
             }
             finally
             {
-                RemoteComponent.SetInstalledForTests(null);
                 AppModules.SetKeys(Array.Empty<string>());
                 RoamService.Shared.ClearSessionForTests();
                 Loc.Set(previousLang);
@@ -723,61 +697,6 @@ public sealed class SettingsDialogTests
         var frame = new DispatcherFrame();
         Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
-    }
-
-    [Fact]
-    public void RemoteModuleFollowsComponentInstallation()
-    {
-        UiHost.Run(() =>
-        {
-            var root = Path.Combine(Path.GetTempPath(), "BkCad.PdfUi.Tests", Guid.NewGuid().ToString("N"));
-            var dataDir = Path.Combine(root, "data");
-            Directory.CreateDirectory(dataDir);
-            var previousData = Environment.GetEnvironmentVariable("BKCad_DATA");
-            var previousLang = Loc.Current;
-            Environment.SetEnvironmentVariable("BKCad_DATA", dataDir);
-            try
-            {
-                Loc.Set(Lang.En);
-                AppModules.SetKeys(Array.Empty<string>());
-                var ctor = typeof(SettingsDialog).GetConstructors(AnyInstance).Single();
-                var modulesField = typeof(SettingsDialog).GetField("_modules", AnyInstance)!;
-
-                RemoteComponent.SetInstalledForTests(true);
-                var actions = new SettingsDialogActions(
-                    (_, _) => { }, _ => { }, _ => { }, _ => { },
-                    new MailAccountBook(), new MailStorageSettings(), new MailPreferences(), _ => { }, _ => { });
-                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
-                {
-                    var modules = CheckMap(dialog, modulesField);
-                    Assert.True(modules.TryGetValue("Remote", out var remoteCheck));
-                    Assert.True(remoteCheck!.Checked);
-                    Assert.Equal(6, modules.Count);
-
-                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
-                    ok.PerformClick();
-                }
-
-                RemoteComponent.SetInstalledForTests(false);
-                using (var dialog = (SettingsDialog)ctor.Invoke(new object[] { new EditorSettings(), ThemeMode.System, actions }))
-                {
-                    var modules = CheckMap(dialog, modulesField);
-                    Assert.False(modules.ContainsKey("Remote"));
-                    Assert.Equal(5, modules.Count);
-
-                    var ok = dialog.Controls.SelectMany(Descendants).OfType<Button>().Single(b => b.Text == "OK");
-                    ok.PerformClick();
-                }
-            }
-            finally
-            {
-                RemoteComponent.SetInstalledForTests(null);
-                AppModules.SetKeys(Array.Empty<string>());
-                Loc.Set(previousLang);
-                Environment.SetEnvironmentVariable("BKCad_DATA", previousData);
-                try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
-        }, TimeSpan.FromSeconds(30));
     }
 
     private static Dictionary<string, CheckBox> CheckMap(SettingsDialog dialog, FieldInfo field)

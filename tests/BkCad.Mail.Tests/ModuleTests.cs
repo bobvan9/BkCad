@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using BkCad.App;
 using BkCad.App.Chrome;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -26,7 +25,6 @@ public sealed class ModuleTests
             TrayTools.SetKeys(Array.Empty<string>());
             TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
             TrayDoubleClick.SetForTests(null);
-            RemoteComponent.SetInstalledForTests(true);
             TranslateAccess.Reset();
             RoamService.Shared.SetSessionForTests("alice", "test-token");
             ScreenTranslator.SetEnabled(true);
@@ -40,7 +38,6 @@ public sealed class ModuleTests
             TrayTools.SetKeys(Array.Empty<string>());
             TraySingleClick.SetForTests(TraySingleClickTarget.RecentWindow);
             TrayDoubleClick.SetForTests(null);
-            RemoteComponent.SetInstalledForTests(null);
             TranslateAccess.Reset();
             RoamService.Shared.ClearSessionForTests();
             ScreenTranslator.SetEnabled(true);
@@ -62,7 +59,7 @@ public sealed class ModuleTests
         {
             var all = new[]
             {
-                AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp, AppModule.Remote,
+                AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Erp,
                 AppModule.Translate,
             };
             Assert.Equal(all, AppModules.All);
@@ -72,7 +69,6 @@ public sealed class ModuleTests
             Assert.Equal(1, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
             Assert.False(AppModules.IsEnabled(AppModule.Translate));
-            Assert.True(AppModules.IsEnabled(AppModule.Remote));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
             Assert.True(AppModules.IsEnabled(AppModule.Erp));
@@ -90,7 +86,6 @@ public sealed class ModuleTests
             Assert.Equal(3, changed);
             Assert.False(AppModules.IsEnabled(AppModule.Pdf));
             Assert.False(AppModules.IsEnabled(AppModule.Translate));
-            Assert.True(AppModules.IsEnabled(AppModule.Remote));
             Assert.True(AppModules.IsEnabled(AppModule.Pic));
             Assert.True(AppModules.IsEnabled(AppModule.Mail));
             Assert.True(AppModules.IsEnabled(AppModule.Erp));
@@ -143,15 +138,12 @@ public sealed class ModuleTests
         Assert.Equal("pic", AppModules.Key(AppModule.Pic));
         Assert.Equal("mail", AppModules.Key(AppModule.Mail));
         Assert.Equal("erp", AppModules.Key(AppModule.Erp));
-        Assert.Equal("remote", AppModules.Key(AppModule.Remote));
         Assert.Equal("translate", AppModules.Key(AppModule.Translate));
         Assert.Equal("Screen translate", AppModules.Label(AppModule.Translate));
-        Assert.Equal("REMOTE", AppModules.Label(AppModule.Remote));
 
         Assert.True(AppModules.TryParse("PDF", out var pdf));
         Assert.Equal(AppModule.Pdf, pdf);
-        Assert.True(AppModules.TryParse("remote", out var remote));
-        Assert.Equal(AppModule.Remote, remote);
+        Assert.False(AppModules.TryParse("remote", out _));
         Assert.True(AppModules.TryParse("translate", out var translate));
         Assert.Equal(AppModule.Translate, translate);
         Assert.False(AppModules.TryParse("2d", out _));
@@ -253,7 +245,7 @@ public sealed class ModuleTests
         var method = typeof(TitleBarControl).GetMethod("VisibleModeLabels",
             BindingFlags.Static | BindingFlags.NonPublic)!;
         var labels = (List<string>)method.Invoke(null, null)!;
-        Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "REMOTE" }, labels);
+        Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D" }, labels);
     }
 
     [Fact]
@@ -263,10 +255,9 @@ public sealed class ModuleTests
         var all = new[]
         {
             ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
-            ModuleKind.Remote,
         };
         Assert.Equal(all, TrayDoubleClick.All);
-        Assert.Equal(new[] { "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE" },
+        Assert.Equal(new[] { "ERP", "EMAIL", "PDF", "PIC", "2D" },
             TrayDoubleClick.All.Select(TrayDoubleClick.Label));
         Assert.Null(TrayDoubleClick.Target);
         Assert.Null(TrayDoubleClick.ResolveTarget());
@@ -286,17 +277,11 @@ public sealed class ModuleTests
         TrayDoubleClick.Load();
         Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.Target);
 
-        // A turned-off module (or a missing Remote component) makes double-click fall back.
+        // A turned-off module makes double-click fall back.
         AppModules.Save(new[] { AppModule.Pdf });
         Assert.Null(TrayDoubleClick.ResolveTarget());
         AppModules.Save(Array.Empty<AppModule>());
         Assert.Equal(ModuleKind.Pdf, TrayDoubleClick.ResolveTarget());
-
-        TrayDoubleClick.Save(ModuleKind.Remote);
-        RemoteComponent.SetInstalledForTests(false);
-        Assert.Null(TrayDoubleClick.ResolveTarget());
-        RemoteComponent.SetInstalledForTests(true);
-        Assert.Equal(ModuleKind.Remote, TrayDoubleClick.ResolveTarget());
 
         // Damaged or blank files mean "no target".
         TrayDoubleClick.Save(ModuleKind.TwoD);
@@ -326,12 +311,11 @@ public sealed class ModuleTests
             TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
             TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
             TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD,
-            TraySingleClickTarget.Remote,
         };
         Assert.Equal(all, TraySingleClick.All);
         Assert.Equal(new[]
         {
-            "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D", "REMOTE",
+            "Recent window", "Main window", "ERP", "EMAIL", "PDF", "PIC", "2D",
         }, TraySingleClick.All.Select(TraySingleClick.Label));
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
@@ -363,18 +347,12 @@ public sealed class ModuleTests
         TraySingleClick.Load();
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.Target);
 
-        // A turned-off module (or a missing Remote component) falls back to the recent window.
+        // A turned-off module falls back to the recent window.
         TraySingleClick.Save(TraySingleClickTarget.Pdf);
         AppModules.Save(new[] { AppModule.Pdf });
         Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
         AppModules.Save(Array.Empty<AppModule>());
         Assert.Equal(TraySingleClickTarget.Pdf, TraySingleClick.ResolveTarget());
-
-        TraySingleClick.Save(TraySingleClickTarget.Remote);
-        RemoteComponent.SetInstalledForTests(false);
-        Assert.Equal(TraySingleClickTarget.RecentWindow, TraySingleClick.ResolveTarget());
-        RemoteComponent.SetInstalledForTests(true);
-        Assert.Equal(TraySingleClickTarget.Remote, TraySingleClick.ResolveTarget());
 
         // An unknown enum value is saved as the default.
         TraySingleClick.Save((TraySingleClickTarget)99);
@@ -526,17 +504,15 @@ public sealed class ModuleTests
             Assert.Equal(new ModuleKind?[]
             {
                 ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
-                ModuleKind.Remote,
             }, modules.Select(i => i.Module));
-            Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D", "REMOTE" }, modules.Select(i => i.Label));
-            Assert.Equal(new[] { "monitor", "mail", "file-text", "image", "pencil", "app-window" }, modules.Select(i => i.Icon?.Name));
-            Assert.Equal(new[] { false, false, true, false, false, false }, modules.Select(i => i.Checked));
+            Assert.Equal(new[] { "ERP", "MAIL", "PDF", "PIC", "2D" }, modules.Select(i => i.Label));
+            Assert.Equal(new[] { "monitor", "mail", "file-text", "image", "pencil" }, modules.Select(i => i.Icon?.Name));
+            Assert.Equal(new[] { false, false, true, false, false }, modules.Select(i => i.Checked));
 
             foreach (var item in modules) item.Action!();
             Assert.Equal(new[]
             {
                 ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
-                ModuleKind.Remote,
             }, fired);
 
             var exit = Assert.Single(menu, i => i.Label == Loc.T("Exit"));
@@ -561,13 +537,12 @@ public sealed class ModuleTests
             Assert.Equal(new ModuleKind?[]
             {
                 ModuleKind.Erp, ModuleKind.Mail, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.TwoD,
-                ModuleKind.Remote,
             }, Kinds());
 
             AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Mail, AppModule.Translate });
-            Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD, ModuleKind.Remote }, Kinds());
+            Assert.Equal(new ModuleKind?[] { ModuleKind.Pic, ModuleKind.TwoD }, Kinds());
 
-            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Remote, AppModule.Translate });
+            AppModules.Save(new[] { AppModule.Erp, AppModule.Pdf, AppModule.Pic, AppModule.Mail, AppModule.Translate });
             Assert.Equal(new ModuleKind?[] { ModuleKind.TwoD }, Kinds());
 
             TrayTools.Save(TrayTools.All);
@@ -752,7 +727,6 @@ public sealed class ModuleTests
         Assert.Equal((AppModule?)AppModule.Pic, Program.ModuleOf(StartupKind.OpenPaint));
         Assert.Equal((AppModule?)AppModule.Mail, Program.ModuleOf(StartupKind.Mail));
         Assert.Equal((AppModule?)AppModule.Erp, Program.ModuleOf(StartupKind.Erp));
-        Assert.Equal((AppModule?)AppModule.Remote, Program.ModuleOf(StartupKind.Remote));
         Assert.Null(Program.ModuleOf(StartupKind.New2D));
         Assert.Null(Program.ModuleOf(StartupKind.Open2D));
         Assert.Null(Program.ModuleOf(StartupKind.Minimize));
@@ -766,10 +740,10 @@ public sealed class ModuleTests
         Assert.Equal(StartupKind.NewPaint, StartupChooserForm.ButtonChoice(2)?.Kind);
         Assert.Equal(StartupKind.Mail, StartupChooserForm.ButtonChoice(8)?.Kind);
         Assert.Equal(StartupKind.Erp, StartupChooserForm.ButtonChoice(9)?.Kind);
-        Assert.Equal(StartupKind.Remote, StartupChooserForm.ButtonChoice(11)?.Kind);
         Assert.Equal(StartupKind.Minimize, StartupChooserForm.ButtonChoice(12)?.Kind);
         Assert.Null(StartupChooserForm.ButtonChoice(3));
         Assert.Null(StartupChooserForm.ButtonChoice(10));
+        Assert.Null(StartupChooserForm.ButtonChoice(11));
     }
 
     private static int[][] ChooserColumns()
@@ -803,29 +777,22 @@ public sealed class ModuleTests
     public void StartPageHidesButtonsOfTurnedOffModules()
     {
         using var scope = new ModuleScope();
-        // Left: Open, Minimize, ERP, EMAIL, REMOTE; middle: New PDF, New DWG, New picture; right: the tools.
-        Assert.Equal(new[] { 3, 12, 9, 8, 11 }, ChooserColumns()[0]);
+        // Left: Open, Minimize, ERP, EMAIL; middle: New PDF, New DWG, New picture; right: the tools.
+        Assert.Equal(new[] { 3, 12, 9, 8 }, ChooserColumns()[0]);
         Assert.Equal(new[] { 0, 1, 2 }, ChooserColumns()[1]);
         Assert.Equal(new[] { 4, 5, 6, 7 }, ChooserColumns()[2]);
 
         AppModules.Save(new[] { AppModule.Erp, AppModule.Mail, AppModule.Pdf, AppModule.Pic, AppModule.Translate });
         var cols = ChooserColumns();
-        Assert.Equal(new[] { 3, 12, 11 }, cols[0]);
+        Assert.Equal(new[] { 3, 12 }, cols[0]);
         Assert.Equal(new[] { 1 }, cols[1]);
         Assert.Equal(new[] { 4, 6, 7 }, cols[2]);
 
         AppModules.Save(Array.Empty<AppModule>());
         cols = ChooserColumns();
-        Assert.Equal(new[] { 3, 12, 9, 8, 11 }, cols[0]);
+        Assert.Equal(new[] { 3, 12, 9, 8 }, cols[0]);
         Assert.Equal(new[] { 0, 1, 2 }, cols[1]);
         Assert.Equal(new[] { 4, 5, 6, 7 }, cols[2]);
-
-        // REMOTE needs both the module switch and the remote component.
-        RemoteComponent.SetInstalledForTests(false);
-        Assert.Equal(new[] { 3, 12, 9, 8 }, ChooserColumns()[0]);
-        RemoteComponent.SetInstalledForTests(true);
-        AppModules.Save(new[] { AppModule.Remote });
-        Assert.Equal(new[] { 3, 12, 9, 8 }, ChooserColumns()[0]);
 
         // Minimize stays on the start page even when every module is off.
         AppModules.Save(AppModules.All.ToArray());
@@ -841,15 +808,15 @@ public sealed class ModuleTests
         var layout = ChooserLayout(680f);
         var open = layout[3];
         var minimize = layout[12];
-        var remote = layout[11];
+        var mail = layout[8];
 
         Assert.Equal(open.X, minimize.X, 2);
         Assert.Equal(open.Width, minimize.Width, 2);
         Assert.Equal(open.Bottom + 8f, minimize.Y, 2);
         Assert.Equal(open.Height, minimize.Height, 2);
-        Assert.Equal(open.X, remote.X, 2);
-        Assert.Equal(open.Width, remote.Width, 2);
-        Assert.True(minimize.Bottom < remote.Top);
+        Assert.Equal(open.X, mail.X, 2);
+        Assert.Equal(open.Width, mail.Width, 2);
+        Assert.True(minimize.Bottom < mail.Top);
 
         foreach (var rect in layout.Values)
         {
@@ -860,7 +827,7 @@ public sealed class ModuleTests
         }
 
         // The right columns stay centred on the left stack.
-        var leftCenter = (open.Top + remote.Bottom) / 2f;
+        var leftCenter = (open.Top + mail.Bottom) / 2f;
         var toolCenter = (layout[4].Top + layout[7].Bottom) / 2f;
         var newCenter = (layout[0].Top + layout[2].Bottom) / 2f;
         Assert.Equal(leftCenter, toolCenter, 2);
@@ -875,7 +842,6 @@ public sealed class ModuleTests
         {
             Loc.Set(Lang.Zh);
             Assert.Equal("最小化", Loc.T("Minimize"));
-            Assert.Equal("REMOTE", Loc.T(AppModules.Label(AppModule.Remote)));
         }
         finally
         {

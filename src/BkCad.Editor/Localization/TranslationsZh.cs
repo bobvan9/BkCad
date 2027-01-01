@@ -21,7 +21,6 @@ public static partial class TranslationsZh
         AddMail(m);
         AddRoam(m);
         AddPdfMenus(m);
-        AddRemote(m);
         return m;
     }
 

@@ -1,11 +1,10 @@
-// Launch chooser: shown before the main window. The Open, Minimize, ERP,
-// EMAIL and REMOTE buttons lead on the left; the three New buttons and the
+// Launch chooser: shown before the main window. The Open, Minimize, ERP and
+// EMAIL buttons lead on the left; the three New buttons and the
 // accessory tools (screenshot, screen translate, notepad, calculator) sit in
 // two vertical columns on the right.
 
 using System.Drawing.Drawing2D;
 using BkCad.App.Chrome;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.App.Translate;
 using BkCad.Editor;
@@ -28,7 +27,6 @@ internal enum StartupKind
     OpenPaint,
     Mail,
     Erp,
-    Remote,
     Minimize,
 }
 
@@ -73,7 +71,6 @@ internal sealed class StartupChooserForm : Form
 
     private static readonly Color EmailColor = UiTheme.Hex("#5b5bd6");
     private static readonly Color ErpColor = UiTheme.Hex("#0ea5e9");
-    private static readonly Color RemoteColor = UiTheme.Hex("#ea580c");
     private static readonly Color MinimizeColor = UiTheme.Hex("#64748b");
     private static readonly Color PdfColor = UiTheme.Hex("#e5484d");
     private static readonly Color DwgColor = UiTheme.Hex("#0b8fd6");
@@ -86,7 +83,6 @@ internal sealed class StartupChooserForm : Form
     private readonly record struct Slot(int Idx, RectangleF Rect);
 
     // The update status pill sits apart from the three button columns (top right).
-    private const int RemoteIdx = 11;
     private const int MinimizeIdx = 12;
     private const int SettingsIdx = 13;
 
@@ -255,14 +251,13 @@ internal sealed class StartupChooserForm : Form
     }
 
     // The buttons of the three columns, top to bottom: actions (Open,
-    // Minimize, ERP, EMAIL, REMOTE), New buttons and accessory tools. Buttons
+    // Minimize, ERP, EMAIL), New buttons and accessory tools. Buttons
     // whose module is off (or whose component is missing) are left out.
     private static int[][] Columns()
     {
         var left = new List<int> { 3, MinimizeIdx };
         if (AppModules.IsEnabled(AppModule.Erp)) left.Add(9);
         if (AppModules.IsEnabled(AppModule.Mail)) left.Add(8);
-        if (AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled) left.Add(RemoteIdx);
         var mid = new List<int>();
         if (AppModules.IsEnabled(AppModule.Pdf)) mid.Add(0);
         mid.Add(1);
@@ -477,7 +472,6 @@ internal sealed class StartupChooserForm : Form
                 case MinimizeIdx: PaintButton(g, theme, slot.Rect, "Minimize", "arrow-down-to-line", false, MinimizeIdx, MinimizeColor); break;
                 case 9: PaintButton(g, theme, slot.Rect, "ERP", "monitor", false, 9, ErpColor); break;
                 case 8: PaintButton(g, theme, slot.Rect, "EMAIL", "mail", false, 8, EmailColor); break;
-                case RemoteIdx: PaintButton(g, theme, slot.Rect, "REMOTE", "app-window", false, RemoteIdx, RemoteColor); break;
                 case 0: PaintButton(g, theme, slot.Rect, "New PDF", "file-plus", false, 0, PdfColor); break;
                 case 1: PaintButton(g, theme, slot.Rect, "New DWG", "file-plus", false, 1, DwgColor); break;
                 case 2: PaintButton(g, theme, slot.Rect, "New picture", "images", false, 2, PaintColor); break;
@@ -870,7 +864,6 @@ internal sealed class StartupChooserForm : Form
         5 => AppModules.IsEnabled(AppModule.Translate) && TranslateAccess.IsAllowed && ErpSessionUi.Connected,
         8 => AppModules.IsEnabled(AppModule.Mail),
         9 => AppModules.IsEnabled(AppModule.Erp),
-        RemoteIdx => AppModules.IsEnabled(AppModule.Remote) && RemoteComponent.IsInstalled,
         _ => true,
     };
 
@@ -881,7 +874,6 @@ internal sealed class StartupChooserForm : Form
         2 => new StartupChoice(StartupKind.NewPaint),
         8 => new StartupChoice(StartupKind.Mail),
         9 => new StartupChoice(StartupKind.Erp),
-        RemoteIdx => new StartupChoice(StartupKind.Remote),
         MinimizeIdx => new StartupChoice(StartupKind.Minimize),
         _ => null,
     };

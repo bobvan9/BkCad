@@ -72,13 +72,13 @@ if (-not [string]::IsNullOrEmpty($outputDir) -and -not (Test-Path -LiteralPath $
     [void](New-Item -ItemType Directory -Path $outputDir -Force)
 }
 
-# The engine folders are packaged separately and independently versioned; root
-# engine files are leftovers of older publish layouts. Culture folders other
+# The update service folder is packaged separately and independently versioned;
+# root engine files are leftovers of older publish layouts. Culture folders other
 # than Simplified / Traditional Chinese are not shipped with the installer.
-$excludedTopDirs = @('TunnelEngine', 'Remote', 'Update')
+$excludedTopDirs = @('Update')
 $excludedCultureDirs = @('cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr')
 $excludedRootPatterns = @(
-    'BkCad.TunnelHost.*', 'BkCad.RemoteHost.*', 'BkCad.UpdateHost.*', 'tunnel.dll', 'wireguard.dll'
+    'BkCad.UpdateHost.*'
 )
 
 $groups = @{}

@@ -1,6 +1,6 @@
 // One soft accent per workspace module: a pastel wash for the title bar, ribbon,
 // status bar and window tabs, plus a matching darker ink for labels and the
-// ERP | MAIL | PDF | PIC | 2D | REMOTE switch pills. Kept faint on purpose so the
+// ERP | MAIL | PDF | PIC | 2D switch pills. Kept faint on purpose so the
 // workspaces stay recognisable without loud colour.
 
 using System.Drawing;
@@ -14,12 +14,11 @@ internal enum ModuleKind
     Pdf,
     Pic,
     Mail,
-    Remote,
 }
 
 internal static class ModuleTheme
 {
-    public const int Count = 6;
+    public const int Count = 5;
 
     // Light theme: soft pastel backdrops with readable ink on top (contrast >= 4.5:1).
     private static readonly Color[] LightSoft =
@@ -29,7 +28,6 @@ internal static class ModuleTheme
         Color.FromArgb(0xf8, 0xed, 0xc8), // PDF — light yellow
         Color.FromArgb(0xf9, 0xdc, 0xd6), // PIC — light red
         Color.FromArgb(0xd5, 0xec, 0xf0), // MAIL — pale teal
-        Color.FromArgb(0xfb, 0xe3, 0xcc), // REMOTE — light apricot
     };
 
     private static readonly Color[] LightInk =
@@ -39,7 +37,6 @@ internal static class ModuleTheme
         Color.FromArgb(0x6b, 0x4e, 0x05),
         Color.FromArgb(0x96, 0x30, 0x1f),
         Color.FromArgb(0x0d, 0x55, 0x60),
-        Color.FromArgb(0x8a, 0x4a, 0x0c),
     };
 
     // Dark theme: muted low-luminance backdrops with light ink on top.
@@ -50,7 +47,6 @@ internal static class ModuleTheme
         Color.FromArgb(0x3c, 0x34, 0x21),
         Color.FromArgb(0x45, 0x2a, 0x25),
         Color.FromArgb(0x1f, 0x3b, 0x40),
-        Color.FromArgb(0x44, 0x30, 0x1f),
     };
 
     private static readonly Color[] DarkInk =
@@ -60,7 +56,6 @@ internal static class ModuleTheme
         Color.FromArgb(0xf0, 0xce, 0x82),
         Color.FromArgb(0xf4, 0xad, 0xa1),
         Color.FromArgb(0x8b, 0xd5, 0xdd),
-        Color.FromArgb(0xf0, 0xbf, 0x8a),
     };
 
     private const float LightAppMix = 0.46f;

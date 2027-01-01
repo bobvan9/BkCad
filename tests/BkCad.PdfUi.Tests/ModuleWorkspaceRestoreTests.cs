@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using BkCad.App;
 using BkCad.App.Chrome;
-using BkCad.App.Remote;
 using BkCad.App.Roam;
 using BkCad.Core;
 using BkCad.Editor;
@@ -91,7 +90,6 @@ public sealed class ModuleWorkspaceRestoreTests
         var previousDisabled = ((IEnumerable<AppModule>)disabledField.GetValue(null)!).Select(AppModules.Key).ToArray();
         var previousSession = RoamService.Shared.HostSession();
         AppModules.SetKeys(Array.Empty<string>());
-        RemoteComponent.SetInstalledForTests(true);
         RoamService.Shared.ClearSessionForTests();
         try
         {
@@ -102,25 +100,25 @@ public sealed class ModuleWorkspaceRestoreTests
                 var docBar = Part(form, "_docBar");
                 var status = Part(form, "_status");
                 var workspace = Part(form, "_workspace");
-                var remote = Part(form, "_remote");
+                var erp = Part(form, "_erp");
 
-                form.EnterWorkspace(ModuleKind.Remote);
+                form.EnterWorkspace(ModuleKind.Erp);
                 Pump();
-                Assert.Equal(ModuleKind.Remote, form.ActiveModule);
-                Assert.True(remote.Visible);
+                Assert.Equal(ModuleKind.Erp, form.ActiveModule);
+                Assert.True(erp.Visible);
                 Assert.True(title.Visible);
                 Assert.False(ribbon.Visible);
                 Assert.False(docBar.Visible);
                 Assert.False(status.Visible);
                 Assert.False(workspace.Visible);
-                Assert.Equal("REMOTE - BkCad", form.Text);
+                Assert.Equal("ERP - BkCad", form.Text);
 
                 // The same fallback OpenModuleInNewWindow runs after a module is dragged out
                 // while it is the workspace this window shows.
                 form.EnterWorkspace(ModuleKind.TwoD);
                 Pump();
                 Assert.Equal(ModuleKind.TwoD, form.ActiveModule);
-                Assert.False(remote.Visible);
+                Assert.False(erp.Visible);
                 Assert.True(title.Visible);
                 Assert.True(ribbon.Visible);
                 Assert.True(docBar.Visible);
@@ -131,7 +129,6 @@ public sealed class ModuleWorkspaceRestoreTests
         }
         finally
         {
-            RemoteComponent.SetInstalledForTests(null);
             AppModules.SetKeys(previousDisabled);
             if (previousSession is { } s)
                 RoamService.Shared.SetSessionForTests(s.Username, s.AccessToken, s.Remember, s.ProfileJson);

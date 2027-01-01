@@ -14,7 +14,6 @@ internal enum TraySingleClickTarget
     Pic,
     TwoD,
     Mail,
-    Remote,
 }
 
 internal static class TraySingleClick
@@ -24,7 +23,6 @@ internal static class TraySingleClick
         TraySingleClickTarget.RecentWindow, TraySingleClickTarget.MainWindow,
         TraySingleClickTarget.Erp, TraySingleClickTarget.Mail, TraySingleClickTarget.Pdf,
         TraySingleClickTarget.Pic, TraySingleClickTarget.TwoD,
-        TraySingleClickTarget.Remote,
     };
 
     private static TraySingleClickTarget _target = TraySingleClickTarget.RecentWindow;
@@ -40,7 +38,6 @@ internal static class TraySingleClick
         TraySingleClickTarget.Pic => ModuleKind.Pic,
         TraySingleClickTarget.TwoD => ModuleKind.TwoD,
         TraySingleClickTarget.Mail => ModuleKind.Mail,
-        TraySingleClickTarget.Remote => ModuleKind.Remote,
         _ => null,
     };
 

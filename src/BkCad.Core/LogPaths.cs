@@ -128,10 +128,7 @@ public static class BkCadLogPaths
             return DateTime.TryParseExact(stem.Substring(8, 8), "yyyyMMdd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
         }
-        bool known = name.StartsWith("manager-", StringComparison.OrdinalIgnoreCase) ||
-                     name.StartsWith("remote-host-", StringComparison.OrdinalIgnoreCase) ||
-                     name.StartsWith("update-", StringComparison.OrdinalIgnoreCase) ||
-                     name.StartsWith("tunnel-", StringComparison.OrdinalIgnoreCase);
+        bool known = name.StartsWith("update-", StringComparison.OrdinalIgnoreCase);
         if (!known) return false;
         string logStem = name.Substring(0, name.Length - 4);
         int dash = logStem.LastIndexOf('-');
@@ -145,10 +142,7 @@ public static class BkCadLogPaths
         bool logLike = name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ||
                        name.EndsWith(".log.old", StringComparison.OrdinalIgnoreCase);
         if (!logLike) return false;
-        return name.StartsWith("manager.", StringComparison.OrdinalIgnoreCase) ||
-               name.StartsWith("remote-host.", StringComparison.OrdinalIgnoreCase) ||
-               name.StartsWith("update.", StringComparison.OrdinalIgnoreCase) ||
-               name.StartsWith("tunnel-", StringComparison.OrdinalIgnoreCase) ||
+        return name.StartsWith("update.", StringComparison.OrdinalIgnoreCase) ||
                name.StartsWith("install-", StringComparison.OrdinalIgnoreCase);
     }
 }

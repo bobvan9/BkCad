@@ -1,7 +1,7 @@
 // BkCad's own sign-in dialog. The account is the ERP account - the same name and
 // password people use in the ERP - and the ERP API is what checks it. Signing in
-// here is what makes the ERP workspace, roaming, translation and remote
-// assistance available; the ERP page no longer asks for the password itself.
+// here is what makes the ERP workspace, roaming and translation available; the
+// ERP page no longer asks for the password itself.
 
 using BkCad.App.Chrome;
 using BkCad.App.Roam;
