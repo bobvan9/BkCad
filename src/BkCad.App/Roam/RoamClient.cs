@@ -77,6 +77,20 @@ internal sealed class RoamClient
         return root?["updatedAt"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
     }
 
+    /// <summary>
+    /// Revokes the access token at the API (POST /User/Post/Logout). Best effort: the
+    /// endpoint is idempotent, so a token that is already gone is not an error; only a
+    /// transport failure or a server error is reported back as false.
+    /// </summary>
+    public async Task<bool> LogoutAsync(string token, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/User/Post/Logout");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        return response.IsSuccessStatusCode;
+    }
+
     /// <summary>Renews the access token; null when the server rejected the old token.</summary>
     public async Task<RoamRefreshResult?> RefreshAsync(string token, CancellationToken ct)
     {

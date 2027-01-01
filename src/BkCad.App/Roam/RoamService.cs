@@ -5,6 +5,7 @@
 // The session comes from the ERP workspace. "Remember me" sessions are saved to
 // disk; sessions without it stay in memory for the lifetime of this process and
 // are used to restore the ERP page's desktop session while the app is running.
+// Signing out clears this PC first and then asks the API to drop the token.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,6 +32,9 @@ internal sealed class RoamService
     private const int MaxProfileJsonLength = 65536;
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
+
+    /// <summary>How long a sign-out waits for the API to drop the token before giving up.</summary>
+    private static readonly TimeSpan RevokeTimeout = TimeSpan.FromSeconds(5);
 
     private readonly RoamClient _client;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -199,11 +203,44 @@ internal sealed class RoamService
         return result;
     }
 
-    /// <summary>Drops the account session and the saved token.</summary>
-    public void SignOut()
+    /// <summary>
+    /// Drops the account session and the saved token, then revokes the token at the ERP
+    /// API in the background. The local session is cleared first so signing out never
+    /// waits for the network.
+    /// </summary>
+    public void SignOut() => _ = SignOutAsync();
+
+    /// <summary>
+    /// Signs out: clears the local session and the saved token immediately, then tells
+    /// the server to drop the token (POST /User/Post/Logout). A server that cannot be
+    /// reached does not keep this PC signed in - the local token is gone either way.
+    /// </summary>
+    public async Task SignOutAsync(CancellationToken ct = default)
     {
+        string token;
+        lock (_stateLock) token = _state.Token;
         ClearHostSession();
+        // An explicit sign-out forgets the account entirely (an expired session only drops the token).
+        lock (_stateLock)
+        {
+            _state = new RoamState();
+            _profileJson = "";
+        }
         RoamStateStore.Clear();
+        if (token.Length == 0) return;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(RevokeTimeout);
+            if (!await _client.LogoutAsync(token, timeout.Token).ConfigureAwait(false))
+                AppLog.Warn("Roam: the ERP server did not accept the sign-out; the local session was cleared anyway.");
+            else
+                AppLog.Info("Roam: signed out and the ERP token was revoked.");
+        }
+        catch (Exception ex) when (IsTransient(ex))
+        {
+            AppLog.Warn("Roam: could not reach the ERP server to revoke the token; the local session was cleared anyway.", ex);
+        }
     }
 
     /// <summary>The signed-in account's current ERP access token, or null when no session is linked.</summary>

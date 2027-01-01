@@ -1656,4 +1656,51 @@ public sealed class RoamTests
         Assert.Equal("alice", restarted.Username);
         Assert.Equal(Tok1, restarted.AccessToken);
     }
+
+    [Fact]
+    public async Task SigningOutRevokesTheTokenAtTheServerAndClearsThisPc()
+    {
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler
+        {
+            Respond = c => c.Path == "/User/Post/Logout" ? Json(HttpStatusCode.OK, "{\"ok\":true}") : Json(HttpStatusCode.NotFound, "{}"),
+        };
+        var service = NewService(handler);
+        var sessions = new List<(bool On, string User)>();
+        service.SessionChanged += (on, user) => sessions.Add((on, user));
+        await service.HandleErpSessionAsync("alice", Tok1, remember: true, profileJson: "{\"id\":7}");
+        sessions.Clear();
+
+        await service.SignOutAsync();
+
+        var call = Assert.Single(handler.Calls);
+        Assert.Equal("POST", call.Method);
+        Assert.Equal("/User/Post/Logout", call.Path);
+        Assert.Equal(Tok1, call.Token);
+        Assert.False(service.Connected);
+        Assert.Equal("", service.Username);
+        Assert.False(service.RememberMe);
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+        Assert.Equal((false, "alice"), Assert.Single(sessions));
+        // The next launch starts signed out.
+        Assert.False(NewService(handler).Connected);
+    }
+
+    [Fact]
+    public async Task SigningOutClearsThisPcEvenWhenTheServerCannotBeReached()
+    {
+        using var scope = new DataDirScope();
+        var handler = new FakeErpHandler
+        {
+            Respond = _ => throw new HttpRequestException("offline"),
+        };
+        var service = NewService(handler);
+        await service.HandleErpSessionAsync("alice", Tok1, remember: true);
+
+        await service.SignOutAsync();
+
+        Assert.False(service.Connected);
+        Assert.False(service.RememberMe);
+        Assert.False(File.Exists(RoamStateStore.FilePath));
+    }
 }
