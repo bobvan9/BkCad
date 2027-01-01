@@ -86,7 +86,7 @@ public static class LegacyCleanup
         // way: the user is removing the product anyway.
         if (remaining.Count > 0)
         {
-            if (string.Equals(session["REMOVE"], "ALL", StringComparison.OrdinalIgnoreCase))
+            if (IsUninstall(session))
                 log("legacy cleanup: services still present (" + string.Join(", ", remaining) +
                     "), continuing because this is an uninstall.");
             else
@@ -125,6 +125,25 @@ public static class LegacyCleanup
             log("legacy cleanup: ProgramData step failed: " + ex.Message);
         }
         return ActionResult.Success;
+    }
+
+    /// <summary>
+    /// True when this run removes the product. A deferred action cannot read REMOVE directly, so
+    /// the package passes it as RemoveAll in CustomActionData; the property is the fallback for
+    /// an immediate run.
+    /// </summary>
+    private static bool IsUninstall(Session session)
+    {
+        try
+        {
+            if (session.CustomActionData.TryGetValue("RemoveAll", out string? value))
+                return string.Equals((value ?? "").Trim(), "ALL", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            // No CustomActionData: use the property.
+        }
+        return string.Equals(session["REMOVE"], "ALL", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -224,6 +243,18 @@ public static class LegacyCleanup
 
     internal static string? ResolveInstallDir(Session session)
     {
+        // The action runs deferred, so INSTALLFOLDER arrives through CustomActionData as
+        // "InstallDir=...". The property and the registry are fallbacks for an immediate run.
+        try
+        {
+            if (session.CustomActionData.TryGetValue("InstallDir", out string? fromData)
+                && !string.IsNullOrWhiteSpace(fromData))
+                return fromData!.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception)
+        {
+            // No CustomActionData at all: fall through to the properties below.
+        }
         string? dir = session["INSTALLFOLDER"];
         if (string.IsNullOrWhiteSpace(dir))
         {

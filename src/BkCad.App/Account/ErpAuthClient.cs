@@ -26,10 +26,24 @@ internal sealed class SignInResult
     public static SignInResult Failure(string error) => new() { Ok = false, Error = error };
 }
 
+/// <summary>The signed-in account as the ERP describes it right now (GET /User/Get/Me).</summary>
+internal sealed class ErpProfile
+{
+    public bool Ok { get; init; }
+    /// <summary>The token was rejected: the session is over, not merely unreachable.</summary>
+    public bool Unauthorized { get; init; }
+    public string Username { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public string AvatarUrl { get; init; } = "";
+}
+
 internal sealed class ErpAuthClient
 {
     /// <summary>The ERP API route that checks a username and password.</summary>
     internal const string LoginPath = "/User/Post/Login";
+
+    /// <summary>The ERP API route that describes the signed-in account.</summary>
+    internal const string MePath = "/User/Get/Me";
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler
     {
@@ -110,6 +124,49 @@ internal sealed class ErpAuthClient
                 DisplayName = StringOf(root, "displayName"),
                 AvatarUrl = StringOf(root, "avatarUrl"),
             };
+        }
+    }
+
+    /// <summary>
+    /// Reads the account behind a saved token: name and the current avatar link. The login reply
+    /// carries a signed avatar URL that expires, so this is what keeps the title bar picture alive
+    /// across restarts. Never throws: an unreachable server simply leaves the saved values alone.
+    /// </summary>
+    public async Task<ErpProfile> MeAsync(string token, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return new ErpProfile();
+        using var request = new HttpRequestMessage(HttpMethod.Get, _baseUrl + MePath);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        try
+        {
+            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                AppLog.Info("Account: the saved ERP session was rejected (" + (int)response.StatusCode + ").");
+                return new ErpProfile { Unauthorized = true };
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                AppLog.Warn($"Account: the ERP described the account with {(int)response.StatusCode}.");
+                return new ErpProfile();
+            }
+            string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            JsonObject? root;
+            try { root = JsonNode.Parse(text) as JsonObject; }
+            catch (JsonException) { root = null; }
+            return new ErpProfile
+            {
+                Ok = true,
+                Username = StringOf(root, "username"),
+                DisplayName = StringOf(root, "displayName"),
+                AvatarUrl = StringOf(root, "avatarUrl"),
+            };
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            AppLog.Warn("Account: the ERP account could not be read.", ex);
+            return new ErpProfile();
         }
     }
 

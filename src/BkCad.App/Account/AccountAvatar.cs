@@ -4,6 +4,7 @@
 
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using BkCad.App.Chrome;
 using BkCad.App.Ui;
@@ -81,8 +82,15 @@ internal static class AccountAvatar
                 var image = Image.FromStream(stream);
                 lock (Gate)
                 {
-                    if (Images.TryGetValue(url, out var old)) old.Dispose();
                     Images[url] = image;
+                    // Every profile refresh hands out a new signed link, so cap the cache instead of
+                    // keeping one picture per URL. Entries are dropped without disposing: the UI may
+                    // be drawing one of them right now, and the finalizer releases the native buffer.
+                    while (Images.Count > 8)
+                    {
+                        string stale = Images.Keys.First(k => !string.Equals(k, url, StringComparison.Ordinal));
+                        Images.Remove(stale);
+                    }
                 }
                 Arrived?.Invoke();
             }

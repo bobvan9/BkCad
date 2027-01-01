@@ -51,7 +51,14 @@ public static class LegacyServices
     /// </summary>
     public static void Clean(string? installDir, Action<string> log)
     {
-        KillEngineProcesses(installDir, log);
+        // A host that a service failure action respawns gets killed again; three rounds are enough
+        // and keep a broken engine from turning the install into an endless loop.
+        for (int round = 1; round <= 3; round++)
+        {
+            if (KillEngineProcesses(installDir, log) == 0)
+                break;
+            Thread.Sleep(400);
+        }
         List<string> candidates = EnumerateLegacy(log);
         if (candidates.Count == 0)
         {
@@ -66,7 +73,12 @@ public static class LegacyServices
         // A service configured with failure actions may respawn its host right after the kill,
         // which would lock the engine files again; sweep once more now that the services are
         // marked for deletion, before the caller deletes the folders.
-        KillEngineProcesses(installDir, log);
+        for (int round = 1; round <= 2; round++)
+        {
+            if (KillEngineProcesses(installDir, log) == 0)
+                break;
+            Thread.Sleep(400);
+        }
 
         if (!StandaloneWireGuardInstalled(log))
             RemoveDriverPackage(log);
@@ -124,7 +136,7 @@ public static class LegacyServices
     /// ProgramData runtime), which also catches renamed builds of the same engine. The app and
     /// the update host are never touched.
     /// </summary>
-    private static void KillEngineProcesses(string? installDir, Action<string> log)
+    private static int KillEngineProcesses(string? installDir, Action<string> log)
     {
         // The engine hosts run as LocalSystem; opening them for termination needs the debug
         // privilege even when the installer itself is running elevated.
@@ -151,9 +163,10 @@ public static class LegacyServices
         catch (Exception ex)
         {
             log("legacy cleanup: could not enumerate processes: " + ex.Message);
-            return;
+            return 0;
         }
 
+        int matched = 0;
         foreach (Process process in processes)
         {
             using (process)
@@ -185,6 +198,7 @@ public static class LegacyServices
                 if (!byName && !byPath)
                     continue;
 
+                matched++;
                 try
                 {
                     process.Kill();
@@ -201,6 +215,7 @@ public static class LegacyServices
         }
         // Give Windows a moment to release the image handles before the service and file steps.
         Thread.Sleep(500);
+        return matched;
     }
 
     private static string TryGetImagePath(Process process)

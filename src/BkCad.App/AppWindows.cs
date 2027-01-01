@@ -5,6 +5,7 @@
 // own multi-window tabs), or bring forward the window already showing the file.
 // Only an explicit new window creates another main window.
 
+using BkCad.App.Account;
 using BkCad.App.Chrome;
 using BkCad.App.Erp;
 using BkCad.App.Pdf;
@@ -60,9 +61,16 @@ internal sealed class AppWindows : IDisposable
         TranslateAccess.Changed += OnTranslateAccessChanged;
         RoamService.Shared.SessionChanged += OnRoamSessionChanged;
         RoamService.Shared.Applied += OnRoamApplied;
+        RoamService.Shared.ProfileChanged += OnAccountAvatarArrived;
+        // The avatar image is decoded on a worker thread after the title bar already painted the
+        // account's initial; without this repaint the real picture never showed up.
+        AccountAvatar.Arrived += OnAccountAvatarArrived;
         if (RoamService.Shared.Connected)
         {
             _ = RefreshTranslateAccessAsync();
+            // The avatar URL from the login reply is a signed, short-lived link, so a session
+            // restored from disk has to ask the ERP again for the current name and picture.
+            _ = RoamService.Shared.RefreshProfileAsync();
         }
         UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
         LogUploadService.StartAutoUploader();
@@ -738,6 +746,15 @@ internal sealed class AppWindows : IDisposable
     }
 
     private void OnRoamApplied(RoamApplyResult applied) => RunOnUi(() => ApplyRoamedConfig(applied));
+
+    /// <summary>Repaints the title bars so a freshly arrived avatar (or a renamed account) shows.</summary>
+    private void OnAccountAvatarArrived() => RunOnUi(() =>
+    {
+        foreach (var form in _forms.ToArray())
+        {
+            if (!form.IsDisposed) form.RefreshTitleChrome();
+        }
+    });
 
     private void ApplyRoamedConfig(RoamApplyResult applied)
     {

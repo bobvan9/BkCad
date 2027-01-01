@@ -120,8 +120,15 @@
            Return="check": when the removed engine services cannot be cleared the action fails
            the installation on purpose (see LegacyCleanup.AbortInstall) instead of pretending
            the machine is clean; user settings are kept. -->
+      <!-- Deferred, no impersonation: the action has to terminate engine hosts and delete their
+           services. Those hosts run as LocalSystem in session 0, and an impersonated (user
+           token) action gets "access denied" from TerminateProcess, leaving the service entries
+           marked for deletion but still listed (version 1.0.6.57 on BOBPC). Running in the MSI
+           server process as LocalSystem removes that whole class of failures. -->
       <CustomAction Id="CleanLegacyLeftovers" BinaryRef="BkSetupCa" DllEntry="CleanLegacyLeftovers"
-                    Execute="immediate" Return="check" />
+                    Execute="deferred" Impersonate="no" Return="check" />
+      <SetProperty Id="CleanLegacyLeftovers" Value="InstallDir=[INSTALLFOLDER];RemoveAll=[REMOVE]"
+                   Before="CleanLegacyLeftovers" Sequence="execute" />
       <CustomAction Id="RemoveSharedLogs" BinaryRef="BkSetupCa" DllEntry="RemoveSharedLogs"
                     Execute="deferred" Impersonate="no" Return="ignore" />
       <!-- Microsoft Defender exclusion for the install folder (best effort): avoids real-time

@@ -49,6 +49,9 @@ internal sealed class RoamService
     /// <summary>Raised on a worker thread when the linked ERP session starts (true) or stops (false).</summary>
     public event Action<bool, string>? SessionChanged;
 
+    /// <summary>Raised on a worker thread when the ERP reported a new display name or avatar link.</summary>
+    public event Action? ProfileChanged;
+
     internal RoamService() : this(new RoamClient(SharedHttpClient(), RoamClient.DefaultBaseUrl))
     {
     }
@@ -201,6 +204,53 @@ internal sealed class RoamService
         }
         Raise(() => SessionChanged?.Invoke(true, account));
         return result;
+    }
+
+    /// <summary>
+    /// Refreshes the name and the avatar link the title bar shows. The login reply carries a
+    /// signed, short-lived avatar URL: a session restored from disk keeps an expired one, the
+    /// download then fails and the account picture silently falls back to the initial. Asking the
+    /// ERP again (GET /User/Get/Me) brings back a fresh link. Failures change nothing, so an
+    /// offline start keeps the saved values.
+    /// </summary>
+    public async Task RefreshProfileAsync(CancellationToken ct = default)
+    {
+        string token;
+        lock (_stateLock) token = _state.Token;
+        if (token.Length == 0) return;
+
+        ErpProfile profile;
+        try
+        {
+            profile = await ErpAuthClient.Shared.MeAsync(token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Roam: the account profile could not be refreshed.", ex);
+            return;
+        }
+        if (!profile.Ok) return;
+
+        bool changed = false;
+        lock (_stateLock)
+        {
+            // A sign-out (or another account) may have replaced the session while we were waiting.
+            if (!string.Equals(_state.Token, token, StringComparison.Ordinal)) return;
+            if (profile.DisplayName.Length > 0 &&
+                !string.Equals(_state.DisplayName, profile.DisplayName, StringComparison.Ordinal))
+            {
+                _state.DisplayName = profile.DisplayName;
+                changed = true;
+            }
+            if (profile.AvatarUrl.Length > 0 &&
+                !string.Equals(_state.AvatarUrl, profile.AvatarUrl, StringComparison.Ordinal))
+            {
+                _state.AvatarUrl = profile.AvatarUrl;
+                changed = true;
+            }
+            if (changed && _remember) RoamStateStore.Save(_state);
+        }
+        if (changed) Raise(() => ProfileChanged?.Invoke());
     }
 
     /// <summary>
