@@ -273,6 +273,71 @@ public sealed class PaintCanvasToolsTests
     }
 
     [Fact]
+    public void PicTextStaysAnObjectUntilBaked_AndCapturesGetUniqueNames()
+    {
+        RunWithPaint((form, paint, canvas, _) =>
+        {
+            // Two captures must not share a name, or saving the second overwrites the first.
+            Invoke(paint, "OpenCapturedImage", MakeBitmap(6, 4, SKColors.White));
+            Pump();
+            Assert.Equal("截图.png", (string)Get(paint, "Title")!);
+            Invoke(paint, "OpenCapturedImage", MakeBitmap(6, 4, SKColors.White));
+            Pump();
+            Assert.Equal("截图2.png", (string)Get(paint, "Title")!);
+            Assert.Equal(2, WindowCount(paint));
+
+            paint.NewPicture();
+            Pump();
+            paint.ActualSize();
+            Pump();
+            paint.SetTool(PaintTool.Text);
+            var id = Guid.NewGuid();
+            paint.CommitAnnotation(new TextAnnotation(new SKPoint(20, 30), "尺寸备注", 24, SKColors.Black, Id: id));
+            Pump();
+            var state = (PaintState)Get(paint, "State")!;
+            var placed = Assert.IsType<TextAnnotation>(Assert.Single(state.Annotations));
+            Assert.Equal(id, placed.Id);
+            var frame = AnnotationGeometry.Bounds(placed);
+
+            // Clicking the words with the text tool selects the block instead of drawing new text.
+            var body = CssPoint(canvas, frame.Left + 10, frame.Top + 10);
+            SendMouse(canvas, "OnMouseDown", MouseButtons.Left, body);
+            SendMouse(canvas, "OnMouseUp", MouseButtons.Left, body);
+            Pump();
+            Assert.Same(placed, Get(paint, "ActiveText"));
+
+            // Dragging the block moves it, and it keeps its identity and stays an annotation.
+            DragPixels(canvas, body, 10, 8);
+            state = (PaintState)Get(paint, "State")!;
+            var moved = Assert.IsType<TextAnnotation>(Assert.Single(state.Annotations));
+            Assert.Equal(id, moved.Id);
+            Assert.Equal(new SKPoint(30, 38), moved.Position);
+            Assert.Same(moved, Get(paint, "ActiveText"));
+
+            paint.SetActiveTextColor(SKColors.Red);
+            state = (PaintState)Get(paint, "State")!;
+            var recoloured = Assert.IsType<TextAnnotation>(Assert.Single(state.Annotations));
+            Assert.Equal(SKColors.Red, recoloured.Color);
+            Assert.Equal(new SKPoint(30, 38), recoloured.Position);
+
+            // Only the bake button turns the block into pixels; the annotation is gone afterwards.
+            canvas.Invalidate();
+            Pump();
+            var bakeRect = (RectangleF)typeof(PaintCanvas).GetField("_textFlattenRect", AnyInstance)!
+                .GetValue(canvas)!;
+            Assert.NotEqual(RectangleF.Empty, bakeRect);
+            var bakedArea = SKRectI.Round(AnnotationGeometry.Bounds(recoloured));
+            Assert.Equal(0, PaintedPixels(state.Base, bakedArea));
+            ClickCss(canvas, bakeRect);
+            Pump();
+            state = (PaintState)Get(paint, "State")!;
+            Assert.Empty(state.Annotations);
+            Assert.Null(Get(paint, "ActiveText"));
+            Assert.True(PaintedPixels(state.Base, bakedArea) > 0);
+        });
+    }
+
+    [Fact]
     public void PicContextMenu_OffersCommands_AndRightClickOpensIt()
     {
         RunWithPaint((form, paint, canvas, fileDir) =>
@@ -405,11 +470,19 @@ public sealed class PaintCanvasToolsTests
     }
 
     private static string WriteSamplePng(string dir)
-    {
-        var path = Path.Combine(dir, "sample.png");
+    {        var path = Path.Combine(dir, "sample.png");
         using var bmp = MakeBitmap(5, 4, new SKColor(0xFB, 0x8C, 0x00));
         File.WriteAllBytes(path, ImageCodec.Encode(bmp, BkCad.Imaging.ImageFormat.Png, 100));
         return path;
+    }
+
+    private static int PaintedPixels(SKBitmap bmp, SKRectI area)
+    {
+        var count = 0;
+        for (var y = area.Top; y < area.Bottom; y++)
+        for (var x = area.Left; x < area.Right; x++)
+            if (bmp.GetPixel(x, y) != SKColors.White) count++;
+        return count;
     }
 
     private static object? Invoke(object target, string method, params object?[] args) =>

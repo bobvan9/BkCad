@@ -51,6 +51,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         public CanvasView View;
         public bool HasView;
         public Guid? ActivePasteId;
+        public Guid? ActiveTextId;
         public PasteSession? Paste;
         public bool Dirty => History != null && (!ReferenceEquals(History.Current, SavedState) ||
                                                 (Paste is { Blocks.Count: > 0 }));
@@ -77,6 +78,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
     private bool _fillShapes { get => _active.FillShapes; set => _active.FillShapes = value; }
     private bool _viewing { get => _active.Viewing; set => _active.Viewing = value; }
     private PasteSession? _paste { get => _active.Paste; set => _active.Paste = value; }
+    private Guid? _activeTextId { get => _active.ActiveTextId; set => _active.ActiveTextId = value; }
 
     /// <summary>Whether any window has unsaved changes.</summary>
     public bool AnyDirty => _windows.Any(w => w.Dirty);
@@ -276,6 +278,7 @@ internal sealed partial class PaintWorkspace : IWindowTabSource
         _active.Paste?.DisposeImages();
         _active.Paste = null;
         _active.ActivePasteId = null;
+        _active.ActiveTextId = null;
         RefreshTabs();
         RefreshStatus();
         NotifyTitle();

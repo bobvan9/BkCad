@@ -130,6 +130,12 @@ public static partial class TranslationsZh
         m["Bold"] = "粗体";
         m["Enter some text."] = "请输入文字。";
         m["Enter a font size from 4 to 500 pixels."] = "字号请输入 4 到 500 像素。";
+
+        // Editable text blocks: the text stays an object until it is baked into the picture.
+        m["Edit text..."] = "编辑文字...";
+        m["Text color"] = "文字颜色";
+        m["Bake into picture"] = "贴到画布";
+        m["Delete text"] = "删除文字";
         m["Compress"] = "压缩";
         m["Quality"] = "质量";
         m["Max long edge (px)"] = "最长边 (px)";

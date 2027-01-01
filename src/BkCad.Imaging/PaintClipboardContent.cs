@@ -313,7 +313,7 @@ public sealed class PaintClipboardContent
                     if (boldEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
                     bold = boldEl.GetBoolean();
                 }
-                return new TextAnnotation(new SKPoint(x, y), text, fontSize, color, bold, background);
+                return new TextAnnotation(new SKPoint(x, y), text, fontSize, color, bold, background, Guid.NewGuid());
             }
             case "highlight":
             {

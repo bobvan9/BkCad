@@ -12,7 +12,7 @@ namespace BkCad.App.Paint;
 
 internal sealed class PaintCanvas : Control
 {
-    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy, MoveBlock, CanvasResize, MovePaste, ResizePaste }
+    private enum DragKind { None, Pan, Pen, Erase, Shape, Crop, Cut, Copy, MoveBlock, MoveText, CanvasResize, MovePaste, ResizePaste }
 
     private enum ResizeHandle { None, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
 
@@ -72,6 +72,13 @@ internal sealed class PaintCanvas : Control
     private Guid _movingBlockId;
     private SKRect _blockStartRect;
     private SKRect _blockCurRect;
+    private Guid _movingTextId;
+    private SKPoint _textStartPos;
+    private RectangleF _textFlattenRect;
+    private bool _textFlattenHover;
+    private bool _textMoveHover;
+    private bool _textBodyHover;
+    private int _textButtonDown;
     private PaintState? _previewState;
     private ResizeHandle _pasteHoverHandle;
     private ResizeHandle _pasteResizeHandle;
@@ -167,6 +174,33 @@ internal sealed class PaintCanvas : Control
     {
         block = _ws.ActiveBlock;
         return block != null && BlockMoveIconRect(block).Contains(css);
+    }
+
+    private RectangleF TextFrameRect(TextAnnotation text) =>
+        ImageRectCss(AnnotationGeometry.Bounds(text));
+
+    /// <summary>The move handle sits just above the text frame so it never covers the words.</summary>
+    private static RectangleF TextMoveIconRect(RectangleF frame) =>
+        new(MathF.Max(frame.Left, frame.Right - MoveIconSize), MathF.Max(0f, frame.Top - MoveIconSize - 2f),
+            MoveIconSize, MoveIconSize);
+
+    /// <summary>Whether a point in CSS pixels grabs the selected text: its move handle, or its frame in the text tool.</summary>
+    private bool HitActiveText(PointF css, TextAnnotation text) =>
+        TextMoveIconRect(TextFrameRect(text)).Contains(css) ||
+        (_ws.Tool == PaintTool.Text && TextFrameRect(text).Contains(css));
+
+    private void BeginTextMove(SKPoint imagePoint)
+    {
+        if (_ws.ActiveText is not { } text) return;
+        _drag = DragKind.MoveText;
+        _movingTextId = text.Id;
+        _textStartPos = text.Position;
+        _dragStart = imagePoint;
+        _textBodyHover = true;
+        _textMoveHover = true;
+        Capture = true;
+        UpdateCursor();
+        Invalidate();
     }
 
     private ResizeHandle HitPendingHandle(PointF css, ImageAnnotation block)
@@ -505,6 +539,13 @@ internal sealed class PaintCanvas : Control
         _movingBlockId = Guid.Empty;
         _blockStartRect = default;
         _blockCurRect = default;
+        _movingTextId = Guid.Empty;
+        _textStartPos = default;
+        _textFlattenRect = RectangleF.Empty;
+        _textFlattenHover = false;
+        _textMoveHover = false;
+        _textBodyHover = false;
+        _textButtonDown = 0;
         _previewState = null;
         _pasteHoverHandle = ResizeHandle.None;
         _pasteResizeHandle = ResizeHandle.None;
@@ -554,7 +595,8 @@ internal sealed class PaintCanvas : Control
             Cursor = _drag == DragKind.None && _pasteButtonHover != 0 ? Cursors.Hand : Cursors.Default;
             return;
         }
-        if (_drag == DragKind.Pan || _drag == DragKind.MoveBlock || _blockHover)
+        if (_drag == DragKind.Pan || _drag == DragKind.MoveBlock || _blockHover ||
+            _drag == DragKind.MoveText || _textMoveHover || _textBodyHover)
         {
             Cursor = Cursors.SizeAll;
             return;
@@ -567,6 +609,11 @@ internal sealed class PaintCanvas : Control
         if (_hoverHandle != ResizeHandle.None)
         {
             Cursor = CursorFor(_hoverHandle);
+            return;
+        }
+        if (_textFlattenHover || _textButtonDown != 0)
+        {
+            Cursor = Cursors.Hand;
             return;
         }
         Cursor = _ws.Tool switch
@@ -748,6 +795,7 @@ internal sealed class PaintCanvas : Control
         }
         _pasteCancelRect = RectangleF.Empty;
         _pasteConfirmRect = RectangleF.Empty;
+        _textFlattenRect = RectangleF.Empty;
         var resizing = _drag == DragKind.CanvasResize && _resizeBounds.Width > 0 && _resizeBounds.Height > 0;
         var bounds = resizing ? _resizeBounds : new SKRectI(0, 0, state.Width, state.Height);
         var r = ImageRectCss(bounds);
@@ -765,6 +813,8 @@ internal sealed class PaintCanvas : Control
         }
         if (!resizing && _ws.ActiveBlockIn(state) is { } block)
             DrawBlockMoveIcon(g, theme, block);
+        if (!resizing && _ws.ActiveTextIn(state) is { } text)
+            DrawTextSelection(g, wCss, hCss, theme, text);
         if (resizing)
         {
             var label = Loc.F("{0} × {1} px", bounds.Width, bounds.Height);
@@ -853,6 +903,40 @@ internal sealed class PaintCanvas : Control
         ChromeStyle.Box(g, rect, rect.Width / 2f, hot ? theme.Accent : theme.BgElev,
             hot ? theme.AccentStrong : theme.Accent, 1.5f);
         ChromeStyle.Icon(g, "move", RectangleF.Inflate(rect, -5f, -5f), hot ? theme.AccentFg : theme.Fg);
+    }
+
+    /// <summary>
+    /// The selected text block stays an object: a dashed frame, a move handle above it and a
+    /// "bake into picture" button below it. Only that button, or the same command in the
+    /// right-click menu, turns the text into pixels.
+    /// </summary>
+    private void DrawTextSelection(UiGraphics g, float wCss, float hCss, UiTheme theme, TextAnnotation text)
+    {
+        var frame = TextFrameRect(text);
+        var moving = _drag == DragKind.MoveText || _previewState != null;
+        using (var pen = new Pen(moving ? theme.AccentStrong : theme.Accent, 1.4f)
+               {
+                   DashStyle = System.Drawing.Drawing2D.DashStyle.Dash,
+               })
+            g.DrawRectangle(pen, frame.X - 2f, frame.Y - 2f, frame.Width + 4f, frame.Height + 4f);
+        var handle = TextMoveIconRect(frame);
+        var handleHot = _textMoveHover || _drag == DragKind.MoveText;
+        ChromeStyle.Box(g, handle, handle.Width / 2f, handleHot ? theme.Accent : theme.BgElev,
+            handleHot ? theme.AccentStrong : theme.Accent, 1.5f);
+        ChromeStyle.Icon(g, "move", RectangleF.Inflate(handle, -5f, -5f), handleHot ? theme.AccentFg : theme.Fg);
+        var label = Loc.T("Bake into picture");
+        var font = ChromeStyle.Ui(11.5f, bold: true);
+        var textW = (float)Math.Ceiling(ChromeStyle.Measure(g, label, font).Width);
+        var pillW = textW + 20f;
+        var x = Math.Clamp(frame.Right - pillW, 4f, MathF.Max(4f, wCss - pillW - 4f));
+        var y = Math.Clamp(frame.Bottom + 6f, 4f, MathF.Max(4f, hCss - 26f));
+        var pill = new RectangleF(x, y, pillW, 24f);
+        _textFlattenRect = pill;
+        var pillHot = _textFlattenHover || _textButtonDown == 1;
+        ChromeStyle.Box(g, pill, 6f, pillHot ? theme.Accent : theme.BgElev,
+            pillHot ? theme.AccentStrong : theme.Accent, 1.2f);
+        ChromeStyle.Text(g, label, font, pillHot ? theme.AccentFg : theme.Fg, pill, StringAlignment.Center,
+            ellipsis: false);
     }
 
     private void DrawEditButton(UiGraphics g, float wCss, UiTheme theme)
@@ -1107,6 +1191,49 @@ internal sealed class PaintCanvas : Control
         var p = ToImage(css);
         _dragStart = p;
         _dragCur = p;
+        if (_ws.ActiveTextIn(state) is { } activeText)
+        {
+            if (_textFlattenRect.Contains(css))
+            {
+                _textButtonDown = 1;
+                _textFlattenHover = true;
+                Capture = true;
+                UpdateCursor();
+                Invalidate();
+                return;
+            }
+            if (HitActiveText(css, activeText))
+            {
+                BeginTextMove(p);
+                return;
+            }
+        }
+        if (_ws.Tool == PaintTool.Text)
+        {
+            if (_ws.TextAt(p) is { } hit)
+            {
+                _ws.SelectText(hit);
+                if (e.Clicks > 1)
+                {
+                    _ws.EditActiveText();
+                    return;
+                }
+                BeginTextMove(p);
+                return;
+            }
+            if (InsideImage(state, p))
+            {
+                _ws.SelectText(null);
+                _ws.AddTextAt(ClampToImage(state, p));
+                return;
+            }
+        }
+        else if (_ws.ActiveTextIn(state) != null)
+        {
+            // Another tool was picked up while a text stayed selected: clicking the canvas puts
+            // the tools back in charge and lets the text be baked from its button until then.
+            _ws.SelectText(null);
+        }
         if (HitBlockMoveIcon(css, out var block))
         {
             _drag = DragKind.MoveBlock;
@@ -1250,10 +1377,17 @@ internal sealed class PaintCanvas : Control
             var overHandle = overBlock
                 ? ResizeHandle.None
                 : HitCanvasHandle(css, new SKRectI(0, 0, state.Width, state.Height));
-            if (overBlock != _blockHover || overHandle != _hoverHandle)
+            var overBakeText = _textFlattenRect != RectangleF.Empty && _textFlattenRect.Contains(css);
+            var overMoveText = _ws.ActiveTextIn(state) is { } text && HitActiveText(css, text) &&
+                               !overBakeText;
+            if (overBlock != _blockHover || overHandle != _hoverHandle || overBakeText != _textFlattenHover ||
+                overMoveText != _textMoveHover || overMoveText != _textBodyHover)
             {
                 _blockHover = overBlock;
                 _hoverHandle = overHandle;
+                _textFlattenHover = overBakeText;
+                _textMoveHover = overMoveText;
+                _textBodyHover = overMoveText;
                 UpdateCursor();
                 Invalidate();
             }
@@ -1325,6 +1459,18 @@ internal sealed class PaintCanvas : Control
                 _resizeBounds = ComputeResizeBounds(_resizeOriginal, _resizeHandle, _dragStart, p);
                 Invalidate();
                 break;
+            case DragKind.MoveText:
+                if (_ws.ActiveTextIn(state) is { } movingText)
+                {
+                    var wanted = new SKPoint(MathF.Round(_textStartPos.X + (p.X - _dragStart.X)),
+                        MathF.Round(_textStartPos.Y + (p.Y - _dragStart.Y)));
+                    var placed = AnnotationGeometry.ClampTextPosition(state, movingText, wanted);
+                    _previewState = placed == movingText.Position
+                        ? null
+                        : state.ReplaceAnnotation(movingText, movingText.WithPosition(placed));
+                    Invalidate();
+                }
+                break;
         }
         base.OnMouseMove(e);
     }
@@ -1339,7 +1485,15 @@ internal sealed class PaintCanvas : Control
             {
                 _rightDown = false;
                 if (Dist(css, _rightStartCss) < 4f && IsHandleCreated)
-                    _ws.ShowCanvasContextMenu(PointToScreen(e.Location));
+                {
+                    var rightPoint = ToImage(css);
+                    if (!_ws.Viewing && _ws.TextAt(rightPoint) is { } text)
+                    {
+                        _ws.SelectText(text);
+                        _ws.ShowTextContextMenu(_ws.ActiveText ?? text, PointToScreen(e.Location));
+                    }
+                    else _ws.ShowCanvasContextMenu(PointToScreen(e.Location));
+                }
             }
             return;
         }
@@ -1444,6 +1598,18 @@ internal sealed class PaintCanvas : Control
                 if (Capture) Capture = false;
                 UpdateCursor();
             }
+            return;
+        }
+        if (_textButtonDown != 0)
+        {
+            var pressed = _textButtonDown;
+            _textButtonDown = 0;
+            if (Capture) Capture = false;
+            _textFlattenHover = false;
+            if (pressed == 1 && e.Button == MouseButtons.Left && _textFlattenRect.Contains(css))
+                _ws.FlattenActiveText();
+            UpdateCursor();
+            Invalidate();
             return;
         }
         if (e.Button != MouseButtons.Left || _drag == DragKind.None) return;
@@ -1571,6 +1737,26 @@ internal sealed class PaintCanvas : Control
                 _blockCurRect = default;
                 break;
             }
+            case DragKind.MoveText:
+            {
+                _dragCur = up;
+                var textId = _movingTextId;
+                var textStart = _textStartPos;
+                _previewState = null;
+                _movingTextId = Guid.Empty;
+                _drag = DragKind.None;
+                _textBodyHover = false;
+                _textMoveHover = false;
+                if (textId != Guid.Empty)
+                {
+                    var wanted = new SKPoint(MathF.Round(textStart.X + (up.X - _dragStart.X)),
+                        MathF.Round(textStart.Y + (up.Y - _dragStart.Y)));
+                    _ws.CommitTextMove(textId, wanted);
+                }
+                UpdateCursor();
+                Invalidate();
+                break;
+            }
             case DragKind.CanvasResize:
             {
                 _dragCur = up;
@@ -1617,6 +1803,14 @@ internal sealed class PaintCanvas : Control
         {
             _hoverHandle = ResizeHandle.None;
             _blockHover = false;
+            UpdateCursor();
+            Invalidate();
+        }
+        if (_textFlattenHover || _textMoveHover || _textBodyHover)
+        {
+            _textFlattenHover = false;
+            _textMoveHover = false;
+            _textBodyHover = false;
             UpdateCursor();
             Invalidate();
         }

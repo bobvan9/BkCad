@@ -62,6 +62,25 @@ public static class AnnotationGeometry
         return null;
     }
 
+    /// <summary>The topmost text block under <paramref name="point"/>, or null when no text is there.</summary>
+    public static TextAnnotation? HitTestText(PaintState? state, SKPoint point)
+    {
+        if (state == null) return null;
+        for (var i = state.Annotations.Count - 1; i >= 0; i--)
+            if (state.Annotations[i] is TextAnnotation text && Hit(text, point)) return text;
+        return null;
+    }
+
+    /// <summary>The text position that keeps a block inside the canvas (oversized text sticks to the top-left).</summary>
+    public static SKPoint ClampTextPosition(PaintState state, TextAnnotation text, SKPoint position)
+    {
+        var bounds = Bounds(text);
+        var delta = PlacementDelta(
+            new SKRect(position.X, position.Y, position.X + bounds.Width, position.Y + bounds.Height),
+            state.Width, state.Height);
+        return new SKPoint(MathF.Round(position.X + delta.X), MathF.Round(position.Y + delta.Y));
+    }
+
     /// <summary>
     /// Moves a group's bounds just inside the target canvas: they keep their coordinates when they fit,
     /// otherwise they slide to the nearest edge. Oversized content sticks to the top-left corner.

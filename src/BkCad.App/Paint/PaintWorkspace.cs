@@ -247,6 +247,7 @@ internal sealed partial class PaintWorkspace : Panel
         _pointerText = "";
         _active.HasView = false;
         _active.ActivePasteId = null;
+        _active.ActiveTextId = null;
         _canvas.OnDocumentLoaded();
         RefreshTabs();
         RefreshStatus();
@@ -303,8 +304,28 @@ internal sealed partial class PaintWorkspace : Panel
     public void OpenCapturedImage(SKBitmap bitmap)
     {
         if (_history != null) AddWindow();
-        LoadDocument(new PaintState(bitmap), Loc.T("Screenshot") + ".png", null, null, dirty: true);
+        LoadDocument(new PaintState(bitmap), UniqueTitle(Loc.T("Screenshot") + ".png"), null, null, dirty: true);
         AppLog.Info($"Opened captured picture: {bitmap.Width}x{bitmap.Height}");
+    }
+
+    /// <summary>
+    /// A title no other open picture window uses, numbered the way Paint does: screenshot.png,
+    /// screenshot2.png, screenshot3.png… so two captures never share a name and can never
+    /// overwrite each other on save.
+    /// </summary>
+    private string UniqueTitle(string name)
+    {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in _windows) taken.Add(w.Title);
+        if (!taken.Contains(name)) return name;
+        var extension = Path.GetExtension(name);
+        var stem = extension.Length > 0 ? name[..^extension.Length] : name;
+        for (var n = 2; n < 10000; n++)
+        {
+            var candidate = stem + n.ToString(CultureInfo.InvariantCulture) + extension;
+            if (!taken.Contains(candidate)) return candidate;
+        }
+        return name;
     }
 
     public void NewPicture() => NewBlank(1200, 800, SKColors.White);
@@ -961,21 +982,6 @@ internal sealed partial class PaintWorkspace : Panel
         SetColor(new SKColor(c.Red, c.Green, c.Blue, 255));
     }
 
-    public void AddTextAt(SKPoint position)
-    {
-        var state = State;
-        if (state == null || _viewing) return;
-        var defaultSize = Math.Clamp(MathF.Round(MathF.Min(state.Width, state.Height) * 0.04f), 14f, 96f);
-        (string Text, float FontSize, bool Bold)? result;
-        using (var dlg = new PaintTextDialog(defaultSize))
-        {
-            if (RunDialog(dlg) != DialogResult.OK) return;
-            result = dlg.Result;
-        }
-        if (result is { } r)
-            CommitAnnotation(new TextAnnotation(position, r.Text, r.FontSize, _color, r.Bold));
-    }
-
     public void AddNumberAt(SKPoint position)
     {
         var state = State;
@@ -1391,8 +1397,18 @@ internal sealed partial class PaintWorkspace : Panel
                 SetViewing(false);
                 return true;
             }
+            if (ActiveText != null)
+            {
+                SelectText(null);
+                return true;
+            }
             _canvas.CancelDraft();
             _canvas.Invalidate();
+            return true;
+        }
+        if (key == Keys.Delete && !HasPendingPaste && ActiveText != null)
+        {
+            DeleteActiveText();
             return true;
         }
         if (!_viewing)

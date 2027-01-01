@@ -242,8 +242,10 @@ internal sealed class PaintTextDialog : PaintDialogBase
 
     public (string Text, float FontSize, bool Bold)? Result { get; private set; }
 
-    public PaintTextDialog(float defaultSize) : base("Add text", false,
-        new FootSpec("Cancel", "cancel"), new FootSpec("Add", "ok", primary: true))
+    /// <summary>The new-text dialog, or the edit dialog when a text is passed in to be changed.</summary>
+    public PaintTextDialog(float defaultSize, string? text = null, bool bold = false)
+        : base(text == null ? "Add text" : "Edit text", false,
+            new FootSpec("Cancel", "cancel"), new FootSpec(text == null ? "Add" : "OK", "ok", primary: true))
     {
         _text = AddInput();
         _text.Multiline = true;
@@ -251,6 +253,8 @@ internal sealed class PaintTextDialog : PaintDialogBase
         _text.AutoSize = false;
         _text.ScrollBars = ScrollBars.Vertical;
         _text.AccessibleName = Loc.T(TextLabel);
+        if (text != null) _text.Text = text;
+        _bold = bold;
         _size = AddInput(((int)MathF.Round(defaultSize)).ToString(CultureInfo.InvariantCulture));
         _size.AccessibleName = Loc.T(SizeLabel);
     }
