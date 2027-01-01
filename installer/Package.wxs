@@ -262,7 +262,7 @@
       <RegistryValue Root="HKLM" Key="Software\BkCad\Capabilities\FileAssociations" Name=".webp" Type="string" Value="BkCad.WEBP" />
     </Component>
 
-    <Feature Id="Main" Title="BkCad" Description="BkCad 主程序及各工作区（PDF、图片、2D、邮件、ERP）。"
+    <Feature Id="Main" Title="BkCad" Description="BkCad 主程序及各工作区（PDF、图片、2D、邮件、ERP、截屏翻译）。"
              Display="expand" Level="1" AllowAbsent="no" AllowAdvertise="no" ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentGroupRef Id="UpdateFiles" />
