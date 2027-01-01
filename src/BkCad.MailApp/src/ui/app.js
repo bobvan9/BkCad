@@ -958,6 +958,19 @@ export function renderApp(root, ctx) {
     return el('div.menu-anchor', {}, accountBtn);
   };
 
+  // The unread count hung off the account name in the brand. It counts the
+  // inbox alone, exactly like the window title and the tray badge, and is
+  // written by updateNavCounts() so all three agree at every moment.
+  let brandCount = null;
+
+  // Both brand layouts hang the same count off the name: the account brand for
+  // a signed-in mailbox, and the plain "Mail" brand the preview uses.
+  const brandCountEl = () => {
+    brandCount = el('span.brand-count', { 'aria-hidden': 'true' });
+    brandCount.hidden = true;
+    return brandCount;
+  };
+
   const brandAccount = () => {
     const identity = accountIdentity(activeAccount);
     const label = activeAccount ? (accountLabel(activeAccount) || identity) : 'Mail';
@@ -972,6 +985,7 @@ export function renderApp(root, ctx) {
         html: icon(meta.icon, 17, 2),
       }),
       el('span.brand-name', {}, activeAccount ? raw(label) : 'Mail'),
+      brandCountEl(),
     );
     if (identity) button.title = identity;
     attachMenu(button, () => {
@@ -1019,6 +1033,7 @@ export function renderApp(root, ctx) {
     : el('div.brand', {},
         el('img.brand-icon', { src: './app-icon.png', width: 24, height: 24, alt: '' }),
         el('h1.brand-name', {}, 'Mail'),
+        brandCountEl(),
       );
 
   const topbar = el('header.topbar', {},
@@ -1451,11 +1466,30 @@ export function renderApp(root, ctx) {
     return count;
   };
 
+  // The account name, the window title and the tray badge all answer "how much
+  // of my mail have I not read yet", so they add up every folder that holds
+  // mail waiting: the inbox, Snoozed and every custom server folder, each
+  // message once. Sent and Drafts are the user's own mail, and Trash is mail
+  // the user already threw away, so neither adds to the total.
+  const accountBoxes = () => ['inbox', 'snoozed', ...CUSTOM_FOLDERS.map((f) => f.box)];
+  const countUnreadEverywhere = () => {
+    const seen = new Set();
+    for (const sourceId of accountBoxes()) {
+      const ids = folderIds.get(sourceId);
+      if (ids) {
+        for (const id of ids) if (!readState.isRead(id)) seen.add(id);
+        continue;
+      }
+      for (const message of boxes[sourceId]?.messages ?? []) {
+        if (message.box !== sourceId) continue;
+        const id = flagId(message.name);
+        if (!readState.isRead(id)) seen.add(id);
+      }
+    }
+    return seen.size;
+  };
+
   const updateNavCounts = () => {
-    const inboxIds = folderIds.get('inbox');
-    const inboxUnread = inboxIds
-      ? countUnreadIds(inboxIds)
-      : readState.unreadCount(boxes.inbox.messages.map((m) => m.name));
     for (const nav of navs) {
       const v = VIEWS.find((item) => item.id === nav.id);
       let count = 0;
@@ -1487,12 +1521,20 @@ export function renderApp(root, ctx) {
       }
       nav.count.textContent = count > 0 ? String(count) : '';
     }
-    // The tab is the only part of the app a user sees while working in
-    // another one, and counts the inbox alone.
-    document.title = inboxUnread ? tf('{x} ({x})', t(BASE_TITLE), inboxUnread) : t(BASE_TITLE);
-    if (!ctx.sample && hostAvailable() && inboxUnread !== hostUnreadCount) {
-      hostUnreadCount = inboxUnread;
-      hostNotify('mail.unread', { count: inboxUnread });
+    // The tab, the account name and the tray badge all report the same
+    // whole-mailbox total, so a user working in another window and a user
+    // glancing at the sidebar are never told two different numbers.
+    const accountUnread = countUnreadEverywhere();
+    document.title = accountUnread ? tf('{x} ({x})', t(BASE_TITLE), accountUnread) : t(BASE_TITLE);
+    if (brandCount) {
+      brandCount.textContent = accountUnread
+        ? (accountUnread > 99 ? '99+' : String(accountUnread))
+        : '';
+      brandCount.hidden = !accountUnread;
+    }
+    if (!ctx.sample && hostAvailable() && accountUnread !== hostUnreadCount) {
+      hostUnreadCount = accountUnread;
+      hostNotify('mail.unread', { count: accountUnread });
     }
   };
 

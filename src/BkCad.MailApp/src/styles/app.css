@@ -173,6 +173,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Unread mail hung off the account name. Orange, not the error red: it is a
+   "there is new mail" nudge that has to sit beside the name without shouting. */
+.brand-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--brand-count-bg);
+  color: var(--brand-count-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.brand-count[hidden] { display: none; }
 .account-badge {
   display: inline-flex;
   align-items: center;

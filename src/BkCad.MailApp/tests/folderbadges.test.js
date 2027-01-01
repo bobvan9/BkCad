@@ -182,7 +182,9 @@ describe('unread badges across folders', () => {
     await settle(400);
     expect(badge('Inbox')).toBe('13');
     expect(badge('Snoozed')).toBe('1');
-    expect(document.title).toBe('Mail (13)');
+    // The tab title carries the whole-mailbox total, so snoozed mail still
+    // counts there even though it left the inbox.
+    expect(document.title).toBe('Mail (14)');
 
     await undoLast();
     expect(badge('Inbox')).toBe('14');
@@ -225,6 +227,49 @@ describe('unread badges across folders', () => {
     await undoLast();
     expect(badge('Inbox')).toBe('14');
     expect(badge('Work')).toBe('1');
+  });
+
+  // The account badge, the tab title and the tray badge all answer how much of
+  // the mailbox is still unread, so each is the sum of every folder holding
+  // mail that still waits -- the inbox, Snoozed and custom server folders --
+  // with each message counted once. Trash is mail already thrown away.
+  const accountTotal = () => ['Inbox', 'Snoozed', 'Work']
+    .reduce((sum, label) => sum + Number(badge(label) || 0), 0);
+
+  it('adds up unread mail across every folder beside the account name', async () => {
+    await mountSample({ seedWork: true });
+    const brandBadge = () => root.querySelector('.brand-count');
+    expect(brandBadge()).not.toBeNull();
+    expect(brandBadge().hidden).toBe(false);
+    // A custom folder only reports what it holds once it has been listed; the
+    // desktop host hands the same ids over for every folder at start-up.
+    await openFolder('Work');
+    expect(brandBadge().textContent).toBe('15');
+    expect(brandBadge().textContent).toBe(String(accountTotal()));
+
+    // Trashed mail is already thrown away: it keeps its own Trash badge but
+    // leaves both the account total and the tab title.
+    await openFolder('Inbox');
+    await drag(rows()[0], 'Trash');
+    expect(badge('Trash')).toBe('1');
+    expect(brandBadge().textContent).toBe(String(accountTotal()));
+    expect(brandBadge().textContent).toBe('14');
+    expect(document.title).toBe('Mail (14)');
+
+    await openFolder('Trash');
+    root.querySelector('.row .read-toggle').click();
+    await settle();
+    expect(brandBadge().textContent).toBe('14');
+  });
+
+  it('hides the account-name badge when the whole mailbox is read', async () => {
+    await mountSample();
+    const brandBadge = () => root.querySelector('.brand-count');
+    expect(brandBadge().hidden).toBe(false);
+
+    root.querySelector('[aria-label="Mark all as read"]').click();
+    expect(await waitFor(() => brandBadge().hidden)).toBe(true);
+    expect(brandBadge().textContent).toBe('');
   });
 
   it('leaves Sent out of unread counts and keeps the draft count on Drafts', async () => {
@@ -326,7 +371,8 @@ describe('unread badges from the desktop host index', () => {
     expect(badge('Inbox')).toBe('1');
     expect(badge('Snoozed')).toBe('1');
     expect(badge('Sent')).toBe('');
-    expect(document.title).toBe('Mail (1)');
+    // Inbox + Snoozed + Work, with the two trashed messages left out.
+    expect(document.title).toBe('Mail (3)');
     expect(posted.some((message) => message.type === 'mail.folderIds')).toBe(true);
 
     const row = root.querySelector('.row');
@@ -336,27 +382,44 @@ describe('unread badges from the desktop host index', () => {
     expect(badge('Starred')).toBe('1');
   });
 
-  it('reports the unread inbox count to the desktop tray badge when it changes', async () => {
+  it('caps the account-name badge at 99+ for a very large inbox', async () => {
+    folderMap = {
+      inbox: Array.from({ length: 120 },
+        (_, i) => `019965b0-0000-7000-8000-${String(i).padStart(12, '0')}`),
+      snoozed: [], trash: [], sent: [], [WORK]: [],
+    };
+    renderApp(root, {
+      fs, mailPath, objectsPath, sample: false, account: { username: 'tester' },
+      drafts: createDraftStore('tester', memoryStorage()), onCompose: () => {},
+      customFolders: FOLDERS,
+    });
+    const brandBadge = () => root.querySelector('.brand-count');
+    expect(await waitFor(() => brandBadge()?.textContent === '99+')).toBe(true);
+    expect(brandBadge().hidden).toBe(false);
+  });
+
+  it('reports the whole-mailbox unread total to the desktop tray badge', async () => {
     renderApp(root, {
       fs, mailPath, objectsPath, sample: false, account: { username: 'tester' },
       drafts: createDraftStore('tester', memoryStorage()), onCompose: () => {},
       customFolders: FOLDERS,
     });
     const reports = () => posted.filter((message) => message.type === 'mail.unread');
-    expect(await waitFor(() => reports().at(-1)?.count === 1)).toBe(true);
+    // Inbox + Snoozed + Work; the two trashed messages never reach the tray.
+    expect(await waitFor(() => reports().at(-1)?.count === 3)).toBe(true);
     expect(reports().every((message) => message.id == null)).toBe(true);
     const count = reports().length;
 
-    // Unrelated count refreshes with the same inbox total stay quiet.
+    // Unrelated count refreshes with the same total stay quiet.
     root.querySelector('.row .star-btn').click();
     await settle(150);
     expect(reports().length).toBe(count);
 
     root.querySelector('.row .read-toggle').click();
-    expect(await waitFor(() => reports().at(-1)?.count === 0)).toBe(true);
+    expect(await waitFor(() => reports().at(-1)?.count === 2)).toBe(true);
 
     root.querySelector('.row .read-toggle').click();
-    expect(await waitFor(() => reports().at(-1)?.count === 1)).toBe(true);
+    expect(await waitFor(() => reports().at(-1)?.count === 3)).toBe(true);
   });
 
   it('does not report a tray badge count for the sample mailbox', async () => {

@@ -35,6 +35,10 @@
   --attach-line: #e8a100;
   --attach-ink: #7a4e00;
 
+  /* Unread count beside the account name: orange, distinct from --danger. */
+  --brand-count-bg: #e8710a;
+  --brand-count-ink: #ffffff;
+
   --reminder-bg-a: #e8b96a;
   --reminder-bg-b: #dba049;
   --reminder-bg-c: #cf8e3b;
@@ -79,6 +83,9 @@
   --attach-line: #fdd663;
   --attach-ink: #fdd663;
 
+  --brand-count-bg: #f2a04a;
+  --brand-count-ink: #2a1600;
+
   --reminder-bg-a: #a66b26;
   --reminder-bg-b: #905a1d;
   --reminder-bg-c: #7c4a15;
@@ -117,6 +124,9 @@
     --attach-wash: #3b2e10;
     --attach-line: #fdd663;
     --attach-ink: #fdd663;
+
+    --brand-count-bg: #f2a04a;
+    --brand-count-ink: #2a1600;
 
     --reminder-bg-a: #a66b26;
     --reminder-bg-b: #905a1d;

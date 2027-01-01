@@ -113,7 +113,10 @@ internal sealed class MailWorkspace : Panel
     /// <summary>The active account (or the app name) changed.</summary>
     public event Action<string>? TitleChanged;
 
-    /// <summary>The unread Inbox count reported by the page changed.</summary>
+    /// <summary>
+    /// The whole-mailbox unread total reported by the page changed: the inbox,
+    /// Snoozed and every custom folder, with Trash, Sent and Drafts left out.
+    /// </summary>
     public event Action<int>? UnreadCountChanged;
 
     /// <summary>The tray unread badge preference changed on disk or in the Options dialog.</summary>
