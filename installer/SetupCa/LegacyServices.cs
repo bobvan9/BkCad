@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace BkCad.SetupCa;
@@ -31,15 +32,69 @@ public static class LegacyServices
         "BKRemoteHost", "BkCadRemoteHost", "BKTunnelManager", "BkCadTunnelManager",
     };
 
+    /// <summary>Process names the removed engines registered as Windows services.</summary>
+    private static readonly string[] EngineProcessNames =
+    {
+        "BkCad.RemoteHost", "BkCad.TunnelHost",
+    };
+
     private const string TunnelAdapterPrefix = "BKTunnel$";
     private const string LegacyAdapterPrefix = "WireGuardTunnel$";
     private const string DriverServiceName = "WireGuard";
 
-    /// <summary>Stops and deletes the services registered by the removed engines.</summary>
-    public static void Clean(Action<string> log)
+    /// <summary>
+    /// Kills the engine processes, then deletes the services they registered. The engine hosts
+    /// ignore the SCM stop control (the upgrade log shows error 487), so a polite stop leaves
+    /// them running: the service entry survives, the engine keeps holding its executables (the
+    /// folder delete then fails with access denied) and the stale service stays visible in
+    /// services.msc. Terminating the process is the only reliable way out.
+    /// </summary>
+    public static void Clean(string? installDir, Action<string> log)
     {
+        KillEngineProcesses(installDir, log);
+        List<string> candidates = EnumerateLegacy(log);
+        if (candidates.Count == 0)
+        {
+            log("legacy services: none registered.");
+        }
+        else
+        {
+            foreach (string name in ServiceOrder(candidates))
+                DeleteService(name, log);
+        }
+
+        // A service configured with failure actions may respawn its host right after the kill,
+        // which would lock the engine files again; sweep once more now that the services are
+        // marked for deletion, before the caller deletes the folders.
+        KillEngineProcesses(installDir, log);
+
+        if (!StandaloneWireGuardInstalled(log))
+            RemoveDriverPackage(log);
+    }
+
+    /// <summary>
+    /// The legacy services still registered after the cleanup ran. DeleteService only marks a
+    /// service; the SCM drops the entry once its process has exited, so poll before calling
+    /// anything a failure.
+    /// </summary>
+    public static List<string> Remaining(Action<string> log)
+    {
+        List<string> left = EnumerateLegacy(log);
+        for (int attempt = 0; attempt < 30 && left.Count > 0; attempt++)
+        {
+            Thread.Sleep(500);
+            left = EnumerateLegacy(line => { });
+        }
+        if (left.Count > 0)
+            log("legacy services: still registered after cleanup: " + string.Join(", ", left));
+        return left;
+    }
+
+    /// <summary>Service names that belong to the removed engines.</summary>
+    private static List<string> EnumerateLegacy(Action<string> log)
+    {
+        List<string> names = new List<string>();
         bool keepWireGuard = StandaloneWireGuardInstalled(log);
-        List<string> candidates = new List<string>();
         try
         {
             using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
@@ -47,25 +102,203 @@ public static class LegacyServices
             if (services == null)
             {
                 log("legacy services: service registry not readable.");
-                return;
+                return names;
             }
             foreach (string name in services.GetSubKeyNames())
             {
                 if (IsLegacyName(name, keepWireGuard, log))
-                    candidates.Add(name);
+                    names.Add(name);
             }
         }
         catch (Exception ex)
         {
             log("legacy services: enumeration failed: " + ex.Message);
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// Terminates the removed engines so the service entries can actually disappear and the
+    /// engine folders stop being locked. A process is ours when it is one of the engine hosts by
+    /// name, or when its image lives in one of the engine folders (install folder or the old
+    /// ProgramData runtime), which also catches renamed builds of the same engine. The app and
+    /// the update host are never touched.
+    /// </summary>
+    private static void KillEngineProcesses(string? installDir, Action<string> log)
+    {
+        // The engine hosts run as LocalSystem; opening them for termination needs the debug
+        // privilege even when the installer itself is running elevated.
+        EnableDebugPrivilege(log);
+        List<string> roots = new List<string>();
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            string root = installDir!.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            roots.Add(Path.Combine(root, "Remote"));
+            roots.Add(Path.Combine(root, "TunnelEngine"));
+        }
+        string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (!string.IsNullOrWhiteSpace(common))
+        {
+            roots.Add(Path.Combine(common, "BkCad", "Remote"));
+            roots.Add(Path.Combine(common, "BkCad", "WireGuard"));
+        }
+
+        Process[] processes;
+        try
+        {
+            processes = Process.GetProcesses();
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: could not enumerate processes: " + ex.Message);
             return;
         }
 
-        foreach (string name in ServiceOrder(candidates))
-            DeleteService(name, log);
+        foreach (Process process in processes)
+        {
+            using (process)
+            {
+                string name;
+                try
+                {
+                    name = process.ProcessName;
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+                if (string.Equals(name, "BkCad.App", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "BkCad.UpdateHost", StringComparison.OrdinalIgnoreCase))
+                    continue;
 
-        if (!keepWireGuard)
-            RemoveDriverPackage(log);
+                bool byName = false;
+                foreach (string host in EngineProcessNames)
+                {
+                    if (string.Equals(name, host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        byName = true;
+                        break;
+                    }
+                }
+                string path = TryGetImagePath(process);
+                bool byPath = path.Length > 0 && StartsInsideAny(path, roots);
+                if (!byName && !byPath)
+                    continue;
+
+                try
+                {
+                    process.Kill();
+                    if (process.WaitForExit(10_000))
+                        log("legacy cleanup: terminated " + name + " (pid " + process.Id + ", " + path + ").");
+                    else
+                        log("legacy cleanup: " + name + " (pid " + process.Id + ") did not exit in time.");
+                }
+                catch (Exception ex)
+                {
+                    log("legacy cleanup: could not terminate " + name + " (pid " + process.Id + "): " + ex.Message);
+                }
+            }
+        }
+        // Give Windows a moment to release the image handles before the service and file steps.
+        Thread.Sleep(500);
+    }
+
+    private static string TryGetImagePath(Process process)
+    {
+        try
+        {
+            return process.MainModule?.FileName ?? "";
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>Enables SeDebugPrivilege for the installer process (best effort).</summary>
+    private static void EnableDebugPrivilege(Action<string> log)
+    {
+        IntPtr token = IntPtr.Zero;
+        try
+        {
+            if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges | TokenQuery, out token))
+            {
+                log("legacy cleanup: could not open the process token (error " + Marshal.GetLastWin32Error() + ").");
+                return;
+            }
+            if (!LookupPrivilegeValue(null, SeDebugPrivilege, out long luid))
+            {
+                log("legacy cleanup: could not look up SeDebugPrivilege.");
+                return;
+            }
+            TokenPrivileges privileges = new TokenPrivileges
+            {
+                PrivilegeCount = 1,
+                Luid = luid,
+                Attributes = SePrivilegeEnabled,
+            };
+            int size = Marshal.SizeOf(typeof(TokenPrivileges));
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(privileges, buffer, false);
+                if (!AdjustTokenPrivileges(token, false, buffer, 0, IntPtr.Zero, IntPtr.Zero))
+                    log("legacy cleanup: could not enable SeDebugPrivilege (error " + Marshal.GetLastWin32Error() + ").");
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: SeDebugPrivilege step failed: " + ex.Message);
+        }
+        finally
+        {
+            if (token != IntPtr.Zero)
+                CloseHandle(token);
+        }
+    }
+
+    private const uint TokenAdjustPrivileges = 0x0020;
+    private const uint TokenQuery = 0x0008;
+    private const uint SePrivilegeEnabled = 0x00000002;
+    private const string SeDebugPrivilege = "SeDebugPrivilege";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivileges
+    {
+        public int PrivilegeCount;
+        public long Luid;
+        public uint Attributes;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool LookupPrivilegeValue(string? systemName, string name, out long luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool AdjustTokenPrivileges(
+        IntPtr tokenHandle, bool disableAllPrivileges, IntPtr newState, int bufferLength, IntPtr previousState, IntPtr returnLength);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static bool StartsInsideAny(string path, List<string> roots)
+    {
+        foreach (string root in roots)
+        {
+            string prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -299,40 +532,82 @@ public static class LegacyServices
             if (service == IntPtr.Zero)
             {
                 int error = Marshal.GetLastWin32Error();
+                // 1060 = no such service: already gone, nothing to do.
                 if (error != 1060)
                     log("legacy services: could not open " + name + " (error " + error + ").");
                 return;
             }
+            bool deleted;
+            int deleteError = 0;
             try
             {
                 if (!ControlService(service, ServiceControlStop, IntPtr.Zero))
                 {
                     int error = Marshal.GetLastWin32Error();
-                    // 1062 = not running, 1061 = stop already pending.
+                    // 1062 = not running, 1061 = stop already pending. Anything else (the engine
+                    // hosts answer 487) is covered by the process termination that ran first.
                     if (error != 1062 && error != 1061)
-                        log("legacy services: stop of " + name + " returned error " + error + ".");
+                        log("legacy services: stop of " + name + " returned error " + error + "; the engine process was terminated instead.");
                 }
-                System.Threading.Thread.Sleep(400);
-                if (DeleteService(service))
-                {
-                    log("legacy cleanup: removed service " + name);
-                    return;
-                }
-                int deleteError = Marshal.GetLastWin32Error();
+                Thread.Sleep(400);
+                deleted = DeleteService(service);
+                if (!deleted)
+                    deleteError = Marshal.GetLastWin32Error();
+            }
+            finally
+            {
+                // The entry only disappears once the last handle to the service is closed.
+                CloseServiceHandle(service);
+            }
+
+            if (!deleted)
+            {
                 if (deleteError == ErrorServiceMarkedForDelete)
                     log("legacy cleanup: service " + name + " was already marked for deletion.");
                 else
                     log("legacy cleanup: could not delete service " + name + " (error " + deleteError + ").");
+                return;
             }
-            finally
-            {
-                CloseServiceHandle(service);
-            }
+            if (WaitForServiceRemoval(name, 8000))
+                log("legacy cleanup: removed service " + name);
+            else
+                log("legacy cleanup: deleted service " + name +
+                    "; the entry clears when its process exits or at the next reboot.");
         }
         finally
         {
             CloseServiceHandle(scm);
         }
+    }
+
+    /// <summary>
+    /// DeleteService only marks the service; the SCM drops the registry entry once the service
+    /// has stopped and every handle is closed. Poll so the install log says whether the service
+    /// is really gone instead of claiming success while services.msc still lists it.
+    /// </summary>
+    private static bool WaitForServiceRemoval(string name, int timeoutMs)
+    {
+        int waited = 0;
+        while (waited <= timeoutMs)
+        {
+            IntPtr scm = OpenSCManager(null, null, ScManagerConnect);
+            if (scm == IntPtr.Zero)
+                return false;
+            try
+            {
+                IntPtr service = OpenService(scm, name, ServiceQueryStatus);
+                if (service == IntPtr.Zero)
+                    return Marshal.GetLastWin32Error() == 1060;
+                CloseServiceHandle(service);
+            }
+            finally
+            {
+                CloseServiceHandle(scm);
+            }
+            Thread.Sleep(250);
+            waited += 250;
+        }
+        return false;
     }
 
     /// <summary>Removes the engine version markers the old installers wrote next to InstallDir.</summary>

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using WixToolset.Dtf.WindowsInstaller;
 
@@ -8,8 +11,9 @@ namespace BkCad.SetupCa;
 // Removes leftovers placed by older BkCad installers that the MSI major-upgrade uninstall
 // cannot reach: stale file associations, unused culture folders, WebView2 XML docs,
 // pre-folder engine files, the removed tunnel/remote services and the old ProgramData
-// runtimes. Runs after InstallFinalize so the old services are stopped, the old product is
-// uninstalled and the new runtime is already extracted next to the engine.
+// runtimes. Runs before InstallFinalize (inside the install transaction, so a failure rolls the
+// upgrade back) and after RemoveExistingProducts, so the old product is already uninstalled and
+// the new runtime is already extracted next to the engine.
 public static class LegacyCleanup
 {
     private static readonly string[] LegacyCultureDirs =
@@ -52,9 +56,47 @@ public static class LegacyCleanup
         {
             log("legacy cleanup: registry step failed: " + ex.Message);
         }
+        string? installDir = null;
         try
         {
-            string? installDir = ResolveInstallDir(session);
+            installDir = ResolveInstallDir(session);
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: could not resolve the install folder: " + ex.Message);
+        }
+        // The services go first: their hosts keep the engine executables open, and a folder
+        // delete that runs before the processes are gone fails with access denied and leaves the
+        // whole engine folder behind (that is exactly what version 1.0.6.55 did).
+        List<string> remaining = new List<string>();
+        try
+        {
+            LegacyServices.Clean(installDir, log);
+            remaining = LegacyServices.Remaining(log);
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: service step failed: " + ex.Message);
+            remaining.Add("(服务清理步骤异常: " + ex.Message + ")");
+        }
+        // The removed engines must be gone before this version is installed. If a service still
+        // exists the machine keeps running an old tunnel/remote-assistance host that nobody
+        // maintains, so stop the installation instead of reporting a clean install and leave the
+        // user with a stale service they cannot get rid of. An uninstall is never blocked this
+        // way: the user is removing the product anyway.
+        if (remaining.Count > 0)
+        {
+            if (string.Equals(session["REMOVE"], "ALL", StringComparison.OrdinalIgnoreCase))
+                log("legacy cleanup: services still present (" + string.Join(", ", remaining) +
+                    "), continuing because this is an uninstall.");
+            else
+            {
+                AbortInstall(session, remaining, log);
+                return ActionResult.Failure;
+            }
+        }
+        try
+        {
             if (string.IsNullOrEmpty(installDir))
                 log("legacy cleanup: install folder not found, skipping file cleanup.");
             else
@@ -63,17 +105,6 @@ public static class LegacyCleanup
         catch (Exception ex)
         {
             log("legacy cleanup: install folder step failed: " + ex.Message);
-        }
-        // The services go after the file sweep so an engine that was still registered cannot
-        // recreate its folder, and the version markers go last so a failed service removal
-        // stays visible on the next run.
-        try
-        {
-            LegacyServices.Clean(log);
-        }
-        catch (Exception ex)
-        {
-            log("legacy cleanup: service step failed: " + ex.Message);
         }
         try
         {
@@ -95,6 +126,85 @@ public static class LegacyCleanup
         }
         return ActionResult.Success;
     }
+
+    /// <summary>
+    /// Stops the installation when the removed engines cannot be cleared, and makes sure the
+    /// person in front of the machine reads it: a silent install (the update service runs
+    /// msiexec /qn) has no MSI dialog, so the notice is pushed to the active console session.
+    /// </summary>
+    private static void AbortInstall(Session session, List<string> remaining, Action<string> log)
+    {
+        string names = string.Join("、", remaining);
+        string title = "BkCad 安装终止";
+        string message =
+            "BkCad 安装已终止。\r\n\r\n" +
+            "电脑上仍残留旧版的隧道/远程协助服务，无法自动清除：" + names + "\r\n\r\n" +
+            "请重启电脑后再安装一次；如果仍然出现此提示，请联络 Bob 处理。";
+        log("legacy cleanup: aborting the installation, services still present: " + names);
+        try
+        {
+            session.Message(InstallMessage.Error, new Record { FormatString = message });
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: could not queue the installer error message: " + ex.Message);
+        }
+        ShowInActiveSession(title, message, log);
+    }
+
+    private static void ShowInActiveSession(string title, string message, Action<string> log)
+    {
+        try
+        {
+            uint currentSession;
+            if (!ProcessIdToSessionId((uint)Process.GetCurrentProcess().Id, out currentSession))
+                return;
+            uint consoleSession = WTSGetActiveConsoleSessionId();
+            if (consoleSession == 0xFFFFFFFF || consoleSession == currentSession)
+                return; // an interactive install already shows the MSI error dialog
+            int response;
+            WTSSendMessage(
+                IntPtr.Zero,
+                (int)consoleSession,
+                title,
+                (uint)(title.Length * 2),
+                message,
+                (uint)(message.Length * 2),
+                MessageBoxIconError | MessageBoxOk | MessageBoxSetForeground | MessageBoxTopMost,
+                120,
+                out response,
+                wait: false);
+            log("legacy cleanup: shown the abort notice in console session " + consoleSession + ".");
+        }
+        catch (Exception ex)
+        {
+            log("legacy cleanup: could not show the abort notice: " + ex.Message);
+        }
+    }
+
+    private const uint MessageBoxOk = 0x00000000;
+    private const uint MessageBoxIconError = 0x00000010;
+    private const uint MessageBoxSetForeground = 0x00010000;
+    private const uint MessageBoxTopMost = 0x00040000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WTSSendMessage(
+        IntPtr server,
+        int sessionId,
+        string title,
+        uint titleLength,
+        string message,
+        uint messageLength,
+        uint style,
+        int timeout,
+        out int response,
+        bool wait);
 
     internal static void CleanRegistry(RegistryKey classes, Action<string> log)
     {
@@ -207,14 +317,21 @@ public static class LegacyCleanup
     {
         if (!Directory.Exists(path))
             return;
-        try
+        for (int attempt = 1; attempt <= 4; attempt++)
         {
-            Directory.Delete(path, recursive: true);
-            log("legacy cleanup: removed " + label + " (" + path + ")");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            log("legacy cleanup: could not remove " + label + " (" + path + "): " + ex.Message);
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                log("legacy cleanup: removed " + label + " (" + path + ")");
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 4)
+                    log("legacy cleanup: could not remove " + label + " (" + path + "): " + ex.Message);
+                else
+                    System.Threading.Thread.Sleep(400 * attempt);
+            }
         }
     }
 }
