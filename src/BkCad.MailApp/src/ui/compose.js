@@ -786,6 +786,21 @@ export function openCompose({
   // recipient and a subject and nothing written yet is a send.
   const subject = field(idFor('compose-subject'), 'Subject', start.subject, '',
     () => focusMessage());
+
+  // A subject nobody has written yet is named after the first file attached: the
+  // file usually *is* the message. Anything typed in the field -- a draft that
+  // arrived with a subject, or a subject the writer wrote and then cleared --
+  // stays theirs, so this only ever fills a field that is empty and untouched.
+  let subjectTouched = Boolean(String(start.subject ?? '').trim());
+  subject.input.addEventListener('input', () => { subjectTouched = true; });
+  const suggestSubject = (filename) => {
+    if (subjectTouched || subject.input.value.trim()) return;
+    const inferred = subjectFromFilename(filename);
+    if (!inferred) return;
+    subject.input.value = inferred;
+    if (subject.input.getAttribute('aria-invalid')) clearProblem();
+    queueSave();
+  };
   const editor = createEditor({
     label: 'Message body',
     placeholder: 'Write your message…',
@@ -1182,6 +1197,9 @@ export function openCompose({
       setStatus(tf('Attachments exceed {x}. Remove a file to continue.', formatSize(MAX_ATTACHMENT_BYTES)), 'error');
       return;
     }
+    // Picked, pasted or dropped: the way a file arrives does not matter, an empty
+    // subject takes its name from it either way.
+    suggestSubject(filename);
     Promise.resolve().then(read)
       .then((bytes) => { item.bytes = bytes; })
       .catch(() => { item.error = true; })
@@ -1614,16 +1632,9 @@ export function openCompose({
     event.preventDefault();
     endDrag();
     if (status.classList.contains('error')) clearProblem();
-    const dropped = [...(event.dataTransfer.files ?? [])];
-    addFiles(dropped);
-    if (!subject.input.value.trim()) {
-      const inferred = subjectFromFilename(dropped.find((file) => file?.name)?.name);
-      if (inferred) {
-        subject.input.value = inferred;
-        if (subject.input.getAttribute('aria-invalid')) clearProblem();
-        queueSave();
-      }
-    }
+    // attach() names an empty subject after the file, so a drop is no different
+    // from picking the file or pasting it.
+    addFiles([...(event.dataTransfer.files ?? [])]);
   });
 
   // -- context menu -----------------------------------------------------------
